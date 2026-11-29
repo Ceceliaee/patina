@@ -12,11 +12,25 @@
 
 ## [Unreleased]
 
-Release: 从应用内升级到此版本时，Patina 会自动安装到原目录并保留历史记录，之后的更新会按界面语言显示说明，下载后只需点一次「重启安装」。已开启开机自启时，手动打开 Patina 会自动修复缺失或过时的启动项。
-App note: 从应用内升级到此版本时，Patina 会自动安装到原目录并保留历史记录，之后的更新会按界面语言显示说明，下载后只需点一次「重启安装」。已开启开机自启时，手动打开 Patina 会自动修复缺失或过时的启动项。
-App note en: Updating to this version from within Patina installs it automatically in the same folder and keeps your history. For future updates, Patina selects release notes based on your interface language, and you only need to click “Restart to install” once after downloading. When launch at login is enabled, opening Patina manually restores its startup entry if it is missing or out of date.
+Release: 待定。
+App note: 待定。
+App note en: TBD.
 
 ### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+### Internal
+
+## [2.0.2] - 2026-11-29
+
+Release: 修复升级后开机自启动可能失效的问题。更新说明现按界面语言显示，点击一次「重启安装」即可安装更新并重新打开 Patina。
+App note: 修复升级后开机自启动可能失效的问题。更新说明现按界面语言显示，点击一次「重启安装」即可安装更新并重新打开 Patina。
+App note en: Fixes an issue that could stop Patina from starting at sign-in after an upgrade. Release notes now follow your interface language, and a single click on “Restart to install” installs the update and reopens Patina.
 
 ### Changed
 
@@ -30,9 +44,9 @@ App note en: Updating to this version from within Patina installs it automatical
 - 升级后，更新弹窗在简体中文界面显示中文说明，在英语、俄语和西班牙语界面显示英文说明。无语言标签的旧说明原样显示，没有说明时隐藏说明区。
 - 升级后，在下载详情中点一次「重启安装」即可开始安装。点「稍后」或按 Esc 会保留已下载的包，之后可从「关于」页确认安装。
 
-### Removed
-
 ### Internal
+
+- 开发版使用蓝色图标，本地修复版使用红色图标。本地修复版把测试资料保存在专用目录，并阻止从该版本安装正式更新。
 
 ## [2.0.1] - 2026-11-27
 
