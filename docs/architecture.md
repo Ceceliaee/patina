@@ -28,7 +28,7 @@ Windows 按当前用户的 `Run` 项启动 Patina。每份资料的登记名取 
 
 登录命令读取该资料的自启偏好。开启时按已保存的暂停和静默设置启动，关闭时直接退出。Explorer 暂时不能接收托盘图标时，后台继续持有资料锁、处理窗口唤出并按原设置采样。托盘会限次补试，收到 `TaskbarCreated` 后按最新的图标偏好重新登记。[后台启动](../apps/patina/src/lib.rs) · [托盘生命周期](../apps/patina/src/tray.rs)
 
-开启登录自启时，设置页会核对该资料的 Windows 启动命令和系统禁用状态。原因不明的缺项由用户点「修复启动项」补回。已被 Windows 禁用的启动项可从系统启动设置管理，返回 Patina 后会刷新状态。命令归属冲突或系统状态不可读时，设置页会显示相应提示。[启动项读写](../apps/patina/src/login.rs) · [设置页](../apps/patina-ui/src/features/settings/mod.rs)
+自启偏好开启时，手动启动或唤出 Patina 会补回缺项，并把能核实程序和资料的旧命令改为当前命令。主登记名被其他命令占用时，宿主保留原项，检查 Windows 的禁用记录，并使用本资料的备用登记名。设置页只显示「开机自启动」开关。Windows 已明确禁用时，开关显示关闭；用户主动开启才进入 Windows 启动设置，返回后重新读取状态。[启动项读写](../apps/patina/src/login.rs) · [设置页](../apps/patina-ui/src/features/settings/mod.rs)
 
 新安装的用户资料位于 `%APPDATA%/Patina/`。数据库和备份默认随 Windows 漫游用户配置一起迁移。已设置的自定义数据库目录继续使用原路径。从 v1.10.0 升级时，安装器沿用旧数据库和备份，详见[Windows 安装与更新](release.md#windows-安装与更新)。
 

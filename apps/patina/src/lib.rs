@@ -284,10 +284,7 @@ pub fn launch(
         }
         // Explorer can still be enumerating Run when it launches this process.
         if !autostart {
-            login.migrate_previous(enabled)?;
-            if !enabled {
-                login.apply(false)?;
-            }
+            login.reconcile(enabled)?;
         }
         Ok(())
     };

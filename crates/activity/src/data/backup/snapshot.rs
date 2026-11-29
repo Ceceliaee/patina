@@ -965,7 +965,7 @@ mod tests {
             .unwrap();
 
         let directory = extracted.db_path.parent().unwrap();
-        crate::adopt_existing_database(directory, directory, false)
+        crate::adopt_existing_database(directory, directory)
             .await
             .unwrap();
         let archive = root.path().join("windows.zip");
@@ -995,7 +995,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!migration_metadata(&pool).await.unwrap().supported);
-        assert!(crate::adopt_existing_database(directory, directory, false)
+        assert!(crate::adopt_existing_database(directory, directory)
             .await
             .is_err());
         pool.close().await;

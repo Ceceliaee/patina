@@ -236,17 +236,14 @@ impl DesktopRequests {
             WindowRequest::Preferences => {
                 Reply::Preferences(prefs.preferences().await.map_err(activity_error)?)
             }
-            WindowRequest::LoginStatus => Reply::Login(self.login.status()),
+            WindowRequest::LoginStatus => Reply::Login(self.login.desktop_status()),
             WindowRequest::RepairLogin => {
                 if self.tray.behavior.get().launch_at_login
-                    && self.login.status() == patina_desktop_protocol::LoginStatus::Missing
+                    && let Err(error) = self.login.reconcile(true)
                 {
-                    self.login
-                        .migrate_previous(true)
-                        .map_err(|e| e.to_string())?;
-                    self.login.apply(true).map_err(|e| e.to_string())?;
+                    eprintln!("repair login registration: {error}");
                 }
-                Reply::Login(self.login.status())
+                Reply::Login(self.login.desktop_status())
             }
             WindowRequest::SavePreferences(old, next) => {
                 let desired = settings::save(
@@ -254,10 +251,10 @@ impl DesktopRequests {
                     old.desktop,
                     next.desktop,
                     |enabled| {
-                        self.login
-                            .migrate_previous(self.tray.behavior.get().launch_at_login)?;
-                        let previous = self.login.registered()?;
-                        self.login.apply(enabled)?;
+                        let entry = self.login.desktop_entry()?;
+                        entry.migrate_previous(self.tray.behavior.get().launch_at_login)?;
+                        let previous = entry.registered()?;
+                        entry.apply(enabled)?;
                         Ok(previous)
                     },
                     |state| {

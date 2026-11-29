@@ -18,6 +18,7 @@ use windows::{
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
+    ReconcileLogin,
     Mini { focus: bool },
     Main,
     Today,
@@ -427,6 +428,7 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         if msg == CALLBACK {
             match (l.0 & 0xffff) as u32 {
                 NIN_SELECT | NIN_KEYSELECT => {
+                    let _ = tx.try_send(Action::ReconcileLogin);
                     let _ = tx.try_send(Action::Main);
                 }
                 WM_CONTEXTMENU => {
@@ -447,6 +449,9 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             _ => None,
         };
         if let Some(action) = action {
+            if matches!(action, Action::Main | Action::Today | Action::Mini { .. }) {
+                let _ = tx.try_send(Action::ReconcileLogin);
+            }
             let _ = tx.try_send(action);
             return LRESULT(0);
         }

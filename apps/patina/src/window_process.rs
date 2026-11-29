@@ -196,6 +196,15 @@ pub(super) async fn serve(
         while let Ok(event) = inbox.recv().await {
             let target = match event {
                 Event::Action(Action::Exit) => break,
+                Event::Action(Action::ReconcileLogin) => {
+                    if let Err(error) = requests
+                        .login
+                        .reconcile(tray.behavior.get().launch_at_login)
+                    {
+                        eprintln!("check login registration: {error}");
+                    }
+                    None
+                }
                 Event::Action(Action::Main) => Some(Target::Main(MainTarget::Resume)),
                 Event::Action(Action::Today) => Some(Target::Main(MainTarget::Today)),
                 Event::Action(Action::ToolNotice { dialog }) => Some(Target::Notice { dialog }),

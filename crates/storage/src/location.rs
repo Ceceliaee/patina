@@ -74,11 +74,7 @@ fn save_location(profile: &Path, state: &Location) -> Result<(), String> {
 }
 
 /// Adopt the installed application's database while the caller holds the profile lock.
-pub async fn adopt_existing_database(
-    profile: &Path,
-    source: &Path,
-    login_enabled: bool,
-) -> Result<(), String> {
+pub async fn adopt_existing_database(profile: &Path, source: &Path) -> Result<(), String> {
     if !source.is_absolute() {
         return Err("The existing data directory must be absolute".into());
     }
@@ -116,11 +112,10 @@ pub async fn adopt_existing_database(
     if integrity != "ok" || !crate::sqlite_pool::bootstrap::is_known_migration_prefix(&migrations) {
         return Err("The existing Patina database failed upgrade validation".into());
     }
-    // Earlier versions stored this preference only after the first settings change.
+    // Tauri v1.10.0 treated an absent preference as enabled, even if its Run item was lost.
     sqlx::query(
-        "INSERT INTO settings(key,value) VALUES('launch_at_login',?) ON CONFLICT(key) DO NOTHING",
+        "INSERT INTO settings(key,value) VALUES('launch_at_login','1') ON CONFLICT(key) DO NOTHING",
     )
-    .bind(if login_enabled { "1" } else { "0" })
     .execute(&mut db)
     .await
     .map_err(|e| e.to_string())?;

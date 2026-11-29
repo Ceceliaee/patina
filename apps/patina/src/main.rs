@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         if arg == "--upgrade-tauri-profile" {
-            let [profile_parent, roaming, key, login] = args
+            let [profile_parent, roaming, key] = args
                 .collect::<Vec<_>>()
                 .try_into()
                 .map_err(|_| "Invalid profile upgrade arguments")?;
@@ -36,7 +36,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (!profile_parent.is_empty()).then(|| std::path::Path::new(&profile_parent)),
                 std::path::Path::new(&roaming),
                 &key,
-                login == "1",
             );
         }
         if arg == "--autostart" {

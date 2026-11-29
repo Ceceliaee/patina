@@ -59,7 +59,6 @@ Var UpdateGate
 Var ProfileParent
 Var ProcessHandle
 Var TauriUpdate
-Var TauriLogin
 Var ShortcutPath
 !ifdef PREVIOUS_INSTALLATION_ID
 Var PreviousInstallDir
@@ -175,16 +174,19 @@ Function .onInit
   ${EndIf}
 options_done:
   System::Call 'kernel32::LocalFree(p r0)'
-  ; A published native binary with its Tauri registration still present needs
-  ; the same handoff when the user reopens setup without updater arguments.
+  ; A manually opened installer must adopt the same Tauri installation as its updater.
   ${If} $TauriUpdate != 1
     ReadRegStr $1 HKCU "${TAURI_UNINSTALL_KEY}" "InstallLocation"
     StrCpy $3 $1 1
     ${If} $3 == '"'
       StrCpy $1 $1 -1 1
     ${EndIf}
+    ReadRegStr $2 HKCU "${TAURI_UNINSTALL_KEY}" "MainBinaryName"
+    ReadRegStr $3 HKCU "${TAURI_UNINSTALL_KEY}" "UninstallString"
     ${If} $1 != ""
-    ${AndIf} ${FileExists} "$1\patina-installation"
+    ${AndIf} $2 == "Patina.exe"
+    ${AndIf} $3 == '"$1\uninstall.exe"'
+    ${AndIf} ${FileExists} "$1\Patina.exe"
       ${If} $INSTDIR == $1
       ${OrIf} $INSTDIR == "${DEFAULT_INSTALL_DIR}"
         StrCpy $TauriUpdate 1
@@ -224,13 +226,6 @@ options_done:
       ${EndIf}
       Sleep 100
     ${Loop}
-    ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${TAURI_PRODUCT}"
-    StrCpy $TauriLogin 0
-    ${If} $2 == '"$INSTDIR\Patina.exe" --autostart'
-    ${OrIf} $2 == '$INSTDIR\Patina.exe --autostart'
-    ${OrIf} $2 == '"$INSTDIR\Patina.exe"'
-      StrCpy $TauriLogin 1
-    ${EndIf}
     SetAutoClose true
   ${EndIf}
   ${If} $UpdatePid != ""
@@ -432,7 +427,7 @@ Section "Patina"
     ${If} $ProfileParent != ""
       StrCpy $1 "$ProfileParent\."
     ${EndIf}
-    nsExec::ExecToStack '"$INSTDIR\.patina-staging\patina.exe" --upgrade-tauri-profile "$1" "${TAURI_DATA_DIR}" "${TAURI_STORAGE_KEY}" "$TauriLogin"'
+    nsExec::ExecToStack '"$INSTDIR\.patina-staging\patina.exe" --upgrade-tauri-profile "$1" "${TAURI_DATA_DIR}" "${TAURI_STORAGE_KEY}"'
     Pop $1
     Pop $2
     ${If} $1 != 0

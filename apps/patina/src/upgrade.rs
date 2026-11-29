@@ -63,7 +63,6 @@ pub fn adopt_tauri_profile(
     parent: Option<&Path>,
     roaming: &Path,
     registry_key: &OsStr,
-    login_enabled: bool,
 ) -> Result<(), Box<dyn Error>> {
     let source = released_data_directory(roaming, registry_key)?;
     let parent = parent
@@ -85,11 +84,7 @@ pub fn adopt_tauri_profile(
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(patina_activity::adopt_existing_database(
-            &profile,
-            &source,
-            login_enabled,
-        ))?;
+        .block_on(patina_activity::adopt_existing_database(&profile, &source))?;
     Ok(())
 }
 
@@ -123,6 +118,6 @@ pub fn handoff_tauri_login(parent: Option<&Path>, previous: &str) -> Result<(), 
     let mut entry =
         super::login::LoginEntry::new(&super::profile_digest(&root), parent.as_deref())?;
     entry.previous.insert(0, (previous.to_owned(), true));
-    entry.migrate_previous(enabled)?;
+    entry.reconcile(enabled)?;
     Ok(())
 }

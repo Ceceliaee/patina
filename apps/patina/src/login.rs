@@ -14,11 +14,14 @@ use winreg::{
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVAL: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
+#[derive(Clone)]
 pub(super) struct LoginEntry {
     name: String,
+    alternate_name: String,
     command: OsString,
     previous_command: OsString,
     exe: PathBuf,
+    profile_parent: Option<PathBuf>,
     retired_command: Option<OsString>,
     pub(super) previous: Vec<(String, bool)>,
 }
@@ -62,15 +65,50 @@ impl LoginEntry {
             .is_some_and(|name| name.eq_ignore_ascii_case("patina.exe"))
             && exe.with_file_name("patina-installation").is_file())
         .then(|| quoted(&exe.with_file_name("patina-gpui.exe"), false));
+        let alternate_name = format!("Patina-{}", &profile_digest[..10]);
         Ok(Self {
             // Explorer can abandon the rest of Run when a single record is too large.
             name: format!("Patina.{}", &profile_digest[..10]),
+            alternate_name: alternate_name.clone(),
             command: quoted(&exe, true),
             previous_command: quoted(&exe, false),
+            profile_parent: profile_parent.map(Path::to_owned),
             exe,
             retired_command,
-            previous: vec![(format!("{}.{profile_digest}", super::APP_ID), false)],
+            previous: vec![
+                (format!("{}.{profile_digest}", super::APP_ID), false),
+                (alternate_name, false),
+            ],
         })
+    }
+
+    // Preserve an occupied Run value. Keep using our alternate while it exists,
+    // including its Windows approval, even after the other program is removed.
+    pub(super) fn desktop_entry(&self) -> io::Result<std::borrow::Cow<'_, Self>> {
+        use std::borrow::Cow;
+        let primary = command(&self.name)?;
+        let owned = |cmd: &OsString| self.owns_previous(cmd, self.profile_parent.is_none());
+        if primary.as_ref().is_some_and(owned) {
+            return Ok(Cow::Borrowed(self));
+        }
+        let alternate = command(&self.alternate_name)?;
+        let alternate_owned = alternate.as_ref().is_some_and(owned);
+        let use_alternate = if alternate_owned && primary.is_some() {
+            // Only the alternate belongs to Patina in this case.
+            true
+        } else {
+            approval(&self.name)?.is_none()
+                && (primary.is_some()
+                    || alternate_owned
+                    || (alternate.is_none() && approval(&self.alternate_name)?.is_some()))
+        };
+        if !use_alternate {
+            return Ok(Cow::Borrowed(self));
+        }
+        let mut entry = self.clone();
+        entry.name.clone_from(&self.alternate_name);
+        entry.previous.retain(|(name, _)| name != &entry.name);
+        Ok(Cow::Owned(entry))
     }
 
     pub(super) fn registered(&self) -> io::Result<bool> {
@@ -99,6 +137,35 @@ impl LoginEntry {
                 ]
                 .iter()
                 .any(|s| cmd.eq_ignore_ascii_case(OsStr::new(s))))
+            || self.matches_login_arguments(cmd)
+    }
+
+    fn matches_login_arguments(&self, cmd: &OsStr) -> bool {
+        let args = command_arguments(cmd);
+        let Some((program, arguments)) = args.split_first() else {
+            return false;
+        };
+        let program = Path::new(program);
+        let matches_executable = same_path(program, &self.exe)
+            || (self.retired_command.is_some()
+                && same_path(program, &self.exe.with_file_name("patina-gpui.exe")));
+        if !matches_executable {
+            return false;
+        }
+        match (self.profile_parent.as_deref(), arguments) {
+            (None, []) => true,
+            (None, [flag]) => flag == "--autostart",
+            (Some(parent), [flag, path]) => flag == "-a" && same_path(Path::new(path), parent),
+            (Some(parent), [first, second, third]) => {
+                (first == "--autostart"
+                    && second == "--profile-parent"
+                    && same_path(Path::new(third), parent))
+                    || (first == "--profile-parent"
+                        && third == "--autostart"
+                        && same_path(Path::new(second), parent))
+            }
+            _ => false,
+        }
     }
 
     fn system_registration(
@@ -128,7 +195,13 @@ impl LoginEntry {
     pub(super) fn status(&self) -> LoginStatus {
         let present = match self.registered() {
             Ok(present) => present,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return LoginStatus::Conflict,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return match approval(&self.name) {
+                    Ok(Some(_)) => LoginStatus::DisabledByWindows,
+                    Ok(None) => LoginStatus::Conflict,
+                    Err(_) => LoginStatus::Unavailable,
+                };
+            }
             Err(_) => return LoginStatus::Unavailable,
         };
         match self.system_registration(present) {
@@ -139,19 +212,45 @@ impl LoginEntry {
         }
     }
 
+    pub(super) fn desktop_status(&self) -> LoginStatus {
+        self.desktop_entry()
+            .map(|entry| entry.status())
+            .unwrap_or(LoginStatus::Unavailable)
+    }
+
     pub(super) fn migrate_previous(&self, enabled: bool) -> io::Result<()> {
-        self.update_retired_executable(enabled)?;
+        self.update_owned_command(enabled)?;
         for (name, tauri) in &self.previous {
             self.migrate(name, *tauri, enabled)?;
         }
         Ok(())
     }
 
-    fn update_retired_executable(&self, enabled: bool) -> io::Result<()> {
-        let Some(retired) = &self.retired_command else {
-            return Ok(());
-        };
-        if command(&self.name)?.is_some_and(|cmd| cmd.eq_ignore_ascii_case(retired)) {
+    pub(super) fn reconcile(&self, enabled: bool) -> io::Result<()> {
+        let entry = self.desktop_entry()?;
+        entry.migrate_previous(enabled)?;
+        entry.apply(enabled)?;
+        // Tauri's auto-launch plugin wrote this exact enabled marker and left it
+        // behind on disable. Retire it only after the new registration is settled.
+        for (name, tauri) in &entry.previous {
+            if *tauri
+                && command(name)?.is_none()
+                && raw(APPROVAL, name)?.is_some_and(|value| {
+                    value.vtype == REG_BINARY
+                        && value.bytes.as_ref() == [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                })
+            {
+                delete(APPROVAL, name)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn update_owned_command(&self, enabled: bool) -> io::Result<()> {
+        if let Some(cmd) = command(&self.name)?
+            && !cmd.eq_ignore_ascii_case(&self.command)
+            && self.owns_previous(&cmd, self.profile_parent.is_none())
+        {
             if enabled {
                 if let (_, Some(disabled)) = self.system_registration(true)? {
                     self.preserve_disabled(&disabled)?;
@@ -170,6 +269,14 @@ impl LoginEntry {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Windows Run commands are limited to 260 UTF-16 characters",
+            ));
+        }
+        if let Some(current) = command(&self.name)?
+            && !self.owns_previous(&current, self.profile_parent.is_none())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "login entry belongs to a different command",
             ));
         }
         let (key, _) =
@@ -278,6 +385,41 @@ impl LoginEntry {
     }
 }
 
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.is_absolute()
+        && (left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
+            || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
+}
+
+fn command_arguments(command: &OsStr) -> Vec<OsString> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            UI::Shell::CommandLineToArgvW,
+        },
+        core::PCWSTR,
+    };
+    let mut text: Vec<_> = command.encode_wide().collect();
+    if text.is_empty() || text.contains(&0) {
+        return Vec::new();
+    }
+    text.push(0);
+    let mut count = 0;
+    unsafe {
+        let arguments = CommandLineToArgvW(PCWSTR(text.as_ptr()), &mut count);
+        if arguments.is_null() {
+            return Vec::new();
+        }
+        let result = std::slice::from_raw_parts(arguments, count as usize)
+            .iter()
+            .map(|arg| OsString::from_wide(arg.as_wide()))
+            .collect();
+        let _ = LocalFree(Some(HLOCAL(arguments.cast())));
+        result
+    }
+}
+
 #[cfg(all(test, feature = "native-tests"))]
 #[path = "../../../crates/test-support/login.rs"]
 mod fixture;
@@ -298,6 +440,18 @@ fn interrupted_cleanup_preserves_both_commands_and_can_retry() -> io::Result<()>
     assert_eq!(entry.name.len(), 17);
     assert_eq!(entry.name, target.name);
     assert!(entry.previous.contains(&(source.name.clone(), false)));
+    let login_for = |parent: &Path| {
+        OsString::from(format!(
+            r#""{}" --profile-parent "{}" "--autostart""#,
+            entry.exe.display(),
+            parent.display()
+        ))
+    };
+    assert!(entry.owns_previous(&login_for(root.path()), false));
+    assert!(!entry.owns_previous(&login_for(&root.path().join("other-profile")), false));
+    let mut with_extra_argument = login_for(root.path());
+    with_extra_argument.push(" --main");
+    assert!(!entry.owns_previous(&with_extra_argument, false));
     source
         .key
         .set_value(&source.name, &entry.previous_command)?;
@@ -327,6 +481,15 @@ fn interrupted_cleanup_preserves_both_commands_and_can_retry() -> io::Result<()>
     assert!(!entry.registered()?);
     entry.apply(true)?;
     assert_eq!(entry.status(), LoginStatus::DisabledByWindows);
+    let alternate = fixture::TestLoginEntry::new(entry.alternate_name.clone())?;
+    target.key.set_value(&target.name, &"other.exe")?;
+    assert!(entry.reconcile(true).is_err());
+    assert_eq!(entry.desktop_status(), LoginStatus::DisabledByWindows);
+    assert!(alternate.key.get_raw_value(&alternate.name).is_err());
+    assert_eq!(
+        target.key.get_value::<String, _>(&target.name)?,
+        "other.exe"
+    );
     Ok(())
 }
 

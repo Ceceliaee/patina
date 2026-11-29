@@ -103,6 +103,9 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .ok_or("Set PATINA_TEST_RELEASE_BIN_DIR to the directory containing patina.exe")?,
     )
     .canonicalize()?;
+    // Use the same input for packaging and comparison while other Cargo builds run.
+    let candidate = root.path().join("candidate.exe");
+    fs::copy(bins.join("patina.exe"), &candidate)?;
     let state: serde_json::Value = serde_json::from_slice(&old_control)?;
     assert_eq!(state["format"], "patina.storage-control.v1");
     assert_eq!(state["profile"], "production");
@@ -132,9 +135,15 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     fs::write(install.join("Patina.exe"), b"previous Patina")?;
     fs::create_dir_all(&profile)?;
     let target = TestLoginEntry::for_profile(&profile)?;
+    let alternate = TestLoginEntry::new(target.name.replacen('.', "-", 1))?;
     let old = TestLoginEntry::new(previous.id.clone())?;
     let old_command = format!("{} --autostart", install.join("Patina.exe").display());
     target.key.set_value(&old.name, &old_command)?;
+    let tauri_enabled = RegValue {
+        vtype: REG_BINARY,
+        bytes: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].as_slice().into(),
+    };
+    old.approval.set_raw_value(&old.name, &tauri_enabled)?;
     fs::write(install.join("uninstall.exe"), b"previous uninstaller")?;
     let old_registration = format!(
         "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}",
@@ -161,23 +170,22 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         .arg(format!("/DTAURI_STORAGE_KEY={storage_key}"))
         .arg(format!("/DTAURI_DATA_DIR={}", old_dir.display()))
         .arg(format!("/DOUTPUT_FILE={}", setup.display()))
-        .arg(format!(
-            "/DAPP_BINARY={}",
-            bins.join("patina.exe").display()
-        ))
+        .arg(format!("/DAPP_BINARY={}", candidate.display()))
         .arg(installer))?;
-    let tauri_update = || {
+    let tauri_update = |from_updater: bool| {
         let mut cmd = Command::new(&setup);
         cmd.env("APPDATA", &parent)
             .env("LOCALAPPDATA", &local)
             .env_remove("PATINA_PROFILE_PARENT")
             .env_remove("PATINA_GPUI_PROFILE_PARENT")
-            .arg("/S")
-            .args(["/P", "/R", "/UPDATE", "/ARGS", "--autostart"]);
+            .arg("/S");
+        if from_updater {
+            cmd.args(["/P", "/R", "/UPDATE", "/ARGS", "--autostart"]);
+        }
         cmd
     };
     assert!(
-        !tauri_update().status()?.success(),
+        !tauri_update(true).status()?.success(),
         "unavailable custom data must block upgrade"
     );
     assert_eq!(fs::read(install.join("Patina.exe"))?, b"previous Patina");
@@ -193,21 +201,22 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     fs::copy(&source, &database)?;
     let existing = profile.join("patina.db");
     fs::write(&existing, b"independent desktop data")?;
-    assert!(!tauri_update().status()?.success());
+    assert!(!tauri_update(false).status()?.success());
     assert_eq!(fs::read(&existing)?, b"independent desktop data");
     assert_eq!(fs::read(&database)?, old_bytes);
     assert_eq!(fs::read(install.join("Patina.exe"))?, b"previous Patina");
     fs::remove_file(existing)?;
     login_preference(&database, true)?;
     target.key.set_value(&target.name, &"foreign.exe")?;
-    assert!(!tauri_update().status()?.success());
+    target.approval.set_value(&old.name, &"unrecognized")?;
+    assert!(!tauri_update(true).status()?.success());
     assert_eq!(target.key.get_value::<String, _>(&old.name)?, old_command);
     assert_eq!(
         target.key.get_value::<String, _>(&target.name)?,
         "foreign.exe"
     );
     assert!(hkcu.open_subkey(&old_registration).is_ok());
-    target.key.delete_value(&target.name)?;
+    old.approval.set_raw_value(&old.name, &tauri_enabled)?;
     let setup_and_exit = |resume_handoff: bool| -> Result<(), Error> {
         if resume_handoff {
             run(Command::new(&setup)
@@ -223,7 +232,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 .raw_arg(format!("/D={}", install.display())))?;
         }
         let application = install.join("patina.exe").canonicalize()?;
-        assert!(fs::read(&application)? == fs::read(bins.join("patina.exe"))?);
+        assert!(fs::read(&application)? == fs::read(&candidate)?);
         for retired in ["patina-ui.exe", "patina-probe.exe"] {
             assert!(!install.join(retired).exists());
         }
@@ -295,12 +304,17 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     setup_and_exit(true)?;
     let expected = format!("\"{}\" --autostart", install.join("patina.exe").display());
     assert!(
-        target
+        alternate
             .key
-            .get_value::<String, _>(&target.name)?
+            .get_value::<String, _>(&alternate.name)?
             .eq_ignore_ascii_case(&expected)
     );
-    assert!(target.key.get_raw_value(&old.name).is_err());
+    assert_eq!(
+        target.key.get_value::<String, _>(&target.name)?,
+        "foreign.exe"
+    );
+    assert!(old.approval.get_raw_value(&old.name).is_err());
+    target.key.delete_value(&target.name)?;
     let handoff = || {
         Command::new(install.join("patina.exe"))
             .env("APPDATA", &parent)
@@ -310,6 +324,24 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .args(["--handoff-tauri-login", "", &old.name])
             .status()
     };
+    assert!(handoff()?.success());
+    assert!(target.key.get_raw_value(&target.name).is_err());
+    assert!(
+        alternate
+            .key
+            .get_value::<String, _>(&alternate.name)?
+            .eq_ignore_ascii_case(&expected)
+    );
+    alternate.key.delete_value(&alternate.name)?;
+    target.key.set_value(&old.name, &old_command)?;
+    assert!(handoff()?.success());
+    assert!(
+        target
+            .key
+            .get_value::<String, _>(&target.name)?
+            .eq_ignore_ascii_case(&expected)
+    );
+    assert!(target.key.get_raw_value(&old.name).is_err());
     // A previous attempt wrote the target but exited before deleting the source.
     target.key.set_value(&old.name, &old_command)?;
     target.approval.set_value(&old.name, &"unrecognized")?;
@@ -349,12 +381,17 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .get_value::<String, _>(&target.name)?
             .eq_ignore_ascii_case(&expected)
     );
-    // An adopted profile alone cannot explain who removed the registration.
+    // The adopted database still has autostart enabled after an interrupted upgrade.
     target.key.delete_value(&target.name)?;
     target.approval.delete_value(&target.name)?;
     assert!(old.approval.get_raw_value(&old.name).is_err());
     assert!(handoff()?.success());
-    assert!(target.key.get_raw_value(&target.name).is_err());
+    assert!(
+        target
+            .key
+            .get_value::<String, _>(&target.name)?
+            .eq_ignore_ascii_case(&expected)
+    );
     login_preference(&database, false)?;
     target.key.set_value(&old.name, &old_command)?;
     assert!(handoff()?.success());
@@ -427,7 +464,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     fs::create_dir_all(&roaming)?;
     fs::copy(&source, roaming.join("patina.db"))?;
     let adopt_default = |parent: &Path| {
-        run(Command::new(bins.join("patina.exe"))
+        run(Command::new(&candidate)
             .env("APPDATA", parent)
             .env("LOCALAPPDATA", &local)
             .env_remove("PATINA_PROFILE_PARENT")
@@ -435,8 +472,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .arg("--upgrade-tauri-profile")
             .arg("")
             .arg(parent.join("Patina"))
-            .arg(format!("{storage_key}\\Absent"))
-            .arg("0"))
+            .arg(format!("{storage_key}\\Absent")))
     };
     adopt_default(&default_parent)?;
     let moved_parent = root.path().join("another-account-path");
@@ -447,5 +483,43 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         sample(&moved_parent.join("Patina/patina.db"))?,
         (27, 60000, "v1.10.0".into())
     );
+    let untouched_parent = root.path().join("untouched-tauri-settings");
+    let untouched_profile = untouched_parent.join("Patina");
+    fs::create_dir_all(&untouched_profile)?;
+    let untouched_database = untouched_profile.join("patina.db");
+    fs::copy(&source, &untouched_database)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let mut db = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&untouched_database),
+        )
+        .await?;
+        sqlx::query("DELETE FROM settings WHERE key='launch_at_login'")
+            .execute(&mut db)
+            .await?;
+        db.close().await
+    })?;
+    adopt_default(&untouched_parent)?;
+    for (database, expected) in [
+        (untouched_database, "1"),
+        (moved_parent.join("Patina/patina.db"), "0"),
+    ] {
+        let stored: String = runtime.block_on(async {
+            let mut db = SqliteConnection::connect_with(
+                &SqliteConnectOptions::new()
+                    .read_only(true)
+                    .filename(database),
+            )
+            .await?;
+            sqlx::query_scalar::<_, String>(
+                "SELECT value FROM settings WHERE key='launch_at_login'",
+            )
+            .fetch_one(&mut db)
+            .await
+        })?;
+        assert_eq!(stored, expected);
+    }
     Ok(())
 }
