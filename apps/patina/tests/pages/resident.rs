@@ -42,20 +42,17 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
     })
 }
 
-fn assert_inline_login_action(hwnd: HWND, action: &str, old_hint: &str) -> Result<(), Error> {
-    let action = wait(action, || button(hwnd, action))?;
-    let switch = toggle_element(hwnd, "Launch at login")?;
-    let action = unsafe { action.CurrentBoundingRectangle()? };
-    let switch = unsafe { switch.CurrentBoundingRectangle()? };
-    let center_y = (switch.top + switch.bottom) / 2;
-    assert!(
-        action.left < action.right
-            && action.right <= switch.left
-            && action.top < center_y
-            && center_y < action.bottom,
-        "login action {action:?} should be on the same row, before the switch {switch:?}"
-    );
-    assert!(named(hwnd, old_hint).is_none());
+fn assert_login_switch(hwnd: HWND, expected: ToggleState) -> Result<(), Error> {
+    let login = toggle(hwnd, "Launch at login")?;
+    wait("effective login switch state", || unsafe {
+        (login.CurrentToggleState().ok()? == expected).then_some(())
+    })?;
+    assert!(named(hwnd, "Open Windows startup settings").is_none());
+    assert!(named(hwnd, "Repair startup item").is_none());
+    assert!(named(hwnd, "Disabled in Windows.").is_none());
+    let launch = unsafe { toggle_element(hwnd, "Launch at login")?.CurrentBoundingRectangle()? };
+    let silent = unsafe { toggle_element(hwnd, "Launch silently")?.CurrentBoundingRectangle()? };
+    assert_eq!((launch.top, launch.bottom), (silent.top, silent.bottom));
     Ok(())
 }
 
@@ -106,6 +103,7 @@ fn exercise_resident_preferences(check_shell_icon: bool) -> Result<(), Error> {
         })?;
     }
     let entry = TestLoginEntry::for_profile(&dir)?;
+    let alternate = TestLoginEntry::new(entry.name.replacen('.', "-", 1))?;
     assert!(main().is_none());
     assert!(launch().status()?.success());
     let hwnd = wait("relaunch opens original host", main)?;
@@ -182,6 +180,15 @@ fn exercise_resident_preferences(check_shell_icon: bool) -> Result<(), Error> {
         TestLoginEntry::profile_digest(&dir)?
     ))?;
     let previous_command = login_command.replace(" -a \"", " --autostart --profile-parent \"");
+    entry.key.delete_value(&entry.name)?;
+    let mut cold = TestChild(launch().spawn()?);
+    let cold_tray = wait("manual cold start repaired a missing item", || {
+        (entry.key.get_value::<String, _>(&entry.name).ok()? == login_command)
+            .then(|| window(cold.0.id(), w!("Patina Tray")))
+            .flatten()
+    })?;
+    command(cold_tray, 2)?;
+    assert!(wait("cold start exited", || cold.0.try_wait().ok().flatten())?.success());
     entry.key.delete_value(&entry.name)?;
     previous.key.set_value(&previous.name, &previous_command)?;
     let disabled = winreg::RegValue {
@@ -269,11 +276,7 @@ fn exercise_resident_preferences(check_shell_icon: bool) -> Result<(), Error> {
         unsafe { toggle(hwnd, "Launch silently")?.CurrentToggleState()? },
         ToggleState_Off
     );
-    assert_inline_login_action(
-        hwnd,
-        "Open Windows startup settings",
-        "Disabled in Windows.",
-    )?;
+    assert_login_switch(hwnd, ToggleState_Off)?;
     assert_eq!(
         entry.approval.get_raw_value(&entry.name)?.bytes,
         disabled.bytes
@@ -302,49 +305,47 @@ fn exercise_resident_preferences(check_shell_icon: bool) -> Result<(), Error> {
             LPARAM(0),
         )?;
     }
-    wait("return from Windows settings rereads approval", || {
-        (button(hwnd, "Open Windows startup settings").is_none()
-            && named(hwnd, "Launch at login").is_some())
-        .then_some(())
-    })?;
+    assert_login_switch(hwnd, ToggleState_On)?;
     entry.key.delete_value(&entry.name)?;
-    refresh()?;
-    assert_inline_login_action(
-        hwnd,
-        "Repair startup item",
-        "This startup item is missing in Windows.",
-    )?;
-    press(hwnd, "Repair startup item")?;
-    wait("explicit repair writes original command", || {
-        (entry.key.get_value::<String, _>(&entry.name).ok()? == login_command
-            && button(hwnd, "Repair startup item").is_none())
-        .then_some(())
+    assert!(launch().status()?.success());
+    wait("manual reopen restores the missing command", || {
+        (entry.key.get_value::<String, _>(&entry.name).ok()? == login_command).then_some(())
+    })?;
+    entry.key.set_value(&entry.name, &previous_command)?;
+    assert!(launch().status()?.success());
+    wait("manual reopen normalizes the owned command", || {
+        (entry.key.get_value::<String, _>(&entry.name).ok()? == login_command).then_some(())
     })?;
     entry.key.set_value(&entry.name, &"different.exe")?;
+    assert!(launch().status()?.success());
+    wait(
+        "manual reopen registers without overwriting the other program",
+        || {
+            (alternate.key.get_value::<String, _>(&alternate.name).ok()? == login_command)
+                .then_some(())
+        },
+    )?;
     refresh()?;
-    wait("foreign command", || {
-        named(
-            hwnd,
-            "The startup item points to another command. Check Windows startup settings.",
-        )
-    })?;
+    assert_login_switch(hwnd, ToggleState_On)?;
     assert_eq!(
         entry.key.get_value::<String, _>(&entry.name)?,
         "different.exe"
     );
     entry.key.set_value(&entry.name, &login_command)?;
+    assert!(launch().status()?.success());
+    wait("duplicate owned registration was merged", || {
+        alternate
+            .key
+            .get_raw_value(&alternate.name)
+            .err()
+            .filter(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })?;
     entry.approval.set_value(&entry.name, &"unknown")?;
     refresh()?;
-    wait("unknown system state", || {
-        named(hwnd, "Could not verify the Windows startup item.")
-    })?;
+    assert_login_switch(hwnd, ToggleState_Off)?;
     entry.approval.delete_value(&entry.name)?;
-    press(hwnd, "Retry")?;
-    wait("state refreshed", || {
-        named(hwnd, "Could not verify the Windows startup item.")
-            .is_none()
-            .then_some(())
-    })?;
+    refresh()?;
+    assert_login_switch(hwnd, ToggleState_On)?;
     change(hwnd, "Hide on close", ToggleState_Off, true)?;
     change(hwnd, "Launch at login", ToggleState_Off, true)?;
     click(hwnd, "Save")?;

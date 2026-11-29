@@ -38,6 +38,13 @@ enum Failure {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoginCheck {
+    Read,
+    AfterEnable,
+    Repair,
+}
+
 pub(crate) struct Settings {
     storage: Entity<storage::StorageCard>,
     client: Rc<Client>,
@@ -253,8 +260,8 @@ impl Settings {
         .detach();
         let storage = cx.new(|cx| storage::StorageCard::new(client.clone(), win, cx));
         cx.observe_window_activation(win, |s: &mut Self, win, cx| {
-            if win.is_window_active() && !s.busy() {
-                s.check_login(false, cx);
+            if win.is_window_active() && !s.busy() && s.login_read.is_none() {
+                s.check_login(LoginCheck::Read, cx);
             }
         })
         .detach();
@@ -349,7 +356,7 @@ impl Settings {
         if let Some(p) = preferences {
             self.saved = Some(p);
             self.reset(win, cx);
-            self.check_login(false, cx);
+            self.check_login(LoginCheck::Read, cx);
         } else {
             self.failure = Some(Failure::Load);
             cx.notify();
@@ -382,26 +389,26 @@ impl Settings {
     fn busy(&self) -> bool {
         self.load.is_some() || self.write.is_some()
     }
-    fn check_login(&mut self, repair: bool, cx: &mut Context<Self>) {
-        self.login_read = None;
-        let read = self.client.login_status(repair);
-        let task = cx.spawn(async move |view, cx| {
+    fn check_login(&mut self, intent: LoginCheck, cx: &mut Context<Self>) {
+        let read = self.client.login_status(intent == LoginCheck::Repair);
+        self.login_read = Some(cx.spawn(async move |view, cx| {
             let status = read.await.unwrap_or(LoginStatus::Unavailable);
             let _ = view.update(cx, |s, cx| {
                 s.login_status = Some(status);
-                if repair {
-                    s.write = None;
-                } else {
-                    s.login_read = None;
+                s.login_read = None;
+                if intent != LoginCheck::Read {
+                    match status {
+                        LoginStatus::Registered => {}
+                        LoginStatus::DisabledByWindows => cx.open_url("ms-settings:startupapps"),
+                        _ => cx.emit(crate::windows::main::Feedback(text(
+                            s.client.locale.get(),
+                            "settings.loginUnavailable",
+                        ))),
+                    }
                 }
                 cx.notify();
             });
-        });
-        if repair {
-            self.write = Some(task);
-        } else {
-            self.login_read = Some(task);
-        }
+        }));
         cx.notify();
     }
     pub(crate) fn dirty(&self) -> bool {
@@ -420,6 +427,7 @@ impl Settings {
         }
         self.services.set_busy(true, cx);
         let client = self.client.clone();
+        let enabling_login = !old.desktop.launch_at_login && p.desktop.launch_at_login;
         let write = client.save_preferences(old, p.clone());
         self.write = Some(cx.spawn(async move |view, cx| {
             let res = write.await;
@@ -445,7 +453,14 @@ impl Settings {
                     cx.refresh_windows();
                     cx.emit(crate::windows::main::Saved { show_toast: true });
                 }
-                t.check_login(false, cx);
+                t.check_login(
+                    if enabling_login && t.failure.is_none() {
+                        LoginCheck::AfterEnable
+                    } else {
+                        LoginCheck::Read
+                    },
+                    cx,
+                );
                 cx.notify();
             });
         }));
@@ -584,56 +599,31 @@ impl Render for Settings {
                 |p, v| p.desktop.show_tray_icon = v,
             ),
         );
-        let login_status = self.login_status.filter(|_| {
-            self.saved
-                .as_ref()
-                .is_some_and(|saved| saved.desktop.launch_at_login == behavior.launch_at_login)
-        });
-        let windows_startup = || {
-            text_button("windows-startup", tr("settings.loginWindows"), c, !busy)
-                .on_click(|_, _, cx| cx.open_url("ms-settings:startupapps"))
-        };
-        let login_action = match login_status {
-            Some(LoginStatus::Missing) if behavior.launch_at_login => Some(
-                text_button(
-                    "repair-login",
-                    tr("settings.loginRepair"),
-                    c,
-                    !busy && !changed,
-                )
-                .aria_description(tr("settings.loginMissing"))
-                .on_click(cx.listener(|s, _, _, cx| s.check_login(true, cx))),
-            ),
-            Some(LoginStatus::DisabledByWindows) if behavior.launch_at_login => {
-                Some(windows_startup().aria_description(tr("settings.loginDisabled")))
-            }
-            _ => None,
-        };
-        let login_label = tr("settings.launchAtLoginLabel");
-        let launch_at_login = div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap(px(8.))
-            .when(busy, |row| row.opacity(0.52))
-            .child(
-                settings_row_label(login_label.clone())
-                    .whitespace_nowrap()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.text),
-            )
-            .children(login_action)
-            .child(
-                quietpro::switch_control(
-                    "settings.launchAtLoginLabel",
-                    login_label,
-                    behavior.launch_at_login,
-                    !busy,
-                    c,
-                    update_toggle(|p, v| p.desktop.launch_at_login = v),
-                )
-                .ml_auto(),
-            );
+        let saved_login = self
+            .saved
+            .as_ref()
+            .is_some_and(|p| p.desktop.launch_at_login);
+        let login_changed = saved_login != behavior.launch_at_login;
+        let checked = behavior.launch_at_login
+            && (login_changed || self.login_status == Some(LoginStatus::Registered));
+        let settings = cx.weak_entity();
+        let change_login = update_toggle(|p, v| p.desktop.launch_at_login = v);
+        let launch_at_login = quietpro::slide_switch(
+            "settings.launchAtLoginLabel",
+            tr("settings.launchAtLoginLabel"),
+            checked,
+            !busy && self.login_read.is_none(),
+            c,
+            move |next, event, win, cx| {
+                if next && saved_login && !login_changed {
+                    let _ = settings.update(cx, |s, cx| s.check_login(LoginCheck::Repair, cx));
+                } else {
+                    change_login(next, event, win, cx);
+                }
+            },
+        )
+        .font_weight(FontWeight::BOLD)
+        .flex_1();
         let startup = pair(
             launch_at_login,
             toggle_row(
@@ -780,27 +770,7 @@ impl Render for Settings {
                 settings_group("settings.interfaceGroupTitle", interface),
             ],
         );
-        let mut launch_group = settings_group("settings.runtimeBehaviorTitle", startup);
-        let login_notice = match login_status {
-            Some(LoginStatus::Conflict) => Some(("settings.loginConflict", windows_startup())),
-            Some(LoginStatus::Unavailable) => Some((
-                "settings.loginUnavailable",
-                text_button("retry-login", tr("common.retry"), c, !busy)
-                    .on_click(cx.listener(|s, _, _, cx| s.check_login(false, cx))),
-            )),
-            _ => None,
-        };
-        if let Some((message, action)) = login_notice {
-            launch_group = launch_group.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(label(tr(message)))
-                    .child(action),
-            );
-        }
+        let launch_group = settings_group("settings.runtimeBehaviorTitle", startup);
         let resident = section(
             settings_title(c, Icon::Monitor, tr("settings.residentTitle")),
             [
