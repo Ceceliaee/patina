@@ -1,5 +1,21 @@
 use super::*;
+use patina_i18n::Locale;
 use std::sync::LazyLock;
+
+fn localized_notes(notes: &str, locale: Locale) -> Option<&str> {
+    let selected = if let Some(body) = notes.strip_prefix("zh-CN:") {
+        let (chinese, english) = body.split_once("\nen-US:").unwrap_or((body, ""));
+        let (chinese, english) = (chinese.trim(), english.trim());
+        if !english.is_empty() && (locale != Locale::ZhCn || chinese.is_empty()) {
+            english
+        } else {
+            chinese
+        }
+    } else {
+        notes.strip_prefix("en-US:").map(str::trim).unwrap_or(notes)
+    };
+    (!selected.trim().is_empty()).then_some(selected)
+}
 
 static SUPPORT_MARKS: LazyLock<(Arc<Image>, Arc<Image>)> = LazyLock::new(|| {
     let png = |bytes: &[u8]| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()));
@@ -179,18 +195,23 @@ impl About {
                 body = body.child(self.progress(status, c));
             }
             if let Some(release) = &status.release
-                && !release.notes.is_empty()
+                && let Some(notes) = localized_notes(&release.notes, self.client.locale.get())
             {
                 body = body.child(
                     div()
                         .id("update-release-notes")
                         .child(heading(tr("update.releaseNotes")))
-                        .child(label(release.notes.clone()))
+                        .child(label(notes.to_owned()).test_support())
                         .test_support(),
                 );
             }
             if let Some(error) = self.link_error {
                 body = body.child(label(tr(error)).text_color(c.danger));
+            }
+            if self.install_error
+                && let Some(error) = &status.error
+            {
+                body = body.child(label(error.clone()).text_color(c.danger));
             }
             content = content.child(
                 div()
@@ -242,10 +263,7 @@ impl About {
                         c,
                         true,
                     )
-                    .on_click(cx.listener(|s, _, w, cx| {
-                        s.dismiss(w, cx);
-                        s.ask_install(w, cx);
-                    })),
+                    .on_click(cx.listener(|s, _, w, cx| s.install(w, cx))),
                 );
             } else if status.release.is_some() && !busy {
                 actions = actions.child(

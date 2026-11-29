@@ -2,7 +2,7 @@
   "schema": 1,
   "application": "patina-desktop",
   "version": "0.2.0",
-  "notes": "Migration fixture release notes",
+  "notes": "zh-CN: 离线样本更新说明\nen-US: Migration fixture release notes",
   "platforms": {
     "windows-x86_64": {
       "url": "https://fixture.invalid/setup.exe",

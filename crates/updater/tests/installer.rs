@@ -92,6 +92,7 @@ fn main() {
         .arg("/DAPP_VERSION=0.2.0")
         .arg("/DRESOURCE_VERSION=0.2.0.0")
         .arg(format!("/DINSTALLATION_ID={id}"))
+        .arg(format!("/DTAURI_PRODUCT={id}.Tauri"))
         .arg(format!("/DPREVIOUS_INSTALLATION_ID={}", previous.id))
         .arg(format!(
             "/DDEFAULT_INSTALL_DIR={}",
@@ -232,13 +233,18 @@ fn main() {
     let staging = profile_parent.join("update staging");
     fs::create_dir_all(&staging)?;
     let gate = staging.join("shutdown-complete");
-    for receipt in [None, Some(b"incomplete")] {
+    let exited_host = Some("/UPDATEPID=4294967295");
+    for (host_arg, receipt) in [
+        (exited_host, None),
+        (exited_host, Some("incomplete")),
+        (None, Some("clean")),
+    ] {
         if let Some(contents) = receipt {
             fs::write(&gate, contents)?;
         }
         let bad = Command::new(&setup)
             .arg("/S")
-            .arg("/UPDATEPID=4294967295")
+            .args(host_arg)
             .arg(format!("/UPDATEGATE={}", gate.display()))
             .arg(format!("/PROFILEPARENT={}", profile_parent.display()))
             .raw_arg(format!("/D={}", destination.display()))
@@ -256,12 +262,22 @@ fn main() {
     let restart_profile = format!("{}\\", profile_parent.display());
     let mut upgrade = Command::new(&setup);
     upgrade
-        .arg("/S")
         .arg(format!("/UPDATEPID={}", host.id()))
         .arg(format!("/UPDATEGATE={}", gate.display()))
         .arg(format!("/PROFILEPARENT={restart_profile}"))
         .raw_arg(format!("/D={}", destination.display()));
-    run(&mut upgrade)?;
+    let mut installer = upgrade.spawn()?;
+    let exited = patina_test_support::polling::wait_observed("unattended installer exit", || {
+        installer
+            .try_wait()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "waiting for setup to finish without input".into())
+    });
+    if exited.is_err() {
+        let _ = installer.kill();
+        let _ = installer.wait();
+    }
+    assert!(exited?.success());
     assert!(host.wait()?.success());
     assert_eq!(
         fs::read(destination.join("patina-installation"))?,

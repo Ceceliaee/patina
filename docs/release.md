@@ -395,13 +395,15 @@ GitHub Release 继续作为正式发布源、主下载入口和主更新清单�
 
 ### Windows 安装与更新
 
+用户在下载详情确认「重启安装」后，原生更新器交给安装器继续执行。安装器沿用原目录，等待旧宿主退出并核对正常退出回执，自动完成安装，再用原资料打开新版。普通手动安装提供目录选择。
+
 Windows 应用 ID 为 `Ceceliaee.Patina`。开始菜单和已安装的应用均显示为 Patina。[`release.yml`](../.github/workflows/release.yml) 发布 NSIS 安装包和原生更新清单 `latest.json`，沿用 `vX.Y.Z` 标签和 `Patina vX.Y.Z` 发布标题。
 
 Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个升级版本须高于 1.10.0，并使用旧客户端信任的签名密钥。安装器按旧版的 `/UPDATE` 参数读取 Windows 安装登记，在原位置替换程序。旧数据库和备份目录继续使用自定义位置或旧默认位置 `%APPDATA%/Patina/`。资料位置冲突、数据库不可用或旧版仍有待完成的数据搬移时，安装停止并保留旧程序。新安装的默认位置见[桌面资料目录](architecture.md#运行身份与持久化隔离)。
 
 手动迁移也可在 v1.10.0 创建本地 ZIP 备份，退出旧版，安装新版，再通过「备份与恢复」预览并恢复。首次正式发布前，使用面向用户的签名候选包从已发布客户端验收检查、下载、安装和重启。
 
-从 Tauri 版升级时，安装器在最终程序就位后交接已确认归属的登录启动项。开启自启的资料先继承旧项的 Windows 禁用决定，再登记并读回新命令，最后移除旧命令。交接失败会保留旧安装登记供重试。已经升级且启动项缺失的资料，可从设置页核对并修复。[安装器](../packaging/windows/patina.nsi) · [启动项交接](../apps/patina/src/upgrade.rs)
+从 Tauri 版升级时，应用内更新和手动打开安装包都按旧安装登记确认目录。安装器沿用已保存的自启偏好。如果 v1.10.0 资料从未保存过这项偏好，就沿用该版的默认值「开」。新程序就位后，安装器交接启动项，保留 Windows 已作出的禁用决定。核对新登记后再移除属于旧安装的命令和已退役的批准记录。交接失败可重新打开安装包重试。已经升级的用户手动打开 Patina 时也会按原偏好补回缺项。[安装器](../packaging/windows/patina.nsi) · [启动项交接](../apps/patina/src/upgrade.rs)
 
 [`crates/updater/config.json`](../crates/updater/config.json) 拥有更新源及公钥：先检查 GitHub Releases，访问或解析失败再尝试 R2。两个通道发布同版本、同字节的资产。清单包含 `schema: 1`、`application`、SemVer `version`、可选 `notes`，以及按 `windows-x86_64`、`windows-aarch64` 索引的 `platforms`；每个包提供 HTTPS `url`、字节数 `size` 和 Base64 编码的完整 Minisign `signature`。
 

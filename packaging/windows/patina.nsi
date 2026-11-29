@@ -67,7 +67,7 @@ Var PreviousInstallDir
 Var EarlyInstallDir
 !endif
 
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipTauriDirectory
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpdateDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -108,8 +108,9 @@ Function un.onInit
   !insertmacro SetupMutex
 FunctionEnd
 
-Function SkipTauriDirectory
+Function SkipUpdateDirectory
   ${If} $TauriUpdate == 1
+  ${OrIf} $UpdatePid != ""
     Abort
   ${EndIf}
 FunctionEnd
@@ -251,6 +252,9 @@ options_done:
     ${If} $2 != "clean"
       Goto shutdown_failed
     ${EndIf}
+    SetAutoClose true
+  ${ElseIf} $UpdateGate != ""
+    Goto shutdown_failed
   ${EndIf}
   Return
 invalid_previous_install:

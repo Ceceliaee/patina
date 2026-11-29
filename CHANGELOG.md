@@ -12,15 +12,23 @@
 
 ## [Unreleased]
 
-Release: 待定。
-App note: 待定。
-App note en: TBD.
+Release: 从应用内升级到此版本时，Patina 会自动安装到原目录并保留历史记录，之后的更新会按界面语言显示说明，下载后只需点一次「重启安装」。已开启开机自启时，手动打开 Patina 会自动修复缺失或过时的启动项。
+App note: 从应用内升级到此版本时，Patina 会自动安装到原目录并保留历史记录，之后的更新会按界面语言显示说明，下载后只需点一次「重启安装」。已开启开机自启时，手动打开 Patina 会自动修复缺失或过时的启动项。
+App note en: Updating to this version from within Patina installs it automatically in the same folder and keeps your history. For future updates, Patina selects release notes based on your interface language, and you only need to click “Restart to install” once after downloading. When launch at login is enabled, opening Patina manually restores its startup entry if it is missing or out of date.
 
 ### Added
 
 ### Changed
 
+- 「设置 → 常驻」中的「开机自启动」只显示一个开关。Windows 已禁用 Patina 时，开关显示关闭，点击开启才会打开 Windows 启动设置。
+
 ### Fixed
+
+- 已开启开机自启时，手动打开 Patina 会自动补回缺失的启动项，或修正属于当前 Patina 的旧启动命令。
+- 从 Tauri v1.10.0 升级时，应用内更新和手动安装都会沿用原来的自启设置。旧版从未保存过这项设置时，会沿用当时的默认值「开」。
+- 从旧版 Patina 发起应用内更新时，新安装包会自动安装到原目录，并用原来的资料重新打开 Patina，省去选择目录和点击「安装」的步骤。
+- 升级后，更新弹窗在简体中文界面显示中文说明，在英语、俄语和西班牙语界面显示英文说明。无语言标签的旧说明原样显示，没有说明时隐藏说明区。
+- 升级后，在下载详情中点一次「重启安装」即可开始安装。点「稍后」或按 Esc 会保留已下载的包，之后可从「关于」页确认安装。
 
 ### Removed
 

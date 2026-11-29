@@ -98,7 +98,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 }
 ```
 
-在 UI Automation 树中选择该实例的「关于 → 检查更新」，核对测试版本 `0.1.0 → 0.2.0` 和说明 `Migration fixture release notes`。调用下载按钮，等安装按钮可用，再打开安装确认并取消。确认框应关闭，已下载的更新仍可安装，宿主仍在运行。验收后从托盘退出测试实例，再清理此次创建的临时资料目录。
+从该实例的「关于 → 检查更新」核对测试版本 `0.1.0 → 0.2.0`。简体中文界面显示「离线样本更新说明」，其余支持的界面语言显示 `Migration fixture release notes`。下载完成后在详情中点一次「重启安装」。样本通过签名验证，但内容无法执行，界面应报告安装失败，宿主继续运行。再次下载并选择「稍后」，从「关于」进入安装确认后取消，已下载的包应仍可安装。验收后从托盘退出测试实例，再清理临时资料目录。
 
 完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Windows x64 和 ARM64 CI](../.github/workflows/verify.yml) 运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
 

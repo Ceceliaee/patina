@@ -91,6 +91,15 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     wait("release notes preview", || {
         named(hwnd, "Migration fixture release notes")
     })?;
+    assert!(named(hwnd, "离线样本更新说明").is_none());
+    click(hwnd, "Download now")?;
+    click(hwnd, "Restart to install")?;
+    wait("one confirmation starts the downloaded installer", || {
+        named(hwnd, "Update installation failed")
+    })?;
+    assert!(button(hwnd, "Cancel").is_none());
+    assert!(child.0.try_wait()?.is_none());
+    click(hwnd, "Check updates")?;
     click(hwnd, "Download now")?;
     click(hwnd, "Later")?;
     click(hwnd, "Settings")?;

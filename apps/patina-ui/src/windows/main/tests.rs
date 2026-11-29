@@ -724,6 +724,225 @@ fn update_check_and_current_status_stay_in_the_card(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn update_dialog_selects_notes_for_current_locale(cx: &mut TestAppContext) {
+    use patina_i18n::Locale;
+    use patina_updater::Phase;
+
+    const BILINGUAL: &str =
+        "zh-CN: 更新：第一行\r\n\r\n第二段\r\nen-US: Update: first line\n\nSecond paragraph";
+    const CHINESE: &str = "更新：第一行\r\n\r\n第二段";
+    const ENGLISH: &str = "Update: first line\n\nSecond paragraph";
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    let click = |cx: &mut TestAppContext, id| {
+        cx.update_window(handle, |_, win, cx| win.click(id, cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    click(cx, "about.title");
+    client.test_answer(
+        about_status_request(&requests),
+        Reply::Update(Snapshot::idle("1.0.0")),
+    );
+    cx.run_until_parked();
+    for (locale, raw, expected) in [
+        (Locale::ZhCn, BILINGUAL, Some(CHINESE)),
+        (Locale::EnUs, BILINGUAL, Some(ENGLISH)),
+        (Locale::RuRu, BILINGUAL, Some(ENGLISH)),
+        (Locale::Es, BILINGUAL, Some(ENGLISH)),
+        (Locale::Es, "zh-CN: 旧说明\nen-US: ", Some("旧说明")),
+        (Locale::ZhCn, "en-US: English only", Some("English only")),
+        (
+            Locale::EnUs,
+            "  Old: text\n\nwith en-US: inside  ",
+            Some("  Old: text\n\nwith en-US: inside  "),
+        ),
+        (Locale::ZhCn, " \r\n ", None),
+        (Locale::EnUs, "", None),
+    ] {
+        client.locale.set(locale);
+        click(cx, "check-updates");
+        let mut status = available_update();
+        status.release.as_mut().unwrap().notes = raw.into();
+        client.test_answer(
+            about_check_request(&requests),
+            Reply::Update(status.clone()),
+        );
+        cx.run_until_parked();
+        for phase in [Phase::Available, Phase::Ready] {
+            if phase == Phase::Ready {
+                click(cx, "download-detail");
+                let id = requests
+                    .try_iter()
+                    .find_map(|msg| match msg {
+                        FromWindow::Request(id, r)
+                            if matches!(*r, WindowRequest::Update(UpdateRequest::Download)) =>
+                        {
+                            Some(id)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                status.phase = Phase::Ready;
+                client.test_answer(id, Reply::Update(status.clone()));
+                cx.run_until_parked();
+            }
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                assert_eq!(
+                    win.try_find("update-release-notes").is_some(),
+                    expected.is_some()
+                );
+                if let Some(content) = expected {
+                    win.within("update-release-notes").find(content);
+                }
+                if raw == BILINGUAL {
+                    assert!(
+                        win.try_find(if expected == Some(CHINESE) {
+                            ENGLISH
+                        } else {
+                            CHINESE
+                        })
+                        .is_none()
+                    );
+                    assert!(win.try_find(BILINGUAL).is_none());
+                }
+                win.find(if phase == Phase::Available {
+                    "download-detail"
+                } else {
+                    "install-detail"
+                });
+            })
+            .unwrap();
+        }
+        click(cx, "later-update");
+    }
+}
+
+#[gpui_kit::test]
+fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, test::TestEventExt};
+    use patina_activity_model::StorageRequest;
+    use patina_desktop_protocol::RequestError;
+    use patina_updater::Phase;
+
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let pending = || {
+        requests
+            .try_iter()
+            .filter_map(|message| match message {
+                FromWindow::Request(id, r) => Some((id, *r)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    click(cx, "about.title");
+    client.test_answer(
+        about_status_request(&requests),
+        Reply::Update(Snapshot::idle("1.0.0")),
+    );
+    cx.run_until_parked();
+    for later in [false, true] {
+        click(cx, "check-updates");
+        client.test_answer(
+            about_check_request(&requests),
+            Reply::Update(available_update()),
+        );
+        cx.run_until_parked();
+        click(cx, "download-detail");
+        let download = pending();
+        let [(id, WindowRequest::Update(UpdateRequest::Download))] = download.as_slice() else {
+            panic!("expected one download");
+        };
+        let mut ready = available_update();
+        ready.phase = Phase::Ready;
+        client.test_answer(*id, Reply::Update(ready));
+        cx.run_until_parked();
+        if later {
+            click(cx, "later-update");
+            click(cx, "install-update");
+            click(cx, "cancel-install");
+            click(cx, "install-update");
+            cx.update_window(handle, |_, win, cx| {
+                win.press("escape", cx);
+                win.render_frame(cx);
+                assert!(win.try_find("confirm-install").is_none());
+                win.press("enter", cx);
+                win.render_frame(cx);
+                win.find("confirm-install");
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(pending().is_empty());
+        }
+        let confirm = if later {
+            "confirm-install"
+        } else {
+            "install-detail"
+        };
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let button = win.find(confirm).bounds().center();
+            for _ in 0..2 {
+                win.pointer_down(button, MouseButton::Left, cx);
+                win.pointer_up(button, MouseButton::Left, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("confirm-install").is_none());
+            assert_eq!(win.find("check-updates").disabled(), Some(true));
+        })
+        .unwrap();
+        let resume = pending();
+        let [(id, WindowRequest::Storage(StorageRequest::ResumeAfterUpdate(Some(page))))] =
+            resume.as_slice()
+        else {
+            panic!("expected one installation handoff");
+        };
+        assert_eq!(page, "About");
+        client.test_answer(*id, Reply::Done);
+        cx.run_until_parked();
+        let installs = pending();
+        let [(id, WindowRequest::InstallUpdate)] = installs.as_slice() else {
+            panic!("expected exactly one install request");
+        };
+        client.test_reject(*id, RequestError::Rejected("fixture launch failure".into()));
+        cx.run_until_parked();
+        let clear = pending();
+        let [(id, WindowRequest::Storage(StorageRequest::ResumeAfterUpdate(Some(page))))] =
+            clear.as_slice()
+        else {
+            panic!("expected to clear the resume page after launch failure");
+        };
+        assert!(page.is_empty());
+        client.test_answer(*id, Reply::Done);
+        cx.run_until_parked();
+        click(cx, "install-update");
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("install-detail");
+        })
+        .unwrap();
+        click(cx, "later-update");
+        assert!(pending().is_empty());
+    }
+}
+
+#[gpui_kit::test]
 fn update_notes_size_to_content_and_scroll_above_the_actions(cx: &mut TestAppContext) {
     use gpui_kit::{ScrollDelta, point, px};
 

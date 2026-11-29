@@ -233,11 +233,17 @@ impl About {
         cx.notify();
     }
     fn install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_install(win, cx);
         let Some(status) = &mut self.status else {
             return;
         };
+        if status.phase != Phase::Ready {
+            return;
+        }
         status.phase = Phase::Installing;
+        status.error = None;
+        self.dialog = None;
+        self.install_error = false;
+        self.cancel_install(win, cx);
         let client = self.client.clone();
         self.update_task = Some(cx.spawn(async move |view, cx| {
             let result = async {

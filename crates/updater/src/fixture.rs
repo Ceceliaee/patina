@@ -25,9 +25,11 @@ impl Transport for Fixture {
         if bytes.len() as u64 > limit {
             return Err("Fixture exceeds response limit".into());
         }
-        for chunk in bytes.chunks(8) {
+        let mut received = 0;
+        for chunk in bytes.chunks(bytes.len().div_ceil(5).max(1)) {
             output.write_all(chunk).map_err(|e| e.to_string())?;
-            progress(bytes.len() as u64);
+            received += chunk.len() as u64;
+            progress(received);
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         Ok(())
