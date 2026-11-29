@@ -32,11 +32,19 @@ pub(crate) fn logo(side: Pixels, surface: Rgba, window: &mut Window, cx: &mut Ap
     let extent = size(side, side).to_device_pixels(scale);
     // Match the layout to the raster so fractional DPI does not resample its edges.
     let side = extent.to_pixels(scale).width;
-    if Hsla::from(surface).l < 0.5 {
+    let dark = Hsla::from(surface).l < 0.5;
+    let tint = if cfg!(feature = "local-fix") {
+        Some(if dark { 0xff9696 } else { 0xc73e3e })
+    } else if !cfg!(feature = "distribution") {
+        Some(if dark { 0x82bdff } else { 0x2368cf })
+    } else {
+        dark.then_some(0x8fa0b8)
+    };
+    if let Some(color) = tint {
         return svg()
             .data(BRAND_MARK)
             .size(side)
-            .text_color(rgb(0x8fa0b8))
+            .text_color(rgb(color))
             .into_any_element();
     }
     let image = window.use_keyed_state(("patina-logo", extent.width.0 as u32), cx, |_, cx| {

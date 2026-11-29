@@ -1,13 +1,17 @@
 use std::env;
 
+#[path = "icons.rs"]
+mod icons;
+
 pub fn main() {
     let rc = "../../packaging/windows/executable.rc";
-    let icons = "assets/icons";
     let fonts = "../../crates/quietpro/assets/fonts";
     println!("cargo:rerun-if-changed=../../packaging/windows/executable.rs");
     println!("cargo:rerun-if-changed={rc}");
-    println!("cargo:rerun-if-changed={icons}/icon.ico");
+    println!("cargo:rerun-if-changed=../../packaging/windows/icons.rs");
     println!("cargo:rerun-if-changed={fonts}/Font-Licenses.txt");
+    let icon_dir = icons::directory().expect("prepare Windows application and tray icons");
+    println!("cargo:rustc-env=PATINA_ICON_DIR={}", icon_dir.display());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -21,7 +25,10 @@ pub fn main() {
     embed_resource::compile_for(
         rc,
         ["patina"],
-        embed_resource::ParamsMacrosAndIncludeDirs(definitions, [icons, fonts]),
+        embed_resource::ParamsMacrosAndIncludeDirs(
+            definitions,
+            [icon_dir.to_str().unwrap(), fonts],
+        ),
     )
     .manifest_required()
     .expect("embed the Patina executable icon and version information");

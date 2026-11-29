@@ -406,7 +406,7 @@ impl MainWindow {
                 cx,
             ))),
             titlebar: None,
-            app_id: Some(crate::APP_ID.into()),
+            app_id: Some(crate::SHELL_APP_ID.into()),
             ..Default::default()
         };
         let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {

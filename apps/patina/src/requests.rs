@@ -155,6 +155,9 @@ impl DesktopRequests {
                 Reply::Done
             }
             WindowRequest::Update(command) => Reply::Update(self.updater.request(command)?),
+            WindowRequest::InstallUpdate if cfg!(feature = "local-fix") => {
+                return Err("The local fix cannot install a production update".into());
+            }
             WindowRequest::InstallUpdate => {
                 let updater = self.updater.clone();
                 blocking::unblock(move || {

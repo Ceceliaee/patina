@@ -225,7 +225,22 @@ pub fn launch(
     forward: bool,
     autostart: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let parent = parent.or_else(profile_parent_from_env);
+    let parent = if cfg!(feature = "local-fix") {
+        let executable = env::current_exe()?;
+        let dir = executable.parent().ok_or("missing local fix directory")?;
+        if dir.join("patina-installation").exists() || dir.join("patina-gpui-installation").exists()
+        {
+            return Err("Run the local fix from its own test directory".into());
+        }
+        if let Some(requested) = parent
+            && requested.canonicalize()? != dir.canonicalize()?
+        {
+            return Err("The local fix keeps its profile beside its executable".into());
+        }
+        Some(dir.to_owned())
+    } else {
+        parent.or_else(profile_parent_from_env)
+    };
     let root = profile_root(parent.as_deref(), ProfileUse::Launch)?;
     // The login entry must retain its identity after a toolchain or binary upgrade.
     let digest = profile_digest(&root);

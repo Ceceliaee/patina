@@ -27,6 +27,8 @@ fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<PathBuf> {
         "build",
         "--locked",
         "--release",
+        "--features",
+        "distribution",
         "--target",
         triple(target),
         "--message-format=json-render-diagnostics",

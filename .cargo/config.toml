@@ -1,3 +1,4 @@
 [alias]
 xtask = "run --locked -p xtask --"
+local-fix = "build --locked --profile local-fix -p patina --bin patina --features local-fix"
 test-headless = "test --workspace --features quietpro/test-support,patina-ui/test-support"

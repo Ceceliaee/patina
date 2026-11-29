@@ -29,6 +29,8 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [features]
+distribution = []
+local-fix = []
 native-tests = []
 test-support = ["gpui-kit/test-support"]
 

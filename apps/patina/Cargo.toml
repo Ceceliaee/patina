@@ -5,11 +5,14 @@ edition = "2024"
 publish = false
 
 [features]
+distribution = ["patina-ui/distribution"]
+local-fix = ["patina-ui/local-fix"]
 native-tests = []
 ci-update-acceptance = ["native-tests"]
 
 [build-dependencies]
 embed-resource.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["ico", "png"] }
 
 [[test]]
 name = "pages"

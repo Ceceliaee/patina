@@ -5209,6 +5209,7 @@ dependencies = [
  "blocking",
  "chrono",
  "embed-resource",
+ "image 0.25.10",
  "patina-activity",
  "patina-desktop-protocol",
  "patina-i18n",

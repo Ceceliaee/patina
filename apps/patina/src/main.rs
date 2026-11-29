@@ -6,7 +6,7 @@ mod delay_load;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
         windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(
-            &windows::core::HSTRING::from(patina::APP_ID),
+            &windows::core::HSTRING::from(patina_ui::SHELL_APP_ID),
         )?;
     }
     if let Some(result) = patina::run_child_if_requested() {

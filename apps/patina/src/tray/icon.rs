@@ -13,11 +13,21 @@ struct Appearance {
 impl Appearance {
     fn png(self) -> &'static [u8] {
         match (self.light_taskbar, self.paused) {
-            (Some(true), false) => include_bytes!("../../assets/icons/tray/on-light-active.png"),
-            (Some(true), true) => include_bytes!("../../assets/icons/tray/on-light-paused.png"),
-            (Some(false), false) => include_bytes!("../../assets/icons/tray/on-dark-active.png"),
-            (Some(false), true) => include_bytes!("../../assets/icons/tray/on-dark-paused.png"),
-            (None, _) => include_bytes!("../../assets/icons/32x32.png"),
+            (Some(true), false) => include_bytes!(concat!(
+                env!("PATINA_ICON_DIR"),
+                "/tray/on-light-active.png"
+            )),
+            (Some(true), true) => include_bytes!(concat!(
+                env!("PATINA_ICON_DIR"),
+                "/tray/on-light-paused.png"
+            )),
+            (Some(false), false) => {
+                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-active.png"))
+            }
+            (Some(false), true) => {
+                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-paused.png"))
+            }
+            (None, _) => include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/32x32.png")),
         }
     }
 

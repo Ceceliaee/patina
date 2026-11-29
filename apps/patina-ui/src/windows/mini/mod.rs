@@ -76,7 +76,7 @@ impl Mini {
         let options = WindowOptions {
             display_id: Some(native::display_for(panel)),
             window_bounds: Some(WindowBounds::Windowed(initial_bounds(panel, monitor.scale))),
-            app_id: Some(crate::APP_ID.into()),
+            app_id: Some(crate::SHELL_APP_ID.into()),
             kind: WindowKind::PopUp,
             window_background: WindowBackgroundAppearance::Transparent,
             titlebar: None,

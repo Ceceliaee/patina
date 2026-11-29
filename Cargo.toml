@@ -22,3 +22,6 @@ gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 [profile.dev]
 debug = "line-tables-only"
 incremental = false
+
+[profile.local-fix]
+inherits = "release"

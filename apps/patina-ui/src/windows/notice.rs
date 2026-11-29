@@ -31,7 +31,7 @@ impl ToolNotice {
             kind: WindowKind::PopUp,
             focus: false,
             titlebar: None,
-            app_id: Some(crate::APP_ID.into()),
+            app_id: Some(crate::SHELL_APP_ID.into()),
             ..Default::default()
         };
         let (handle, entity) = gpui_kit::open_window(options, cx, |win, cx| {
