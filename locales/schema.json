@@ -751,7 +751,6 @@
   "settings.launchAtLoginLabel": {"alsoNative":true,"kind":"string","params":[],"surface":"frontend"},
   "settings.loadFailed": {"alsoNative":true,"kind":"string","params":[],"surface":"frontend"},
   "settings.loading": {"kind":"string","params":[],"surface":"frontend"},
-  "settings.loginUnavailable": {"kind":"string","params":[],"surface":"native"},
   "settings.minuteValue": {"kind":"message","params":[{"name":"minutes","type":"number","optional":false}],"surface":"frontend"},
   "settings.remoteBackupTitle": {"kind":"string","params":[],"surface":"frontend"},
   "settings.remoteStatusBridgeMachineIdLabel": {"alsoNative":true,"kind":"string","params":[],"surface":"frontend"},

@@ -30,6 +30,7 @@ pub(crate) type PreferencesRead = futures::future::LocalBoxFuture<
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Failure {
     Load,
+    Login(LoginCheck),
     Save,
     Conflict,
     Token {
@@ -390,21 +391,31 @@ impl Settings {
         self.load.is_some() || self.write.is_some()
     }
     fn check_login(&mut self, intent: LoginCheck, cx: &mut Context<Self>) {
+        if !self
+            .saved
+            .as_ref()
+            .is_some_and(|p| p.desktop.launch_at_login)
+        {
+            self.login_read = None;
+            self.login_status = None;
+            return;
+        }
         let read = self.client.login_status(intent == LoginCheck::Repair);
         self.login_read = Some(cx.spawn(async move |view, cx| {
             let status = read.await.unwrap_or(LoginStatus::Unavailable);
             let _ = view.update(cx, |s, cx| {
                 s.login_status = Some(status);
                 s.login_read = None;
-                if intent != LoginCheck::Read {
-                    match status {
-                        LoginStatus::Registered => {}
-                        LoginStatus::DisabledByWindows => cx.open_url("ms-settings:startupapps"),
-                        _ => cx.emit(crate::windows::main::Feedback(text(
-                            s.client.locale.get(),
-                            "settings.loginUnavailable",
-                        ))),
-                    }
+                if matches!(s.failure, Some(Failure::Login(_))) {
+                    s.failure = None;
+                }
+                if status == LoginStatus::DisabledByWindows && intent != LoginCheck::Read {
+                    cx.open_url("ms-settings:startupapps");
+                } else if s.failure.is_none()
+                    && (status == LoginStatus::Unavailable
+                        || (intent != LoginCheck::Read && status != LoginStatus::Registered))
+                {
+                    s.failure = Some(Failure::Login(intent));
                 }
                 cx.notify();
             });
@@ -506,11 +517,15 @@ impl Render for Settings {
         let mut shell =
             page(c).child(page_title_row(tr("settings.title"), Icon::Settings2, c).child(actions));
         match self.failure {
-            Some(Failure::Load) => {
+            Some(failure @ (Failure::Load | Failure::Login(_))) => {
                 shell = shell.child(label(tr("settings.loadFailed"))).child(
                     text_button("retry", tr("common.retry"), c, !busy).on_click(cx.listener(
-                        |t, _, win, cx| {
-                            t.load_preferences(Box::pin(t.client.preferences()), win, cx)
+                        move |t, _, win, cx| {
+                            if let Failure::Login(intent) = failure {
+                                t.check_login(intent, cx);
+                            } else {
+                                t.load_preferences(Box::pin(t.client.preferences()), win, cx);
+                            }
                         },
                     )),
                 );

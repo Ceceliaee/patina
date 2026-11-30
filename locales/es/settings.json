@@ -107,7 +107,6 @@
   "settings.launchAtLoginLabel": "Iniciar con Windows",
   "settings.loadFailed": "No se pudo cargar la configuración.",
   "settings.loading": "Cargando configuración...",
-  "settings.loginUnavailable": "Estado no disponible",
   "settings.minuteValue": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"minutes"}," min"]}},
   "settings.remoteBackupTitle": "Configuración de WebDAV",
   "settings.remoteStatusBridgeMachineIdLabel": "ID del dispositivo",

@@ -233,6 +233,86 @@ fn preferences() -> AppPreferences {
     }
 }
 
+#[gpui_kit::test]
+fn only_an_explicit_enable_of_a_windows_disabled_item_opens_settings(cx: &mut TestAppContext) {
+    use crate::features::settings::Settings;
+    use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, px, size};
+    use patina_desktop_protocol::LoginStatus;
+
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let mut prefs = preferences();
+    prefs.desktop.launch_at_login = true;
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(1200.), px(1600.)),
+        ))),
+        ..Default::default()
+    };
+    let (handle, settings) = cx.update(|cx| {
+        gpui_kit::open_window(options, cx, |win, cx| {
+            cx.new(|cx| {
+                Settings::new(
+                    client.clone(),
+                    Box::pin(std::future::ready(Ok(prefs))),
+                    win,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    let answer = |cx: &mut TestAppContext, repair: bool, status| {
+        cx.run_until_parked();
+        let id = requests
+            .try_iter()
+            .find_map(|m| match m {
+                FromWindow::Request(id, query)
+                    if matches!(*query, WindowRequest::RepairLogin) && repair =>
+                {
+                    Some(id)
+                }
+                FromWindow::Request(id, query)
+                    if matches!(*query, WindowRequest::LoginStatus) && !repair =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .expect("login request");
+        client.test_answer(id, Reply::Login(status));
+        cx.run_until_parked();
+    };
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click(id, cx);
+        })
+        .unwrap();
+    };
+    answer(cx, false, LoginStatus::Unavailable);
+    assert!(cx.opened_url().is_none());
+    click(cx, "retry");
+    answer(cx, false, LoginStatus::DisabledByWindows);
+    assert!(cx.opened_url().is_none());
+    click(cx, "settings.launchAtLoginLabel");
+    answer(cx, true, LoginStatus::DisabledByWindows);
+    assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:startupapps"));
+    for status in [LoginStatus::DisabledByWindows, LoginStatus::Registered] {
+        gpui_kit::VisualTestContext::from_window(handle, cx).deactivate_window();
+        cx.update_window(handle, |_, win, _| win.activate_window())
+            .unwrap();
+        answer(cx, false, status);
+        click(cx, "settings.launchAtLoginLabel");
+        if status == LoginStatus::DisabledByWindows {
+            answer(cx, true, status);
+        } else {
+            assert!(cx.read(|cx| settings.read(cx).dirty()));
+        }
+    }
+}
+
 fn available_update() -> Snapshot {
     use patina_updater::{Phase, Release, Target};
     let mut snapshot = Snapshot::idle("1.0.0");

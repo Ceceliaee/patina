@@ -107,7 +107,6 @@
   "settings.launchAtLoginLabel": "Запускать с Windows",
   "settings.loadFailed": "Не удалось загрузить настройки.",
   "settings.loading": "Загрузка настроек…",
-  "settings.loginUnavailable": "Статус недоступен",
   "settings.minuteValue": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"minutes"}," мин"]}},
   "settings.remoteBackupTitle": "Настройка WebDAV",
   "settings.remoteStatusBridgeMachineIdLabel": "ID устройства",

@@ -107,7 +107,6 @@
   "settings.launchAtLoginLabel": "Launch at login",
   "settings.loadFailed": "Could not load settings.",
   "settings.loading": "Loading settings...",
-  "settings.loginUnavailable": "Startup status unavailable",
   "settings.minuteValue": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"minutes"}," min"]}},
   "settings.remoteBackupTitle": "WebDAV configuration",
   "settings.remoteStatusBridgeMachineIdLabel": "Device ID",
