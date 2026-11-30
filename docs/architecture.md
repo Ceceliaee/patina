@@ -24,11 +24,11 @@ Windows 前台观察经过 tracking 决策，在同一事务中提交活动事�
 
 ### 运行身份与持久化隔离
 
-Windows 按当前用户的 `Run` 项启动 Patina。每份资料的登记名取 `Patina.` 加资料摘要的前十个十六进制字符；宿主核对完整程序路径与资料参数后才修改已有命令。默认资料使用 `--autostart`，显式资料使用 `-a "<资料上级目录>"`。安装完成后的普通启动会迁移相符的旧项，登录启动保留 Windows 正在枚举的清单。[登记与迁移](../apps/patina/src/login.rs)
+Windows 按当前用户的 `Run` 项启动 Patina。每份资料的登记名取 `Patina.` 加资料摘要的前十个十六进制字符。宿主核对程序路径、登录参数和最终打开的资料目录。默认资料统一登记为 `--autostart`，即使安装器显式传入了它的目录。自定义资料使用 `-a "<资料上级目录>"`。普通启动会合并同一安装、同一资料的旧项，登录启动保留 Windows 正在枚举的清单。[登记与迁移](../apps/patina/src/login.rs)
 
-登录命令读取该资料的自启偏好。开启时按已保存的暂停和静默设置启动，关闭时直接退出。Explorer 暂时不能接收托盘图标时，后台继续持有资料锁、处理窗口唤出并按原设置采样。托盘会限次补试，收到 `TaskbarCreated` 后按最新的图标偏好重新登记。[后台启动](../apps/patina/src/lib.rs) · [托盘生命周期](../apps/patina/src/tray.rs)
+登录命令读取该资料的自启偏好。资料中没有保存这项设置时，正式版默认开启，开发版和临时修复版默认关闭。开启时按已保存的暂停和静默设置启动，关闭时直接退出。Explorer 暂时不能接收托盘图标时，后台继续持有资料锁、处理窗口唤出并按原设置采样。托盘会限次补试，收到 `TaskbarCreated` 后按最新的图标偏好重新登记。[自启偏好](../crates/activity/src/recording/preferences.rs) · [后台启动](../apps/patina/src/lib.rs) · [托盘生命周期](../apps/patina/src/tray.rs)
 
-自启偏好开启时，手动启动或唤出 Patina 会补回缺项，并把能核实程序和资料的旧命令改为当前命令。主登记名被其他命令占用时，宿主保留原项，检查 Windows 的禁用记录，并使用本资料的备用登记名。设置页只显示「开机自启动」开关。Windows 已明确禁用时，开关显示关闭；用户主动开启才进入 Windows 启动设置，返回后重新读取状态。[启动项读写](../apps/patina/src/login.rs) · [设置页](../apps/patina-ui/src/features/settings/mod.rs)
+自启偏好开启时，手动启动或唤出 Patina 会补回缺项。迁移时先保留明确的禁用决定，核对目标命令和批准记录，再清除相符的旧登记。12 字节全零的 Windows 二进制批准记录按允许启动处理。主登记名被其他命令占用时，宿主保留原项并检查本资料的备用登记名。设置页只显示「开机自启动」开关。Windows 已明确禁用时，开关显示关闭。用户主动开启才进入 Windows 启动设置，返回后重新读取状态。[启动项读写](../apps/patina/src/login.rs) · [设置页](../apps/patina-ui/src/features/settings/mod.rs)
 
 新安装的用户资料位于 `%APPDATA%/Patina/`。数据库和备份默认随 Windows 漫游用户配置一起迁移。已设置的自定义数据库目录继续使用原路径。从 v1.10.0 升级时，安装器沿用旧数据库和备份，详见[Windows 安装与更新](release.md#windows-安装与更新)。
 
