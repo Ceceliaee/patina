@@ -195,7 +195,11 @@ fn login_keeps_recording_when_explorer_is_unavailable() -> Result<(), Error> {
         )?;
         let entry = login::TestLoginEntry::for_profile(&profile)?;
         let binary = env!("CARGO_BIN_EXE_patina");
-        let command = format!(r#""{binary}" -a "{}""#, root.path().display());
+        let command = if silent {
+            format!(r#""{binary}" --autostart"#)
+        } else {
+            format!(r#""{binary}" -a "{}""#, root.path().display())
+        };
         entry.key.set_value(&entry.name, &command)?;
         let stored: String = entry.key.get_value(&entry.name)?;
         let (exe, args) = stored
@@ -206,6 +210,9 @@ fn login_keeps_recording_when_explorer_is_unavailable() -> Result<(), Error> {
             Command::new(exe)
                 .raw_arg(args.trim_start())
                 .env_remove("PATINA_PROFILE_PARENT")
+                .env_remove("PATINA_GPUI_PROFILE_PARENT")
+                .env("APPDATA", root.path())
+                .env("LOCALAPPDATA", root.path())
                 .env("PATINA_E2E_DATA_ROOT", root.path())
                 .env("PATINA_E2E", "1")
                 .env("PATINA_E2E_NATIVE_FIXTURE", "1")

@@ -30,12 +30,16 @@ async fn load_preferences_in_tx(
     .into_iter()
     .collect();
     let value = |key: &str| values.get(key).map(String::as_str);
+    let launch_at_login = value("launch_at_login");
     let mut desktop = crate::DesktopBehaviorSettings::from_storage_values(
         value("close_behavior"),
-        // Registering for login requires explicit opt-in.
-        value("launch_at_login").or(Some("0")),
+        launch_at_login,
         value("start_minimized"),
     );
+    // Temporary and development builds register only when their profile opts in.
+    if !cfg!(feature = "distribution") && launch_at_login.is_none() {
+        desktop.launch_at_login = false;
+    }
     desktop.show_tray_icon = value("show_tray_icon")
         .is_none_or(|v| crate::domain::settings::parse_boolean_setting(v, true));
     let integer_setting = |key: &str, default| {

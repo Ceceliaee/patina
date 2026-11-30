@@ -242,6 +242,11 @@ impl DesktopRequests {
                     && let Err(error) = self.login.reconcile(true)
                 {
                     eprintln!("repair login registration: {error}");
+                    if self.login.desktop_status()
+                        != patina_desktop_protocol::LoginStatus::DisabledByWindows
+                    {
+                        return Err(RequestError::Rejected(error.to_string()));
+                    }
                 }
                 Reply::Login(self.login.desktop_status())
             }

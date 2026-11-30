@@ -115,8 +115,7 @@ pub fn handoff_tauri_login(parent: Option<&Path>, previous: &str) -> Result<(), 
         "0" | "no" | "false" | "off" => false,
         _ => return Err("unrecognized launch_at_login preference".into()),
     };
-    let mut entry =
-        super::login::LoginEntry::new(&super::profile_digest(&root), parent.as_deref())?;
+    let mut entry = super::login::LoginEntry::new(&root, parent.as_deref())?;
     entry.previous.insert(0, (previous.to_owned(), true));
     entry.reconcile(enabled)?;
     Ok(())

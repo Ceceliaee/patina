@@ -21,13 +21,20 @@ pub(super) struct LoginEntry {
     command: OsString,
     previous_command: OsString,
     exe: PathBuf,
-    profile_parent: Option<PathBuf>,
-    retired_command: Option<OsString>,
+    pub(super) default_profile: bool,
+    profile_root: PathBuf,
+    retired_exe: Option<PathBuf>,
     pub(super) previous: Vec<(String, bool)>,
 }
 
 impl LoginEntry {
-    pub(super) fn new(profile_digest: &str, profile_parent: Option<&Path>) -> io::Result<Self> {
+    pub(super) fn new(root: &Path, profile_parent: Option<&Path>) -> io::Result<Self> {
+        let profile_digest = super::profile_digest(root);
+        let profile_parent = profile_parent.filter(|_| {
+            cfg!(feature = "local-fix")
+                || !super::profile_root(None, super::ProfileUse::Inspect)
+                    .is_ok_and(|default| same_path(&default, root))
+        });
         let exe = env::current_exe()?;
         #[cfg(debug_assertions)]
         let exe = if env::var_os("PATINA_DEV_SESSION").is_some()
@@ -60,11 +67,11 @@ impl LoginEntry {
             command.push(arguments(compact));
             command
         };
-        let retired_command = (exe
+        let retired_exe = (exe
             .file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case("patina.exe"))
             && exe.with_file_name("patina-installation").is_file())
-        .then(|| quoted(&exe.with_file_name("patina-gpui.exe"), false));
+        .then(|| exe.with_file_name("patina-gpui.exe"));
         let alternate_name = format!("Patina-{}", &profile_digest[..10]);
         Ok(Self {
             // Explorer can abandon the rest of Run when a single record is too large.
@@ -72,9 +79,10 @@ impl LoginEntry {
             alternate_name: alternate_name.clone(),
             command: quoted(&exe, true),
             previous_command: quoted(&exe, false),
-            profile_parent: profile_parent.map(Path::to_owned),
+            default_profile: profile_parent.is_none(),
+            profile_root: root.to_owned(),
             exe,
-            retired_command,
+            retired_exe,
             previous: vec![
                 (format!("{}.{profile_digest}", super::APP_ID), false),
                 (alternate_name, false),
@@ -87,7 +95,7 @@ impl LoginEntry {
     pub(super) fn desktop_entry(&self) -> io::Result<std::borrow::Cow<'_, Self>> {
         use std::borrow::Cow;
         let primary = command(&self.name)?;
-        let owned = |cmd: &OsString| self.owns_previous(cmd, self.profile_parent.is_none());
+        let owned = |cmd: &OsString| self.owns_previous(cmd, self.default_profile);
         if primary.as_ref().is_some_and(owned) {
             return Ok(Cow::Borrowed(self));
         }
@@ -125,10 +133,6 @@ impl LoginEntry {
     fn owns_previous(&self, cmd: &OsStr, tauri: bool) -> bool {
         cmd.eq_ignore_ascii_case(&self.command)
             || cmd.eq_ignore_ascii_case(&self.previous_command)
-            || self
-                .retired_command
-                .as_ref()
-                .is_some_and(|old| cmd.eq_ignore_ascii_case(old))
             || (tauri
                 && [
                     format!("\"{}\" --autostart", self.exe.display()),
@@ -147,25 +151,23 @@ impl LoginEntry {
         };
         let program = Path::new(program);
         let matches_executable = same_path(program, &self.exe)
-            || (self.retired_command.is_some()
-                && same_path(program, &self.exe.with_file_name("patina-gpui.exe")));
+            || self
+                .retired_exe
+                .as_ref()
+                .is_some_and(|old| same_path(program, old));
         if !matches_executable {
             return false;
         }
-        match (self.profile_parent.as_deref(), arguments) {
-            (None, []) => true,
-            (None, [flag]) => flag == "--autostart",
-            (Some(parent), [flag, path]) => flag == "-a" && same_path(Path::new(path), parent),
-            (Some(parent), [first, second, third]) => {
-                (first == "--autostart"
-                    && second == "--profile-parent"
-                    && same_path(Path::new(third), parent))
-                    || (first == "--profile-parent"
-                        && third == "--autostart"
-                        && same_path(Path::new(second), parent))
-            }
-            _ => false,
-        }
+        let parent = match arguments {
+            [] => return self.default_profile,
+            [flag] => return flag == "--autostart" && self.default_profile,
+            [flag, path] if flag == "-a" => path,
+            [first, second, path] if first == "--autostart" && second == "--profile-parent" => path,
+            [first, path, last] if first == "--profile-parent" && last == "--autostart" => path,
+            _ => return false,
+        };
+        super::profile_root(Some(Path::new(parent)), super::ProfileUse::Inspect)
+            .is_ok_and(|root| same_path(&root, &self.profile_root))
     }
 
     fn system_registration(
@@ -180,10 +182,7 @@ impl LoginEntry {
                 .as_ref()
                 .filter(|cmd| self.owns_previous(cmd, *tauri));
             if let Some(cmd) = owned {
-                present |= !self
-                    .retired_command
-                    .as_ref()
-                    .is_some_and(|old| old.eq_ignore_ascii_case(cmd));
+                present |= !self.is_retired(cmd);
             }
             if owned.is_some() || (source.is_none() && *tauri && !registered) {
                 disabled = disabled.or(approval(name)?);
@@ -192,10 +191,21 @@ impl LoginEntry {
         Ok((present, disabled))
     }
 
+    fn is_retired(&self, cmd: &OsStr) -> bool {
+        self.retired_exe.as_ref().is_some_and(|old| {
+            command_arguments(cmd)
+                .first()
+                .is_some_and(|exe| same_path(Path::new(exe), old))
+        })
+    }
+
     pub(super) fn status(&self) -> LoginStatus {
-        let present = match self.registered() {
-            Ok(present) => present,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+        let present = match command(&self.name) {
+            Ok(None) => false,
+            Ok(Some(cmd)) if self.owns_previous(&cmd, self.default_profile) => {
+                !self.is_retired(&cmd)
+            }
+            Ok(Some(_)) => {
                 return match approval(&self.name) {
                     Ok(Some(_)) => LoginStatus::DisabledByWindows,
                     Ok(None) => LoginStatus::Conflict,
@@ -249,7 +259,7 @@ impl LoginEntry {
     fn update_owned_command(&self, enabled: bool) -> io::Result<()> {
         if let Some(cmd) = command(&self.name)?
             && !cmd.eq_ignore_ascii_case(&self.command)
-            && self.owns_previous(&cmd, self.profile_parent.is_none())
+            && self.owns_previous(&cmd, self.default_profile)
         {
             if enabled {
                 if let (_, Some(disabled)) = self.system_registration(true)? {
@@ -272,7 +282,7 @@ impl LoginEntry {
             ));
         }
         if let Some(current) = command(&self.name)?
-            && !self.owns_previous(&current, self.profile_parent.is_none())
+            && !self.owns_previous(&current, self.default_profile)
         {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -344,23 +354,34 @@ impl LoginEntry {
         if !owned && !(tauri && enabled && !self.registered()?) {
             return Ok(());
         }
-        let disabled = approval(old)?;
-        if !owned && disabled.is_none() {
+        let source_approval = raw(APPROVAL, old)?;
+        let disabled = source_approval
+            .as_ref()
+            .map(is_disabled)
+            .transpose()?
+            .unwrap_or(false);
+        if !owned && !disabled {
             return Ok(());
         }
         let present = self.registered()?;
-        if let Some(value) = &disabled {
+        if let Some(value) = source_approval.as_ref().filter(|_| disabled) {
             self.preserve_disabled(value)?;
         } else if enabled {
             approval(&self.name)?;
         }
         self.apply(enabled)?;
-        if disabled.is_some() && approval(&self.name)?.is_none() {
+        let target_disabled = approval(&self.name)?.is_some();
+        if disabled && !target_disabled {
             if enabled && !present {
                 self.apply(false)?;
             }
             return Err(io::Error::other(
                 "startup approval changed during migration",
+            ));
+        }
+        if self.registered()? != enabled || raw(APPROVAL, old)? != source_approval {
+            return Err(io::Error::other(
+                "login registration changed during migration",
             ));
         }
         if owned {
@@ -373,12 +394,17 @@ impl LoginEntry {
         }
         // The new identity now owns this decision. A later Windows re-enable
         // must survive the user switching Patina's preference off and on again.
-        if let Some(transferred) = disabled
-            && command(old)?.is_none()
-            && approval(old)?
-                .as_ref()
-                .is_some_and(|v| v.bytes == transferred.bytes)
-        {
+        if command(old)?.is_some() {
+            return Err(io::Error::other(
+                "previous login entry changed during cleanup",
+            ));
+        }
+        if let Some(remaining) = raw(APPROVAL, old)? {
+            if Some(remaining) != source_approval {
+                return Err(io::Error::other(
+                    "previous startup approval changed during cleanup",
+                ));
+            }
             delete(APPROVAL, old)?;
         }
         Ok(())
@@ -432,14 +458,26 @@ fn interrupted_cleanup_preserves_both_commands_and_can_retry() -> io::Result<()>
         return Ok(());
     }
     let root = tempfile::tempdir()?;
-    let target = fixture::TestLoginEntry::for_profile(root.path())?;
-    let digest = super::profile_digest(&root.path().canonicalize()?);
-    let entry = LoginEntry::new(&digest, Some(root.path()))?;
+    let profile = super::profile_root(Some(root.path()), super::ProfileUse::Launch)?;
+    let target = fixture::TestLoginEntry::for_profile(&profile)?;
+    let digest = super::profile_digest(&profile);
+    let entry = LoginEntry::new(&profile, Some(root.path()))?;
     let source = fixture::TestLoginEntry::new(format!("{}.{digest}", super::APP_ID))?;
     assert_eq!(source.name.len(), 81);
     assert_eq!(entry.name.len(), 17);
     assert_eq!(entry.name, target.name);
     assert!(entry.previous.contains(&(source.name.clone(), false)));
+    entry.apply(true)?;
+    let zero = RegValue {
+        vtype: REG_BINARY,
+        bytes: [0; 12].as_slice().into(),
+    };
+    target.approval.set_raw_value(&target.name, &zero)?;
+    assert_eq!(entry.desktop_status(), LoginStatus::Registered);
+    entry.reconcile(true)?;
+    assert_eq!(target.approval.get_raw_value(&target.name)?, zero);
+    entry.apply(false)?;
+    target.approval.delete_value(&target.name)?;
     let login_for = |parent: &Path| {
         OsString::from(format!(
             r#""{}" --profile-parent "{}" "--autostart""#,
@@ -448,7 +486,31 @@ fn interrupted_cleanup_preserves_both_commands_and_can_retry() -> io::Result<()>
         ))
     };
     assert!(entry.owns_previous(&login_for(root.path()), false));
-    assert!(!entry.owns_previous(&login_for(&root.path().join("other-profile")), false));
+    let other = tempfile::tempdir()?;
+    assert!(!entry.owns_previous(&login_for(other.path()), false));
+    assert!(!other.path().join(super::PROFILE_DIRECTORY).exists());
+    super::profile_root(Some(other.path()), super::ProfileUse::Launch)?;
+    for foreign in [
+        login_for(other.path()),
+        format!(
+            r#""{}" -a "{}""#,
+            other.path().join(entry.exe.file_name().unwrap()).display(),
+            root.path().display()
+        )
+        .into(),
+    ] {
+        source.key.set_value(&source.name, &foreign)?;
+        source
+            .approval
+            .set_value(&source.name, &"foreign approval")?;
+        entry.migrate(&source.name, false, true)?;
+        assert_eq!(command(&source.name)?, Some(foreign));
+        assert_eq!(
+            source.approval.get_value::<String, _>(&source.name)?,
+            "foreign approval"
+        );
+        assert!(!entry.registered()?);
+    }
     let mut with_extra_argument = login_for(root.path());
     with_extra_argument.push(" --main");
     assert!(!entry.owns_previous(&with_extra_argument, false));
@@ -519,14 +581,44 @@ fn approval(name: &str) -> io::Result<Option<RegValue<'static>>> {
     let Some(v) = raw(APPROVAL, name)? else {
         return Ok(None);
     };
+    Ok(is_disabled(&v)?.then_some(v))
+}
+
+fn is_disabled(v: &RegValue<'_>) -> io::Result<bool> {
     if v.vtype == REG_BINARY && v.bytes.len() == 12 {
+        if v.bytes.as_ref() == [0; 12] {
+            return Ok(false);
+        }
         match &v.bytes[..4] {
-            [2 | 6, 0, 0, 0] => return Ok(None),
-            [3 | 7, 0, 0, 0] => return Ok(Some(v)),
+            [2 | 6, 0, 0, 0] => return Ok(false),
+            [3 | 7, 0, 0, 0] => return Ok(true),
             _ => {}
         }
     }
     Err(io::Error::other("unknown Windows startup approval state"))
+}
+
+#[test]
+fn startup_approval_requires_a_recognized_binary_record() {
+    for (bytes, expected) in [
+        (vec![0; 12], Some(false)),
+        (vec![0; 11], None),
+        ([&[0; 11][..], &[1]].concat(), None),
+        (vec![8; 12], None),
+    ] {
+        let record = RegValue {
+            vtype: REG_BINARY,
+            bytes: bytes.into(),
+        };
+        assert_eq!(is_disabled(&record).ok(), expected);
+    }
+    assert!(
+        is_disabled(&RegValue {
+            vtype: REG_SZ,
+            bytes: [0; 12].as_slice().into()
+        })
+        .is_err()
+    );
 }
 
 fn delete(path: &str, name: &str) -> io::Result<()> {

@@ -51,6 +51,7 @@ fn profile_parent_from_env() -> Option<PathBuf> {
 #[derive(Clone, Copy, PartialEq)]
 enum ProfileUse {
     Launch,
+    Inspect,
     TauriUpgrade,
 }
 
@@ -91,7 +92,9 @@ fn select_profile(
             }
         }
     }
-    fs::create_dir_all(&root)?;
+    if usage != ProfileUse::Inspect {
+        fs::create_dir_all(&root)?;
+    }
     root.canonicalize()
 }
 
@@ -274,12 +277,12 @@ pub fn launch(
     if autostart && !enabled {
         return Ok(());
     }
-    let mut login = login::LoginEntry::new(&digest, parent.as_deref())?;
+    let mut login = login::LoginEntry::new(&root, parent.as_deref())?;
     login
         .previous
         .extend(previous_ids.iter().map(|id| (id.clone(), false)));
     let mut reconcile = || -> Result<(), Box<dyn std::error::Error>> {
-        if parent.is_none() && patina_activity::adopted_tauri_database(&root)?.is_some() {
+        if login.default_profile && patina_activity::adopted_tauri_database(&root)?.is_some() {
             login.previous.insert(0, ("Patina".into(), true));
         }
         // Explorer can still be enumerating Run when it launches this process.

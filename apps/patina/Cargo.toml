@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [features]
-distribution = ["patina-ui/distribution"]
+distribution = ["patina-activity/distribution", "patina-ui/distribution"]
 local-fix = ["patina-ui/local-fix"]
 native-tests = []
 ci-update-acceptance = ["native-tests"]

@@ -55,6 +55,10 @@ mod tests {
             let pool = open_database(&dir.path().join("patina.db")).await.unwrap();
             let prefs = Preferences::new(pool.clone(), Locale::EnUs);
             let initial = prefs.preferences().await.unwrap();
+            assert_eq!(
+                initial.desktop.launch_at_login,
+                cfg!(feature = "distribution")
+            );
             let mut edited = initial.clone();
             edited.desktop.launch_at_login = !initial.desktop.launch_at_login;
             edited.desktop.show_tray_icon = !initial.desktop.show_tray_icon;

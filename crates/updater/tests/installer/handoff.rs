@@ -227,6 +227,10 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 .env_remove("PATINA_GPUI_PROFILE_PARENT"))?;
         } else {
             run(Command::new(&setup)
+                .env("APPDATA", &parent)
+                .env("LOCALAPPDATA", &local)
+                .env_remove("PATINA_PROFILE_PARENT")
+                .env_remove("PATINA_GPUI_PROFILE_PARENT")
                 .arg("/S")
                 .arg(format!("/PROFILEPARENT={}", parent.display()))
                 .raw_arg(format!("/D={}", install.display())))?;
@@ -342,6 +346,31 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .eq_ignore_ascii_case(&expected)
     );
     assert!(target.key.get_raw_value(&old.name).is_err());
+    // The installer and a manual launch must agree on an explicitly named default profile.
+    let explicit = format!(
+        r#""{}" -a "{}""#,
+        install.join("patina.exe").display(),
+        parent.canonicalize()?.display()
+    );
+    let zero = RegValue {
+        vtype: REG_BINARY,
+        bytes: [0; 12].as_slice().into(),
+    };
+    for duplicate in [&old, &alternate] {
+        duplicate.key.set_value(&duplicate.name, &explicit)?;
+        duplicate.approval.set_raw_value(&duplicate.name, &zero)?;
+        target.approval.set_raw_value(&target.name, &zero)?;
+        assert!(handoff()?.success());
+        assert!(duplicate.key.get_raw_value(&duplicate.name).is_err());
+        assert!(duplicate.approval.get_raw_value(&duplicate.name).is_err());
+        assert_eq!(target.approval.get_raw_value(&target.name)?, zero);
+        assert!(
+            target
+                .key
+                .get_value::<String, _>(&target.name)?
+                .eq_ignore_ascii_case(&expected)
+        );
+    }
     // A previous attempt wrote the target but exited before deleting the source.
     target.key.set_value(&old.name, &old_command)?;
     target.approval.set_value(&old.name, &"unrecognized")?;
@@ -430,11 +459,6 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         .key
         .set_value(&previous_login.name, &retired)?;
     setup_and_exit(false)?;
-    let replacement = format!(
-        "\"{}\" -a \"{}\"",
-        install.join("patina.exe").display(),
-        parent.display()
-    );
     assert!(
         previous_login
             .key
@@ -445,7 +469,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         target
             .key
             .get_value::<String, _>(&target.name)?
-            .eq_ignore_ascii_case(&replacement)
+            .eq_ignore_ascii_case(&expected)
     );
     // Uninstall owns the program files, while storage and its location belong to the user.
     assert_eq!(legacy.get_raw_value("State")?.bytes, old_control);

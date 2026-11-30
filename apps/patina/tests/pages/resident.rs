@@ -22,6 +22,9 @@ fn toggle(hwnd: HWND, name: &str) -> Result<IUIAutomationTogglePattern, Error> {
 
 fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Result<(), Error> {
     let control = toggle_element(hwnd, name)?;
+    wait("enabled settings switch", || unsafe {
+        control.CurrentIsEnabled().ok()?.as_bool().then_some(())
+    })?;
     activate_control(hwnd, &control, keyboard)?;
     wait(name, || unsafe {
         (control
@@ -34,7 +37,7 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
     })
     .map_err(|e| {
         format!(
-            "{e}; toggle bounds {:?}, nodes {:?}",
+            "{e}; expected {expected:?}, keyboard {keyboard}, toggle bounds {:?}, nodes {:?}",
             unsafe { control.CurrentBoundingRectangle() },
             names(hwnd)
         )
@@ -43,13 +46,21 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
 }
 
 fn assert_login_switch(hwnd: HWND, expected: ToggleState) -> Result<(), Error> {
-    let login = toggle(hwnd, "Launch at login")?;
+    let control = toggle_element(hwnd, "Launch at login")?;
     wait("effective login switch state", || unsafe {
-        (login.CurrentToggleState().ok()? == expected).then_some(())
+        (control.CurrentIsEnabled().ok()?.as_bool()
+            && control
+                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                .ok()?
+                .CurrentToggleState()
+                .ok()?
+                == expected)
+            .then_some(())
     })?;
     assert!(named(hwnd, "Open Windows startup settings").is_none());
     assert!(named(hwnd, "Repair startup item").is_none());
     assert!(named(hwnd, "Disabled in Windows.").is_none());
+    assert!(named(hwnd, "Startup status unavailable").is_none());
     let launch = unsafe { toggle_element(hwnd, "Launch at login")?.CurrentBoundingRectangle()? };
     let silent = unsafe { toggle_element(hwnd, "Launch silently")?.CurrentBoundingRectangle()? };
     assert_eq!((launch.top, launch.bottom), (silent.top, silent.bottom));
@@ -70,6 +81,220 @@ fn settings_compensate_and_reopen() -> Result<(), Error> {
         return Ok(());
     }
     exercise_resident_preferences(false)
+}
+
+#[test]
+#[ignore = "isolated Win32 desktop and profile-specific login entries"]
+fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> {
+    if !patina_test_support::run_case()? {
+        return Ok(());
+    }
+    let parent = tempfile::tempdir()?;
+    let profile = parent.path().join(patina::PROFILE_DIRECTORY);
+    fs::create_dir(&profile)?;
+    let entry = TestLoginEntry::for_profile(&profile)?;
+    let binary = env!("CARGO_BIN_EXE_patina");
+    let start_and_check = |enabled| -> Result<(), Error> {
+        let mut host = TestChild(
+            Command::new(binary)
+                .env("APPDATA", parent.path())
+                .env("LOCALAPPDATA", parent.path())
+                .env_remove("PATINA_PROFILE_PARENT")
+                .env_remove("PATINA_GPUI_PROFILE_PARENT")
+                .spawn()?,
+        );
+        let tray = wait("first-run registration settled", || {
+            window(host.0.id(), w!("Patina Tray"))
+        })?;
+        let registered = entry.key.get_value::<String, _>(&entry.name);
+        if enabled {
+            assert!(registered?.eq_ignore_ascii_case(&format!(r#""{binary}" --autostart"#)));
+        } else {
+            assert_eq!(registered.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        }
+        command(tray, 2)?;
+        assert!(wait("host exited", || host.0.try_wait().ok().flatten())?.success());
+        Ok(())
+    };
+    start_and_check(cfg!(feature = "distribution"))?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let pool = patina_activity::open_database(&profile.join("patina.db")).await?;
+            let prefs =
+                patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
+            let original = prefs.preferences().await?;
+            let mut disabled = original.clone();
+            disabled.desktop.launch_at_login = false;
+            prefs.save_preferences(original, disabled).await?;
+            pool.close().await;
+            Ok::<(), Error>(())
+        })?;
+    start_and_check(false)
+}
+
+#[test]
+#[ignore = "isolated Win32 desktop and profile-specific login entries"]
+fn equivalent_default_login_entries() -> Result<(), Error> {
+    if !patina_test_support::run_case()? {
+        return Ok(());
+    }
+    for long_name in [true, false] {
+        exercise_default_login(long_name)
+            .map_err(|error| format!("long_name={long_name}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn exercise_default_login(long_name: bool) -> Result<(), Error> {
+    let _com = ComApartment::init()?;
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let root = tempfile::Builder::new().prefix("Patina login ").tempdir()?;
+    let roaming = root.path().join("Roaming");
+    let local = root.path().join("Local");
+    let profile = roaming.join(patina::PROFILE_DIRECTORY);
+    fs::create_dir_all(&profile)?;
+    fs::create_dir(&local)?;
+    let db = profile.join("patina.db");
+    seed_profile(&db, false)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut conn =
+                SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
+            sqlx::query("UPDATE settings SET value='1' WHERE key='launch_at_login'")
+                .execute(&mut conn)
+                .await?;
+            conn.close().await
+        })?;
+    let primary = TestLoginEntry::for_profile(&profile)?;
+    let secondary = TestLoginEntry::new(if long_name {
+        format!(
+            "{}.{}",
+            patina::APP_ID,
+            TestLoginEntry::profile_digest(&profile)?
+        )
+    } else {
+        primary.name.replacen('.', "-", 1)
+    })?;
+    let binary = env!("CARGO_BIN_EXE_patina");
+    let implicit = format!(r#""{binary}" --autostart"#);
+    let explicit = format!(r#""{binary}" -a "{}""#, roaming.canonicalize()?.display());
+    let (current, old) = if long_name {
+        (&explicit, &implicit)
+    } else {
+        (&implicit, &explicit)
+    };
+    let mut bytes = [0; 12];
+    if !long_name {
+        bytes[0] = 2;
+    }
+    let approved = winreg::RegValue {
+        vtype: winreg::enums::REG_BINARY,
+        bytes: bytes.as_slice().into(),
+    };
+    for (entry, cmd) in [(&primary, current), (&secondary, old)] {
+        entry.key.set_value(&entry.name, cmd)?;
+        entry.approval.set_raw_value(&entry.name, &approved)?;
+    }
+    let launch = || {
+        let mut cmd = Command::new(binary);
+        cmd.env("APPDATA", &roaming)
+            .env("LOCALAPPDATA", &local)
+            .env_remove("PATINA_PROFILE_PARENT")
+            .env_remove("PATINA_GPUI_PROFILE_PARENT");
+        cmd
+    };
+    let mut start = launch();
+    if !long_name {
+        start.arg("--profile-parent").arg(&roaming);
+    }
+    let mut host = TestChild(start.arg("--main").spawn()?);
+    let pid = host.0.id();
+    let hwnd = wait("default profile window", || {
+        children::find(pid, |p| window(p, w!("Patina")))
+    })?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+    }
+    wait("maximized test window", || unsafe {
+        IsZoomed(hwnd).as_bool().then_some(())
+    })?;
+    click(hwnd, "Settings")?;
+    assert_login_switch(hwnd, ToggleState_On)?;
+    assert_eq!(primary.approval.get_raw_value(&primary.name)?, approved);
+    for key in [&secondary.key, &secondary.approval] {
+        assert_eq!(
+            key.get_raw_value(&secondary.name).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+    assert!(
+        primary
+            .key
+            .get_value::<String, _>(&primary.name)?
+            .eq_ignore_ascii_case(&implicit)
+    );
+    for state in [ToggleState_Off, ToggleState_On] {
+        change(hwnd, "Launch at login", state, state == ToggleState_On)?;
+        click(hwnd, "Save")?;
+        wait("saved default login registration", || {
+            match primary.key.get_value::<String, _>(&primary.name) {
+                Ok(cmd) if state == ToggleState_On && cmd.eq_ignore_ascii_case(&implicit) => {
+                    Some(())
+                }
+                Err(e) if state == ToggleState_Off && e.kind() == std::io::ErrorKind::NotFound => {
+                    Some(())
+                }
+                _ => None,
+            }
+        })?;
+        if state == ToggleState_Off {
+            primary.approval.set_value(&primary.name, &"unknown")?;
+        }
+        click(hwnd, "History")?;
+        wait("history opened", || button(hwnd, "Previous day"))?;
+        click(hwnd, "Settings")?;
+        assert_login_switch(hwnd, state)?;
+        assert!(button(hwnd, "Retry").is_none());
+        if state == ToggleState_Off {
+            primary.approval.set_raw_value(&primary.name, &approved)?;
+        }
+    }
+    let tray = wait("default profile tray", || window(pid, w!("Patina Tray")))?;
+    command(tray, 2)?;
+    assert!(wait("default host exited", || host.0.try_wait().ok().flatten())?.success());
+    let stored = primary.key.get_value::<String, _>(&primary.name)?;
+    let (exe, args) = stored
+        .strip_prefix('"')
+        .and_then(|c| c.split_once('"'))
+        .ok_or("invalid login command")?;
+    assert_eq!(
+        Path::new(exe).canonicalize()?,
+        Path::new(binary).canonicalize()?
+    );
+    let mut login = TestChild(launch().raw_arg(args.trim_start()).spawn()?);
+    let pid = login.0.id();
+    let tray = wait("default login host", || window(pid, w!("Patina Tray")))?;
+    assert!(children::find(pid, |p| window(p, w!("Patina"))).is_none());
+    assert!(
+        launch()
+            .arg("--profile-parent")
+            .arg(&roaming)
+            .arg("--main")
+            .status()?
+            .success()
+    );
+    wait("explicit default reopens the same host", || {
+        children::find(pid, |p| window(p, w!("Patina")))
+    })?;
+    assert_eq!(primary.key.get_value::<String, _>(&primary.name)?, stored);
+    assert!(secondary.key.get_raw_value(&secondary.name).is_err());
+    command(tray, 2)?;
+    assert!(wait("login host exited", || login.0.try_wait().ok().flatten())?.success());
+    Ok(())
 }
 
 fn exercise_resident_preferences(check_shell_icon: bool) -> Result<(), Error> {
