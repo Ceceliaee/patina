@@ -26,6 +26,21 @@ App note en: TBD.
 
 ### Internal
 
+## [2.0.3] - 2026-11-30
+
+Release: Patina 默认随 Windows 登录启动，保留用户已保存的选择，并修复部分用户升级后自启开关状态异常和启动项重复的问题。
+App note: 「开机自启动」现在默认开启，已关闭的设置会保留。修复了部分用户升级后开关误显示为关闭、启动项重复的问题。
+App note en: Patina now starts at Windows sign-in by default. If you turned this off, your choice is preserved. This update fixes a switch that could incorrectly appear off and duplicate startup entries after an upgrade.
+
+### Changed
+
+- 正式版默认开启「开机自启动」。新安装或升级前从未保存过此设置的用户，打开 Patina 后会自动登记启动项。已手动关闭的用户保留原选择。
+
+### Fixed
+
+- 修复部分用户升级后开关显示关闭、点击时提示「无法核对启动项」的问题。
+- 手动打开 Patina 时，会合并指向同一安装和同一份资料的重复启动项，并保留 Windows 中的禁用选择。
+
 ## [2.0.2] - 2026-11-29
 
 Release: 修复升级后开机自启动可能失效的问题。更新说明现按界面语言显示，点击一次「重启安装」即可安装更新并重新打开 Patina。
