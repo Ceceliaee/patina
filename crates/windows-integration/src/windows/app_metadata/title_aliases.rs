@@ -16,7 +16,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink,
-    KF_FLAG_DEFAULT, SLGP_RAWPATH,
+    KF_FLAG_DEFAULT,
 };
 use winreg::{enums::*, RegKey};
 
@@ -25,14 +25,19 @@ type NamesByPath = BTreeMap<String, BTreeSet<String>>;
 #[cfg(test)]
 mod tests;
 
+fn is_local_drive_path(path: &Path) -> bool {
+    path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p))
+            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+}
+
 fn local_path(path: &Path) -> Option<String> {
-    let Component::Prefix(prefix) = path.components().next()? else {
+    if !is_local_drive_path(path) {
         return None;
-    };
-    if matches!(prefix.kind(), Prefix::Disk(_)) && path.is_absolute() {
-        return Some(path.to_str()?.to_lowercase());
     }
-    None
+    // Registry entries and shell links can use different short and long names for one file.
+    let resolved = path.canonicalize().ok()?;
+    is_local_drive_path(&resolved).then_some(resolved.to_str()?.to_lowercase())
 }
 
 fn registered_names() -> NamesByPath {
@@ -76,8 +81,7 @@ fn shortcut(path: &Path) -> Option<(String, bool)> {
     let mut arguments = [0u16; 2048];
     unsafe {
         file.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
-        link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-            .ok()?;
+        link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
         link.GetArguments(&mut arguments).ok()?;
     }
     let end = target.iter().position(|v| *v == 0)?;

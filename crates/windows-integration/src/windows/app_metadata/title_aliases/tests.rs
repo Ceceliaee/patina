@@ -14,7 +14,7 @@ fn link(path: &Path, target: &Path, args: &str) {
 #[test]
 fn shortcuts_bind_local_names_to_the_executable_they_launch() {
     let _com = ComApartmentGuard::initialize().unwrap();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(std::env::var_os("TEMP").unwrap()).unwrap();
     let installed = dir.path().join("Weixin.exe");
     let browser = dir.path().join("Browser.exe");
     let launcher = dir.path().join("Launcher.exe");
@@ -23,6 +23,9 @@ fn shortcuts_bind_local_names_to_the_executable_they_launch() {
         fs::copy(std::env::current_exe().unwrap(), target).unwrap();
     }
     fs::write(&document, "Notes").unwrap();
+    let browser_link_target = Path::new("%TEMP%")
+        .join(dir.path().file_name().unwrap())
+        .join("Browser.exe");
     let registered = [(
         local_path(&installed).unwrap(),
         BTreeSet::from(["微信".to_owned()]),
@@ -31,7 +34,7 @@ fn shortcuts_bind_local_names_to_the_executable_they_launch() {
     let mut candidates = NamesByPath::new();
     for (name, target, args) in [
         ("微信", &installed, "--scene=startmenu"),
-        ("浏览器", &browser, ""),
+        ("浏览器", &browser_link_target, ""),
         ("攻略", &browser, "https://example.org/guide"),
         ("笔记", &browser, "notes.txt"),
         ("星布谷地", &launcher, "--game=example"),
@@ -39,7 +42,10 @@ fn shortcuts_bind_local_names_to_the_executable_they_launch() {
     ] {
         let path = dir.path().join(format!("{name}.lnk"));
         link(&path, target, args);
-        if let Some((exe, has_args)) = shortcut(&path) {
+        if target == &document {
+            assert!(shortcut(&path).is_none());
+        } else {
+            let (exe, has_args) = shortcut(&path).expect("shortcut must identify its executable");
             add_shortcut(&mut candidates, &registered, exe, name, has_args);
         }
     }
