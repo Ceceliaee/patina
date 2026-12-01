@@ -84,6 +84,9 @@ impl Fixture {
             RequestBody::Name { process_path, .. } if self.names.contains_key(process_path) => {
                 serde_json::to_value(self.names.get(process_path))
             }
+            RequestBody::TitleAliases => {
+                serde_json::to_value(BTreeMap::<String, Vec<String>>::new())
+            }
             _ => return None,
         };
         Some(result.map_err(|_| "native fixture response invalid".into()))

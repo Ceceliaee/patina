@@ -1,7 +1,7 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{Read, Write};
 
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 pub(super) const BUILD: &str = env!("CARGO_PKG_VERSION");
 pub(super) const REQUEST_LIMIT: usize = 64 * 1024;
 pub(super) const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
@@ -48,6 +48,7 @@ pub(super) enum RequestBody {
         app_user_model_id: String,
     },
     Icon(IconRequest),
+    TitleAliases,
     Media,
     Audio {
         timestamp_ms: i64,
@@ -68,7 +69,7 @@ impl RequestBody {
             Self::Icon(_) => kind == ProbeKind::Icon,
             Self::Media => kind == ProbeKind::Media,
             Self::Audio { .. } => kind == ProbeKind::Audio,
-            Self::Shell { .. } => kind == ProbeKind::Shell,
+            Self::Shell { .. } | Self::TitleAliases => kind == ProbeKind::Shell,
             #[cfg(debug_assertions)]
             Self::Test(_) => true,
         }

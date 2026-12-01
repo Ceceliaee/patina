@@ -448,6 +448,10 @@ pub fn app_icon(request: IconRequest) -> Option<String> {
         .flatten()
 }
 
+pub fn title_aliases() -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    call(ProbeKind::Shell, RequestBody::TitleAliases)
+}
+
 pub fn media() -> Result<Option<SustainedParticipationSignalSnapshot>, String> {
     call(ProbeKind::Media, RequestBody::Media)
 }

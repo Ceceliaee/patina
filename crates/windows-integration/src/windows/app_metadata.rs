@@ -1,6 +1,7 @@
 use super::{icon, packaged_app};
 #[cfg(test)]
 mod resource_tests;
+pub(super) mod title_aliases;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;

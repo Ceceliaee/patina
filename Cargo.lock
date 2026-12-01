@@ -5413,10 +5413,12 @@ dependencies = [
  "patina-activity-model",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "winreg",
 ]
 
 [[package]]

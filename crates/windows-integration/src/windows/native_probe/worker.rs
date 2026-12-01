@@ -142,6 +142,7 @@ fn execute(
             &process_path,
             &app_user_model_id,
         )),
+        RequestBody::TitleAliases => encode(app_metadata::title_aliases::load()?),
         RequestBody::Icon(request) => encode(app_metadata::resolve_icon_base64_native(
             request.process_id,
             &request.process_path,

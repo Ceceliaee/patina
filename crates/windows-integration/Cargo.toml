@@ -14,9 +14,11 @@ serde_json = { version = "1", optional = true }
 tokio = { version = "1", features = ["time", "rt", "sync", "macros"], optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
 windows-core = { version = "0.62.2", optional = true }
+winreg = { version = "0.56", optional = true }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Threading"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [features]
@@ -32,6 +34,7 @@ sampling = [
   "dep:tokio",
   "dep:uuid",
   "dep:windows-core",
+  "dep:winreg",
   "windows/Media",
   "windows/Media_Control",
   "windows/Win32_Graphics_Gdi",
