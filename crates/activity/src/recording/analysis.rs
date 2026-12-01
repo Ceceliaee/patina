@@ -166,9 +166,10 @@ pub(super) async fn load(
                 );
                 continue;
             }
-            let Some(cat) = mapping.resolve_tracked_session_category(&r.exe_name) else {
+            let Some(key) = mapping.tracked_app_owner(&r.exe_name) else {
                 continue;
             };
+            let cat = mapping.category_for_owner(&key);
             let (key, name) = if kind == SeriesKind::Category {
                 appearance.insert(
                     cat.id.clone(),
@@ -180,7 +181,6 @@ pub(super) async fn load(
                 );
                 (cat.id, cat.label)
             } else {
-                let key = mapping.app_owner(&r.exe_name);
                 let (custom, color) = mapping.app_appearance(&key);
                 let custom_color = color.and_then(super::today::parse_color);
                 let fallback = if cat.id == "other" {

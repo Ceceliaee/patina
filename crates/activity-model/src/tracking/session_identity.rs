@@ -98,17 +98,10 @@ fn resolve_lifecycle_app_override_owner(stem: &str) -> Option<String> {
 /// derived-component owner contract in the frontend classification domain;
 /// a generic suffix is never enough to merge an unknown executable.
 pub fn resolve_app_override_executable(exe_name: &str) -> Option<String> {
-    let trimmed = exe_name.trim().trim_matches('"');
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let mut normalized = trimmed.to_ascii_lowercase();
-    if !normalized.ends_with(".exe") {
-        normalized.push_str(".exe");
-    }
-
-    let stem = normalized.strip_suffix(".exe").unwrap_or(&normalized);
+    let normalized = crate::activity_read_model::normalize_app_key(exe_name)?;
+    let Some(stem) = normalized.strip_suffix(".exe") else {
+        return Some(normalized);
+    };
     for suffix in APP_OVERRIDE_DERIVED_ALIAS_SUFFIXES {
         let Some(base_with_separator) = stem.strip_suffix(suffix) else {
             continue;

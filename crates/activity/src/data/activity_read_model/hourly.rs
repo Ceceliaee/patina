@@ -1,6 +1,6 @@
 use crate::domain::activity_read_model::{
-    ceil_to_hour, floor_to_hour, normalize_app_key, resolve_activity_precedence,
-    should_track_activity_fact, ActivityOrigin, OwnedActivityRange, HOUR_MS,
+    ceil_to_hour, floor_to_hour, resolve_activity_precedence, should_track_activity_fact,
+    ActivityOrigin, OwnedActivityRange, HOUR_MS,
 };
 use crate::platform::clock::unix_timestamp_millis_i64 as now_ms;
 use serde::Serialize;
@@ -32,7 +32,7 @@ pub struct ActivityAggregateRangeDto {
 }
 
 const HOURLY_SCHEMA_VERSION: i64 = 1;
-const HOURLY_ALGORITHM_VERSION: i64 = 3;
+const HOURLY_ALGORITHM_VERSION: i64 = 4;
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY as ANONYMOUS_APP_KEY;
 const HOURLY_FINGERPRINT: &str = "epoch-hour-v1";
 const BACKFILL_BATCH_MS: i64 = 7 * 24 * HOUR_MS;
@@ -410,13 +410,14 @@ async fn replace_projection_range(
         if clipped_end <= clipped_start {
             continue;
         }
-        let Some(app_key) = (if range.value.anonymous {
-            Some(ANONYMOUS_APP_KEY.to_string())
+        let app_key = if range.value.anonymous {
+            ANONYMOUS_APP_KEY.to_string()
         } else {
-            normalize_app_key(&range.value.exe_name)
-        }) else {
-            continue;
+            crate::domain::classification::canonical_exe(&range.value.exe_name)
         };
+        if app_key.is_empty() {
+            continue;
+        }
         let mut cursor_ms = clipped_start;
         while cursor_ms < clipped_end {
             let bucket_start_ms = floor_to_hour(cursor_ms);
@@ -985,9 +986,10 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "UPDATE read_model_state SET state = 'ready', algorithm_version = 3, coverage_start_ms = 0,
+            "UPDATE read_model_state SET state = 'ready', algorithm_version = ?, coverage_start_ms = 0,
                     coverage_end_ms = 3600000 WHERE model_name = 'activity_hourly'",
         )
+        .bind(HOURLY_ALGORITHM_VERSION)
         .execute(&pool)
         .await
         .unwrap();
@@ -1044,9 +1046,10 @@ mod tests {
             .unwrap();
         }
         sqlx::query(
-            "UPDATE read_model_state SET state = 'ready', algorithm_version = 3, coverage_start_ms = 0,
+            "UPDATE read_model_state SET state = 'ready', algorithm_version = ?, coverage_start_ms = 0,
                     coverage_end_ms = 3600000 WHERE model_name = 'activity_hourly'",
         )
+        .bind(HOURLY_ALGORITHM_VERSION)
         .execute(&pool)
         .await
         .unwrap();

@@ -377,6 +377,15 @@ pub async fn has_retired_timer(pool: &Pool<Sqlite>) -> Result<bool, String> {
     Ok(remaining == 0)
 }
 
+pub async fn has_recorded_process_extensions(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT count(*) = 9 FROM sqlite_schema WHERE type = 'trigger'
+        AND name IN ('trg_read_model_sessions_insert', 'trg_read_model_sessions_update', 'trg_read_model_sessions_delete',
+                     'trg_read_model_exact_insert', 'trg_read_model_exact_update', 'trg_read_model_exact_delete',
+                     'trg_read_model_bucket_insert', 'trg_read_model_bucket_update', 'trg_read_model_bucket_delete')
+        AND instr(sql, 'LIKE ''%.%''') > 0 AND instr(sql, 'LIKE ''%.exe''') = 0")
+        .fetch_one(pool).await.map_err(|error| format!("inspect process extension triggers: {error}"))
+}
+
 pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, String> {
     let scheduled_backup_migration_count = if has_scheduled_backup_schema(pool).await? {
         2
@@ -446,10 +455,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::FREE_FOCUS_MIGRATION_VERSION as usize
                 && has_reminder_identity_schema(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::REMINDER_IDENTITY_MIGRATION_VERSION as usize
                 && has_focus_history(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::FOCUS_HISTORY_VERSION as usize
+                && has_recorded_process_extensions(pool).await?,
         ))
 }
 

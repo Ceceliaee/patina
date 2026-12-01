@@ -1,3 +1,4 @@
+use crate::classification::canonical_exe;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -42,15 +43,11 @@ struct Interval {
 }
 
 pub fn normalize_app_key(exe_name: &str) -> Option<String> {
-    let normalized = exe_name
-        .trim()
-        .trim_matches('"')
-        .trim()
-        .to_ascii_lowercase();
+    let normalized = canonical_exe(exe_name);
     if normalized.is_empty() {
         return None;
     }
-    if normalized.ends_with(".exe") {
+    if normalized.contains('.') {
         Some(normalized)
     } else {
         Some(format!("{normalized}.exe"))
@@ -139,14 +136,6 @@ const NON_TRACKABLE_EXES: &[&str] = &[
     "taskmgr",
     "textinputhost",
 ];
-
-fn normalized_executable(exe_name: &str) -> String {
-    exe_name
-        .trim()
-        .trim_matches('"')
-        .trim()
-        .to_ascii_lowercase()
-}
 
 fn executable_stem(normalized_exe: &str) -> &str {
     normalized_exe
@@ -249,7 +238,7 @@ fn has_lifecycle_signal(value: &str) -> bool {
 }
 
 pub fn activity_fact_requires_metadata_check(exe_name: &str) -> bool {
-    let normalized = normalized_executable(exe_name);
+    let normalized = canonical_exe(exe_name);
     let stem = executable_stem(&normalized);
     let tokens = lifecycle_tokens(stem);
     normalized == "launcher.exe"
@@ -263,7 +252,7 @@ pub fn activity_fact_requires_metadata_check(exe_name: &str) -> bool {
 }
 
 pub fn should_track_activity_fact(exe_name: &str, app_name: &str, window_title: &str) -> bool {
-    let normalized = normalized_executable(exe_name);
+    let normalized = canonical_exe(exe_name);
     let stem = executable_stem(&normalized);
     if normalized.ends_with(".tmp") || NON_TRACKABLE_EXES.contains(&stem) {
         return false;

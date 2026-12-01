@@ -98,3 +98,53 @@ pub async fn run_current_migrations(pool: &Pool<Sqlite>) -> Result<(), String> {
         .await
         .map_err(|error| format!("failed to run sqlite migrations: {error}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::Executor;
+
+    #[tokio::test]
+    async fn upgrade_preserves_recorded_names_and_invalidates_distinct_catalog_keys() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let old = schema::tracker_migrations()
+            .into_iter()
+            .filter(|m| m.version < schema::RECORDED_PROCESS_EXTENSIONS_VERSION)
+            .collect();
+        Migrator::new(InlineMigrationList(old))
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        pool.execute("INSERT INTO sessions(exe_name, app_name, start_time, end_time, duration)
+            VALUES('player.bin', 'Player', 0, 1000, 1000);
+            INSERT INTO settings(key,value) VALUES('__app_override::player.bin','{\"category\":\"game\"}')").await.unwrap();
+        let dirty = || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT app_key FROM app_catalog_dirty_keys ORDER BY app_key",
+            )
+            .fetch_all(&pool)
+        };
+        assert_eq!(dirty().await.unwrap(), ["player.bin.exe"]);
+
+        super::super::prepare_pool_schema(&pool, Path::new(":memory:"))
+            .await
+            .unwrap();
+        let category: String = sqlx::query_scalar(
+            "SELECT json_extract(value, '$.category') FROM settings
+            WHERE key = '__app_override::' || (SELECT exe_name FROM sessions)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(category, "game");
+        pool.execute(
+            "DELETE FROM app_catalog_dirty_keys;
+            UPDATE sessions SET exe_name='player.bin.exe' WHERE exe_name='player.bin'",
+        )
+        .await
+        .unwrap();
+        assert_eq!(dirty().await.unwrap(), ["player.bin", "player.bin.exe"]);
+    }
+}

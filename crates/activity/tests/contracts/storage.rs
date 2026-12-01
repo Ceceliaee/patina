@@ -129,11 +129,17 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     assert_eq!(rt.block_on(navigation.history_modes(None))?.0, [1, 2]);
     let history = MainNavigation {
         section: MainSection::History,
-        data_detailed: true,
+        data_view: patina_activity_model::views::preferences::DataView::Detail,
         data_kind: patina_activity_model::SeriesKind::Web,
         sidebar_labels: true,
         hourly_by_category: true,
     };
+    let titles = MainNavigation {
+        data_view: patina_activity_model::views::preferences::DataView::Titles,
+        ..history
+    };
+    rt.block_on(navigation.save_main_navigation(titles))?;
+    assert_eq!(rt.block_on(navigation.main_navigation())?, titles);
     rt.block_on(navigation.save_main_navigation(history))?;
     assert_eq!(rt.block_on(navigation.main_navigation())?, history);
     request(R::ResumeAfterUpdate(Some("About".into())))?;
@@ -157,7 +163,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         rt.block_on(navigation.main_navigation())?,
         MainNavigation {
             section: MainSection::Today,
-            data_detailed: true,
+            data_view: patina_activity_model::views::preferences::DataView::Detail,
             hourly_by_category: true,
             ..Default::default()
         }
@@ -179,6 +185,17 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     assert_eq!(imported.imported_records, 1);
     assert_eq!(response!(request(import())?, Imported).duplicate_records, 1);
     let id = imported.batch_id.unwrap();
+    let title_duration = || -> Result<Option<i64>, Error> {
+        let q = patina_activity::ActivityQueries::new(pool.clone());
+        let day = 1_704_085_200_000;
+        Ok(rt
+            .block_on(q.title_usage(Some((day, day)), patina_activity::Locale::EnUs, None))?
+            .rows
+            .into_iter()
+            .find(|r| r.title == "Sample" && r.app == "fixture.exe")
+            .map(|r| r.duration))
+    };
+    assert_eq!(title_duration()?, Some(60_000));
     for format in ["csv", "markdown", "parquet", "sqlite"] {
         let path = root.path().join(format!("history.{format}"));
         assert!(
@@ -199,6 +216,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     let archive = root.path().join("snapshot.zip");
     request(R::Backup(archive.clone()))?;
     request(R::DeleteBatch(id.clone()))?;
+    assert_eq!(title_duration()?, None);
     let preview = response!(
         request(R::PreviewRestore(archive.to_string_lossy().into()))?,
         Restore
@@ -225,6 +243,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         hash: preview.preview.hash,
         replace: true,
     })?;
+    assert_eq!(title_duration()?, Some(60_000));
     assert!(response!(request(R::Batches)?, Batches)
         .iter()
         .any(|b| b.id == id));

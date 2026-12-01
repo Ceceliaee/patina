@@ -339,6 +339,7 @@ pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), S
     let history = migration_metadata(pool).await?;
     if history.head != current_migration_head()
         || !history.supported
+        || !crate::data::schema_contracts::has_recorded_process_extensions(pool).await?
         || !crate::data::schema_contracts::has_web_activity_session_schema(pool).await?
         || !crate::data::schema_contracts::has_activity_reminder_enabled_schema(pool).await?
         || !crate::data::schema_contracts::has_reminder_identity_schema(pool).await?

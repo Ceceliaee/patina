@@ -98,6 +98,7 @@ const SYSTEM_CATEGORY_COLOR: &str = "#475569";
 struct ClassificationOverride {
     category: Option<String>,
     enabled: bool,
+    capture_titles: bool,
     display_name: Option<String>,
     color: Option<String>,
 }
@@ -205,6 +206,12 @@ impl ClassificationSnapshot {
             .unwrap_or(true)
     }
 
+    pub fn captures_app_titles(&self, exe: &str) -> bool {
+        crate::tracking::resolve_app_override_executable(exe)
+            .and_then(|key| self.app_overrides.get(&key))
+            .is_none_or(|rule| rule.capture_titles)
+    }
+
     pub fn is_web_domain_enabled(&self, normalized_domain: &str) -> bool {
         self.web_overrides
             .get(&normalize_domain_key(normalized_domain))
@@ -225,15 +232,11 @@ impl ClassificationSnapshot {
     }
 
     pub fn resolve_tracked_session_category(&self, exe_name: &str) -> Option<ResolvedCategory> {
-        let canonical = canonical_exe(exe_name);
-        if !self.is_app_enabled(&canonical) {
-            return None;
-        }
-        let association_key = crate::tracking::resolve_app_override_executable(&canonical)
-            .unwrap_or_else(|| canonical.clone());
-        let owner = self
-            .linked_app_owner(&canonical, &association_key)
-            .unwrap_or(&canonical);
+        self.tracked_app_owner(exe_name)
+            .map(|owner| self.category_for_owner(&owner))
+    }
+
+    pub fn category_for_owner(&self, owner: &str) -> ResolvedCategory {
         let raw_category = self
             .app_overrides
             .get(owner)
@@ -245,7 +248,7 @@ impl ClassificationSnapshot {
                     "other".to_string()
                 }
             });
-        Some(self.resolve_category(raw_category))
+        self.resolve_category(raw_category)
     }
 
     pub fn resolve_web_category(&self, normalized_domain: &str) -> ResolvedCategory {
@@ -336,19 +339,45 @@ impl ClassificationSnapshot {
     reason = "native Today presentation also consumes this classification snapshot"
 )]
 impl ClassificationSnapshot {
-    fn linked_app_owner(&self, exe: &str, inferred: &str) -> Option<&str> {
-        self.app_link_owners
-            .get(exe)
-            .or_else(|| self.app_link_owners.get(inferred))
-            .or_else(|| self.app_link_owners.get(inferred.trim_end_matches(".exe")))
-            .map(String::as_str)
-    }
-
     pub fn app_owner(&self, exe: &str) -> String {
         let observed = canonical_exe(exe);
-        let inferred = crate::tracking::resolve_app_override_executable(exe).unwrap_or_default();
-        self.linked_app_owner(&observed, &inferred)
-            .map(str::to_owned)
+        let inferred =
+            crate::tracking::resolve_app_override_executable(&observed).unwrap_or_default();
+        self.owner_from_names(observed, inferred)
+    }
+
+    pub fn tracked_app_owner(&self, exe: &str) -> Option<String> {
+        let observed = canonical_exe(exe);
+        let inferred = crate::tracking::resolve_app_override_executable(&observed)?;
+        let disabled = |key: &str| {
+            self.app_overrides
+                .get(key)
+                .is_some_and(|rule| !rule.enabled)
+        };
+        if disabled(&observed) || (inferred != observed && disabled(&inferred)) {
+            return None;
+        }
+        Some(self.owner_from_names(observed, inferred))
+    }
+
+    fn owner_from_names(&self, observed: String, inferred: String) -> String {
+        if let Some(owner) = self.app_link_owners.get(&observed) {
+            return owner.clone();
+        }
+        if self.app_overrides.contains_key(&observed)
+            || SYSTEM_EXECUTABLES.contains(&observed.as_str())
+        {
+            return observed;
+        }
+        self.app_link_owners
+            .get(&inferred)
+            .or_else(|| {
+                inferred
+                    .strip_suffix(".exe")
+                    .filter(|stem| !stem.contains('.'))
+                    .and_then(|stem| self.app_link_owners.get(stem))
+            })
+            .cloned()
             .unwrap_or(inferred)
     }
 
@@ -373,10 +402,10 @@ impl ClassificationSnapshot {
 
     pub fn display_category(
         &self,
-        exe: &str,
+        owner: &str,
         defaults: &std::collections::BTreeMap<String, String>,
     ) -> ResolvedCategory {
-        let mut c = self.resolve_session_category(exe);
+        let mut c = self.category_for_owner(owner);
         if SEEDED_CATEGORIES.contains(&c.id.as_str())
             && c.id != "ai"
             && !self.label_overrides.contains_key(&c.id)
@@ -394,7 +423,7 @@ impl ClassificationSnapshot {
 }
 
 pub fn canonical_exe(value: &str) -> String {
-    value.trim().trim_matches('"').to_ascii_lowercase()
+    value.trim().trim_matches('"').trim().to_ascii_lowercase()
 }
 
 pub fn normalize_category_id(category: &str) -> &str {
@@ -425,6 +454,10 @@ fn parse_override(raw_value: &str, read_track: bool) -> Option<ClassificationOve
     Some(ClassificationOverride {
         category,
         enabled,
+        capture_titles: parsed
+            .get("captureTitle")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         display_name: parsed
             .get("displayName")
             .and_then(Value::as_str)
@@ -633,6 +666,32 @@ mod tests {
             assert_eq!(classification.resolve_session_category(exe).id, category);
         }
         assert_eq!(snapshot(&[]).app_owner("douyin_tray.exe"), "douyin.exe");
+    }
+
+    #[test]
+    fn exact_rules_precede_inferred_names_and_preserve_dotted_identities() {
+        let classification = snapshot(&[
+            ("__app_override::editor", r#"{"category":"office"}"#),
+            ("__app_override::editor.exe", r#"{"category":"utility"}"#),
+            ("__app_override::writer.exe", r#"{"category":"office"}"#),
+            (
+                "__app_override::steamwebhelper.exe",
+                r#"{"category":"browser"}"#,
+            ),
+            ("__app_link::player.app", "studio.exe"),
+        ]);
+        for (name, owner, category) in [
+            ("Editor", "editor", "office"),
+            ("Editor.exe", "editor.exe", "utility"),
+            ("Writer", "writer.exe", "office"),
+            ("SteamWebHelper.exe", "steamwebhelper.exe", "browser"),
+            ("Player.app", "studio.exe", "other"),
+            ("Player.app.exe", "player.app.exe", "other"),
+            ("Notion-Update.bin", "notion-update.bin", "other"),
+        ] {
+            assert_eq!(classification.app_owner(name), owner);
+            assert_eq!(classification.resolve_session_category(name).id, category);
+        }
     }
 
     #[test]

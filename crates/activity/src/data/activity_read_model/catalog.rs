@@ -15,7 +15,7 @@ const CATALOG_PAGE_SQL: &str = "SELECT raw_exe_name, display_app_name app_name, 
          ORDER BY last_seen_ms DESC, raw_exe_name ASC LIMIT ?";
 
 const CATALOG_SCHEMA_VERSION: i64 = 1;
-const CATALOG_ALGORITHM_VERSION: i64 = 1;
+const CATALOG_ALGORITHM_VERSION: i64 = 2;
 const CATALOG_FINGERPRINT: &str = "executable-v1";
 const DIRTY_KEY_BATCH_SIZE: i64 = 64;
 
@@ -35,7 +35,7 @@ struct CatalogProjection {
     has_bucket: bool,
 }
 
-const NORMALIZED_KEY_SQL: &str = "CASE WHEN LOWER(TRIM(exe_name, ' \"')) LIKE '%.exe'
+const NORMALIZED_KEY_SQL: &str = "CASE WHEN LOWER(TRIM(exe_name, ' \"')) LIKE '%.%'
           THEN LOWER(TRIM(exe_name, ' \"'))
           ELSE LOWER(TRIM(exe_name, ' \"')) || '.exe' END";
 
@@ -335,7 +335,7 @@ pub(super) async fn load_page(
     let normalized_search = search_query.trim().to_ascii_lowercase();
     let search_pattern = format!("%{}%", escape_like_pattern(&normalized_search));
     let state_row = sqlx::query(
-        "SELECT state, (SELECT source_revision FROM read_model_revision WHERE id = 1) source_revision,
+        "SELECT state, algorithm_version, (SELECT source_revision FROM read_model_revision WHERE id = 1) source_revision,
                 (SELECT COUNT(*) FROM app_catalog_dirty_keys) dirty_count
          FROM read_model_state WHERE model_name = 'app_catalog'",
     )
@@ -343,7 +343,9 @@ pub(super) async fn load_page(
     .await;
     let (ready, source_revision) = match state_row {
         Ok(Some(row)) => (
-            row.get::<String, _>("state") == "ready" && row.get::<i64, _>("dirty_count") == 0,
+            row.get::<String, _>("state") == "ready"
+                && row.get::<i64, _>("algorithm_version") == CATALOG_ALGORITHM_VERSION
+                && row.get::<i64, _>("dirty_count") == 0,
             row.get("source_revision"),
         ),
         Ok(None) | Err(_) => (false, 0),
@@ -584,6 +586,9 @@ mod tests {
             .await
             .unwrap();
         pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
+        pool.execute(crate::data::schema::RECORDED_PROCESS_EXTENSIONS_SQL)
+            .await
+            .unwrap();
         pool
     }
 

@@ -42,6 +42,99 @@ async fn drain(pool: &SqlitePool) {
 }
 
 #[tokio::test]
+async fn classified_game_keeps_its_recorded_extension_in_statistics() {
+    use crate::{ActivityQueries, Classification, Locale, SeriesKind};
+    use chrono::{Local, TimeZone};
+
+    let root = tempfile::tempdir().unwrap();
+    let pool = crate::open_database(&root.path().join("patina.db"))
+        .await
+        .unwrap();
+    let start = Local
+        .with_ymd_and_hms(2024, 1, 15, 12, 0, 0)
+        .unwrap()
+        .timestamp_millis();
+    let examples = [
+        ("ra3_1.12.game", "Red Alert 3", "game", 62 * 60_000),
+        (
+            "ra3_1.12.game.exe",
+            "Separate executable",
+            "utility",
+            31_000,
+        ),
+    ];
+    let mut cursor = start;
+    for (exe, name, _, duration) in examples {
+        sqlx::query("INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES(?,?,?,?,?)")
+            .bind(exe).bind(name).bind(cursor).bind(cursor + duration).bind(duration)
+            .execute(&pool).await.unwrap();
+        cursor += duration;
+    }
+    let classification = Classification::new(pool.clone());
+    let mut apps = classification
+        .load_classification_rules()
+        .await
+        .unwrap()
+        .apps;
+    assert_eq!(apps.len(), examples.len());
+    for (exe, _, category, _) in examples {
+        apps.iter_mut().find(|a| a.exe == exe).unwrap().category = category.into();
+    }
+    classification
+        .save_classification_rules(apps, None, vec![], vec![])
+        .await
+        .unwrap();
+    let saved = classification.load_classification_rules().await.unwrap();
+    let queries = ActivityQueries::new(pool.clone());
+    for projected in [false, true] {
+        if projected {
+            drain(&pool).await;
+        }
+        let result = load_range(&pool, start, start + 2 * HOUR_MS, &[])
+            .await
+            .unwrap();
+        assert_eq!(result.projection_row_count > 0, projected);
+        let day = queries
+            .load_day_summary_at(start + 2 * HOUR_MS, Locale::ZhCn)
+            .await
+            .unwrap();
+        let trends = queries
+            .trends(Some((start, start)), SeriesKind::Category, Locale::ZhCn)
+            .await
+            .unwrap();
+        assert_eq!(day.apps.len(), examples.len());
+        for (exe, name, category, duration) in examples {
+            assert_eq!(
+                saved.apps.iter().find(|a| a.exe == exe).unwrap().category,
+                category
+            );
+            let app = day.apps.iter().find(|a| a.key == exe).unwrap();
+            assert_eq!(
+                (app.name.as_str(), app.category.as_str(), app.duration_ms),
+                (name, category, duration)
+            );
+            assert_eq!(
+                day.categories
+                    .iter()
+                    .find(|c| c.id == category)
+                    .unwrap()
+                    .duration_ms,
+                duration
+            );
+            assert_eq!(
+                trends
+                    .series
+                    .iter()
+                    .find(|s| s.key == category)
+                    .unwrap()
+                    .daily[&0],
+                duration
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn anonymous_facts_match_projection_and_partial_ranges_without_identity_or_double_counting() {
     use crate::data::repositories::anonymous_activity as anonymous;
     let pool = setup_pool().await;
