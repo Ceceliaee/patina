@@ -52,17 +52,11 @@ pub async fn load_day_summary_at(
     for record in ranges.records {
         let key = if record.anonymous {
             ANONYMOUS_ACTIVITY_KEY.to_owned()
+        } else if let Some(owner) = mapping.tracked_app_owner(&record.exe_name) {
+            owner
         } else {
-            mapping.app_owner(&record.exe_name)
-        };
-        if !record.anonymous
-            && !mapping.is_app_enabled(
-                &crate::domain::tracking::resolve_app_override_executable(&record.exe_name)
-                    .unwrap_or_default(),
-            )
-        {
             continue;
-        }
+        };
         yesterday_duration_ms +=
             (record.end_time.min(day_start_ms) - record.start_time.max(yesterday_start_ms)).max(0);
         let mut start = record.start_time.max(day_start_ms);
@@ -186,9 +180,24 @@ pub use patina_activity_model::views::today::AppEdit;
 pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let snapshot = load_classification_snapshot_in_tx(&mut tx).await?;
-    if exe == ANONYMOUS_ACTIVITY_KEY || snapshot.app_owner(&exe) != exe {
+    if exe.is_empty() || exe == ANONYMOUS_ACTIVITY_KEY {
         return Err("application or category is unavailable".into());
     }
+    let exe = if matches!(edit, AppEdit::CaptureTitles(_)) {
+        if !crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Err("global title recording is disabled".into());
+        }
+        crate::domain::tracking::resolve_app_override_executable(&exe)
+            .ok_or("invalid application")?
+    } else {
+        if snapshot.app_owner(&exe) != exe {
+            return Err("application or category is unavailable".into());
+        }
+        exe
+    };
     let key = format!("{APP_OVERRIDE_KEY_PREFIX}{exe}");
     let previous: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
         .bind(&key)
@@ -217,6 +226,20 @@ pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Re
                 value.remove("displayName");
             } else {
                 value.insert("displayName".into(), name.into());
+            }
+        }
+        AppEdit::CaptureTitles(enabled) => {
+            if enabled {
+                value.remove("captureTitle");
+            } else {
+                value.insert("captureTitle".into(), false.into());
+                crate::data::repositories::sessions::disable_active_title_for_exe_tx(
+                    &mut tx,
+                    &exe,
+                    crate::platform::clock::unix_timestamp_millis_i64(),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
             }
         }
     }

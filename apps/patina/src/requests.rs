@@ -90,6 +90,7 @@ impl Dispatch {
             | WindowRequest::Preferences
             | WindowRequest::LoginStatus
             | WindowRequest::Trends(..)
+            | WindowRequest::TitleUsage(..)
             | WindowRequest::History { .. }
             | WindowRequest::Today
             | WindowRequest::Recent
@@ -272,6 +273,14 @@ impl DesktopRequests {
                 .await?;
                 self.tray.behavior.set(desired);
                 Reply::Done
+            }
+            WindowRequest::TitleUsage(range) => {
+                let last = self.recording.last_successful_sample_ms();
+                Reply::TitleUsage(
+                    self.queries
+                        .read(|q| async move { q.title_usage(range, locale, last).await })
+                        .await?,
+                )
             }
             WindowRequest::Trends(range, kind) => Reply::Trends(
                 self.queries

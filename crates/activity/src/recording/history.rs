@@ -1,4 +1,4 @@
-use super::timeline::{merge_gap_ms, session_spans, TimelineApp};
+use super::timeline::{merge_gap_ms, session_spans, SessionGroups, TimelineApp};
 use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
@@ -15,7 +15,7 @@ mod web;
 pub use patina_activity_model::views::history::{HistoryDay, HistoryRecord};
 
 pub(super) async fn load(
-    pool: sqlx::SqlitePool,
+    queries: &super::queries::ActivityQueries,
     day: i64,
     app: Option<String>,
     titles: bool,
@@ -30,7 +30,7 @@ pub(super) async fn load(
     }
     let cutoff = now.min(end);
     let live = last_sample.unwrap_or(now).min(now);
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
     let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
     let minimum_key = if app.is_some() {
         "__ui_detail_min_secs"
@@ -142,20 +142,30 @@ pub(super) async fn load(
     }
     let mut apps: Vec<_> = totals.into_iter().map(|(k, (n, d))| (k, n, d)).collect();
     apps.sort_by_key(|r| std::cmp::Reverse(r.2));
-    let mut samples = BTreeMap::<i64, Vec<_>>::new();
-    for t in rows.title_samples {
-        samples.entry(t.session_id).or_default().push(t);
-    }
+    let samples = super::titles::samples_by_session(rows.title_samples);
+    let local = queries
+        .local_title_names(titles && !samples.is_empty())
+        .await;
     let mut records = Vec::new();
-    let mut groups = BTreeMap::<String, (usize, i64, i64)>::new();
-    let mut durations = Vec::<i64>::new();
+    let mut groups = SessionGroups::default();
     let mut sources = std::collections::HashMap::new();
     for span in session_spans(&rows.sessions, start, cutoff, live) {
         let r = &rows.sessions[span.value];
         let source = sources
-            .entry((r.exe_name.as_str(), r.app_name.as_str()))
-            .or_insert_with(|| TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale));
-        let Some(source) = source.as_ref() else {
+            .entry((
+                r.exe_name.as_str(),
+                r.app_name.as_str(),
+                r.origin == "native",
+            ))
+            .or_insert_with(|| {
+                TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale).map(|app| {
+                    (
+                        app,
+                        titles.then(|| super::titles::names(&mapping, r, &local)),
+                    )
+                })
+            });
+        let Some((source, names)) = source.as_ref() else {
             continue;
         };
         if app.as_ref().is_some_and(|wanted| *wanted != source.key) {
@@ -163,36 +173,19 @@ pub(super) async fn load(
         }
         let (lo, hi) = (span.start_ms, span.end_ms);
         let mut detail = Vec::new();
-        if titles && source.key != ANONYMOUS_ACTIVITY_KEY {
-            if r.origin == "native" {
-                if let Some(items) = samples.get(&r.id) {
-                    for t in items {
-                        let a = t.start_time.max(lo);
-                        let b = t.end_time.unwrap_or(hi).min(hi);
-                        if b > a && !t.title.trim().is_empty() {
-                            detail.push((a, b, t.title.clone(), None));
-                        }
-                    }
-                }
-            }
-            if detail.is_empty() && !r.window_title.trim().is_empty() {
-                detail.push((lo, hi, r.window_title.clone(), None));
-            }
-        }
-        let continuity = r.continuity_group_start_time.unwrap_or(r.start_time);
-        let previous = groups.get(&r.exe_name).filter(|(_, end, group)| {
-            if source.key == ANONYMOUS_ACTIVITY_KEY {
-                lo == *end
+        if let Some(names) = names
+            .as_ref()
+            .filter(|_| source.key != ANONYMOUS_ACTIVITY_KEY)
+        {
+            let observed_end = if r.end_time.is_none() {
+                hi.min(last_sample.unwrap_or(lo))
             } else {
-                continuity == *group || lo - *end <= merge_gap
-            }
-        });
-        let id = previous.map(|p| p.0).unwrap_or_else(|| {
-            durations.push(0);
-            durations.len() - 1
-        });
-        durations[id] += hi - lo;
-        groups.insert(r.exe_name.clone(), (id, hi, continuity));
+                hi
+            };
+            super::titles::visit_titles(r, &samples, names, lo, observed_end, |a, b, title| {
+                detail.push((a, b, title.to_owned(), None))
+            });
+        }
         records.push(HistoryRecord {
             category: source.category.clone(),
             key: source.key.clone(),
@@ -200,13 +193,13 @@ pub(super) async fn load(
             start: lo,
             end: hi,
             group_duration: 0,
-            group_id: id,
+            group_id: groups.assign(r, lo, hi, merge_gap),
             current: r.origin == "native" && r.end_time.is_none() && hi == live && end > now,
             titles: detail,
         });
     }
     for record in &mut records {
-        record.group_duration = durations[record.group_id];
+        record.group_duration = groups.duration(record.group_id);
     }
     Ok(HistoryDay {
         start,

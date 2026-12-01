@@ -31,8 +31,13 @@ pub async fn load_tracking_paused_setting(pool: &Pool<Sqlite>) -> Result<bool, s
         .unwrap_or(false))
 }
 
-pub async fn load_title_recording_enabled(pool: &Pool<Sqlite>) -> Result<bool, sqlx::Error> {
-    let value = load_setting_value(pool, TITLE_RECORDING_ENABLED_KEY).await?;
+pub async fn load_title_recording_enabled<'a>(
+    db: impl sqlx::Executor<'a, Database = Sqlite>,
+) -> Result<bool, sqlx::Error> {
+    let value: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(TITLE_RECORDING_ENABLED_KEY)
+        .fetch_optional(db)
+        .await?;
     Ok(value
         .as_deref()
         .map(|raw| parse_boolean_setting(raw, true))

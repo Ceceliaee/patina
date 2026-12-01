@@ -18,6 +18,7 @@ pub mod tracking;
 pub mod views;
 pub mod web_activity;
 pub mod web_links;
+pub mod window_titles;
 
 pub use classification::default_category_color;
 pub use color::{

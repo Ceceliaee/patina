@@ -11,5 +11,6 @@ pub(crate) mod recent;
 pub(crate) mod services;
 pub(crate) mod storage;
 mod timeline;
+mod titles;
 pub(crate) mod today;
 pub(crate) mod tools;

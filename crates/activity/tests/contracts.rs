@@ -10,6 +10,8 @@ mod history_web;
 mod services;
 #[path = "contracts/storage.rs"]
 mod storage;
+#[path = "contracts/title_usage.rs"]
+mod title_usage;
 
 use chrono::{Local, TimeZone};
 use fixture::{seed, Error};

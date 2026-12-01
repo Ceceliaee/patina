@@ -22,8 +22,17 @@ impl Classification {
     }
 
     pub async fn edit_app(&self, exe: String, edit: crate::AppEdit) -> Result<(), ActivityError> {
+        let capture = matches!(edit, crate::AppEdit::CaptureTitles(_));
+        let _guard = match &self.signals {
+            Some(host) if capture => Some(host.projection().transition.lock().await),
+            _ => None,
+        };
         super::today::edit_app(self.pool.clone(), exe, edit).await?;
         if let Some(host) = &self.signals {
+            if capture {
+                host.titles().invalidate_app_overrides();
+                host.projection().note_tracking_policy_change();
+            }
             host.notify();
         }
         Ok(())

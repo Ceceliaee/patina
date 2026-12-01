@@ -7,6 +7,7 @@ use crate::domain::{
     classification::ClassificationSnapshot,
 };
 use sqlx::{Sqlite, Transaction};
+use std::collections::HashMap;
 
 pub(super) async fn merge_gap_ms(tx: &mut Transaction<'_, Sqlite>) -> Result<i64, String> {
     Ok(sqlx::query_scalar::<_, String>(
@@ -30,6 +31,45 @@ pub(super) struct TimelineApp {
     pub fallback_color: u32,
 }
 
+#[derive(Default)]
+pub(super) struct SessionGroups<'a> {
+    last: HashMap<&'a str, (usize, i64, i64)>,
+    durations: Vec<i64>,
+}
+
+impl<'a> SessionGroups<'a> {
+    pub(super) fn assign(
+        &mut self,
+        row: &'a HistorySessionRow,
+        start: i64,
+        end: i64,
+        merge_gap: i64,
+    ) -> usize {
+        let continuity = row.continuity_group_start_time.unwrap_or(row.start_time);
+        let previous = self
+            .last
+            .get(row.exe_name.as_str())
+            .filter(|(_, last_end, group)| {
+                if row.exe_name == ANONYMOUS_ACTIVITY_KEY {
+                    start == *last_end
+                } else {
+                    continuity == *group || start - *last_end <= merge_gap
+                }
+            });
+        let id = previous.map(|p| p.0).unwrap_or_else(|| {
+            self.durations.push(0);
+            self.durations.len() - 1
+        });
+        self.durations[id] += end - start;
+        self.last.insert(&row.exe_name, (id, end, continuity));
+        id
+    }
+
+    pub(super) fn duration(&self, id: usize) -> i64 {
+        self.durations[id]
+    }
+}
+
 impl TimelineApp {
     pub fn resolve(
         mapping: &ClassificationSnapshot,
@@ -48,11 +88,7 @@ impl TimelineApp {
                 custom_color: None,
             });
         }
-        let canonical = crate::domain::tracking::resolve_app_override_executable(exe)?;
-        if !mapping.is_app_enabled(&canonical) {
-            return None;
-        }
-        let key = mapping.app_owner(exe);
+        let key = mapping.tracked_app_owner(exe)?;
         let (custom_name, color) = mapping.app_appearance(&key);
         let name = custom_name
             .unwrap_or_else(|| {
@@ -63,7 +99,7 @@ impl TimelineApp {
                 }
             })
             .to_owned();
-        let category = mapping.resolve_session_category(exe);
+        let category = mapping.category_for_owner(&key);
         let category_color = super::today::parse_color(&category.color).unwrap_or(0x8f98a8);
         let fallback_color = if category.id == "other" {
             crate::color::app_color(&key)

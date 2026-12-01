@@ -331,7 +331,8 @@ pub fn launch(
         Preferences::with_recording(pool.clone(), locale.clone(), signals.clone(), bridges);
     let queries = requests::BackgroundQueries::new(
         runtime.handle().clone(),
-        ActivityQueries::new(pool.clone()),
+        ActivityQueries::new(pool.clone())
+            .with_title_aliases(patina_windows_integration::windows::native_probe::title_aliases),
     );
     let classification = Classification::with_recording(pool.clone(), signals);
     let behavior = initial.desktop;

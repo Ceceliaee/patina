@@ -48,6 +48,7 @@ pub struct DaySummary {
 pub enum AppEdit {
     Category(String),
     Name(String),
+    CaptureTitles(bool),
 }
 
 #[cfg(test)]

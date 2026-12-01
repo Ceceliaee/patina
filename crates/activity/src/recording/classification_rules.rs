@@ -15,14 +15,10 @@ pub(super) async fn load_classification_rules(
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let classification = load_classification_snapshot_in_tx(&mut tx).await?;
     let websites = web::load_draft_in_tx(&mut tx).await?;
-    let titles_enabled: Option<String> =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key='title_recording_enabled'")
-            .fetch_optional(&mut *tx)
+    let titles_enabled =
+        crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
-    let titles_enabled = titles_enabled
-        .as_deref()
-        .is_none_or(|v| crate::domain::settings::parse_boolean_setting(v, true));
     let web_enabled: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='web_activity_enabled'")
             .fetch_optional(&mut *tx)
