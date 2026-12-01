@@ -98,7 +98,7 @@ impl Notes {
     }
 
     pub fn public(&self, version: &Version) -> Result<String> {
-        let mut text = format!("{}\n\n", self.release);
+        let mut text = format!("**{}**\n\n", self.release);
         for ((_, title), entries) in SECTIONS.iter().zip(&self.sections) {
             if !entries.is_empty() {
                 text.push_str(&format!("### {title}\n\n{}\n\n", entries.join("\n")));
