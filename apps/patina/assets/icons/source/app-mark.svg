@@ -6,8 +6,7 @@
       <path d="M149.4417 221.5749 A96 96 0 1 1 175.5199 44.5862" />
     </g>
     <circle id="record-point" cx="204.1619" cy="69.5589" r="14" />
-    <rect id="shaft" x="113.6532" y="140.7604" width="16" height="42.8788" fill="currentColor" shape-rendering="crispEdges"/>
-    <path id="hand" d="M121.6532 141.7604 L121.6532 140.7604 A16 16 0 0 1 127.913 128.0668 L162.9075 101.2145" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="butt" />
+    <path id="hand" d="M121.6532 183.6392 L121.6532 140.7604 A16 16 0 0 1 127.913 128.0668 L162.9075 101.2145" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="butt" />
     <path id="arrowhead" transform="translate(162.9075 101.2145) rotate(-37.5)" d="M20 0 L-10 -16 L-10 16 Z" stroke="currentColor" stroke-width="4" stroke-linejoin="round" />
   </g>
 </svg>

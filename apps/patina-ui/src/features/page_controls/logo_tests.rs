@@ -39,10 +39,8 @@ fn window_logo_keeps_the_brand_palette() -> Result<(), Box<dyn std::error::Error
                         )
                     })
                     .unwrap();
-                // Centers of the record point, the vertical hand, and the top of the ring.
                 for (x, y, expected) in [
                     (0.846, 0.241, [88u8, 102, 122]),
-                    (0.478, 0.68, [75, 89, 109]),
                     (0.506, 0.074, [111, 125, 144]),
                 ] {
                     let pixel = frame.get_pixel((x * side) as u32, (y * side) as u32).0;
@@ -51,25 +49,19 @@ fn window_logo_keeps_the_brand_palette() -> Result<(), Box<dyn std::error::Error
                         "logo at ({x}, {y}) on {surface:#x}: {pixel:?}, expected {expected:?}"
                     );
                 }
-                let background = frame.get_pixel(0, 0).0;
-                let mut ink = 0;
-                let mut clear = 0;
-                for x in (0.37 * side) as u32..(0.59 * side) as u32 {
-                    let pixel = frame.get_pixel(x, (0.68 * side) as u32).0;
-                    if pixel == background {
-                        clear += 1;
-                    } else {
-                        assert!(
-                            [75u8, 89, 109]
-                                .iter()
-                                .zip(pixel)
-                                .all(|(a, b)| a.abs_diff(b) <= 2),
-                            "shaft has a blended pixel at {x} on {surface:#x}: {pixel:?}"
-                        );
-                        ink += 1;
-                    }
+                // Follow the center of the hand from its tail, through the bend, to the arrow.
+                for (x, y, expected) in [
+                    (0.478, 0.69, [70u8, 84, 104]),
+                    (0.478, 0.56, [79, 93, 113]),
+                    (0.505, 0.505, [82, 96, 116]),
+                    (0.58, 0.45, [83, 97, 117]),
+                ] {
+                    let pixel = frame.get_pixel((x * side) as u32, (y * side) as u32).0;
+                    assert!(
+                        expected.iter().zip(pixel).all(|(a, b)| a.abs_diff(b) <= 4),
+                        "hand at ({x}, {y}) on {surface:#x}: {pixel:?}, expected {expected:?}"
+                    );
                 }
-                assert!(ink > 0 && clear >= 2);
             }
             cx.quit();
         });
