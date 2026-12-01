@@ -392,7 +392,7 @@ impl Render for About {
                     .flex_col()
                     .items_center()
                     .gap(px(8.))
-                    .child(logo(px(48.), c.panel, win, cx))
+                    .child(logo(px(48.), win, cx))
                     .child(
                         div()
                             .flex()

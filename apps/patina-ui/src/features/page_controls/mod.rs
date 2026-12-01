@@ -2,6 +2,8 @@ use chrono::{Local, TimeZone};
 use gpui_kit::{prelude::*, *};
 
 pub(crate) mod anonymous;
+#[cfg(all(test, feature = "native-tests", feature = "test-support"))]
+mod logo_tests;
 pub(crate) mod quick_edit;
 
 pub(crate) fn stamp(ms: i64, format: &str) -> String {
@@ -25,32 +27,17 @@ pub(crate) fn save_status(status: String, colors: quietpro::Palette) -> Stateful
         .aria_label(status)
         .whitespace_nowrap()
 }
-pub(crate) fn logo(side: Pixels, surface: Rgba, window: &mut Window, cx: &mut App) -> AnyElement {
-    const BRAND_MARK: &[u8] =
+pub(crate) fn logo(side: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+    const APP_ICON: &[u8] =
         include_bytes!("../../../../patina/assets/icons/source/app-icon-brand.svg");
     let scale = window.scale_factor();
     let extent = size(side, side).to_device_pixels(scale);
     // Match the layout to the raster so fractional DPI does not resample its edges.
     let side = extent.to_pixels(scale).width;
-    let dark = Hsla::from(surface).l < 0.5;
-    let tint = if cfg!(feature = "local-fix") {
-        Some(if dark { 0xff9696 } else { 0xc73e3e })
-    } else if !cfg!(feature = "distribution") {
-        Some(if dark { 0x82bdff } else { 0x2368cf })
-    } else {
-        dark.then_some(0x8fa0b8)
-    };
-    if let Some(color) = tint {
-        return svg()
-            .data(BRAND_MARK)
-            .size(side)
-            .text_color(rgb(color))
-            .into_any_element();
-    }
     let image = window.use_keyed_state(("patina-logo", extent.width.0 as u32), cx, |_, cx| {
         let renderer = cx.svg_renderer();
         let mark = renderer
-            .parse_svg(BRAND_MARK)
+            .parse_svg(APP_ICON)
             .expect("invalid bundled Patina logo");
         let image = renderer
             .render_parsed(&mark, SvgSize::Size(extent))

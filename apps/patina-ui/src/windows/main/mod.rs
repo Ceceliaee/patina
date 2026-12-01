@@ -56,6 +56,8 @@ pub(crate) struct Saved {
 }
 mod save_toast;
 pub(crate) mod scale;
+#[cfg(any(feature = "local-fix", not(feature = "distribution")))]
+mod taskbar;
 struct PendingNavigation {
     target: Section,
     dialog_focus: FocusHandle,
@@ -411,6 +413,12 @@ impl MainWindow {
         };
         let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title("Patina");
+            #[cfg(any(feature = "local-fix", not(feature = "distribution")))]
+            if let Ok(hwnd) = super::placement::hwnd(window)
+                && let Err(error) = taskbar::set_window_icons(hwnd)
+            {
+                eprintln!("Set Patina taskbar icon: {error}");
+            }
             window
                 .observe_window_appearance(|_, cx| cx.refresh_windows())
                 .detach();
@@ -483,7 +491,7 @@ impl Render for MainWindow {
                     .window_control_area(WindowControlArea::Drag)
                     .gap(px(8.))
                     .font_weight(FontWeight::BOLD)
-                    .child(logo(px(18.), colors.chrome, window, cx))
+                    .child(logo(px(18.), window, cx))
                     .child("Patina"),
             )
             .child(
@@ -555,7 +563,7 @@ impl Render for MainWindow {
                     .items_start()
                     .justify_center()
                     .pt(px(8.))
-                    .child(logo(px(28.), colors.canvas, window, cx)),
+                    .child(logo(px(28.), window, cx)),
             )
             .children(
                 [
