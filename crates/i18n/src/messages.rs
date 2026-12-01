@@ -143,6 +143,7 @@ pub fn data_destination_category(locale: Locale) -> String { super::format_text(
 pub fn data_destination_mode(locale: Locale) -> String { super::format_text(locale, "data.destinationMode", &[]) }
 pub fn data_destination_web(locale: Locale) -> String { super::format_text(locale, "data.destinationWeb", &[]) }
 pub fn data_detailed_analysis(locale: Locale) -> String { super::format_text(locale, "data.detailedAnalysis", &[]) }
+pub fn data_foreground_time(locale: Locale) -> String { super::format_text(locale, "data.foregroundTime", &[]) }
 pub fn data_heatmap_daily(locale: Locale) -> String { super::format_text(locale, "data.heatmapDaily", &[]) }
 pub fn data_heatmap_weekly(locale: Locale) -> String { super::format_text(locale, "data.heatmapWeekly", &[]) }
 pub fn data_interaction_hint(locale: Locale) -> String { super::format_text(locale, "data.interactionHint", &[]) }
@@ -162,6 +163,12 @@ pub fn data_range_picker_title(locale: Locale) -> String { super::format_text(lo
 pub fn data_recent_year(locale: Locale) -> String { super::format_text(locale, "data.recentYear", &[]) }
 pub fn data_short_range_hint(locale: Locale) -> String { super::format_text(locale, "data.shortRangeHint", &[]) }
 pub fn data_title(locale: Locale) -> String { super::format_text(locale, "data.title", &[]) }
+pub fn data_title_empty(locale: Locale) -> String { super::format_text(locale, "data.titleEmpty", &[]) }
+pub fn data_title_error(locale: Locale) -> String { super::format_text(locale, "data.titleError", &[]) }
+pub fn data_title_no_match(locale: Locale) -> String { super::format_text(locale, "data.titleNoMatch", &[]) }
+pub fn data_title_search(locale: Locale) -> String { super::format_text(locale, "data.titleSearch", &[]) }
+pub fn data_title_usage(locale: Locale) -> String { super::format_text(locale, "data.titleUsage", &[]) }
+pub fn data_titles(locale: Locale) -> String { super::format_text(locale, "data.titles", &[]) }
 pub fn data_web_heatmap(locale: Locale) -> String { super::format_text(locale, "data.webHeatmap", &[]) }
 pub fn data_web_search_placeholder(locale: Locale) -> String { super::format_text(locale, "data.webSearchPlaceholder", &[]) }
 pub fn data_web_trend(locale: Locale) -> String { super::format_text(locale, "data.webTrend", &[]) }

@@ -1,6 +1,13 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["Exported ",{"$op":"arg","name":"count"}," records","\n",{"$op":"arg","name":"path"}]}},
   "data.overview": "Overview",
+  "data.foregroundTime": "Time spent",
+  "data.titleEmpty": "No timed titles in this range",
+  "data.titleError": "Couldn’t load title records.",
+  "data.titleNoMatch": "No matching titles or apps",
+  "data.titleSearch": "Search titles or apps",
+  "data.titleUsage": "Title usage",
+  "data.titles": "Titles",
   "data.detailedAnalysis": "Details",
   "native.category.learning": "Learning",
   "native.tools.freeFocusTitle": "Free focus",

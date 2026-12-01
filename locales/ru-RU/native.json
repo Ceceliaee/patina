@@ -1,6 +1,13 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["Экспортировано записей: ",{"$op":"arg","name":"count"},"","\n",{"$op":"arg","name":"path"}]}},
   "data.overview": "Обзор",
+  "data.foregroundTime": "Время",
+  "data.titleEmpty": "В этом периоде нет заголовков с учтённым временем",
+  "data.titleError": "Не удалось загрузить записи заголовков.",
+  "data.titleNoMatch": "Нет подходящих заголовков или приложений",
+  "data.titleSearch": "Поиск заголовков или приложений",
+  "data.titleUsage": "Время по заголовкам",
+  "data.titles": "Заголовки",
   "data.detailedAnalysis": "Подробности",
   "native.category.learning": "Обучение",
   "native.tools.freeFocusTitle": "Свободная концентрация",

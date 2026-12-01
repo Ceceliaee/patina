@@ -1,6 +1,13 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["已导出 ",{"$op":"arg","name":"count"}," 条记录","\n",{"$op":"arg","name":"path"}]}},
   "data.overview": "总览",
+  "data.foregroundTime": "用时",
+  "data.titleEmpty": "所选范围内没有可统计的标题",
+  "data.titleError": "标题记录加载失败。",
+  "data.titleNoMatch": "没有匹配的标题或应用",
+  "data.titleSearch": "搜索标题或应用",
+  "data.titleUsage": "标题用时",
+  "data.titles": "标题",
   "data.detailedAnalysis": "详情",
   "native.category.learning": "学习",
   "native.tools.freeFocusTitle": "自由专注",

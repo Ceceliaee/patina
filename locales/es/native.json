@@ -1,6 +1,13 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["Se exportaron ",{"$op":"arg","name":"count"}," registros","\n",{"$op":"arg","name":"path"}]}},
   "data.overview": "Resumen",
+  "data.foregroundTime": "Tiempo",
+  "data.titleEmpty": "No hay títulos con tiempo registrado en este período",
+  "data.titleError": "No se pudieron cargar los registros de títulos.",
+  "data.titleNoMatch": "No hay títulos ni aplicaciones coincidentes",
+  "data.titleSearch": "Buscar títulos o aplicaciones",
+  "data.titleUsage": "Tiempo por título",
+  "data.titles": "Títulos",
   "data.detailedAnalysis": "Detalles",
   "native.category.learning": "Aprendizaje",
   "native.tools.freeFocusTitle": "Concentración libre",
