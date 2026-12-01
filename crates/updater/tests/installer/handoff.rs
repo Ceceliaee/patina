@@ -302,7 +302,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 Err("active".into())
             }
         })?;
-        assert_eq!(sample(&database)?, (27, 60000, "v1.10.0".into()));
+        assert_eq!(sample(&database)?, (28, 60000, "v1.10.0".into()));
         Ok(())
     };
     setup_and_exit(true)?;
@@ -480,7 +480,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     assert_eq!(fs::read(&control)?, location);
     assert!(!parent.join("Patina.Desktop").exists());
     assert!(!parent.join("Patina.GPUI.Experimental").exists());
-    assert_eq!(sample(&database)?, (27, 60000, "v1.10.0".into()));
+    assert_eq!(sample(&database)?, (28, 60000, "v1.10.0".into()));
     assert_eq!(fs::read(&source)?, old_bytes);
     // An installation without a custom directory uses its roaming database.
     let default_parent = root.path().join("fresh-roaming");
