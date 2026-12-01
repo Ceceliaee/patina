@@ -17,6 +17,11 @@ struct IconNegativeCacheEntry {
     ttl_ms: i64,
 }
 
+#[derive(Default)]
+pub(crate) struct IconFailureCache {
+    entries: Mutex<HashMap<String, IconNegativeCacheEntry>>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct IconNegativeCacheStats {
     pub entries: usize,
@@ -45,6 +50,7 @@ pub(crate) async fn ensure_icon_cache(
         source,
         now_ms,
         icon_cache_semaphore(),
+        icon_negative_cache(),
         |permit| async move {
             let process_path = source.process_path.to_owned();
             let exe_name = source.exe_name.to_owned();
@@ -97,6 +103,7 @@ pub(crate) async fn ensure_icon_cache_with<F, Fut>(
     source: IconMetadataSource<'_>,
     clock: impl Fn() -> i64,
     semaphore: &Arc<Semaphore>,
+    failures: &IconFailureCache,
     extract: F,
 ) -> Result<(), TrackingDataError>
 where
@@ -110,13 +117,12 @@ where
         window_class,
         ..
     } = source;
-    if should_skip_icon_attempt(
-        exe_name,
-        process_path,
-        app_user_model_id,
-        window_class,
-        clock(),
-    ) {
+    let key = icon_negative_cache_key(exe_name, process_path, app_user_model_id, window_class);
+    if failures
+        .entries
+        .lock()
+        .is_ok_and(|mut cache| should_skip_icon_attempt_in_cache(&mut cache, &key, clock()))
+    {
         return Ok(());
     }
     let Some(_in_flight) = IconCacheInFlightGuard::try_start(exe_name) else {
@@ -125,17 +131,20 @@ where
     let Ok(permit) = semaphore.clone().try_acquire_owned() else {
         return Ok(());
     };
+    let remember_failure = |refreshing: bool| {
+        let ttl = if refreshing || app_user_model_id.trim().is_empty() {
+            ICON_NEGATIVE_CACHE_TTL_MS
+        } else {
+            PACKAGED_ICON_NEGATIVE_CACHE_TTL_MS
+        };
+        if let Ok(mut cache) = failures.entries.lock() {
+            remember_icon_failure_in_cache(&mut cache, key.clone(), ttl, clock());
+        }
+    };
     let snapshot = match data.read_icon_cache(exe_name).await {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            remember_icon_failure(
-                exe_name,
-                process_path,
-                app_user_model_id,
-                window_class,
-                true,
-                clock(),
-            );
+            remember_failure(true);
             return Err(error);
         }
     };
@@ -146,35 +155,16 @@ where
     let result = match extract(permit).await {
         Some(icon) if !icon.trim().is_empty() => (snapshot.confirm)(icon, clock()).await,
         _ => {
-            remember_icon_failure(
-                exe_name,
-                process_path,
-                app_user_model_id,
-                window_class,
-                refreshing,
-                clock(),
-            );
+            remember_failure(refreshing);
             return Ok(());
         }
     };
     if let Err(error) = result {
-        remember_icon_failure(
-            exe_name,
-            process_path,
-            app_user_model_id,
-            window_class,
-            refreshing,
-            clock(),
-        );
+        remember_failure(refreshing);
         return Err(error);
     }
-    if let Ok(mut cache) = icon_negative_cache().lock() {
-        cache.remove(&icon_negative_cache_key(
-            exe_name,
-            process_path,
-            app_user_model_id,
-            window_class,
-        ));
+    if let Ok(mut cache) = failures.entries.lock() {
+        cache.remove(&key);
     }
     Ok(())
 }
@@ -215,42 +205,6 @@ fn icon_cache_in_flight() -> &'static Mutex<HashSet<String>> {
 fn icon_cache_semaphore() -> &'static Arc<Semaphore> {
     static ICON_CACHE_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
     ICON_CACHE_SEMAPHORE.get_or_init(|| Arc::new(Semaphore::new(ICON_CACHE_CONCURRENCY_LIMIT)))
-}
-
-fn should_skip_icon_attempt(
-    exe_name: &str,
-    process_path: &str,
-    app_user_model_id: &str,
-    window_class: &str,
-    now_ms: i64,
-) -> bool {
-    let key = icon_negative_cache_key(exe_name, process_path, app_user_model_id, window_class);
-    let Ok(mut cache) = icon_negative_cache().lock() else {
-        return false;
-    };
-    should_skip_icon_attempt_in_cache(&mut cache, &key, now_ms)
-}
-
-fn remember_icon_failure(
-    exe_name: &str,
-    process_path: &str,
-    app_user_model_id: &str,
-    window_class: &str,
-    refreshing: bool,
-    now_ms: i64,
-) {
-    if let Ok(mut cache) = icon_negative_cache().lock() {
-        remember_icon_failure_in_cache(
-            &mut cache,
-            icon_negative_cache_key(exe_name, process_path, app_user_model_id, window_class),
-            if refreshing || app_user_model_id.trim().is_empty() {
-                ICON_NEGATIVE_CACHE_TTL_MS
-            } else {
-                PACKAGED_ICON_NEGATIVE_CACHE_TTL_MS
-            },
-            now_ms,
-        );
-    }
 }
 
 fn icon_negative_cache_key(
@@ -324,7 +278,7 @@ fn remember_icon_failure_in_cache(
 }
 
 pub fn icon_negative_cache_stats(now_ms: i64) -> IconNegativeCacheStats {
-    let Ok(cache) = icon_negative_cache().lock() else {
+    let Ok(cache) = icon_negative_cache().entries.lock() else {
         return IconNegativeCacheStats {
             entries: 0,
             limit: ICON_NEGATIVE_CACHE_LIMIT,
@@ -344,10 +298,9 @@ pub fn icon_negative_cache_stats(now_ms: i64) -> IconNegativeCacheStats {
     }
 }
 
-fn icon_negative_cache() -> &'static Mutex<HashMap<String, IconNegativeCacheEntry>> {
-    static ICON_NEGATIVE_CACHE: OnceLock<Mutex<HashMap<String, IconNegativeCacheEntry>>> =
-        OnceLock::new();
-    ICON_NEGATIVE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn icon_negative_cache() -> &'static IconFailureCache {
+    static ICON_NEGATIVE_CACHE: OnceLock<IconFailureCache> = OnceLock::new();
+    ICON_NEGATIVE_CACHE.get_or_init(IconFailureCache::default)
 }
 
 fn now_ms() -> i64 {

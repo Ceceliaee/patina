@@ -1,5 +1,7 @@
 use crate::data::{schema, tracking_runtime::TrackingRuntimeDataStore};
-use crate::engine::tracking::metadata::{ensure_icon_cache_with, IconMetadataSource};
+use crate::engine::tracking::metadata::{
+    ensure_icon_cache_with, IconFailureCache, IconMetadataSource,
+};
 use sqlx::{Executor, SqlitePool};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -58,6 +60,7 @@ pub(crate) fn verify(executable: &std::path::Path) {
                 identity,
                 || 1_000_000_000_000,
                 &Arc::new(Semaphore::new(1)),
+                &IconFailureCache::default(),
                 |permit| async {
                     let _permit = permit;
                     crate::platform::windows::native_probe::acceptance::extract_icon(

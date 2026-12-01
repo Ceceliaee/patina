@@ -1,6 +1,6 @@
 use crate::data::{schema, tracking_runtime::TrackingRuntimeDataStore};
 use crate::engine::tracking::metadata::{
-    ensure_icon_cache_with, IconMetadataSource, ICON_REFRESH_INTERVAL_MS,
+    ensure_icon_cache_with, IconFailureCache, IconMetadataSource, ICON_REFRESH_INTERVAL_MS,
 };
 use crate::engine::tracking::ports::{TrackingDataError, TrackingDataStore};
 use sqlx::{Executor, SqlitePool};
@@ -41,10 +41,12 @@ async fn fixture(exe: &str, time: Option<i64>) -> (SqlitePool, TrackingRuntimeDa
 
 #[tokio::test]
 async fn refresh_pipeline_preserves_fresh_icons_and_refreshes_only_when_due() {
+    let failures = IconFailureCache::default();
     let exe = "refresh-pipeline.exe";
     let (pool, store) = fixture(exe, Some(100)).await;
     let calls = AtomicUsize::new(0);
     refresh(
+        &failures,
         &store,
         source(exe),
         || 101,
@@ -58,6 +60,7 @@ async fn refresh_pipeline_preserves_fresh_icons_and_refreshes_only_when_due() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let now = 100 + ICON_REFRESH_INTERVAL_MS;
     refresh(
+        &failures,
         &store,
         source(exe),
         || now,
@@ -75,6 +78,7 @@ async fn refresh_pipeline_preserves_fresh_icons_and_refreshes_only_when_due() {
         .unwrap();
     assert_eq!(row, ("new".into(), now));
     refresh(
+        &failures,
         &store,
         source(exe),
         || now + 1,
@@ -87,14 +91,16 @@ async fn refresh_pipeline_preserves_fresh_icons_and_refreshes_only_when_due() {
 
 #[tokio::test]
 async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() {
+    let failures = IconFailureCache::default();
     let exe = "refresh-failure.exe";
     let (pool, store) = fixture(exe, None).await;
     let mut identity = source(exe);
     identity.app_user_model_id = "package!App";
-    refresh(&store, identity, || 10_000, || async { None })
+    refresh(&failures, &store, identity, || 10_000, || async { None })
         .await
         .unwrap();
     refresh(
+        &failures,
         &store,
         identity,
         || 50_000,
@@ -109,6 +115,7 @@ async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() 
             .unwrap();
     assert_eq!(row, ("old".into(), None));
     refresh(
+        &failures,
         &store,
         identity,
         || 10_000 + (60 * 60 * 1000),
@@ -125,12 +132,15 @@ async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() 
 
 #[tokio::test]
 async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
+    let failures = Arc::new(IconFailureCache::default());
     let exe = "refresh-in-flight.exe";
     let (pool, store) = fixture(exe, None).await;
     let (started, ready) = tokio::sync::oneshot::channel();
     let task_store = store.clone();
+    let task_failures = failures.clone();
     let task = tokio::spawn(async move {
         refresh(
+            &task_failures,
             &task_store,
             source(exe),
             || 10,
@@ -143,6 +153,7 @@ async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
     });
     ready.await.unwrap();
     refresh(
+        &failures,
         &store,
         source(exe),
         || 10,
@@ -152,9 +163,15 @@ async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
     .unwrap();
     task.abort();
     let _ = task.await;
-    refresh(&store, source(exe), || 11, || async { Some("new".into()) })
-        .await
-        .unwrap();
+    refresh(
+        &failures,
+        &store,
+        source(exe),
+        || 11,
+        || async { Some("new".into()) },
+    )
+    .await
+    .unwrap();
     assert_eq!(
         store.read_icon_cache(exe).await.unwrap().last_updated,
         Some(Some(11))
@@ -163,6 +180,7 @@ async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
 }
 
 async fn refresh<F, Fut>(
+    failures: &IconFailureCache,
     data: &dyn TrackingDataStore,
     source: IconMetadataSource<'_>,
     clock: impl Fn() -> i64,
@@ -177,6 +195,7 @@ where
         source,
         clock,
         &Arc::new(Semaphore::new(2)),
+        failures,
         |permit| async move {
             let _permit = permit;
             extract().await
@@ -187,6 +206,7 @@ where
 
 #[tokio::test]
 async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
+    let failures = IconFailureCache::default();
     let exe = "refresh-capacity.exe";
     let (pool, store) = fixture(exe, None).await;
     let semaphore = Arc::new(Semaphore::new(1));
@@ -196,6 +216,7 @@ async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
         source(exe),
         || 100,
         &semaphore,
+        &failures,
         |_permit| async { panic!("capacity exhausted") },
     )
     .await
@@ -210,6 +231,7 @@ async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
         source(exe),
         || 100,
         &semaphore,
+        &failures,
         |_permit| async { Some("old".into()) },
     )
     .await
@@ -223,6 +245,7 @@ async fn exhausted_capacity_does_not_mark_confirmation_and_can_retry() {
 
 #[tokio::test]
 async fn refresh_query_cost_and_observable_work_counts() {
+    let failures = IconFailureCache::default();
     let exe = "refresh-measure.exe";
     let (pool, store) = fixture(exe, Some(100)).await;
     let mut tx = pool.begin().await.unwrap();
@@ -247,6 +270,7 @@ async fn refresh_query_cost_and_observable_work_counts() {
         baseline.push(start.elapsed().as_micros());
         let start = std::time::Instant::now();
         refresh(
+            &failures,
             &store,
             source(exe),
             || 101,
@@ -292,18 +316,21 @@ async fn refresh_query_cost_and_observable_work_counts() {
 
 #[tokio::test]
 async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
+    let failures = Arc::new(IconFailureCache::default());
     let (pool, store) = fixture("cancelled-native-icon.exe", None).await;
     let semaphore = Arc::new(Semaphore::new(1));
     let (started, ready) = tokio::sync::oneshot::channel();
     let (release, blocked) = std::sync::mpsc::sync_channel(1);
     let task_store = store.clone();
     let task_semaphore = semaphore.clone();
+    let task_failures = failures.clone();
     let task = tokio::spawn(async move {
         ensure_icon_cache_with(
             &task_store,
             source("cancelled-native-icon.exe"),
             || 100,
             &task_semaphore,
+            &task_failures,
             |permit| async move {
                 crate::engine::tracking::metadata::run_icon_extraction(permit, move || {
                     let _ = started.send(());
@@ -329,6 +356,7 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
             source("new-native-icon.exe"),
             || 101,
             &semaphore,
+            &failures,
             |_permit| async { panic!("cancelled native work allowed replacement work") },
         )
         .await
@@ -357,6 +385,7 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
         source("cancelled-native-icon.exe"),
         || 102,
         &semaphore,
+        &failures,
         |_permit| async { Some("recovered".into()) },
     )
     .await
@@ -374,15 +403,21 @@ async fn cancelled_icon_waiter_keeps_native_capacity_until_worker_finishes() {
 
 #[tokio::test]
 async fn refresh_write_failure_enters_backoff_without_losing_cached_content() {
+    let failures = IconFailureCache::default();
     let exe = "refresh-write-failure.exe";
     let (pool, store) = fixture(exe, None).await;
     pool.execute("CREATE TRIGGER fail_icon_update BEFORE UPDATE ON icon_cache BEGIN SELECT RAISE(ABORT, 'fixture write error'); END;").await.unwrap();
-    assert!(
-        refresh(&store, source(exe), || 10, || async { Some("new".into()) })
-            .await
-            .is_err()
-    );
+    assert!(refresh(
+        &failures,
+        &store,
+        source(exe),
+        || 10,
+        || async { Some("new".into()) }
+    )
+    .await
+    .is_err());
     refresh(
+        &failures,
         &store,
         source(exe),
         || 11,
@@ -406,6 +441,7 @@ async fn refresh_write_failure_enters_backoff_without_losing_cached_content() {
 
 #[tokio::test]
 async fn successful_confirmation_survives_database_reopen() {
+    let failures = IconFailureCache::default();
     let path =
         std::env::temp_dir().join(format!("patina-icon-reopen-{}.sqlite", std::process::id()));
     let options = sqlx::sqlite::SqliteConnectOptions::new()
@@ -421,6 +457,7 @@ async fn successful_confirmation_survives_database_reopen() {
         .unwrap();
     let store = TrackingRuntimeDataStore::new(pool.clone());
     refresh(
+        &failures,
         &store,
         source("reopened.exe"),
         || 100,
@@ -439,6 +476,7 @@ async fn successful_confirmation_survives_database_reopen() {
         .unwrap();
     let store = TrackingRuntimeDataStore::new(reopened.clone());
     refresh(
+        &failures,
         &store,
         source("reopened.exe"),
         || 101,
