@@ -3476,6 +3476,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ico"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e795dff5605e0f04bff85ca41b51a96b83e80b281e96231bcaaf1ac35103371"
+dependencies = [
+ "byteorder",
+ "png 0.17.16",
+]
+
+[[package]]
 name = "icu_calendar"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5209,7 +5219,7 @@ dependencies = [
  "blocking",
  "chrono",
  "embed-resource",
- "image 0.25.10",
+ "ico",
  "patina-activity",
  "patina-desktop-protocol",
  "patina-i18n",

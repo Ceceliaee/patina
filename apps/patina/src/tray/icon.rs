@@ -1,44 +1,59 @@
 use super::{HWND, icon_data};
-use std::cell::Cell;
+use std::{cell::Cell, io::Cursor};
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::UI::{Shell::*, WindowsAndMessaging::*};
-use windows::core::Result;
+use windows::core::{Error, Result};
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Appearance {
     light_taskbar: Option<bool>,
     paused: bool,
+    side: i32,
 }
 
 impl Appearance {
-    fn png(self) -> &'static [u8] {
+    fn bundle(self) -> &'static [u8] {
         match (self.light_taskbar, self.paused) {
             (Some(true), false) => include_bytes!(concat!(
                 env!("PATINA_ICON_DIR"),
-                "/tray/on-light-active.png"
+                "/tray/on-light-active.ico"
             )),
             (Some(true), true) => include_bytes!(concat!(
                 env!("PATINA_ICON_DIR"),
-                "/tray/on-light-paused.png"
+                "/tray/on-light-paused.ico"
             )),
             (Some(false), false) => {
-                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-active.png"))
+                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-active.ico"))
             }
             (Some(false), true) => {
-                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-paused.png"))
+                include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/tray/on-dark-paused.ico"))
             }
-            (None, _) => include_bytes!(concat!(env!("PATINA_ICON_DIR"), "/32x32.png")),
+            (None, _) => include_bytes!(env!("PATINA_SHELL_ICON")),
         }
     }
 
     fn load(self) -> Result<HICON> {
+        let bundle = ico::IconDir::read(Cursor::new(self.bundle()))
+            .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?;
+        let side = self.side as u32;
+        let frame = bundle
+            .entries()
+            .iter()
+            .min_by_key(|entry| {
+                (
+                    entry.width().abs_diff(side),
+                    std::cmp::Reverse(entry.width()),
+                )
+            })
+            .ok_or_else(|| Error::new(E_INVALIDARG, "Empty tray icon"))?;
         unsafe {
             CreateIconFromResourceEx(
-                self.png(),
+                frame.data(),
                 true,
                 0x30000,
-                GetSystemMetrics(SM_CXSMICON),
-                GetSystemMetrics(SM_CYSMICON),
+                self.side,
+                self.side,
                 LR_DEFAULTCOLOR,
             )
         }
@@ -64,6 +79,7 @@ impl TrayIcon {
         let appearance = Appearance {
             light_taskbar: light_taskbar(),
             paused,
+            side: unsafe { GetSystemMetrics(SM_CXSMICON) }.max(1),
         };
         Ok(Self {
             handle: Cell::new(appearance.load()?),
@@ -86,6 +102,7 @@ impl TrayIcon {
         let next = Appearance {
             light_taskbar: light.or(old.light_taskbar),
             paused,
+            side: unsafe { GetSystemMetrics(SM_CXSMICON) }.max(1),
         };
         if next == old {
             return Ok(());
@@ -127,11 +144,20 @@ mod tests {
                 let appearance = Appearance {
                     light_taskbar,
                     paused,
+                    side: 20,
                 };
-                assert!(assets.insert(appearance.png()));
-                let handle = appearance.load().unwrap();
-                unsafe {
-                    DestroyIcon(handle).unwrap();
+                assert!(assets.insert(appearance.bundle()));
+                let bundle = ico::IconDir::read(Cursor::new(appearance.bundle())).unwrap();
+                for side in [16, 20, 24, 28, 32, 36, 40, 48, 56, 64] {
+                    let frame = bundle.entries().iter().find(|e| e.width() == side).unwrap();
+                    assert_eq!(frame.height(), side);
+                    let handle = Appearance {
+                        side: side as i32,
+                        ..appearance
+                    }
+                    .load()
+                    .unwrap();
+                    unsafe { DestroyIcon(handle).unwrap() };
                 }
             }
         }

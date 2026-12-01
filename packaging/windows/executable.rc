@@ -3,6 +3,9 @@
 #define STRING_VALUE(x) STRING_VALUE_(x)
 
 1 ICON "icon.ico"
+#ifdef PATINA_TINTED_TASKBAR
+2 ICON "taskbar.ico"
+#endif
 FONT_LICENSES RCDATA "Font-Licenses.txt"
 
 1 VERSIONINFO

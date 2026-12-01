@@ -405,7 +405,10 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         if msg == WM_TIMECHANGE {
             let _ = tx.try_send(Action::WakeTools);
         }
-        if (matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED) || msg == restart)
+        if (matches!(
+            msg,
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DPICHANGED | WM_DISPLAYCHANGE
+        ) || msg == restart)
             && let Err(e) = icon.update(
                 hwnd,
                 registration.present.get() && msg != restart,

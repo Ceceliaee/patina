@@ -1,25 +1,101 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Patina · 全图重排 · 三档灰蓝</title>
+  <desc>构造层 construction 可单独显示。主圆中心线半径 96，环宽 16。圆点位于钟面 1:45 方向，下方开口沿 5:15 方向平分。辅助层依次给出轴线、圆环、点的间距轨迹、端帽、指针切线和净距。</desc>
   <defs>
-    <filter id="qp-shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#111827" flood-opacity="0.06" />
-    </filter>
-    <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#8D98A9" />
-      <stop offset="52%" stop-color="#657287" />
-      <stop offset="100%" stop-color="#4D5B70" />
-    </linearGradient>
-    <linearGradient id="active-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#4D5B70" />
-      <stop offset="100%" stop-color="#2D3748" />
+    <linearGradient id="orbit-tone" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="196" y2="196">
+      <stop offset="0" stop-color="#778599"/>
+      <stop offset=".5" stop-color="#657287"/>
+      <stop offset="1" stop-color="#59667A"/>
     </linearGradient>
   </defs>
-  <g filter="url(#qp-shadow)" transform="translate(128 128) scale(1.18) translate(-128 -128)">
-    <path d="M 218.21 95.17 A 96 96 0 0 1 189.70 201.54" fill="none" stroke="url(#ring-grad)" stroke-width="16" stroke-linecap="round" />
-    <path d="M 160.83 218.21 A 96 96 0 1 1 160.83 37.79" fill="none" stroke="url(#ring-grad)" stroke-width="16" stroke-linecap="round" />
-    <circle cx="195.88" cy="60.12" r="14" fill="url(#active-grad)" />
-    <path d="M 128 184 L 128 134 Q 128 128 132.24 123.76 L 164 92" fill="none" stroke="url(#active-grad)" stroke-width="16" stroke-linecap="butt" stroke-linejoin="round" />
-    <g transform="translate(164, 92) rotate(-45)">
-      <path d="M 20 0 L -10 -16 L -10 16 Z" fill="url(#active-grad)" stroke="url(#active-grad)" stroke-width="4" stroke-linejoin="round" />
+  <g transform="translate(129.5957 128.4096) scale(1.14) translate(-128 -128)">
+    <g id="mark">
+      <g id="orbit" fill="none" stroke="url(#orbit-tone)" stroke-width="16" stroke-linecap="round">
+        <path d="M220.8706 103.6884 A96 96 0 0 1 179.0058 209.329"/>
+        <path d="M149.4417 221.5749 A96 96 0 1 1 175.5199 44.5862"/>
+      </g>
+      <circle id="record-point" cx="204.1619" cy="69.5589" r="14" fill="#58667A"/>
+      <rect id="shaft" x="113.6532" y="140.7604" width="16" height="42.8788" fill="#4B596D" shape-rendering="crispEdges"/>
+      <path id="hand" d="M121.6532 141.7604 L121.6532 140.7604 A16 16 0 0 1 127.913 128.0668 L162.9075 101.2145" fill="none" stroke="#4B596D" stroke-width="16" stroke-linecap="butt"/>
+      <path id="arrowhead" transform="translate(162.9075 101.2145) rotate(-37.5)" d="M20 0 L-10 -16 L-10 16 Z" fill="#4B596D" stroke="#4B596D" stroke-width="4" stroke-linejoin="round"/>
+    </g>
+    <g id="construction" display="none" fill="none">
+    <g id="chart-axes" stroke="#92A1A2" stroke-width=".28" stroke-dasharray="1.8 1.6">
+      <path d="M8 128 L248 128"/>
+      <path d="M128 8 L128 248"/>
+    </g>
+    <g id="radial-axes" stroke="#668C9C" stroke-width=".32">
+      <path d="M39.1444 196.1813 L223.2024 54.9486"/>
+      <path d="M85.1395 24.5255 L173.922 238.8655"/>
+      <path d="M128 128 L183.4399 30.6839"/>
+      <path d="M128 128 L236.349 99.6364"/>
+      <path d="M128 128 L187.5068 222.8838"/>
+      <path d="M128 128 L153.0153 237.1707"/>
+    </g>
+    <g id="orbit-envelopes" stroke="#477D73" stroke-width=".42">
+      <circle cx="128" cy="128" r="88"/>
+      <circle cx="128" cy="128" r="96"/>
+      <circle cx="128" cy="128" r="104"/>
+    </g>
+    <g id="tail-and-tip-radii" stroke="#668C9C" stroke-width=".34" stroke-dasharray="1.9 1.15">
+      <circle cx="128" cy="128" r="56"/>
+      <circle cx="128" cy="128" r="66"/>
+    </g>
+    <g id="record-point-loci" stroke="#BD663E" stroke-width=".52">
+      <circle cx="204.1619" cy="69.5589" r="14"/>
+      <circle cx="204.1619" cy="69.5589" r="30"/>
+      <circle cx="204.1619" cy="69.5589" r="38"/>
+    </g>
+    <g id="round-endcaps" stroke="#477D73" stroke-width=".5">
+      <circle cx="175.5199" cy="44.5862" r="8"/>
+      <circle cx="220.8706" cy="103.6884" r="8"/>
+      <circle cx="179.0058" cy="209.329" r="8"/>
+      <circle cx="149.4417" cy="221.5749" r="8"/>
+    </g>
+    <g id="lower-spacing-locus" stroke="#668C9C" stroke-width=".4">
+      <circle cx="179.0058" cy="209.329" r="32"/>
+      <path d="M190.0924 204.7368 L136.5074 226.9324"/>
+    </g>
+    <g id="bend-tangents" stroke="#477D73" stroke-width=".38">
+      <circle cx="137.6532" cy="140.7604" r="8"/>
+      <circle cx="137.6532" cy="140.7604" r="16"/>
+      <circle cx="137.6532" cy="140.7604" r="24"/>
+      <path d="M113.6532 100 L113.6532 205"/>
+      <path d="M121.6532 100 L121.6532 205"/>
+      <path d="M129.6532 100 L129.6532 205"/>
+      <path d="M103.2961 136.8722 L208.0187 56.5157"/>
+      <path d="M113.0363 149.5659 L217.7589 69.2094"/>
+      <path d="M137.6532 140.7604 L121.6532 140.7604"/>
+      <path d="M137.6532 140.7604 L127.913 128.0668"/>
+      <path d="M106.6532 183.6392 L136.6532 183.6392"/>
+    </g>
+    <g id="visible-gaps" stroke="#BD663E" stroke-width=".95">
+      <path d="M181.5498 49.8436 L193.6096 60.3584"/>
+      <path d="M182.437 48.8261 L180.6626 50.8612"/>
+      <path d="M194.4968 59.3409 L192.7224 61.376"/>
+      <path d="M210.3177 82.1329 L217.353 96.5032"/>
+      <path d="M211.5302 81.5393 L209.1052 82.7265"/>
+      <path d="M218.5655 95.9096 L216.1405 97.0968"/>
+      <path d="M171.6148 212.3905 L156.8327 218.5134"/>
+      <path d="M172.1314 213.6377 L171.0982 211.1432"/>
+      <path d="M157.3494 219.7606 L156.3161 217.2662"/>
+      <path d="M180.3613 87.8217 L193.055 78.0816"/>
+      <path d="M179.5395 86.7507 L181.1831 88.8928"/>
+      <path d="M192.2331 77.0105 L193.8768 79.1526"/>
+    </g>
+    <g id="centres-and-tangencies" stroke="#477D73" stroke-width=".55">
+      <path d="M126.15 128 L129.85 128"/><path d="M128 126.15 L128 129.85"/>
+      <path d="M202.3119 69.5589 L206.0119 69.5589"/><path d="M204.1619 67.7089 L204.1619 71.4089"/>
+      <path d="M162.8876 216.6924 L166.5876 216.6924"/><path d="M164.7376 214.8424 L164.7376 218.5424"/>
+      <path d="M135.8032 140.7604 L139.5032 140.7604"/><path d="M137.6532 138.9104 L137.6532 142.6104"/>
+      <path d="M119.8032 140.7604 L123.5032 140.7604"/><path d="M121.6532 138.9104 L121.6532 142.6104"/>
+      <path d="M126.063 128.0668 L129.763 128.0668"/><path d="M127.913 126.2168 L127.913 129.9168"/>
+      <path d="M173.6699 44.5862 L177.3699 44.5862"/><path d="M175.5199 42.7362 L175.5199 46.4362"/>
+      <path d="M219.0206 103.6884 L222.7206 103.6884"/><path d="M220.8706 101.8384 L220.8706 105.5384"/>
+      <path d="M177.1558 209.329 L180.8558 209.329"/><path d="M179.0058 207.479 L179.0058 211.179"/>
+      <path d="M147.5917 221.5749 L151.2917 221.5749"/><path d="M149.4417 219.7249 L149.4417 223.4249"/>
+      <path d="M119.8032 183.6392 L123.5032 183.6392"/><path d="M121.6532 181.7892 L121.6532 185.4892"/>
+    </g>
     </g>
   </g>
 </svg>

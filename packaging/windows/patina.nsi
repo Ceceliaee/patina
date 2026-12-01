@@ -50,8 +50,8 @@ VIAddVersionKey /LANG=1033 "CompanyName" "Ceceliaee"
 VIAddVersionKey /LANG=1033 "FileDescription" "Patina Installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Ceceliaee"
-Icon "..\..\apps\patina\assets\icons\icon.ico"
-UninstallIcon "..\..\apps\patina\assets\icons\icon.ico"
+!define MUI_ICON "..\..\apps\patina\assets\icons\icon.ico"
+!define MUI_UNICON "${MUI_ICON}"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALLATION_ID}"
 
 Var UpdatePid

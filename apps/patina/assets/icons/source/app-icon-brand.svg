@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Patina · 全图重排 · 三档灰蓝</title>
   <defs>
-    <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#8D98A9" />
-      <stop offset="52%" stop-color="#657287" />
-      <stop offset="100%" stop-color="#4D5B70" />
-    </linearGradient>
-    <linearGradient id="active-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#4D5B70" />
-      <stop offset="100%" stop-color="#2D3748" />
+    <linearGradient id="orbit-tone" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="196" y2="196">
+      <stop offset="0" stop-color="#778599"/>
+      <stop offset=".5" stop-color="#657287"/>
+      <stop offset="1" stop-color="#59667A"/>
     </linearGradient>
   </defs>
-  <g transform="translate(128 128) scale(1.18) translate(-128 -128)">
-    <path d="M 218.21 95.17 A 96 96 0 0 1 189.70 201.54" fill="none" stroke="url(#ring-grad)" stroke-width="16" stroke-linecap="round" />
-    <path d="M 160.83 218.21 A 96 96 0 1 1 160.83 37.79" fill="none" stroke="url(#ring-grad)" stroke-width="16" stroke-linecap="round" />
-    <circle cx="195.88" cy="60.12" r="14" fill="url(#active-grad)" />
-    <path d="M 128 184 L 128 134 Q 128 128 132.24 123.76 L 164 92" fill="none" stroke="url(#active-grad)" stroke-width="16" stroke-linecap="butt" stroke-linejoin="round" />
-    <g transform="translate(164, 92) rotate(-45)">
-      <path d="M 20 0 L -10 -16 L -10 16 Z" fill="url(#active-grad)" stroke="url(#active-grad)" stroke-width="4" stroke-linejoin="round" />
+  <g transform="translate(129.5957 128.4096) scale(1.14) translate(-128 -128)">
+    <g id="mark">
+      <g id="orbit" fill="none" stroke="url(#orbit-tone)" stroke-width="16" stroke-linecap="round">
+        <path d="M220.8706 103.6884 A96 96 0 0 1 179.0058 209.329"/>
+        <path d="M149.4417 221.5749 A96 96 0 1 1 175.5199 44.5862"/>
+      </g>
+      <circle id="record-point" cx="204.1619" cy="69.5589" r="14" fill="#58667A"/>
+      <rect id="shaft" x="113.6532" y="140.7604" width="16" height="42.8788" fill="#4B596D" shape-rendering="crispEdges"/>
+      <path id="hand" d="M121.6532 141.7604 L121.6532 140.7604 A16 16 0 0 1 127.913 128.0668 L162.9075 101.2145" fill="none" stroke="#4B596D" stroke-width="16" stroke-linecap="butt"/>
+      <path id="arrowhead" transform="translate(162.9075 101.2145) rotate(-37.5)" d="M20 0 L-10 -16 L-10 16 Z" fill="#4B596D" stroke="#4B596D" stroke-width="4" stroke-linejoin="round"/>
     </g>
   </g>
 </svg>
