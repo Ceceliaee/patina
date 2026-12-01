@@ -26,6 +26,30 @@ App note en: TBD.
 
 ### Internal
 
+## [2.1.0] - 2026-12-01
+
+Release: 在「数据 → 标题」可以查看每个窗口标题的累计前台用时和每次使用的时段。此版本还更新了应用、安装程序和托盘图标，并修复了部分进程用时归错类别的问题。
+App note: 在「数据 → 标题」可以查看每个窗口标题的累计前台用时和每次使用的时段。此版本还更新了应用、安装程序和托盘图标，并修复了部分进程用时归错类别的问题。
+App note en: In Data → Titles, you can see how long each window title was in the foreground and when each visit took place. This release also updates the app, installer, and tray icons and fixes time being counted under the wrong category for some processes.
+
+### Added
+
+- 新增「数据 → 标题」用时排行。同一应用多次显示相同窗口标题时，前台用时按所选日期范围合计。可按标题或应用名搜索，点击用时旁的箭头查看每次使用的时段。Refs [#72](https://github.com/Ceceliaee/patina/issues/72)
+- 在标题排行中，悬停在应用图标上可看到标题记录开关。关闭后，该应用已记录的标题仍可查看。开关状态与分类页同步。
+
+### Changed
+
+- 更新应用、安装程序和系统托盘图标。标题栏、侧栏、关于页及 Windows 图标的指针竖边按显示尺寸对齐像素。托盘图标随任务栏背景切换配色，记录时指针更醒目，暂停时呈中性灰。
+- 应用详情和标题排行会省略窗口标题末尾重复的应用名，保留文件名和工作区名。仅含应用名的标题会隐藏，对应时长仍计入应用用时。
+
+### Fixed
+
+- 修复分类和统计可能给 `.game` 等进程名误加 `.exe`、导致用时归错类别的问题。分类和统计现在优先使用实际记录的完整进程名。
+
+### Internal
+
+- Windows 桌面版使用 Rust 1.100.1 编译。安装包和安装、升级测试统一使用 NSIS 3.13。
+
 ## [2.0.3] - 2026-11-30
 
 Release: Patina 默认随 Windows 登录启动，保留用户已保存的选择，并修复部分用户升级后自启开关状态异常和启动项重复的问题。
