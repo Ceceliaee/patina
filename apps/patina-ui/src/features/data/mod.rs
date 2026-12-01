@@ -25,7 +25,9 @@ pub(crate) use snapshot::DataCache;
 use snapshot::DataFrame;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
+mod titles;
 mod trend;
+use patina_activity_model::views::preferences::DataView;
 use range_picker::{RangeControl, RangePicker, RangeTarget};
 
 fn noon(date: NaiveDate) -> Option<i64> {
@@ -43,9 +45,11 @@ pub(crate) struct DataPage {
     client: Rc<Client>,
     refresh_timer: Option<Task<()>>,
     frame: Option<DataFrame>,
+    presented: Option<DataView>,
     cache: DataCache,
     web_enabled: Option<bool>,
-    view_focus: [FocusHandle; 2],
+    view_focus: [FocusHandle; 3],
+    titles: titles::Titles,
     overview_year: Option<i32>,
     heat_focus: std::cell::RefCell<HashMap<&'static str, heatmap::HeatmapFocus>>,
     weekly: bool,
@@ -74,15 +78,36 @@ pub(crate) struct DataPage {
 impl EventEmitter<OpenHistoryDay> for DataPage {}
 
 impl DataPage {
+    fn displayed_view(&self) -> DataView {
+        self.presented
+            .unwrap_or(self.client.navigation.get().data_view)
+    }
+
+    fn select_titles(&mut self, cx: &mut Context<Self>) {
+        let current = self.client.navigation.get();
+        if current.data_view != DataView::Titles {
+            self.client.remember_navigation(MainNavigation {
+                data_view: DataView::Titles,
+                ..current
+            });
+        }
+        self.load_panel(false, cx);
+    }
+
     fn select_view(&mut self, detailed: bool, cx: &mut Context<Self>) {
         self.select_panel(detailed, self.client.navigation.get().data_kind, cx);
     }
 
     fn select_panel(&mut self, detailed: bool, kind: SeriesKind, cx: &mut Context<Self>) {
         let current = self.client.navigation.get();
-        if current.data_detailed != detailed || current.data_kind != kind {
+        let data_view = if detailed {
+            DataView::Detail
+        } else {
+            DataView::Overview
+        };
+        if current.data_view != data_view || current.data_kind != kind {
             self.client.remember_navigation(MainNavigation {
-                data_detailed: detailed,
+                data_view,
                 data_kind: kind,
                 ..current
             });
@@ -145,7 +170,7 @@ impl DataPage {
 
     pub(crate) fn new(
         client: Rc<Client>,
-        cache: DataCache,
+        mut cache: DataCache,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -162,14 +187,17 @@ impl DataPage {
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
             search
         });
+        let titles = titles::Titles::new(cache.titles.take(), win, cx);
         let mut this = Self {
             quick_edit: None,
             client,
             refresh_timer: None,
             frame: None,
+            presented: None,
             cache,
             web_enabled: None,
             view_focus: std::array::from_fn(|_| cx.focus_handle()),
+            titles,
             overview_year: None,
             heat_focus: Default::default(),
             weekly: false,
@@ -221,6 +249,10 @@ impl DataPage {
         this
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.client.navigation.get().data_view == DataView::Titles {
+            self.load_panel(true, cx);
+            return;
+        }
         let read = self.client.history_modes(None);
         self.modes_read = Some(cx.spawn(async move |view, cx| {
             let result = read.await;
@@ -230,7 +262,7 @@ impl DataPage {
                 if let Ok((_, enabled)) = result {
                     this.web_enabled = Some(enabled);
                 }
-                if this.client.navigation.get().data_detailed
+                if this.client.navigation.get().data_view == DataView::Detail
                     && (previous.is_none() || previous != this.detail_kind())
                 {
                     this.load_panel(previous.is_none(), cx);
@@ -492,30 +524,47 @@ impl Render for DataPage {
         let colors = self.client.palette(win);
 
         let mut page = shell(colors);
-        let requested_detail = self.client.navigation.get().data_detailed;
-        let detailed = self
-            .frame
-            .as_ref()
-            .map_or(requested_detail, |frame| frame.request.detailed);
+        let requested_view = self.client.navigation.get().data_view;
+        let displayed = self.displayed_view();
+        let detailed = displayed == DataView::Detail;
 
         let view = cx.weak_entity();
         let view_switch = quietpro::page_tabs(
             ("data-view", tr("data.title")),
-            std::array::from_fn::<_, 2, _>(|i| {
-                let (detailed, key) =
-                    [(false, "data.overview"), (true, "data.detailedAnalysis")][i];
-                (detailed, tr(key), None, self.view_focus[i].clone())
-            }),
+            [
+                (DataView::Overview, "data.overview"),
+                (DataView::Detail, "data.detailedAnalysis"),
+                (DataView::Titles, "data.titles"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (view, key))| (view, tr(key), None, self.view_focus[i].clone())),
             quietpro::SegmentSelection {
-                displayed: detailed,
-                requested: requested_detail,
+                displayed,
+                requested: requested_view,
             },
             colors,
-            move |detailed, win, cx| {
+            move |tab, win, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    if this.client.navigation.get().data_detailed != detailed {
+                    let current = this.client.navigation.get();
+                    if current.data_view != tab {
                         this.close_range(false, win, cx);
-                        this.select_view(detailed, cx);
+                        if tab == DataView::Titles && current.data_view == DataView::Overview {
+                            this.ranges[RangeTarget::Destination as usize].selection =
+                                this.ranges[RangeTarget::Overview as usize].selection;
+                        }
+                        if current.data_view == DataView::Titles && tab == DataView::Overview {
+                            this.ranges[RangeTarget::Overview as usize].selection =
+                                this.ranges[RangeTarget::Destination as usize].selection;
+                        }
+                        if tab == DataView::Titles {
+                            this.select_titles(cx);
+                        } else {
+                            this.select_view(tab == DataView::Detail, cx);
+                            if current.data_view == DataView::Titles && this.web_enabled.is_none() {
+                                this.refresh(cx);
+                            }
+                        }
                     }
                 });
             },
@@ -524,6 +573,26 @@ impl Render for DataPage {
             page_title_row(tr("data.title"), quietpro::Icon::ChartSpline, colors)
                 .child(view_switch),
         );
+        if self.error {
+            let (message, id) = if requested_view == DataView::Titles {
+                ("data.titleError", "title-retry")
+            } else {
+                ("destinationDetail.dayError", "retry")
+            };
+            page = page.child(label(tr(message)).test_support()).child(
+                quietpro::text_button(id, tr("common.retry"), colors, true)
+                    .accessibility_label(tr("common.retry"))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            );
+        }
+        if displayed == DataView::Titles {
+            page = page.child(self.title_panel(colors, win, cx));
+            return if self.range_picker.is_some() {
+                page.child(self.range_popup(colors, win, cx))
+            } else {
+                page
+            };
+        }
         let mode_options = [
             (SeriesKind::App, "data.destinationApp"),
             (SeriesKind::Category, "data.destinationCategory"),
@@ -552,14 +621,6 @@ impl Render for DataPage {
             },
         );
 
-        if self.error {
-            page = page.child(label(tr("destinationDetail.dayError"))).child({
-                let accessible_name = tr("common.retry");
-                quietpro::text_button("retry", tr("common.retry"), colors, true)
-                    .accessibility_label(accessible_name)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-            });
-        }
         if self.frame.is_none() {
             return page;
         }

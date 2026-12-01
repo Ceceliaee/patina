@@ -37,7 +37,11 @@ pub fn object_list_item(
                 .inset_0()
                 .text_color(c.secondary.opacity(if selected { 0.08 } else { 0. }))
                 .group_hover(GROUP, move |s| {
-                    s.text_color(c.secondary.opacity(if selected { 0.10 } else { 0.04 }))
+                    s.text_color(if selected {
+                        c.secondary.opacity(0.10)
+                    } else {
+                        c.list_row_hover()
+                    })
                 })
                 .group_active(GROUP, move |s| s.text_color(c.secondary.opacity(0.12)))
                 .child(crate::continuous_corner_layer(px(16.), px(1.))),

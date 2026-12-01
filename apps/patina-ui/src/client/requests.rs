@@ -15,12 +15,20 @@ impl Client {
     ) -> impl Future<Output = Result<DaySummary, RequestError>> + 'static {
         self.request(WindowRequest::Today)
     }
+
     pub(crate) fn trends(
         &self,
         range: Option<(i64, i64)>,
         kind: patina_activity_model::SeriesKind,
     ) -> impl Future<Output = Result<patina_activity_model::Trends, RequestError>> + 'static {
         self.request(WindowRequest::Trends(range, kind))
+    }
+    pub(crate) fn title_usage(
+        &self,
+        range: Option<(i64, i64)>,
+    ) -> impl Future<Output = Result<model::window_titles::TitleReport, RequestError>> + 'static
+    {
+        self.request(WindowRequest::TitleUsage(range))
     }
     pub(crate) fn history(
         &self,

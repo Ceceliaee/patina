@@ -266,7 +266,11 @@ async fn write_main_navigation(
          ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
     )
     .bind(serde_json::to_string(&navigation.section).map_err(|e| e.to_string())?)
-    .bind(if navigation.data_detailed { "1" } else { "0" })
+    .bind(match navigation.data_view {
+        patina_activity_model::views::preferences::DataView::Overview => "0",
+        patina_activity_model::views::preferences::DataView::Detail => "1",
+        patina_activity_model::views::preferences::DataView::Titles => "titles",
+    })
     .bind(serde_json::to_string(&navigation.data_kind).map_err(|e| e.to_string())?)
     .bind(if navigation.sidebar_labels { "1" } else { "0" })
     .bind(if navigation.hourly_by_category {
@@ -359,15 +363,15 @@ impl Preferences {
             .await
             .map_err(|e| e.to_string())?;
         }
-        let (saved, data_detailed, data_kind, sidebar_labels, hourly_by_category): (
+        let (saved, data_view, data_kind, sidebar_labels, hourly_by_category): (
             Option<String>,
-            bool,
+            Option<String>,
             Option<String>,
             bool,
             bool,
         ) = sqlx::query_as(
             "SELECT (SELECT value FROM settings WHERE key='__ui_main_section'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='__ui_data_detailed' AND value='1'),
+                    (SELECT value FROM settings WHERE key='__ui_data_detailed'),
                     (SELECT value FROM settings WHERE key='__ui_data_kind'),
                     EXISTS(SELECT 1 FROM settings WHERE key='__ui_sidebar_labels' AND value='1'),
                     EXISTS(SELECT 1 FROM settings WHERE key='hourly_activity_chart_mode' AND value='category')",
@@ -379,7 +383,11 @@ impl Preferences {
             section: saved
                 .and_then(|page| serde_json::from_str(&page).ok())
                 .unwrap_or_default(),
-            data_detailed,
+            data_view: match data_view.as_deref() {
+                Some("1") => patina_activity_model::views::preferences::DataView::Detail,
+                Some("titles") => patina_activity_model::views::preferences::DataView::Titles,
+                _ => Default::default(),
+            },
             data_kind: data_kind
                 .and_then(|v| serde_json::from_str(&v).ok())
                 .unwrap_or_default(),

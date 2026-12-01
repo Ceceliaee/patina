@@ -22,6 +22,9 @@ fn site_source(series: &Series) -> Option<&str> {
 }
 
 impl IconCache {
+    pub(super) fn app(&self, key: &str) -> Option<&SourceIcon> {
+        self.apps.get(key)?.as_ref()
+    }
     pub(super) fn trim(&mut self, kind: SeriesKind) {
         let mut budget = crate::features::source_icon::cache::RetainedIcons::default();
         if kind == SeriesKind::Web {
@@ -58,8 +61,9 @@ impl IconCache {
     pub(super) fn retain_sources<'a>(
         &mut self,
         trends: impl Iterator<Item = (SeriesKind, &'a Trends)>,
+        title_apps: impl Iterator<Item = &'a str>,
     ) {
-        let mut apps = std::collections::HashSet::new();
+        let mut apps: std::collections::HashSet<_> = title_apps.collect();
         let mut sites = std::collections::HashSet::new();
         for (kind, trend) in trends {
             match kind {
@@ -148,28 +152,43 @@ impl DataPage {
                 ),
             );
         }
-        let keys: Vec<_> = trend
-            .series
-            .iter()
-            .filter(|s| {
-                s.key != "activity:anonymous" && !self.cache.icons.apps.contains_key(&s.key)
-            })
-            .map(|s| s.key.clone())
-            .collect();
-        let read = crate::features::source_icon::cache::read_apps(
-            self.client.clone(),
-            keys,
+        self.prepare_app_icons(
+            trend.series.iter().map(|s| s.key.as_str()),
             self.visible_series(kind, trend, cx)
                 .iter()
                 .map(|s| s.key.to_lowercase())
                 .collect(),
+            cx,
+        )
+    }
+
+    pub(super) fn prepare_app_icons<'a>(
+        &self,
+        apps: impl Iterator<Item = &'a str>,
+        visible: std::collections::HashSet<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        let keys: Vec<_> = apps
+            .filter(|&key| key != "activity:anonymous" && !self.cache.icons.apps.contains_key(key))
+            .map(str::to_owned)
+            .collect();
+        if keys.is_empty() {
+            return None;
+        }
+        let read = crate::features::source_icon::cache::read_apps(
+            self.client.clone(),
+            keys,
+            visible,
             self.cache.icons.apps.values().flatten().cloned().collect(),
-            executor,
-            renderer,
+            cx.background_executor().clone(),
+            cx.svg_renderer(),
         );
         Some(cx.spawn(async move |view, cx| {
             if let Ok(icons) = read.await {
-                let _ = view.update(cx, |this, _| this.cache.icons.apps.extend(icons));
+                let _ = view.update(cx, |this, cx| {
+                    this.cache.icons.apps.extend(icons);
+                    cx.notify();
+                });
             }
         }))
     }

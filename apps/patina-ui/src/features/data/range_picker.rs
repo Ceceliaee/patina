@@ -237,7 +237,11 @@ impl DataPage {
         self.ranges[target as usize].selection = selection;
         self.close_range(false, win, cx);
         win.focus(&self.ranges[target as usize].focus, cx);
-        self.select_view(target == RangeTarget::Destination, cx);
+        if self.displayed_view() == super::DataView::Titles {
+            self.select_titles(cx);
+        } else {
+            self.select_view(target == RangeTarget::Destination, cx);
+        }
         cx.notify();
     }
 
@@ -251,7 +255,11 @@ impl DataPage {
         let picker = self.range_picker.as_ref().filter(|p| p.target == target);
         let locale = self.client.locale.get();
         let today = Local::now().date_naive();
-        let shown = self.frame.as_ref().unwrap().request.selection;
+        let shown = match self.presented {
+            Some(super::DataView::Titles) => self.titles.selection().unwrap_or(control.selection),
+            Some(_) => self.frame.as_ref().unwrap().request.selection,
+            None => control.selection,
+        };
         let caption = picker.map_or_else(
             || shown.label(locale, today),
             |p| {

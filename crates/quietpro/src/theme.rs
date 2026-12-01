@@ -99,6 +99,10 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn list_row_hover(self) -> Rgba {
+        self.secondary.opacity(0.04)
+    }
+
     pub fn for_scheme(dark: bool, scheme: &str) -> Self {
         let library = ThemePreset::library(dark);
         let Some(p) = library.get(scheme).filter(|_| scheme != "default") else {

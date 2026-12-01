@@ -12,9 +12,18 @@ pub enum MainSection {
 }
 
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum DataView {
+    #[default]
+    Overview,
+    Detail,
+    Titles,
+}
+
+#[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct MainNavigation {
     pub section: MainSection,
-    pub data_detailed: bool,
+    #[serde(default)]
+    pub data_view: DataView,
     pub data_kind: super::analysis::SeriesKind,
     pub sidebar_labels: bool,
     pub hourly_by_category: bool,

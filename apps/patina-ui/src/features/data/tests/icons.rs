@@ -144,7 +144,7 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
     for kind in [SeriesKind::App, SeriesKind::Web] {
         assert!(matches!(
             requests.try_recv(),
-            Ok(FromWindow::Navigation(nav)) if nav.data_detailed && nav.data_kind == kind
+            Ok(FromWindow::Navigation(nav)) if nav.data_view==crate::features::data::DataView::Detail && nav.data_kind == kind
         ));
     }
     assert!(

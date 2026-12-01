@@ -43,6 +43,7 @@ pub(crate) struct DataCache {
     version: Option<(NaiveDate, Locale, u64)>,
     entries: Vec<(Query, Rc<Trends>)>,
     pub(super) icons: IconCache,
+    pub(super) titles: Option<super::titles::TitleFrame>,
 }
 
 impl DataCache {
@@ -104,16 +105,17 @@ impl DataPage {
     }
 
     pub(crate) fn ready_to_present(&self) -> bool {
-        self.frame.is_some() || self.error
+        self.presented.is_some() || self.error
     }
 
     pub(crate) fn take_cache(&mut self) -> DataCache {
+        self.cache.titles = self.titles.frame.take();
         self.cache.icons.trim(self.data_kind);
         mem::take(&mut self.cache)
     }
 
     fn panel_request(&self, today: NaiveDate) -> Option<PanelRequest> {
-        let detailed = self.client.navigation.get().data_detailed;
+        let detailed = self.client.navigation.get().data_view == super::DataView::Detail;
         let (target, kind, year) = if detailed {
             (
                 RangeTarget::Destination,
@@ -148,7 +150,14 @@ impl DataPage {
                 ..Default::default()
             };
             self.read = None;
+            self.titles.pending = None;
         }
+        if self.client.navigation.get().data_view == super::DataView::Titles {
+            self.read = None;
+            self.load_titles(refresh, cx);
+            return;
+        }
+        self.titles.pending = None;
         let Some(request) = self.panel_request(stamp.0) else {
             self.read = None;
             self.error = self.modes_read.is_none();
@@ -215,9 +224,7 @@ impl DataPage {
                         Ok((trend, heat)) => {
                             this.cache.store(request.trend, trend.clone());
                             this.cache.store(request.heat, heat.clone());
-                            this.cache.icons.retain_sources(
-                                this.cache.entries.iter().map(|(q, t)| (q.kind, t.as_ref())),
-                            );
+                            this.retain_data_icons();
                             this.present_frame(request, trend, heat, cx);
                         }
                         Err(_) => {
@@ -319,6 +326,21 @@ impl DataPage {
             icons,
             revision,
         });
+        self.presented = Some(if request.detailed {
+            super::DataView::Detail
+        } else {
+            super::DataView::Overview
+        });
         cx.notify();
+    }
+
+    pub(super) fn retain_data_icons(&mut self) {
+        self.cache.icons.retain_sources(
+            self.cache.entries.iter().map(|(q, t)| (q.kind, t.as_ref())),
+            self.titles
+                .report()
+                .into_iter()
+                .flat_map(|r| r.capture.keys().map(String::as_str)),
+        );
     }
 }

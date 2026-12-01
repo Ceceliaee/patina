@@ -1,0 +1,628 @@
+use super::*;
+use crate::features::page_controls::title_details;
+use gpui_kit::base::{Popover, TestSupportExt};
+use patina_activity_model::{
+    AppEdit, Locale,
+    window_titles::{TitleReport, TitleUsage},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct TitleQuery {
+    selection: range_picker::RangeSelection,
+    day: NaiveDate,
+    locale: Locale,
+    revision: u64,
+}
+pub(super) struct TitleFrame {
+    query: TitleQuery,
+    report: TitleReport,
+    search_keys: Vec<(String, String)>,
+}
+pub(super) struct Titles {
+    pub(super) frame: Option<TitleFrame>,
+    search: Entity<InputState>,
+    pub(super) pending: Option<(TitleQuery, Task<()>)>,
+    saving_policy: bool,
+    policy_error: bool,
+    scroll: UniformListScrollHandle,
+    filtered: Option<(String, Rc<Vec<usize>>)>,
+}
+
+const ROW_HEIGHT: f32 = 40.;
+const COLUMN_PADDING: f32 = 8.;
+
+pub(super) fn single_line_label(value: SharedString, colors: quietpro::Palette) -> Stateful<Div> {
+    let text = StyledText::new(value.clone());
+    let layout = text.layout().clone();
+    div()
+        .id(value.clone())
+        .role(Role::Label)
+        .aria_value(value.clone())
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(
+            InteractiveText::new("cell-text", text).tooltip(move |_, _, cx| {
+                (layout.text() != value.as_ref()).then(|| {
+                    let bounds = layout.bounds();
+                    let row = Bounds::centered_at(
+                        bounds.center(),
+                        size(bounds.size.width, px(ROW_HEIGHT)),
+                    );
+                    cx.new(|_| quietpro::TextTooltip(value.clone(), colors, row))
+                        .into()
+                })
+            }),
+        )
+}
+
+fn title_columns(
+    app: impl IntoElement + Styled,
+    title: impl IntoElement,
+    time: impl IntoElement,
+) -> Div {
+    let column = |share| div().w(relative(share)).min_w_0().px(px(COLUMN_PADDING));
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .child(column(0.10).flex().justify_center().child(app.min_w_0()))
+        .child(column(0.75).child(title))
+        .child(column(0.15).flex().justify_center().child(time))
+}
+
+impl Titles {
+    pub(super) fn new(
+        frame: Option<TitleFrame>,
+        win: &mut Window,
+        cx: &mut Context<DataPage>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(win, cx));
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        Self {
+            frame,
+            search,
+            pending: None,
+            saving_policy: false,
+            policy_error: false,
+            scroll: UniformListScrollHandle::new(),
+            filtered: None,
+        }
+    }
+    pub(super) fn report(&self) -> Option<&TitleReport> {
+        self.frame.as_ref().map(|f| &f.report)
+    }
+    pub(super) fn selection(&self) -> Option<range_picker::RangeSelection> {
+        self.frame.as_ref().map(|f| f.query.selection)
+    }
+    fn set_report(&mut self, query: TitleQuery, report: TitleReport) {
+        let search_keys = report
+            .rows
+            .iter()
+            .map(|r| (r.title.to_lowercase(), r.name.to_lowercase()))
+            .collect();
+        self.frame = Some(TitleFrame {
+            query,
+            report,
+            search_keys,
+        });
+        self.filtered = None;
+    }
+    fn lines(&mut self, query: &str) -> Rc<Vec<usize>> {
+        if let Some((previous, lines)) = &self.filtered
+            && previous == query
+        {
+            return Rc::clone(lines);
+        }
+        let lines = Rc::new(
+            self.frame
+                .as_ref()
+                .expect("displayed title frame")
+                .search_keys
+                .iter()
+                .enumerate()
+                .filter(|(_, (title, name))| title.contains(query) || name.contains(query))
+                .map(|(idx, _)| idx)
+                .collect(),
+        );
+        self.filtered = Some((query.to_owned(), Rc::clone(&lines)));
+        lines
+    }
+}
+
+impl DataPage {
+    fn title_intervals(
+        &self,
+        idx: usize,
+        row: &TitleUsage,
+        c: quietpro::Palette,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let locale = self.client.locale.get();
+        let count = row.intervals.len();
+        let name = SharedString::from(format!(
+            "{} ･ {} ･ {}",
+            text(locale, "history.titleDetails"),
+            row.title,
+            row.name
+        ));
+        let bounds = win.use_keyed_state(("title-toggle-bounds", idx), cx, |_, _| {
+            Bounds::<Pixels>::default()
+        });
+        let anchor = if title_details::opens_above(*bounds.read(cx), win.viewport_size(), count) {
+            Anchor::BottomRight
+        } else {
+            Anchor::TopRight
+        };
+        let render_intervals = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            let Some(row) = this.titles.report().and_then(|report| report.rows.get(idx)) else {
+                return Vec::new();
+            };
+            range
+                .filter_map(|index| {
+                    let span = row.intervals.get(index)?;
+                    let mut date = stamp(span.start, "%Y-%m-%d");
+                    let end_date = stamp(span.end, "%Y-%m-%d");
+                    if date != end_date {
+                        date = format!("{date} – {end_date}");
+                    }
+                    let source = this.title_app_icon(
+                        ("usage-source-icon", index).into(),
+                        &patina_activity_model::classification::canonical_exe(&span.source),
+                        &span.source,
+                        c,
+                        cx,
+                    );
+                    Some(
+                        div().pb(px(title_details::ROW_GAP)).child(
+                            title_details::card(c)
+                                .id(("usage-interval", index))
+                                .child(source)
+                                .child(
+                                    single_line_label(date.into(), c)
+                                        .test_support()
+                                        .flex_1()
+                                        .min_w_0(),
+                                )
+                                .child(title_details::timing(
+                                    duration(span.duration),
+                                    title_details::time_range(span.start, span.end),
+                                    c,
+                                ))
+                                .text_size(px(12.)),
+                        ),
+                    )
+                })
+                .collect()
+        });
+        Popover::new(name.clone())
+            .anchor(anchor)
+            .offset(px(8.))
+            .trigger_with(move |open, _, _| {
+                quietpro::IconControl::new(
+                    ("usage-title-toggle", idx),
+                    name,
+                    if open {
+                        quietpro::Icon::ChevronDown
+                    } else {
+                        quietpro::Icon::ChevronRight
+                    },
+                )
+                .button(c)
+                .aria_expanded(open)
+                .child(
+                    canvas(
+                        move |rect, _, cx| bounds.update(cx, |current, _| *current = rect),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element()
+            })
+            .content(move |_, win, _| {
+                let list = uniform_list("usage-title-intervals", count, render_intervals)
+                    .h(px(title_details::list_height(count)))
+                    .min_h_0();
+                title_details::surface(c, win.viewport_size(), locale, list)
+                    .id("usage-title-details")
+                    .test_support()
+            })
+    }
+
+    fn title_app_icon(
+        &self,
+        id: ElementId,
+        key: &str,
+        name: &str,
+        c: quietpro::Palette,
+        cx: &Context<Self>,
+    ) -> gpui_kit::base::HoverCard {
+        let name = SharedString::from(name.to_owned());
+        let icon = quietpro::unframed_app_icon(
+            "icon",
+            name.clone(),
+            self.cache
+                .icons
+                .app(key)
+                .and_then(|icon| Some(icon.raster()?.pixels.clone())),
+            quietpro::Icon::AppWindow,
+            c,
+        );
+        let trigger = div()
+            .id(id)
+            .test_support()
+            .w(px(28.))
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon.test_support());
+        let report = self.titles.report().expect("displayed title report");
+        let enabled = report.capture.get(key).copied().unwrap_or(true);
+        let global = report.titles_enabled;
+        let disabled = !global || self.titles.saving_policy;
+        let hint = text(
+            self.client.locale.get(),
+            if !global {
+                "mapping.globalTitleDisabled"
+            } else if enabled {
+                "native.tray.disableTitle"
+            } else {
+                "native.tray.enableTitle"
+            },
+        );
+        let popup_id = SharedString::from(format!("usage-app-{key}"));
+        let app = key.to_owned();
+        let view = cx.weak_entity();
+        gpui_kit::base::HoverCard::new(popup_id)
+            .anchor(Anchor::BottomCenter)
+            .trigger(trigger)
+            .content(move |_, _, _| {
+                let toggle = quietpro::IconControl::new(
+                    "usage-title-policy",
+                    format!("{name} · {hint}"),
+                    if enabled {
+                        quietpro::Icon::Captions
+                    } else {
+                        quietpro::Icon::CaptionsOff
+                    },
+                )
+                .with_tooltip_text(hint.clone())
+                .disabled(disabled)
+                .toggle(c, enabled, move |next, _, _, cx| {
+                    let _ =
+                        view.update(cx, |this, cx| this.set_title_capture(app.clone(), next, cx));
+                });
+                div()
+                    .id("usage-app-card")
+                    .role(Role::Group)
+                    .aria_label(name.clone())
+                    .pb(px(6.))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        quietpro::tooltip_surface(c)
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            .py(px(3.))
+                            .child(label(name.to_string()).test_support())
+                            .child(toggle),
+                    )
+            })
+    }
+
+    fn set_title_capture(&mut self, app: String, enabled: bool, cx: &mut Context<Self>) {
+        if self.titles.saving_policy
+            || !self
+                .titles
+                .report()
+                .is_some_and(|r| r.titles_enabled && r.capture.contains_key(&app))
+        {
+            return;
+        }
+        self.titles.saving_policy = true;
+        self.titles.policy_error = false;
+        let save = self
+            .client
+            .edit_app(app.clone(), AppEdit::CaptureTitles(enabled));
+        self.titles.pending = None;
+        cx.spawn(async move |view, cx| {
+            let result = save.await;
+            let _ = view.update(cx, |this, cx| {
+                this.titles.saving_policy = false;
+                this.titles.policy_error = result.is_err();
+                if result.is_ok()
+                    && let Some(state) = this
+                        .titles
+                        .frame
+                        .as_mut()
+                        .and_then(|f| f.report.capture.get_mut(&app))
+                {
+                    *state = enabled;
+                }
+                if this.client.navigation.get().data_view == DataView::Titles {
+                    this.titles.pending = None;
+                    this.load_titles(true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn title_query(&self) -> TitleQuery {
+        let day = Local::now().date_naive();
+        TitleQuery {
+            selection: self.ranges[RangeTarget::Destination as usize].selection,
+            day,
+            locale: self.client.locale.get(),
+            revision: self.client.activity_revision.get(),
+        }
+    }
+
+    pub(super) fn load_titles(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let stamp = self.title_query();
+        if self
+            .titles
+            .pending
+            .as_ref()
+            .is_some_and(|(query, _)| *query == stamp)
+        {
+            return;
+        }
+        self.titles.pending = None;
+        self.error = false;
+        let cached = self.titles.frame.as_ref().filter(|f| f.query == stamp);
+        let needs_read = refresh || cached.is_none();
+        let icons = cached.and_then(|f| self.prepare_title_icons(&f.report, cx));
+        if cached.is_some() && icons.is_none() {
+            self.presented = Some(DataView::Titles);
+            cx.notify();
+            if !needs_read {
+                return;
+            }
+        }
+        let range = stamp
+            .selection
+            .bounds(stamp.day)
+            .and_then(|(a, b)| noon(a).zip(noon(b)));
+        let read = needs_read.then(|| self.client.title_usage(range));
+        self.titles.pending = Some((
+            stamp,
+            cx.spawn(async move |view, cx| {
+                if let Some(icons) = icons {
+                    icons.await;
+                    let _ = view.update(cx, |this, cx| {
+                        if this.title_query() == stamp {
+                            this.presented = Some(DataView::Titles);
+                            cx.notify();
+                        }
+                    });
+                }
+                let result = match read {
+                    Some(read) => Some(read.await),
+                    None => None,
+                };
+                if let Some(Ok(report)) = &result
+                    && let Ok(Some(icons)) = view.update(cx, |this, cx| {
+                        if this.title_query() == stamp {
+                            this.prepare_title_icons(report, cx)
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    icons.await;
+                }
+                let _ = view.update(cx, |this, cx| {
+                    this.titles.pending = None;
+                    if this.title_query() != stamp {
+                        this.load_panel(true, cx);
+                        return;
+                    }
+                    match result {
+                        Some(Ok(report)) => {
+                            this.titles.set_report(stamp, report);
+                            this.retain_data_icons();
+                            this.presented = Some(DataView::Titles);
+                        }
+                        None => {}
+                        Some(Err(_)) => this.error = true,
+                    }
+                    cx.notify();
+                });
+            }),
+        ));
+        cx.notify();
+    }
+
+    fn prepare_title_icons(
+        &self,
+        report: &TitleReport,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        let visible = report
+            .rows
+            .iter()
+            .take((f32::from(self.viewport_height) / ROW_HEIGHT).ceil() as usize + 2)
+            .map(|row| row.app.clone())
+            .collect();
+        self.prepare_app_icons(report.capture.keys().map(String::as_str), visible, cx)
+    }
+
+    pub(super) fn title_panel(
+        &mut self,
+        c: quietpro::Palette,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let locale = self.client.locale.get();
+        let tr = move |k| text(locale, k);
+        let search = &self.titles.search;
+        let placeholder = tr("data.titleSearch");
+        search.update(cx, |s, cx| {
+            s.set_placeholder(placeholder.clone(), win, cx);
+            s.set_accessibility(
+                InputAccessibility::new(Some(Role::TextInput)).with_label(Some(placeholder.into())),
+            );
+        });
+        let query = search.read(cx).value().trim().to_lowercase();
+        let panel = content_card(c.border, c.panel)
+            .id("title-usage")
+            .accessibility_id("title-usage")
+            .flex_1()
+            .min_h(px(280.))
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(heading(tr("data.titleUsage")).flex_none().test_support())
+                    .child(
+                        div().w(px(200.)).min_w_0().mr_auto().child(
+                            quietpro::search_input(
+                                "title-search",
+                                search,
+                                tr("mapping.clearSearch"),
+                                c,
+                                win,
+                                cx,
+                            )
+                            .h(px(28.))
+                            .test_support(),
+                        ),
+                    )
+                    .child(self.range_control(RangeTarget::Destination, c, cx)),
+            );
+        let panel = panel.when(self.titles.policy_error, |s| {
+            s.child(label(tr("mapping.quickSaveFailed")).test_support())
+        });
+        if self.presented != Some(DataView::Titles) {
+            return panel;
+        }
+        let lines = self.titles.lines(&query);
+        if lines.is_empty() {
+            return panel.child(
+                label(tr(if query.is_empty() {
+                    "data.titleEmpty"
+                } else {
+                    "data.titleNoMatch"
+                }))
+                .test_support()
+                .text_color(c.secondary),
+            );
+        }
+        let column_heading = |key| {
+            div()
+                .relative()
+                .w_full()
+                .flex()
+                .justify_center()
+                .text_center()
+                .child(label(tr(key)).test_support())
+        };
+        let divider = |id| {
+            div()
+                .id(id)
+                .test_support()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .child(div().w(px(1.)).h(px(16.)).bg(c.border))
+        };
+        let header = title_columns(
+            column_heading("data.destinationApp"),
+            column_heading("data.titles")
+                .child(divider("usage-title-divider").left(px(-COLUMN_PADDING))),
+            column_heading("data.foregroundTime")
+                .child(divider("usage-time-divider").left(px(-COLUMN_PADDING))),
+        )
+        .id("usage-title-headings")
+        .test_support()
+        .flex_none()
+        .min_h(px(32.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(c.secondary)
+        .border_b_1()
+        .border_color(c.border);
+        let count = lines.len();
+        let list = uniform_list(
+            "title-rows",
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
+                range
+                    .map(|i| {
+                        let idx = lines[i];
+                        let wrap = crate::features::page_controls::keyboard_row(
+                            this.titles.scroll.clone(),
+                            i,
+                            count,
+                            cx,
+                        )
+                        .h(px(ROW_HEIGHT))
+                        .border_b_1()
+                        .border_color(c.border.opacity(0.55));
+                        let Some(row) = this.titles.report().and_then(|r| r.rows.get(idx)) else {
+                            return wrap;
+                        };
+                        wrap.child(
+                            title_columns(
+                                this.title_app_icon(
+                                    ("usage-app-icon", idx).into(),
+                                    &row.app,
+                                    &row.name,
+                                    c,
+                                    cx,
+                                ),
+                                single_line_label(row.title.clone().into(), c)
+                                    .id(("usage-title-caption", idx))
+                                    .test_support()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(c.text),
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(4.))
+                                    .child(
+                                        label(duration(row.duration))
+                                            .test_support()
+                                            .whitespace_nowrap()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(c.secondary),
+                                    )
+                                    .child(this.title_intervals(idx, row, c, win, cx)),
+                            )
+                            .id(("usage-title", idx))
+                            .test_support()
+                            .h_full(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.titles.scroll)
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(header)
+                .child(list),
+        )
+    }
+}

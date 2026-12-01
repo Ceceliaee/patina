@@ -5,6 +5,7 @@ pub(crate) mod anonymous;
 #[cfg(all(test, feature = "native-tests", feature = "test-support"))]
 mod logo_tests;
 pub(crate) mod quick_edit;
+pub(crate) mod title_details;
 
 pub(crate) fn stamp(ms: i64, format: &str) -> String {
     Local

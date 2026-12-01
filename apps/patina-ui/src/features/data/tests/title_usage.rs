@@ -1,0 +1,715 @@
+use super::*;
+use gpui_kit::InputEvent as _;
+
+const LONG_TITLE: &str = "Document 0000 — reviewing the project proposal, implementation schedule, and release checklist with the team";
+
+fn title_report(count: usize) -> Reply {
+    use patina_activity_model::window_titles::{TitleInterval, TitleReport, TitleUsage};
+    Reply::TitleUsage(TitleReport {
+        titles_enabled: true,
+        capture: (0..count.min(2))
+            .map(|i| (format!("app{i}.exe"), true))
+            .collect(),
+        rows: (0..count)
+            .map(|i| TitleUsage {
+                app: format!("app{}.exe", i % 2),
+                name: if i % 2 == 0 {
+                    "Reader".into()
+                } else {
+                    "Writer".into()
+                },
+                title: if i == 0 {
+                    LONG_TITLE.into()
+                } else {
+                    format!("Document {:04}", i / 2)
+                },
+                duration: 30_000,
+                intervals: [120_000, 90_000, 60_000]
+                    .into_iter()
+                    .map(|start| TitleInterval {
+                        start,
+                        end: start + 25_000,
+                        source: format!("app{}.exe", i % 2),
+                        duration: 10_000,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
+}
+
+fn next_title_read(requests: &Receiver<FromWindow>) -> u64 {
+    let ids: Vec<_> = requests
+        .try_iter()
+        .filter_map(|msg| match msg {
+            FromWindow::Request(id, query) if matches!(*query, WindowRequest::TitleUsage(..)) => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 1);
+    ids[0]
+}
+
+#[gpui_kit::test]
+fn app_icon_names_and_capture_policy_follow_the_app(cx: &mut TestAppContext) {
+    use patina_activity_model::AppEdit;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.navigation.set(super::super::MainNavigation {
+        data_view: super::super::DataView::Titles,
+        ..Default::default()
+    });
+    let (handle, page) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| super::super::DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    client.test_answer(next_title_read(&requests), title_report(4));
+    cx.run_until_parked();
+    let icons = requests
+        .try_iter()
+        .find_map(|msg| match msg {
+            FromWindow::Request(id, req) => match *req {
+                WindowRequest::Icons(keys) => Some((id, keys)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(icons.1, ["app0.exe", "app1.exe"]);
+    client.test_answer(icons.0, Reply::Icons(vec![("app0.exe".into(), "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC".into())]));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            page.read(cx)
+                .cache
+                .icons
+                .app("app0.exe")
+                .unwrap()
+                .raster()
+                .is_some()
+        )
+    });
+    let settle = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    let hover = |i: usize, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| win.hover("usage-title-headings", cx))
+            .unwrap();
+        settle(cx);
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("usage-title-policy").is_none());
+            win.hover(("usage-app-icon", i), cx);
+        })
+        .unwrap();
+        settle(cx);
+    };
+    for (i, name) in [(0usize, "Reader"), (1usize, "Writer")] {
+        hover(i, cx);
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let icon = win.within(("usage-app-icon", i)).find("icon");
+            assert_eq!(icon.label(), Some(name));
+            assert_eq!(icon.role(), Some(gpui_kit::Role::Image));
+            assert!(win.try_find(SharedString::from(name)).is_some());
+            assert!(
+                win.find("usage-title-policy")
+                    .label()
+                    .unwrap()
+                    .contains(name)
+            );
+        })
+        .unwrap();
+    }
+    let icon = ("usage-app-icon", 1usize);
+    cx.update_window(handle, |_, win, cx| {
+        win.click(icon, cx);
+        win.hover("usage-title-headings", cx);
+    })
+    .unwrap();
+    settle(cx);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("usage-title-policy").is_none());
+    })
+    .unwrap();
+    let click = |idx, cx: &mut TestAppContext| {
+        hover(idx, cx);
+        cx.update_window(handle, |_, win, cx| win.hover("usage-title-policy", cx))
+            .unwrap();
+        settle(cx);
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click("usage-title-policy", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let edit = |enabled| {
+        requests
+            .try_iter()
+            .find_map(|msg| match msg {
+                FromWindow::Request(id, req) => match *req {
+                    WindowRequest::Edit(app, AppEdit::CaptureTitles(value)) => {
+                        assert_eq!(app, "app0.exe");
+                        assert_eq!(value, enabled);
+                        Some(id)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap()
+    };
+    click(0usize, cx);
+    let first = edit(false);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("usage-title-policy").disabled(), Some(true));
+        assert_eq!(
+            win.find(("usage-title-toggle", 0usize)).expanded(),
+            Some(false)
+        );
+    })
+    .unwrap();
+    client.test_reject(first, RequestError::Busy);
+    cx.run_until_parked();
+    client.test_answer(next_title_read(&requests), title_report(4));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(
+            win.try_find(SharedString::from(patina_activity_model::text(
+                client.locale.get(),
+                "mapping.quickSaveFailed"
+            )))
+            .is_some()
+        );
+    })
+    .unwrap();
+    click(2usize, cx);
+    client.test_answer(edit(false), Reply::Done);
+    cx.run_until_parked();
+    let Reply::TitleUsage(mut report) = title_report(4) else {
+        unreachable!()
+    };
+    report.capture.insert("app0.exe".into(), false);
+    client.test_answer(next_title_read(&requests), Reply::TitleUsage(report));
+    cx.run_until_parked();
+    click(0, cx);
+    client.test_answer(edit(true), Reply::Done);
+    cx.run_until_parked();
+    let Reply::TitleUsage(mut report) = title_report(4) else {
+        unreachable!()
+    };
+    report.titles_enabled = false;
+    client.test_answer(next_title_read(&requests), Reply::TitleUsage(report));
+    cx.run_until_parked();
+    hover(0, cx);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("usage-title-policy").disabled(), Some(true));
+        assert!(win.try_find(("usage-title", 2usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn title_page_search_expansion_and_stale_replies(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, page) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| super::super::DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    for id in reads(&client, &requests) {
+        client.test_answer(id, trends("Editor"));
+    }
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.within("data-view").click(("segment", 2usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let initial = next_title_read(&requests);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("open-range").is_some());
+        assert!(win.try_find("title-search").is_none());
+        win.within("data-view").click(("segment", 0usize), cx);
+        win.render_frame(cx);
+        win.within("data-view").click(("segment", 2usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let changed = next_title_read(&requests);
+    client.test_answer(initial, title_report(4));
+    client.test_reject(changed, RequestError::Busy);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_none());
+        win.click("title-retry", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    client.test_answer(next_title_read(&requests), title_report(4));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("open-range").is_some());
+        assert!(win.try_find("title-search").is_none());
+    })
+    .unwrap();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    let check_columns = |win: &mut gpui_kit::Window| {
+        let row = win.find(("usage-title", 0usize)).bounds();
+        let x = |fraction| row.left() + row.size.width * fraction;
+        let headings = win.within("usage-title-headings");
+        assert_eq!(headings.find_all_by_role(gpui_kit::Role::Label).len(), 3);
+        for (key, center) in [
+            ("data.destinationApp", 0.05),
+            ("data.titles", 0.475),
+            ("data.foregroundTime", 0.925),
+        ] {
+            let id = SharedString::from(patina_activity_model::text(client.locale.get(), key));
+            assert!((headings.find(id).bounds().center().x - x(center)).abs() <= px(1.));
+        }
+        for (id, boundary) in [("usage-title-divider", 0.10), ("usage-time-divider", 0.85)] {
+            let bounds = headings.find(id).bounds();
+            assert!((bounds.center().x - x(boundary)).abs() <= px(1.));
+        }
+        let first = win.within(("usage-title", 0usize));
+        let title = first.find(("usage-title-caption", 0usize)).bounds();
+        let app = first.find(("usage-app-icon", 0usize)).bounds();
+        let time = first.find("30s").bounds();
+        let button = first.find(("usage-title-toggle", 0usize)).bounds();
+        assert!((app.center().x - x(0.05)).abs() <= px(1.));
+        assert!((title.left() - x(0.10) - px(8.)).abs() <= px(1.));
+        assert!((title.right() + px(8.) - x(0.85)).abs() <= px(1.));
+        assert!((row.right() - button.right() - px(8.)).abs() <= px(1.));
+        assert!((button.left() - time.right() - px(4.)).abs() <= px(1.));
+    };
+    cx.simulate_window_resize(handle, gpui_kit::size(px(810.), px(540.)));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("usage-hour-start").is_none());
+        let tr = |key| SharedString::from(patina_activity_model::text(client.locale.get(), key));
+        let heading = win.find(tr("data.titleUsage")).bounds();
+        let search = win.find("title-search").bounds();
+        let dates = win.find("range-prev").bounds();
+        assert_eq!(search.left() - heading.right(), px(12.));
+        assert_eq!(search.size.height, px(28.));
+        assert_eq!(search.top(), dates.top());
+        assert_eq!(search.bottom(), dates.bottom());
+        assert!(search.right() < dates.left());
+        check_columns(win);
+        let row_center = win
+            .find(("usage-title", 0usize))
+            .bounds()
+            .center()
+            .scale(win.scale_factor());
+        let background_at_row = |win: &gpui_kit::Window| {
+            win.painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds.contains(&row_center))
+                .map(|quad| quad.background)
+                .collect::<Vec<_>>()
+        };
+        win.hover("usage-title-headings", cx);
+        win.render_frame(cx);
+        let resting = background_at_row(win);
+        win.hover(("usage-title-caption", 0usize), cx);
+        win.render_frame(cx);
+        assert_eq!(background_at_row(win), resting);
+    })
+    .unwrap();
+    let wait_for_hover = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    wait_for_hover(cx);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let tip = win.find("quietpro-text-tooltip");
+        assert_eq!(tip.label(), Some(LONG_TITLE));
+        let separator = win.find("usage-title-headings").bounds().bottom();
+        assert!(tip.bounds().bottom() + px(4.) <= separator);
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, gpui_kit::size(px(1600.), px(900.)));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        check_columns(win);
+        assert!(
+            win.try_find("quietpro-text-tooltip").is_none(),
+            "a visible tooltip should close when the full title fits"
+        );
+        win.hover("usage-title-headings", cx);
+        // Hover the text itself even when the cell has empty space on the right.
+        let bounds = win.find(("usage-title-caption", 0usize)).bounds();
+        win.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: gpui_kit::point(bounds.left() + px(8.), bounds.center().y),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    wait_for_hover(cx);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("quietpro-text-tooltip").is_none());
+        let toggle = ("usage-title-toggle", 0usize);
+        win.click(("usage-title-caption", 0usize), cx);
+        win.click(("usage-app-icon", 0usize), cx);
+        win.within(("usage-title", 0usize)).click("30s", cx);
+        assert_eq!(win.find(toggle).role(), Some(gpui_kit::Role::Button));
+        assert_eq!(
+            win.find(toggle).bounds().size,
+            gpui_kit::size(px(28.), px(28.))
+        );
+        assert_eq!(win.find(toggle).expanded(), Some(false));
+        assert!(win.try_find("usage-title-details").is_none());
+        let next_row = win.find(("usage-title", 1usize)).bounds();
+        win.click(toggle, cx);
+        assert_eq!(win.find(toggle).expanded(), Some(true));
+        assert_eq!(win.find(("usage-title", 1usize)).bounds(), next_row);
+        let popup = win.find("usage-title-details").bounds();
+        let trigger = win.find(toggle).bounds();
+        assert!((popup.right() - trigger.right()).abs() <= px(1.));
+        assert!((popup.top() - trigger.bottom() - px(8.)).abs() <= px(1.));
+        let details = win.within("usage-title-details");
+        assert_eq!(details.find_all("10s").len(), 3);
+        assert!(details.try_find(("usage-source-icon", 0usize)).is_some());
+        let minute = crate::features::page_controls::stamp(60_000, "%H:%M");
+        let same_minute = SharedString::from(format!("{minute} – {minute}"));
+        assert_eq!(details.find_all(same_minute.clone()).len(), 2);
+        let interval = win.within(("usage-interval", 2usize));
+        let elapsed = interval.find("10s").bounds();
+        let clock = interval.find(same_minute).bounds();
+        assert!(clock.top() >= elapsed.bottom() - px(1.));
+        assert!((elapsed.right() - clock.right()).abs() <= px(1.));
+        win.press("escape", cx);
+        assert!(win.try_find("usage-title-details").is_none());
+        win.press("space", cx);
+        assert_eq!(win.find(toggle).expanded(), Some(true));
+        win.click("usage-title-headings", cx);
+        assert_eq!(win.find(toggle).expanded(), Some(false));
+        win.within("title-search").click("input-state", cx);
+        win.input("Document 0000", cx);
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_some());
+        assert!(win.try_find(("usage-title", 1usize)).is_some());
+        assert!(win.try_find(("usage-title", 2usize)).is_none());
+        win.within("title-search").click("clear", cx);
+        win.input("WRITER", cx);
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_none());
+        assert!(win.try_find(("usage-title", 1usize)).is_some());
+        win.input("zzz", cx);
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 1usize)).is_none());
+        assert!(
+            win.try_find(SharedString::from(patina_activity_model::text(
+                client.locale.get(),
+                "data.titleNoMatch"
+            )))
+            .is_some()
+        );
+        win.within("title-search").click("clear", cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_some());
+    })
+    .unwrap();
+    assert!(requests.try_iter().all(
+        |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))
+    ));
+    cx.update_window(handle, |_, win, cx| win.click("range-prev", cx))
+        .unwrap();
+    cx.run_until_parked();
+    let stale = next_title_read(&requests);
+    cx.update(|cx| {
+        use super::super::range_picker::RangeSelection;
+        assert_eq!(
+            page.read(cx).titles.selection(),
+            Some(RangeSelection::Rolling(7))
+        );
+        assert_eq!(
+            page.read(cx).ranges[super::super::RangeTarget::Destination as usize].selection,
+            RangeSelection::All
+        );
+    });
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 3usize)).is_some());
+        win.within("data-view").click(("segment", 1usize), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    client.test_answer(stale, title_report(2));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 3usize)).is_some());
+        win.within("data-view").click(("segment", 2usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let old_revision = next_title_read(&requests);
+    client
+        .activity_revision
+        .set(client.activity_revision.get() + 1);
+    client.test_answer(old_revision, title_report(4));
+    cx.run_until_parked();
+    client.test_answer(next_title_read(&requests), title_report(0));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_none());
+        assert!(
+            win.try_find(SharedString::from(patina_activity_model::text(
+                client.locale.get(),
+                "data.titleEmpty"
+            )))
+            .is_some()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.navigation.set(super::super::MainNavigation {
+        data_view: super::super::DataView::Titles,
+        ..Default::default()
+    });
+    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let has_row = |cx: &mut TestAppContext, i| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.try_find(("usage-title", i)).is_some()
+        })
+        .unwrap()
+    };
+    click(cx, "data.title");
+    client.test_answer(next_title_read(&requests), title_report(4));
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    assert!(has_row(cx, 3usize));
+    let switch_view = |cx: &mut TestAppContext, index| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.within("data-view").click(("segment", index), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    switch_view(cx, 0usize);
+    assert!(has_row(cx, 3usize));
+    for id in reads(&client, &requests) {
+        client.test_answer(id, trends("Editor"));
+    }
+    cx.run_until_parked();
+    assert!(!has_row(cx, 3usize));
+    switch_view(cx, 2usize);
+    assert!(has_row(cx, 3usize));
+    assert!(requests.try_iter().all(
+        |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))
+    ));
+    click(cx, "dashboard.title");
+    click(cx, "data.title");
+    assert!(has_row(cx, 3usize));
+    client.test_reject(next_title_read(&requests), RequestError::Busy);
+    cx.run_until_parked();
+    assert!(has_row(cx, 3usize));
+    click(cx, "title-retry");
+    assert!(has_row(cx, 3usize));
+    client.test_answer(next_title_read(&requests), title_report(1));
+    cx.run_until_parked();
+    assert!(has_row(cx, 0usize));
+    assert!(!has_row(cx, 1usize));
+    click(cx, "dashboard.title");
+    client
+        .activity_revision
+        .set(client.activity_revision.get() + 1);
+    click(cx, "data.title");
+    assert!(!has_row(cx, 0usize));
+    client.test_answer(next_title_read(&requests), title_report(0));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(
+            win.try_find(SharedString::from(patina_activity_model::text(
+                client.locale.get(),
+                "data.titleEmpty"
+            )))
+            .is_some()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn title_cells_keep_long_names_in_column_and_descenders_visible(cx: &mut TestAppContext) {
+    use gpui_kit::{prelude::*, *};
+
+    struct Cells;
+    impl Render for Cells {
+        fn render(&mut self, win: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().p(px(16.)).children(
+                ["Google Chrome", "Google Chrome with a long profile name"].map(|name| {
+                    super::super::titles::single_line_label(
+                        name.into(),
+                        quietpro::Palette::from(win.appearance()),
+                    )
+                    .w(px(128.))
+                    .underline()
+                }),
+            )
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        quietpro::init_fonts(cx).unwrap();
+    });
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Cells)).unwrap()
+    });
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let lines = win.painted_underlines();
+        assert_eq!(lines.len(), 2);
+        for line in lines {
+            assert!(line.bounds.size.width <= px(128.).scale(win.scale_factor()));
+            assert!(
+                line.content_mask.bounds.bottom()
+                    >= line.bounds.bottom() + px(2.).scale(win.scale_factor())
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+#[ignore = "measures search, expansion and idle resources on a synthetic title page"]
+fn title_page_interaction_measurement(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.navigation.set(super::super::MainNavigation {
+        data_view: super::super::DataView::Titles,
+        ..Default::default()
+    });
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| super::super::DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let id = next_title_read(&requests);
+    let payload = title_report(2000);
+    let begin = std::time::Instant::now();
+    client.test_answer(id, payload);
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_some());
+    })
+    .unwrap();
+    println!("first frame with 2000 rows: {:?}", begin.elapsed());
+    let begin = std::time::Instant::now();
+    cx.update_window(handle, |_, win, cx| {
+        for term in ["writer", "Document 0", "19", "reader"]
+            .into_iter()
+            .cycle()
+            .take(20)
+        {
+            win.within("title-search").click("input-state", cx);
+            win.input(term, cx);
+            win.render_frame(cx);
+            win.within("title-search").click("clear", cx);
+            win.click(("usage-title-toggle", 0usize), cx);
+            win.press("escape", cx);
+        }
+    })
+    .unwrap();
+    println!(
+        "20 search/clear/expand/collapse cycles: {:?}",
+        begin.elapsed()
+    );
+    assert!(requests.try_iter().all(
+        |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))
+    ));
+    println!("idle checkpoint");
+    for _ in 0..150 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    let switch = |cx: &mut TestAppContext, tab: usize, marker: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find(marker).is_some());
+            win.within("data-view").click(("segment", tab), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    switch(cx, 1, "title-search");
+    for id in reads(&client, &requests) {
+        client.test_answer(id, trends("Editor"));
+    }
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(600));
+    cx.run_until_parked();
+    for _ in 0..20 {
+        switch(cx, 2, "trend-open-Editor");
+        switch(cx, 1, "title-search");
+    }
+    switch(cx, 2, "trend-open-Editor");
+    assert!(requests.try_iter().all(
+        |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))
+    ));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_some());
+    })
+    .unwrap();
+    println!("reopened checkpoint");
+}

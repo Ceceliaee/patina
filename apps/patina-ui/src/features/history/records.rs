@@ -1,5 +1,7 @@
 use super::*;
+use crate::features::page_controls::title_details;
 use gpui_kit::base::Popover;
+use patina_activity_model::window_titles::{GroupTitles, TitleRun};
 use quietpro::{Icon, IconControl};
 use std::collections::BTreeMap;
 
@@ -36,7 +38,7 @@ pub(super) struct RecordGroup {
     duration: i64,
     count: usize,
     current: bool,
-    titles: Vec<(i64, i64, String, Option<String>, i64)>,
+    titles: Vec<TitleRun>,
 }
 
 fn groups(day: &HistoryDay, minimum: i64) -> Vec<RecordGroup> {
@@ -48,69 +50,56 @@ pub(super) fn groups_in_range(
     minimum: i64,
     range: (i64, i64),
 ) -> Vec<RecordGroup> {
-    let mut groups = BTreeMap::<usize, RecordGroup>::new();
+    let mut groups = BTreeMap::new();
     for (index, record) in day.records.iter().enumerate() {
         let start = record.start.max(range.0);
         let end = record.end.min(range.1);
         if end <= start {
             continue;
         }
-        let group = groups
-            .entry(record.group_id)
-            .or_insert_with(|| RecordGroup {
-                id: record.group_id,
-                first_index: index,
-                start,
-                end,
-                duration: 0,
-                count: 0,
-                current: false,
-                titles: Vec::new(),
-            });
+        let (group, titles) = groups.entry(record.group_id).or_insert_with(|| {
+            (
+                RecordGroup {
+                    id: record.group_id,
+                    first_index: index,
+                    start,
+                    end,
+                    duration: 0,
+                    count: 0,
+                    current: false,
+                    titles: Vec::new(),
+                },
+                GroupTitles::default(),
+            )
+        });
         group.end = group.end.max(end);
         group.duration += end - start;
         group.count += 1;
+        titles.record_activity(start, end);
         group.current |= record.current && record.end <= range.1;
-        group
-            .titles
-            .extend(record.titles.iter().filter_map(|(a, b, title, url)| {
-                let a = (*a).max(start);
-                let b = (*b).min(end);
-                (b > a).then(|| (a, b, title.clone(), url.clone(), b - a))
-            }));
+        for (a, b, title, url) in &record.titles {
+            let a = (*a).max(start);
+            let b = (*b).min(end);
+            if b > a {
+                titles.record_title(a, b, title, url.as_deref());
+            }
+        }
     }
     let mut groups: Vec<_> = groups
         .into_values()
-        .filter(|g| g.duration >= minimum)
+        .filter(|(g, _)| g.duration >= minimum)
+        .map(|(mut group, titles)| {
+            group.titles = titles.into_runs();
+            group
+        })
         .collect();
-    for group in &mut groups {
-        group.titles.sort_by_key(|t| (t.0, t.1));
-        let mut merged: Vec<(i64, i64, String, Option<String>, i64)> = Vec::new();
-        for title in group.titles.drain(..) {
-            if let Some(previous) = merged.last_mut()
-                && previous.2 == title.2
-                && previous.3 == title.3
-            {
-                previous.4 += title.4;
-                previous.1 = previous.1.max(title.1);
-            } else {
-                merged.push(title);
-            }
-        }
-        group.titles = merged;
-    }
     groups.sort_by_key(|g| (day.records[g.first_index].start, g.id));
     groups
 }
 
-fn title_rows(
-    titles: &[(i64, i64, String, Option<String>, i64)],
-    colors: Palette,
-    locale: Locale,
-    win: &Window,
-) -> Div {
+fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window) -> Div {
     let viewport = win.viewport_size();
-    let width = 428_f32.min(f32::from(viewport.width) - 48.);
+    let width = f32::from(title_details::width(viewport));
     let measure = |value: &str| {
         let run = win.text_style().to_run(value.len());
         f32::from(
@@ -124,27 +113,22 @@ fn title_rows(
         .overflow_y_scroll()
         .min_h_0()
         .flex_initial()
-        .max_h(px(40. * 5. + 8. * 4.))
+        .max_h(px(title_details::list_height(titles.len())))
         .flex()
         .flex_col()
-        .gap(px(8.));
-    for (index, (start, end, title, url, active)) in titles.iter().enumerate() {
-        let time = format!("{} – {}", stamp(*start, "%H:%M"), stamp(*end, "%H:%M"));
-        let duration = duration(*active);
+        .gap(px(title_details::ROW_GAP));
+    for (index, run) in titles.iter().enumerate() {
+        let (title, url) = (&run.title, &run.url);
+        let time = title_details::time_range(run.start, run.end);
+        let duration = duration(run.duration);
         let time_column_width = measure(&duration).max(measure(&time));
         let truncated = measure(title) > width - 34. - 24. - 12. - time_column_width;
         let full_title = url
             .as_ref()
             .map_or_else(|| title.clone(), |url| format!("{title}\n{url}"));
         list = list.child(
-            quietpro::continuous_frame(px(12.), colors.border, colors.panel)
+            title_details::card(colors)
                 .id(("timeline-title", index))
-                .flex()
-                .flex_none()
-                .h(px(40.))
-                .items_center()
-                .gap(px(12.))
-                .px(px(12.))
                 .child(
                     div()
                         .flex_1()
@@ -169,29 +153,10 @@ fn title_rows(
                                 .text_color(colors.secondary)
                         })),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .line_height(px(16.))
-                        .child(label(duration).text_size(px(12.)))
-                        .child(label(time).text_size(px(12.)).text_color(colors.secondary)),
-                ),
+                .child(title_details::timing(duration, time, colors)),
         );
     }
-    quietpro::dialog_surface(colors, viewport)
-        .w(px(width))
-        .gap(px(quietpro::CARD_TITLE_GAP))
-        .child(
-            label(text(locale, "history.titleDetails"))
-                .flex_none()
-                .text_size(px(14.))
-                .line_height(px(20.))
-                .font_weight(FontWeight::BOLD),
-        )
-        .child(list)
+    title_details::surface(colors, viewport, locale, list)
 }
 
 struct TitleTip(String, Palette);
@@ -547,7 +512,7 @@ impl History {
                 "history.activitySegmentCount",
                 &[("count", group.count.to_string())],
             );
-            if self.data_has_titles {
+            if self.data_has_titles && !group.titles.is_empty() {
                 let titles = format_text(
                     locale,
                     "history.titleRowCount",
@@ -583,14 +548,12 @@ impl History {
                 Bounds::<Pixels>::default()
             });
             let rect = *bounds.read(cx);
-            let popup_height = 34. + 20. + 12. + (group.titles.len().min(5) as f32 * 48. - 8.);
-            let anchor = if win.viewport_size().height - rect.bottom() < px(popup_height + 8.)
-                && rect.top() > win.viewport_size().height - rect.bottom()
-            {
-                Anchor::BottomLeft
-            } else {
-                Anchor::TopLeft
-            };
+            let anchor =
+                if title_details::opens_above(rect, win.viewport_size(), group.titles.len()) {
+                    Anchor::BottomLeft
+                } else {
+                    Anchor::TopLeft
+                };
             let titles = if open {
                 group.titles.clone()
             } else {
@@ -769,7 +732,13 @@ mod tests {
         );
         assert_eq!(
             clipped[0].titles,
-            vec![(60_000, 210_000, "Draft".into(), None, 90_000)]
+            vec![super::TitleRun {
+                start: 60_000,
+                end: 210_000,
+                title: "Draft".into(),
+                url: None,
+                duration: 90_000
+            }]
         );
         assert!(groups_in_range(&day, 100_000, (60_000, 210_000)).is_empty());
         day.records[0].titles[0].3 = Some("https://example.test/a".into());
@@ -783,8 +752,13 @@ mod tests {
         let merged = groups(&day, 0);
         assert_eq!(merged[0].titles.len(), 1);
         assert_eq!(
-            merged[0].titles[0].4, 180_000,
+            merged[0].titles[0].duration, 180_000,
             "merged title excludes the idle gap"
         );
+        day.records[1].group_id = 0;
+        day.records[1].titles.clear();
+        let interrupted = groups(&day, 0);
+        assert_eq!(interrupted[0].duration, 240_000);
+        assert_eq!(interrupted[0].titles.len(), 2);
     }
 }

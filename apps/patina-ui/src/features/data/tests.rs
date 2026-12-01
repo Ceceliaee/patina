@@ -38,13 +38,15 @@ pub(super) fn trends(name: &str) -> Reply {
     })
 }
 
+mod title_usage;
+
 #[gpui_kit::test]
 fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for (enabled, expected) in [(true, SeriesKind::Web), (false, SeriesKind::App)] {
         let (client, messages) = Client::test_connection();
         client.navigation.set(super::MainNavigation {
-            data_detailed: true,
+            data_view: super::DataView::Detail,
             data_kind: SeriesKind::Web,
             ..Default::default()
         });
@@ -153,7 +155,7 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     cx.run_until_parked();
     assert!(has(cx, "open-range"));
     segment(cx, "data-view", 1);
-    assert!(client.navigation.get().data_detailed);
+    assert_eq!(client.navigation.get().data_view, super::DataView::Detail);
     assert!(!has(cx, "trend-open-Editor"));
     assert!(reads(&client, &requests).is_empty());
     cx.run_until_parked();
@@ -262,7 +264,7 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     cx.run_until_parked();
     assert!(has(cx, "trend-open-Editor"));
     segment(cx, "data-view", 0);
-    assert!(!client.navigation.get().data_detailed);
+    assert_eq!(client.navigation.get().data_view, super::DataView::Overview);
     click(cx, "dashboard.title");
     click(cx, "data.title");
     assert!(has(cx, "open-range"));
