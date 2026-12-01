@@ -65,7 +65,7 @@ jobs:
         run: cargo xtask release write-release-notes ${{ needs.resolve.outputs.version }} dist-release/release-notes.md
 
       - name: Upload release notes
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: dist-release/release-notes.md
@@ -133,7 +133,7 @@ jobs:
           & "$env:RUNNER_TEMP/patina-tools/bin/xtask.exe" release package --target '${{ matrix.target }}' --output bundle-artifact --makensis "${env:ProgramFiles(x86)}/NSIS/makensis.exe" --minisign $env:PATINA_MINISIGN --signing-key-env SIGNING_PRIVATE_KEY --password-env SIGNING_PASSWORD --base-url 'https://github.com/${{ github.repository }}/releases/download/${{ needs.resolve.outputs.tag }}'
 
       - name: Upload signed bundle
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-bundle-${{ matrix.arch }}
           path: bundle-artifact
@@ -158,7 +158,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download signed bundles
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-bundle-*
           path: bundle-downloads
@@ -171,7 +171,7 @@ jobs:
           Move-Item -LiteralPath bundle-downloads/native-bundle-arm64 -Destination release-inputs/arm64
 
       - name: Download release notes
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: dist-release
@@ -200,7 +200,7 @@ jobs:
           subject-path: dist-release/Patina_${{ needs.resolve.outputs.version }}_arm64-setup.exe
 
       - name: Upload release assets
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: |
@@ -212,7 +212,7 @@ jobs:
           retention-days: 7
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
           name: Patina v${{ needs.resolve.outputs.version }}
@@ -284,7 +284,7 @@ jobs:
 
       - name: Download release assets
         if: steps.r2.outputs.enabled == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
           path: dist-release

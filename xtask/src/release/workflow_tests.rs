@@ -12,10 +12,10 @@ fn workflow(name: &str) -> String {
 fn workflows_pin_reviewed_actions() {
     let reviewed = [
         "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7",
-        "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7",
-        "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8",
+        "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+        "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
         "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-        "softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3",
+        "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5",
     ];
     for name in ["pr-intake", "verify", "release"] {
         let source = workflow(name);
