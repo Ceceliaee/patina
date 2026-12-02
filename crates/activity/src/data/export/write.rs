@@ -56,3 +56,60 @@ pub async fn write_export(
         _ => Err(format!("unsupported export format: {}", request.format)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::sqlite_pool::open_single_connection_sqlite_pool;
+    use sqlx::Executor;
+
+    #[tokio::test]
+    async fn repeated_sqlite_exports_replace_rows_and_keep_exactly_the_overlapping_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = dir.path().join("records.db");
+        let pool = crate::open_database(&database).await.unwrap();
+        let output = dir.path().join("export.db");
+        let intervals = [(0, 10), (0, 11), (10, 20), (19, 21), (20, 30), (0, 30)];
+        for (index, (start, end)) in intervals.iter().enumerate() {
+            sqlx::query("INSERT INTO sessions(app_name, exe_name,start_time,end_time,duration) VALUES('App',?,?,?,?)")
+                .bind(format!("app{index}.exe")).bind(start).bind(end).bind(end-start).execute(&pool).await.unwrap();
+        }
+        for (start, end) in [(10, 20), (20, 30), (31, 32), (9, 10)] {
+            let count = write_export(
+                &pool,
+                &database,
+                ExportDataRequest {
+                    format: "sqlite".into(),
+                    output_path: output.to_string_lossy().into_owned(),
+                    start_time: Some(start),
+                    end_time: Some(end),
+                    selected_fields: Some(vec!["exe_name".into()]),
+                },
+            )
+            .await
+            .unwrap();
+            let written = open_single_connection_sqlite_pool(&output, false)
+                .await
+                .unwrap();
+            let actual: Vec<String> =
+                sqlx::query_scalar("SELECT exe_name FROM sessions ORDER BY exe_name")
+                    .fetch_all(&written)
+                    .await
+                    .unwrap();
+            let expected: Vec<String> = intervals
+                .iter()
+                .enumerate()
+                .filter(|(_, (s, e))| *s < end && start < *e)
+                .map(|(i, _)| format!("app{i}.exe"))
+                .collect();
+            assert_eq!(count, expected.len() as u64);
+            assert_eq!(actual, expected);
+            written
+                .execute("CREATE TABLE sentinel(value TEXT)")
+                .await
+                .unwrap();
+            written.close().await;
+        }
+        pool.close().await;
+    }
+}

@@ -98,37 +98,33 @@ pub fn write_canonical_csv_atomic(
     let parent = output_path
         .parent()
         .ok_or_else(|| "source file has no parent directory".to_string())?;
-    let file_name = output_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| "output file name is not valid UTF-8".to_string())?;
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_nanos())
-        .unwrap_or_default();
-    let temp_path = parent.join(format!(".{file_name}.{nonce}.tmp"));
+    let staged = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("failed to create temporary output: {error}"))?;
+    write_staged_csv(staged, &output_path, &bytes)?;
+    Ok(output_path)
+}
 
-    let result = (|| -> Result<(), String> {
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temp_path)
-            .map_err(|error| format!("failed to create temporary output: {error}"))?;
-        file.write_all(&bytes)
-            .map_err(|error| format!("failed to write temporary output: {error}"))?;
-        file.sync_all()
-            .map_err(|error| format!("failed to flush temporary output: {error}"))?;
-        drop(file);
-        std::fs::rename(&temp_path, &output_path)
-            .map_err(|error| format!("failed to publish Patina CSV: {error}"))?;
-        Ok(())
-    })();
-
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp_path);
-    }
-    result.map(|_| output_path)
+fn write_staged_csv(
+    mut staged: tempfile::NamedTempFile,
+    output: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+    staged
+        .write_all(bytes)
+        .map_err(|error| format!("failed to write temporary output: {error}"))?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("failed to flush temporary output: {error}"))?;
+    staged.persist_noclobber(output).map_err(|error| {
+        if error.error.kind() == ErrorKind::AlreadyExists {
+            format!("output file already exists: {}", output.display())
+        } else {
+            format!("failed to publish Patina CSV: {}", error.error)
+        }
+    })?;
+    Ok(())
 }
 
 fn validate_headers(headers: &csv::StringRecord) -> Result<(), String> {
@@ -288,6 +284,13 @@ fn protect_optional_text(value: Option<&str>) -> String {
 fn protect_spreadsheet_text(value: &str) -> String {
     if has_spreadsheet_formula_prefix(value) {
         format!("'{value}")
+    } else if value
+        .strip_prefix('\'')
+        .is_some_and(has_spreadsheet_formula_prefix)
+    {
+        // Readers remove a formula guard before trimming field whitespace. A space
+        // keeps a user's literal apostrophe distinct from that guard in older readers too.
+        format!(" {value}")
     } else {
         value.to_string()
     }
@@ -379,6 +382,34 @@ mod tests {
     }
 
     #[test]
+    fn csv_preserves_literal_apostrophes_and_spreadsheet_prefixes() {
+        for prefix in ["=", "+", "-", "@"] {
+            for leading in ["", "'", "''", "'  ", "  '"] {
+                let text = format!("{leading}{prefix}项目, \"报价\"\n二");
+                let mut exact = exact_record();
+                exact.title = Some(text.clone());
+                exact.app_name = Some(text.clone());
+                exact.category = Some(text.clone());
+                let bytes = encode_canonical_csv(&[exact]).unwrap();
+                assert!(bytes.starts_with(UTF8_BOM));
+                let mut csv = csv::Reader::from_reader(&bytes[UTF8_BOM.len()..]);
+                let row = csv.records().next().unwrap().unwrap();
+                for index in [5, 6, 7] {
+                    assert!(!has_spreadsheet_formula_prefix(&row[index]));
+                }
+                let parsed = parse_canonical_csv(&bytes).unwrap();
+                assert!(parsed.errors.is_empty());
+                let [record] = parsed.records.as_slice() else {
+                    panic!("one exact record expected")
+                };
+                for actual in [&record.title, &record.app_name, &record.category] {
+                    assert_eq!(actual.as_deref(), Some(text.trim()));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rejects_non_executable_identity() {
         let text = "record_type,start_time,end_time,duration_ms,exe_name,app_name,title,category\nhour_bucket,2026-01-01T00:00:00Z,,60000,Chrome,,,";
         let parsed = parse_canonical_csv(text.as_bytes()).unwrap();
@@ -404,19 +435,163 @@ mod tests {
 
     #[test]
     fn rejects_hour_bucket_title_when_parsing_and_encoding() {
-        let text = "record_type,start_time,end_time,duration_ms,exe_name,app_name,title,category\nhour_bucket,2026-01-01T00:00:00Z,,60000,code.exe,Code,Project,Development";
-        let parsed = parse_canonical_csv(text.as_bytes()).unwrap();
-        assert!(parsed.records.is_empty());
-        assert_eq!(parsed.errors.len(), 1);
-        assert!(parsed.errors[0]
-            .message
-            .contains("hour_bucket title must be empty"));
-
         let mut bucket = exact_record();
         bucket.record_type = ImportRecordType::HourBucket;
         bucket.end_time_ms = None;
-        let error = encode_canonical_csv(&[bucket]).unwrap_err();
-        assert!(error.contains("hour_bucket title must be empty"));
+        for title in ["", "  ", "Project", "标题", "  =SUM(1)", "多行\n内容"] {
+            for duration in [1, 60_000, 3_600_000] {
+                bucket.title = Some(title.into());
+                bucket.duration_ms = duration;
+                let mut raw = csv::Writer::from_writer(Vec::new());
+                raw.write_record(REQUIRED_HEADERS).unwrap();
+                raw.write_record([
+                    "hour_bucket",
+                    "2026-01-01T00:00:00Z",
+                    "",
+                    &duration.to_string(),
+                    "code.exe",
+                    "Code",
+                    title,
+                    "Development",
+                ])
+                .unwrap();
+                let parsed = parse_canonical_csv(&raw.into_inner().unwrap()).unwrap();
+                let encoded = encode_canonical_csv(std::slice::from_ref(&bucket));
+                if title.trim().is_empty() {
+                    assert!(parsed.errors.is_empty());
+                    assert_eq!(parsed.records.len(), 1);
+                    assert!(parsed.records[0].title.is_none());
+                    assert!(encoded.is_ok());
+                } else {
+                    assert!(parsed.records.is_empty());
+                    assert_eq!(parsed.errors.len(), 1);
+                    assert!(parsed.errors[0]
+                        .message
+                        .contains("hour_bucket title must be empty"));
+                    assert!(encoded
+                        .unwrap_err()
+                        .contains("hour_bucket title must be empty"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn concurrent_csv_publishers_preserve_one_complete_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("converted.patina.csv");
+        let staged = [
+            tempfile::NamedTempFile::new_in(dir.path()).unwrap(),
+            tempfile::NamedTempFile::new_in(dir.path()).unwrap(),
+        ];
+        let start = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|threads| {
+            let handles: Vec<_> = staged
+                .into_iter()
+                .zip([b"first", b"other"])
+                .map(|(file, bytes)| {
+                    let (start, target) = (&start, &target);
+                    threads.spawn(move || {
+                        start.wait();
+                        write_staged_csv(file, target, bytes)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|thread| thread.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert!(results
+            .iter()
+            .find_map(|r| r.as_ref().err())
+            .unwrap()
+            .contains("already exists"));
+        let expected = if results[0].is_ok() {
+            b"first"
+        } else {
+            b"other"
+        };
+        assert_eq!(std::fs::read(target).unwrap(), expected);
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn tai_and_taix_conversion_round_trip_and_keep_existing_output() {
+        use crate::data::import::destructure::destructure_external_file;
+        use sqlx::Executor;
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("hours.csv");
+        let db = dir.path().join("hours.db");
+        std::fs::write(
+            &csv,
+            "时段,应用,时长,描述,分类\n01/15/2026 09:00:00,Editor,60,Editor,办公\n",
+        )
+        .unwrap();
+        let pool = crate::data::sqlite_pool::open_single_connection_sqlite_pool(&db, true)
+            .await
+            .unwrap();
+        pool.execute(
+            "CREATE TABLE AppModels(ID INTEGER PRIMARY KEY,Name TEXT);
+            CREATE TABLE Hours(AppModelID INTEGER,DataTime TEXT,Duration INTEGER);
+            INSERT INTO AppModels VALUES(1,'Music.exe');
+            INSERT INTO Hours VALUES(1,'2026-01-15 10:00:00',30000);",
+        )
+        .await
+        .unwrap();
+        pool.close().await;
+        let csv_before = std::fs::read(&csv).unwrap();
+        let db_before = std::fs::read(&db).unwrap();
+        for (first, second, exe, duration) in [
+            (&csv, &db, "editor.exe", 60_000),
+            (&db, &csv, "music.exe", 30_000),
+        ] {
+            let report = destructure_external_file(first.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+            assert_eq!(report.records_written, 1);
+            let bytes = std::fs::read(&report.output_path).unwrap();
+            let parsed = parse_canonical_csv(&bytes).unwrap();
+            assert!(parsed.errors.is_empty());
+            assert_eq!(parsed.records.len(), 1);
+            assert_eq!(
+                (
+                    parsed.records[0].exe_name.as_str(),
+                    parsed.records[0].duration_ms
+                ),
+                (exe, duration)
+            );
+            assert!(
+                destructure_external_file(second.to_string_lossy().into_owned())
+                    .await
+                    .unwrap_err()
+                    .contains("already exists")
+            );
+            assert_eq!(std::fs::read(&report.output_path).unwrap(), bytes);
+            std::fs::remove_file(&report.output_path).unwrap();
+        }
+        assert_eq!(std::fs::read(csv).unwrap(), csv_before);
+        assert_eq!(std::fs::read(db).unwrap(), db_before);
+    }
+
+    #[test]
+    fn csv_write_failure_discards_only_its_own_staging_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.csv");
+        let other = dir.path().join("other.tmp");
+        std::fs::write(&other, b"keep").unwrap();
+        let staged = tempfile::NamedTempFile::new_in(dir.path())
+            .unwrap()
+            .into_temp_path();
+        let read_only = std::fs::File::open(&staged).unwrap();
+        let file = tempfile::NamedTempFile::from_parts(read_only, staged);
+        assert!(write_staged_csv(file, &target, b"new")
+            .unwrap_err()
+            .contains("failed to write"));
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(other).unwrap(), b"keep");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]

@@ -260,6 +260,23 @@ mod tests {
     }
 
     #[test]
+    fn each_tai_hour_bucket_accepts_only_one_to_3600_seconds() {
+        for seconds in [-1, 0, 1, 2, 3599, 3600, 3601, 3602, 7200] {
+            let csv = format!("{HEADER}01/15/2026 09:00:00,Editor,{seconds},Editor,X");
+            let result = convert_tai_text(&csv).unwrap();
+            if (1..=3600).contains(&seconds) {
+                assert_eq!(result.rows.len(), 1);
+                assert_eq!(result.rows[0].duration_ms, seconds * 1000);
+                assert!(result.skipped.is_empty());
+            } else {
+                assert!(result.rows.is_empty(), "{seconds}");
+                assert_eq!(result.skipped.len(), 1);
+                assert_eq!(result.skipped[0].line, 2);
+            }
+        }
+    }
+
+    #[test]
     fn rejects_fractional_negative_and_overflowing_duration() {
         let csv = format!(
             "{HEADER}01/15/2026 09:00:00,a,3.5,A,X\n01/15/2026 10:00:00,b,-5,B,Y\n01/15/2026 11:00:00,c,9223372036854775807,C,Z"

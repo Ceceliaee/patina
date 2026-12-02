@@ -252,12 +252,6 @@ pub fn unique_temp_path(output_path: &str, extension: &str) -> Result<PathBuf, S
 }
 
 pub fn replace_output_file(temp_path: &Path, output_path: &str) -> Result<(), String> {
-    let output_path = Path::new(output_path);
-    if output_path.exists() {
-        std::fs::remove_file(output_path)
-            .map_err(|e| format!("failed to replace existing output file: {e}"))?;
-    }
-
     std::fs::rename(temp_path, output_path)
         .map_err(|e| format!("failed to move export into place: {e}"))
 }
@@ -387,15 +381,16 @@ mod tests {
 
     #[test]
     fn duplicate_export_fields_are_deduped_in_user_order() {
-        let fields = vec![
-            "url".to_string(),
-            "url".to_string(),
-            "record_type".to_string(),
-        ];
-        assert_eq!(
-            resolve_export_fields(Some(&fields)).unwrap(),
-            vec!["url", "record_type"]
-        );
+        for &first in ALL_EXPORT_FIELDS {
+            for &second in ALL_EXPORT_FIELDS {
+                let fields = [first, first, second, first, second].map(str::to_owned);
+                let mut expected = vec![first];
+                if first != second {
+                    expected.push(second);
+                }
+                assert_eq!(resolve_export_fields(Some(&fields)).unwrap(), expected);
+            }
+        }
     }
 
     #[test]
@@ -429,6 +424,38 @@ mod tests {
         assert_eq!(sanitize_csv_text_for_excel("=1+1"), "'=1+1");
         assert_eq!(sanitize_csv_text_for_excel("  @cmd"), "'  @cmd");
         assert_eq!(sanitize_csv_text_for_excel("plain"), "plain");
+    }
+
+    #[test]
+    fn manual_export_publish_failure_preserves_the_previous_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("export.db");
+        let missing = dir.path().join("unavailable-stage.db");
+        std::fs::write(&target, b"previous export").unwrap();
+        assert!(replace_output_file(&missing, target.to_str().unwrap()).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous export");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn manual_export_retries_sharing_violation_without_losing_the_previous_output() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("validated.tmp");
+        let target = dir.path().join("report.db");
+        std::fs::write(&staged, b"new export").unwrap();
+        std::fs::write(&target, b"existing export").unwrap();
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&staged)
+            .unwrap();
+        assert!(replace_output_file(&staged, target.to_str().unwrap()).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing export");
+        drop(reader);
+        replace_output_file(&staged, target.to_str().unwrap()).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new export");
+        assert!(!staged.exists());
     }
 
     #[test]
