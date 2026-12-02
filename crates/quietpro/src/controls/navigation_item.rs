@@ -4,14 +4,27 @@ use gpui_kit::{base::Button, prelude::*, *};
 const GROUP: &str = "sidebar-navigation-item";
 const RADIUS: f32 = 16.;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum NavigationItemState {
+    Idle,
+    Opening,
+    Selected,
+}
+
 pub fn navigation_item(
     id: &'static str,
     label: String,
     icon: Icon,
     show_label: bool,
-    selected: bool,
+    state: NavigationItemState,
     colors: Palette,
 ) -> Button {
+    let selected = state == NavigationItemState::Selected;
+    let fill = match state {
+        NavigationItemState::Idle => colors.canvas,
+        NavigationItemState::Opening => colors.track,
+        NavigationItemState::Selected => colors.hover,
+    };
     let ink = if selected {
         colors.accent
     } else {
@@ -21,12 +34,8 @@ pub fn navigation_item(
         .id("face")
         .absolute()
         .inset_0()
-        .text_color(if selected {
-            colors.hover
-        } else {
-            colors.canvas
-        })
-        .when(!selected, |s| {
+        .text_color(fill)
+        .when(state == NavigationItemState::Idle, |s| {
             s.group_hover(GROUP, move |s| s.text_color(colors.chrome))
                 .group_active(GROUP, move |s| s.text_color(colors.track))
         })
@@ -34,6 +43,7 @@ pub fn navigation_item(
     Button::new(id)
         .accessibility_label(label.clone())
         .selected(selected)
+        .aria_selected(selected)
         .group(GROUP)
         .relative()
         .flex()
@@ -46,11 +56,7 @@ pub fn navigation_item(
         .w_full()
         .h(px(40.))
         .cursor_pointer()
-        .text_color(if selected {
-            colors.hover
-        } else {
-            colors.canvas
-        })
+        .text_color(fill)
         .focus_visible(move |s| s.text_color(colors.secondary))
         .child(continuous_corner_layer(px(RADIUS), px(0.)))
         .child(face)

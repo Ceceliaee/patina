@@ -24,6 +24,14 @@ pub(crate) struct AppWindows {
 }
 
 impl AppWindows {
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn with_test_main(main: (AnyWindowHandle, WeakEntity<MainWindow>)) -> Self {
+        Self {
+            main: Some(main),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn refresh_tools(&self, cx: &mut App) {
         if let Some((_, view)) = &self.main {
             let _ = view.update(cx, |w, cx| w.refresh_tools(cx));
@@ -135,11 +143,12 @@ impl AppWindows {
         {
             return;
         }
+        let start = main::MainWindowOpen::prepare(client, target);
         if !attach_graphics(cx).await {
             return;
         }
         self.main = cx.update(|cx| {
-            MainWindow::open_at(cx, client.clone(), target)
+            MainWindow::open_prepared(cx, client.clone(), start)
                 .inspect_err(|error| eprintln!("open main window: {error:#}"))
                 .ok()
         });

@@ -1,5 +1,5 @@
 use super::MainWindow;
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{base::TestSupportExt, prelude::*, *};
 use quietpro::Palette;
 use std::time::{Duration, Instant};
 
@@ -92,6 +92,7 @@ impl MainWindow {
                     .child(
                         quietpro::toast_surface(colors)
                             .id("save-toast")
+                            .test_support()
                             .occlude()
                             .role(Role::Status)
                             .aria_label(text.clone())

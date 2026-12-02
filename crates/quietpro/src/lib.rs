@@ -101,5 +101,5 @@ pub use controls::form::{
     divider_color, line_above, section_rule, settings_row, settings_row_label, settings_rows_card,
     settings_title, vertical_divider,
 };
-pub use controls::navigation_item::navigation_item;
+pub use controls::navigation_item::{NavigationItemState, navigation_item};
 pub use layout::*;

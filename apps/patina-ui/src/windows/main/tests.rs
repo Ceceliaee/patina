@@ -1,9 +1,13 @@
 use super::{MainWindow, Page, Section};
+use crate::test_support::click_and_settle;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
 use patina_activity_model::{AppPreferences, Theme};
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use patina_updater::{Request as UpdateRequest, Snapshot};
+
+#[path = "navigation_tests.rs"]
+mod navigation;
 
 #[gpui_kit::test]
 fn sidebar_toggle_tooltip_describes_its_next_state(cx: &mut TestAppContext) {
@@ -136,14 +140,6 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     crate::features::today::tests::answer_empty_today(cx, &client, &requests);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let tool_request = || {
         requests
             .try_iter()
@@ -172,13 +168,13 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
         generation: "first".into(),
     };
     for cancel in [true, false] {
-        click(cx, "tools.title");
+        click_and_settle(cx, handle, "tools.title");
         let (list, ToolRequest::List) = tool_request() else {
             panic!("expected list")
         };
         assert!(visible(cx) == Section::Today);
         if cancel {
-            click(cx, "dashboard.title");
+            click_and_settle(cx, handle, "dashboard.title");
         }
         client.test_answer(list, Reply::Tools((vec![tool.clone()], false, None)));
         cx.run_until_parked();
@@ -191,8 +187,8 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
                 }
         );
     }
-    click(cx, "dashboard.title");
-    click(cx, "tools.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "tools.title");
     let (list, _) = tool_request();
     client.test_answer(
         list,
@@ -200,15 +196,19 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
     );
     cx.run_until_parked();
     assert_eq!(visible(cx), Section::Today);
-    let (panel, ToolRequest::Panel { id, .. }) = tool_request() else {
+    let (panel, ToolRequest::Panel { id, remember, .. }) = tool_request() else {
         panic!("expected the saved plugin panel")
     };
     assert_eq!(id, "fixture");
+    assert!(
+        !remember,
+        "restoring the saved panel only reads the selection"
+    );
     client.test_answer(panel, Reply::Panel(vec![]));
     cx.run_until_parked();
     assert_eq!(visible(cx), Section::Tools);
-    click(cx, "dashboard.title");
-    click(cx, "tools.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "tools.title");
     let (list, _) = tool_request();
     client.test_reject(list, patina_desktop_protocol::RequestError::Disconnected);
     cx.run_until_parked();
@@ -231,6 +231,92 @@ fn preferences() -> AppPreferences {
         window_scale: 100,
         schemes: Default::default(),
     }
+}
+
+#[gpui_kit::test]
+fn refreshing_language_choices_and_confirming_or_canceling_a_scheme_preserve_the_language_draft(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+    use patina_i18n::Locale;
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.simulate_window_resize(handle, size(px(1200.), px(1600.)));
+    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, handle, "settings.title");
+    let id = requests
+        .try_iter()
+        .find_map(|m| match m {
+            FromWindow::Request(id, r) if matches!(*r, WindowRequest::Preferences) => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    let mut saved = preferences();
+    saved.schemes = ["default".into(), "default".into()];
+    client.test_answer(id, Reply::Preferences(saved));
+    cx.run_until_parked();
+    click_and_settle(cx, handle, "language-select");
+    cx.update_window(handle, |_, win, cx| {
+        win.press("home", cx);
+        cx.refresh_windows();
+        win.render_frame(cx);
+        win.press("enter", cx);
+        win.render_frame(cx);
+        assert_eq!(client.locale.get(), Locale::ZhCn);
+        assert_eq!(
+            win.find("settings.title").label(),
+            Some(patina_i18n::text(Locale::ZhCn, "settings.title").as_str())
+        );
+    })
+    .unwrap();
+    let committed = client.schemes.borrow().clone();
+    for confirm in [false, true] {
+        click_and_settle(cx, handle, "settings.themeLibraryOptions.dark");
+        click_and_settle(cx, handle, "nord");
+        assert_eq!(
+            client.scheme_preview.get().map(|(_, dark, id)| (dark, id)),
+            Some((true, "nord"))
+        );
+        assert_eq!(*client.schemes.borrow(), committed);
+        click_and_settle(
+            cx,
+            handle,
+            if confirm {
+                "scheme-confirm"
+            } else {
+                "scheme-cancel"
+            },
+        );
+        let writes: Vec<_> = requests
+            .try_iter()
+            .filter_map(|m| match m {
+                FromWindow::Request(id, r) => match *r {
+                    WindowRequest::SavePreferences(before, after) => Some((id, before, after)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        if confirm {
+            assert_eq!(writes.len(), 1);
+            let (id, before, after) = &writes[0];
+            assert_eq!(before.locale, Locale::EnUs);
+            assert_eq!(after.locale, Locale::EnUs);
+            assert_eq!(after.schemes[1], "nord");
+            client.test_answer(*id, Reply::Done);
+            cx.run_until_parked();
+            assert_eq!(client.schemes.borrow()[1], "nord");
+        } else {
+            assert!(writes.is_empty());
+            assert_eq!(*client.schemes.borrow(), committed);
+        }
+        assert!(client.scheme_preview.get().is_none());
+        assert_eq!(client.locale.get(), Locale::ZhCn);
+    }
+    click_and_settle(cx, handle, "cancel");
+    assert_eq!(client.locale.get(), Locale::EnUs);
+    assert_eq!(client.schemes.borrow()[1], "nord");
 }
 
 #[gpui_kit::test]
@@ -354,13 +440,7 @@ fn settings_press_reads_once_and_first_frame_uses_the_saved_values(cx: &mut Test
                 let abandoned = preferences_request().unwrap();
                 win.pointer_move(outside, Some(MouseButton::Left), cx);
                 win.pointer_up(outside, MouseButton::Left, cx);
-                assert!(
-                    weak.upgrade()
-                        .unwrap()
-                        .read(cx)
-                        .pressed_settings_read
-                        .is_none()
-                );
+                assert!(weak.upgrade().unwrap().read(cx).pressed.is_none());
                 client.test_answer(abandoned, Reply::Preferences(preferences()));
                 win.pointer_move(target, None, cx);
                 win.pointer_down(target, MouseButton::Left, cx);
@@ -506,6 +586,12 @@ fn keeping_a_settings_draft_restores_focus_and_cancel_discards_changes(cx: &mut 
                 main.update(cx, |main, cx| main.select(Section::History, win, cx));
                 assert!(main.read(cx).pending.is_some());
                 win.render_frame(cx);
+                let first = win.find("keep-editing").bounds();
+                let opposite = win.find("save-before-switch").bounds();
+                assert!(opposite.right() > first.left());
+                win.render_frame(cx);
+                assert_eq!(win.find("keep-editing").bounds(), first);
+                assert_eq!(win.find("save-before-switch").bounds(), opposite);
                 win.click("keep-editing", cx);
                 assert!(main.read(cx).pending.is_none());
                 assert!(settings.read(cx).dirty());
@@ -513,8 +599,13 @@ fn keeping_a_settings_draft_restores_focus_and_cancel_discards_changes(cx: &mut 
                 win.render_frame(cx);
                 win.click("cancel", cx);
                 assert!(!settings.read(cx).dirty());
+                win.render_frame(cx);
+                win.click("settings.timelineMergeGapLabel-1", cx);
                 main.update(cx, |main, cx| main.select(Section::History, win, cx));
+                win.render_frame(cx);
+                win.click("discard-edits", cx);
                 assert!(main.read(cx).pending.is_none());
+                assert!(!settings.read(cx).dirty());
                 assert!(matches!(
                     main.read(cx).opening_page,
                     Some((Page::History(_), _))
@@ -522,6 +613,91 @@ fn keeping_a_settings_draft_restores_focus_and_cancel_discards_changes(cx: &mut 
             })
             .unwrap()
     });
+}
+
+#[gpui_kit::test]
+fn closing_a_settings_draft_retains_focus_on_error_and_discard_sends_only_close(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    client
+        .navigation
+        .set(patina_desktop_protocol::MainNavigation {
+            section: Section::Settings,
+            ..client.navigation.get()
+        });
+    let (window, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.run_until_parked();
+    let load = requests
+        .try_iter()
+        .find_map(|m| match m {
+            FromWindow::Request(id, req) if matches!(*req, WindowRequest::Preferences) => Some(id),
+            _ => None,
+        })
+        .unwrap();
+    client.test_answer(load, Reply::Preferences(preferences()));
+    cx.run_until_parked();
+    click_and_settle(cx, window, "settings.timelineMergeGapLabel-1");
+    let editor_focus = cx
+        .update_window(window, |_, win, cx| {
+            let focus = win.focused(cx).unwrap_or_else(|| cx.focus_handle());
+            win.focus(&focus, cx);
+            focus
+        })
+        .unwrap();
+    click_and_settle(cx, window, "close");
+    cx.update_window(window, |_, win, cx| {
+        let main = main.upgrade().unwrap();
+        win.press("escape", cx);
+        assert!(main.read(cx).pending.is_none());
+        assert!(main.read(cx).dirty(cx));
+        assert!(editor_focus.is_focused(win));
+    })
+    .unwrap();
+    click_and_settle(cx, window, "close");
+    click_and_settle(cx, window, "save-before-switch");
+    let writes: Vec<_> = requests
+        .try_iter()
+        .filter_map(|m| match m {
+            FromWindow::Request(id, req) if matches!(*req, WindowRequest::SavePreferences(..)) => {
+                Some(id)
+            }
+            FromWindow::MainClosed => panic!("closed before save"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(writes.len(), 1);
+    cx.update_window(window, |_, win, cx| {
+        main.upgrade()
+            .unwrap()
+            .update(cx, |m, cx| m.discard(win, cx));
+        assert!(main.upgrade().unwrap().read(cx).pending.is_some());
+    })
+    .unwrap();
+    client.test_reject(writes[0], patina_desktop_protocol::RequestError::Busy);
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        let main = main.upgrade().unwrap();
+        assert!(main.read(cx).pending.is_none());
+        assert!(main.read(cx).dirty(cx));
+        assert!(editor_focus.is_focused(win));
+    })
+    .unwrap();
+    click_and_settle(cx, window, "close");
+    click_and_settle(cx, window, "discard-edits");
+    assert!(main.upgrade().is_none());
+    let mut closed = 0;
+    for m in requests.try_iter() {
+        match m {
+            FromWindow::MainClosed => closed += 1,
+            FromWindow::Request(_, req) if matches!(*req, WindowRequest::SavePreferences(..)) => {
+                panic!("discard wrote preferences")
+            }
+            _ => (),
+        }
+    }
+    assert_eq!(closed, 1);
 }
 
 #[gpui_kit::test]
@@ -686,6 +862,7 @@ fn failed_save_retries_the_same_draft_and_conflict_cancel_loads_latest(cx: &mut 
 
 #[gpui_kit::test]
 fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, test::TestEventExt};
     use patina_desktop_protocol::RequestError;
     use patina_updater::Phase;
 
@@ -693,14 +870,6 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     crate::features::today::tests::answer_empty_today(cx, &client, &requests);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let has = |cx: &mut TestAppContext, id: &'static str| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
@@ -708,43 +877,69 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
         })
         .unwrap()
     };
-    click(cx, "about.title");
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let about = win.find("about.title").bounds().center();
+        let today = win.find("dashboard.title").bounds().center();
+        win.pointer_move(about, None, cx);
+        win.pointer_down(about, MouseButton::Left, cx);
+        let cancelled = about_status_request(&requests);
+        win.pointer_move(today, Some(MouseButton::Left), cx);
+        win.pointer_up(today, MouseButton::Left, cx);
+        client.test_answer(cancelled, Reply::Update(available_update()));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(has(cx, "today-ranking-panel"));
+    click_and_settle(cx, handle, "about.title");
     let abandoned = about_status_request(&requests);
     assert!(has(cx, "today-ranking-panel"));
     assert!(!has(cx, "about-update-card"));
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     client.test_answer(abandoned, Reply::Update(Snapshot::idle("1.0.0")));
     cx.run_until_parked();
     assert!(has(cx, "today-ranking-panel"));
-    click(cx, "about.title");
     let mut status = available_update();
     status.phase = Phase::Ready;
-    client.test_answer(
-        about_status_request(&requests),
-        Reply::Update(status.clone()),
-    );
-    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let about = win.find("about.title").bounds().center();
+        win.pointer_move(about, None, cx);
+        win.pointer_down(about, MouseButton::Left, cx);
+        client.test_answer(
+            about_status_request(&requests),
+            Reply::Update(status.clone()),
+        );
+        assert!(win.try_find("about-update-card").is_none());
+        win.pointer_up(about, MouseButton::Left, cx);
+        win.render_frame(cx);
+        win.find("install-update");
+        assert!(!requests.try_iter().any(|message| matches!(
+            message, FromWindow::Request(_, query) if matches!(*query, WindowRequest::Update(_))
+        )));
+    })
+    .unwrap();
     assert!(has(cx, "install-update"));
-    click(cx, "dashboard.title");
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "about.title");
     assert!(has(cx, "install-update"));
     client.test_reject(about_status_request(&requests), RequestError::Busy);
     cx.run_until_parked();
     assert!(has(cx, "install-update"));
-    click(cx, "dashboard.title");
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "about.title");
     status.phase = Phase::Downloading;
     client.test_answer(about_status_request(&requests), Reply::Update(status));
     cx.run_until_parked();
     assert!(has(cx, "update-progress"));
-    click(cx, "dashboard.title");
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "about.title");
     assert!(has(cx, "today-ranking-panel"));
     client.test_reject(about_status_request(&requests), RequestError::Disconnected);
     cx.run_until_parked();
     assert!(has(cx, "downloads"));
     assert!(!has(cx, "update-progress"));
-    click(cx, "downloads");
+    click_and_settle(cx, handle, "downloads");
     assert!(requests.try_iter().any(|message| matches!(message, FromWindow::Request(_, request)
         if matches!(*request, WindowRequest::OpenExternal(ref url) if url == "https://github.com/Ceceliaee/patina/releases/latest"))));
     assert!(!has(cx, "later-update"));
@@ -910,14 +1105,6 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let pending = || {
         requests
             .try_iter()
@@ -927,20 +1114,20 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
             })
             .collect::<Vec<_>>()
     };
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "about.title");
     client.test_answer(
         about_status_request(&requests),
         Reply::Update(Snapshot::idle("1.0.0")),
     );
     cx.run_until_parked();
     for later in [false, true] {
-        click(cx, "check-updates");
+        click_and_settle(cx, handle, "check-updates");
         client.test_answer(
             about_check_request(&requests),
             Reply::Update(available_update()),
         );
         cx.run_until_parked();
-        click(cx, "download-detail");
+        click_and_settle(cx, handle, "download-detail");
         let download = pending();
         let [(id, WindowRequest::Update(UpdateRequest::Download))] = download.as_slice() else {
             panic!("expected one download");
@@ -950,10 +1137,10 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
         client.test_answer(*id, Reply::Update(ready));
         cx.run_until_parked();
         if later {
-            click(cx, "later-update");
-            click(cx, "install-update");
-            click(cx, "cancel-install");
-            click(cx, "install-update");
+            click_and_settle(cx, handle, "later-update");
+            click_and_settle(cx, handle, "install-update");
+            click_and_settle(cx, handle, "cancel-install");
+            click_and_settle(cx, handle, "install-update");
             cx.update_window(handle, |_, win, cx| {
                 win.press("escape", cx);
                 win.render_frame(cx);
@@ -1011,13 +1198,15 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
         assert!(page.is_empty());
         client.test_answer(*id, Reply::Done);
         cx.run_until_parked();
-        click(cx, "install-update");
+        click_and_settle(cx, handle, "install-update");
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
             win.find("install-detail");
+            win.within("update-dialog-body")
+                .find("fixture launch failure");
         })
         .unwrap();
-        click(cx, "later-update");
+        click_and_settle(cx, handle, "later-update");
         assert!(pending().is_empty());
     }
 }
@@ -1092,6 +1281,7 @@ fn update_progress_moves_to_the_card_after_later(cx: &mut TestAppContext) {
             win.render_frame(cx);
             assert!(win.try_find("installer-link").is_none());
             assert_eq!(win.find_all("update-progress").len(), 1);
+            assert_eq!(win.find("update-progress").value(), None);
             let card = win.within("about-update-card");
             assert_eq!(card.try_find("update-progress").is_some(), in_card);
         }
@@ -1129,20 +1319,117 @@ fn update_progress_moves_to_the_card_after_later(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn update_progress_reports_only_observed_bytes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (size, received, expected) in [
+        (0, 0, None),
+        (0, 256, None),
+        (1024, 0, None),
+        (1024, 256, Some("25%")),
+        (1024, 512, Some("50%")),
+        (1024, 1024, Some("100%")),
+        (1024, 1200, Some("100%")),
+    ] {
+        let (client, requests) = crate::client::Client::test_connection();
+        let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        cx.update_window(handle, |_, win, cx| win.click("about.title", cx))
+            .unwrap();
+        let mut snapshot = available_update();
+        snapshot.phase = patina_updater::Phase::Downloading;
+        snapshot.release.as_mut().unwrap().size = size;
+        snapshot.received_bytes = received;
+        client.test_answer(about_status_request(&requests), Reply::Update(snapshot));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find("update-progress").value(), expected);
+            assert_eq!(win.find_all("update-progress").len(), 1);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn failed_update_offers_the_same_manual_destination_before_and_after_later(
+    cx: &mut TestAppContext,
+) {
+    const NETWORK_DIAGNOSTIC: &str = "request failed at https://example.invalid/fixture-manifest";
+    cx.update(gpui_kit::init);
+    for with_release in [false, true] {
+        let (client, requests) = crate::client::Client::test_connection();
+        let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        let click = |cx: &mut TestAppContext, id: &'static str| {
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                win.click(id, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        click(cx, "about.title");
+        client.test_answer(
+            about_status_request(&requests),
+            Reply::Update(Snapshot::idle("1.0")),
+        );
+        cx.run_until_parked();
+        click(cx, "check-updates");
+        let mut failed = if with_release {
+            available_update()
+        } else {
+            Snapshot::idle("1.0")
+        };
+        failed.phase = patina_updater::Phase::Failed;
+        failed.error = Some(NETWORK_DIAGNOSTIC.into());
+        client.test_answer(about_check_request(&requests), Reply::Update(failed));
+        cx.run_until_parked();
+        let expected = if with_release {
+            "https://example.invalid/update"
+        } else {
+            "https://github.com/Ceceliaee/patina/releases/latest"
+        };
+        for id in ["manual-dialog-download", "downloads"] {
+            if id == "downloads" {
+                click(cx, "later-update");
+            }
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                let (container, key) = match (id == "downloads", with_release) {
+                    (false, false) => ("update-dialog-body", "update.checkErrorDetail"),
+                    (false, true) => ("update-dialog-body", "update.downloadErrorDetail"),
+                    (true, false) => ("about-update-card", "update.checkFailed"),
+                    (true, true) => ("about-update-card", "update.downloadFailed"),
+                };
+                let copy = patina_i18n::text(client.locale.get(), key);
+                win.within(container)
+                    .find(gpui_kit::SharedString::from(copy));
+                assert!(win.within(container).try_find(NETWORK_DIAGNOSTIC).is_none());
+            })
+            .unwrap();
+            click(cx, id);
+            let (request, url) = requests
+                .try_iter()
+                .find_map(|message| match message {
+                    FromWindow::Request(n, r) => match *r {
+                        WindowRequest::OpenExternal(url) => Some((n, url)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("manual action requested a URL");
+            assert_eq!(url, expected);
+            client.test_answer(request, Reply::Done);
+            cx.run_until_parked();
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn feedback_link_failure_shows_toast_and_allows_retry(cx: &mut TestAppContext) {
     use patina_desktop_protocol::RequestError;
 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let issues_request = || {
         requests
             .try_iter()
@@ -1157,14 +1444,14 @@ fn feedback_link_failure_shows_toast_and_allows_retry(cx: &mut TestAppContext) {
             .expect("GitHub Issues link request")
     };
 
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "about.title");
     client.test_answer(
         about_status_request(&requests),
         Reply::Update(Snapshot::idle("1.0.0")),
     );
     cx.run_until_parked();
-    click(cx, "feedback");
-    click(cx, "external");
+    click_and_settle(cx, handle, "feedback");
+    click_and_settle(cx, handle, "external");
     let first = issues_request();
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
@@ -1176,7 +1463,7 @@ fn feedback_link_failure_shows_toast_and_allows_retry(cx: &mut TestAppContext) {
     client.test_reject(first, RequestError::Rejected("no URL handler".into()));
     cx.run_until_parked();
     cx.update(|cx| assert!(main.upgrade().unwrap().read(cx).save_toast.is_some()));
-    click(cx, "external");
+    click_and_settle(cx, handle, "external");
     client.test_answer(issues_request(), Reply::Done);
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
@@ -1191,7 +1478,7 @@ fn repeated_save_feedback_restarts_expiry(cx: &mut TestAppContext) {
     use std::time::Duration;
     cx.update(gpui_kit::init);
     let (client, _requests) = crate::client::Client::test_connection();
-    let (_, weak) = cx.update(|cx| MainWindow::open(cx, client).unwrap());
+    let (window, weak) = cx.update(|cx| MainWindow::open(cx, client).unwrap());
     let show = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             weak.update(cx, |main, cx| main.show_save_toast(cx))
@@ -1200,8 +1487,22 @@ fn repeated_save_feedback_restarts_expiry(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     show(cx);
+    let bounds = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("save-toast").bounds()
+        })
+        .unwrap()
+    };
+    let first = bounds(cx);
+    assert!(first.size.width > gpui_kit::px(0.));
+    for delta in [16, 64, 80] {
+        cx.executor().advance_clock(Duration::from_millis(delta));
+        assert_eq!(bounds(cx), first);
+    }
     cx.executor().advance_clock(Duration::from_secs(2));
     show(cx);
+    assert_eq!(bounds(cx), first);
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
     cx.update(|cx| assert!(weak.upgrade().unwrap().read(cx).save_toast.is_some()));

@@ -1,11 +1,11 @@
 use crate::features::{
-    about::About,
-    classification::{Classification, ClassificationCache},
+    about::{About, StatusRead},
+    classification::{Classification, ClassificationCache, PressedClassification},
     data::{DataCache, DataPage, OpenHistoryDay},
-    history::{History, HistoryCache},
+    history::{History, HistoryCache, PressedHistory},
     page_controls::logo,
     settings::{PreferencesRead, Settings},
-    today::{Today, TodaySnapshot},
+    today::{PressedToday, Today, TodaySnapshot},
     tools::Tools,
 };
 
@@ -13,7 +13,7 @@ use gpui_kit::{prelude::*, *};
 pub(crate) use patina_activity_model::views::preferences::MainSection as Section;
 use patina_desktop_protocol::MainTarget;
 use patina_i18n::text;
-use quietpro::{Icon, IconControl};
+use quietpro::{Icon, IconControl, NavigationItemState};
 use std::rc::Rc;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
@@ -33,6 +33,60 @@ enum Page {
     Today(Entity<Today>),
     History(Entity<History>),
     Data(Entity<crate::features::data::DataPage>),
+}
+
+enum PressedNavigation {
+    Today(PressedToday),
+    History(PressedHistory),
+    Classification(PressedClassification),
+    Settings(PreferencesRead),
+    About(StatusRead),
+}
+
+impl PressedNavigation {
+    fn section(&self) -> Section {
+        match self {
+            Self::Today(_) => Section::Today,
+            Self::History(_) => Section::History,
+            Self::Classification(_) => Section::Classification,
+            Self::Settings(_) => Section::Settings,
+            Self::About(_) => Section::About,
+        }
+    }
+}
+
+pub(super) struct MainWindowOpen {
+    section: Section,
+    tool_target: Option<patina_activity_model::ToolTarget>,
+    data_cache: DataCache,
+    classification_cache: ClassificationCache,
+}
+
+impl MainWindowOpen {
+    fn new(client: &crate::client::Client, target: MainTarget) -> Self {
+        let (section, tool_target) = match target {
+            MainTarget::Resume => (client.navigation.get().section, None),
+            MainTarget::Today => (Section::Today, None),
+            MainTarget::Tool(tool) => (Section::Tools, Some(tool)),
+        };
+        Self {
+            section,
+            tool_target,
+            data_cache: Default::default(),
+            classification_cache: Default::default(),
+        }
+    }
+
+    pub(super) fn prepare(client: &crate::client::Client, target: MainTarget) -> Self {
+        let mut start = Self::new(client, target);
+        if start.section != Section::Data {
+            start.data_cache.prepare_first_visit(client);
+        }
+        if start.section != Section::Classification {
+            start.classification_cache.prepare_first_visit(client);
+        }
+        start
+    }
 }
 impl Page {
     fn section(&self) -> Section {
@@ -58,8 +112,14 @@ mod save_toast;
 pub(crate) mod scale;
 #[cfg(any(feature = "local-fix", not(feature = "distribution")))]
 mod taskbar;
+#[derive(Clone, Copy)]
+enum LeaveTarget {
+    Page(Section),
+    Close,
+}
 struct PendingNavigation {
-    target: Section,
+    target: LeaveTarget,
+    waiting_for_save: bool,
     dialog_focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
 }
@@ -78,7 +138,7 @@ pub(crate) struct MainWindow {
     history_cache: HistoryCache,
     data_cache: DataCache,
     classification_cache: ClassificationCache,
-    pressed_settings_read: Option<PreferencesRead>,
+    pressed: Option<PressedNavigation>,
     opening_page: Option<(Page, Subscription)>,
     client: Rc<crate::client::Client>,
 }
@@ -137,9 +197,59 @@ impl MainWindow {
             _ => false,
         }
     }
+    fn prepare_on_press(&mut self, section: Section, win: &mut Window, cx: &mut Context<Self>) {
+        if self.dirty(cx)
+            || self.pending.is_some()
+            || self.opening_page.is_some()
+            || self
+                .pressed
+                .as_ref()
+                .is_some_and(|p| p.section() == section)
+        {
+            return;
+        }
+        self.pressed = match section {
+            Section::Today => {
+                Today::prepare_on_press(self.client.clone(), self.today_snapshot.as_ref(), cx)
+                    .map(PressedNavigation::Today)
+            }
+            Section::History => History::prepare_on_press(
+                self.client.clone(),
+                &self.history_cache,
+                chrono::Local::now().timestamp_millis(),
+                cx,
+            )
+            .map(PressedNavigation::History),
+            Section::Classification => self
+                .classification_cache
+                .prepare_on_press(self.client.clone(), win, cx)
+                .map(PressedNavigation::Classification),
+            Section::Settings => Some(PressedNavigation::Settings(Box::pin(
+                self.client.preferences(),
+            ))),
+            Section::About if self.about_status.is_none() => Some(PressedNavigation::About(
+                Box::pin(self.client.update(patina_updater::Request::Status)),
+            )),
+            _ => None,
+        };
+    }
+
+    fn cancel_press(&mut self, section: Section) {
+        if self
+            .pressed
+            .as_ref()
+            .is_some_and(|p| p.section() == section)
+        {
+            self.pressed = None;
+        }
+    }
     pub(crate) fn select(&mut self, section: Section, win: &mut Window, cx: &mut Context<Self>) {
-        if section != Section::Settings {
-            self.pressed_settings_read = None;
+        if self
+            .pressed
+            .as_ref()
+            .is_some_and(|p| p.section() != section)
+        {
+            self.pressed = None;
         }
         if let Some((page, _)) = &self.opening_page {
             if section == page.section() {
@@ -150,14 +260,18 @@ impl MainWindow {
         if self.page.section() == section && !matches!(self.page, Page::Opening(_)) {
             return;
         }
+        self.request_leave(LeaveTarget::Page(section), win, cx);
+    }
+    fn request_leave(&mut self, target: LeaveTarget, win: &mut Window, cx: &mut Context<Self>) {
         if self.dirty(cx) {
-            self.pressed_settings_read = None;
+            self.pressed = None;
             if self.pending.is_none() {
                 let previous_focus = win.focused(cx);
                 let dialog_focus = cx.focus_handle();
                 win.focus(&dialog_focus, cx);
                 self.pending = Some(PendingNavigation {
-                    target: section,
+                    target,
+                    waiting_for_save: self.saving(cx),
                     dialog_focus,
                     previous_focus,
                 });
@@ -165,7 +279,55 @@ impl MainWindow {
             }
             return;
         }
-        self.switch(section, win, cx);
+        self.finish_leave(target, win, cx);
+    }
+    fn finish_leave(&mut self, target: LeaveTarget, win: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            LeaveTarget::Page(section) => self.switch(section, win, cx),
+            LeaveTarget::Close => self.client.close_main(win),
+        }
+    }
+    fn saving(&self, cx: &App) -> bool {
+        match &self.page {
+            Page::Settings(view) => view.read(cx).saving(),
+            Page::Classification(view) => view.read(cx).saving(),
+            _ => false,
+        }
+    }
+    fn discard(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.saving(cx) {
+            return;
+        }
+        if let Some(prompt) = self.pending.take() {
+            match &self.page {
+                Page::Settings(v) => v.update(cx, |v, cx| v.reset(win, cx)),
+                Page::Classification(v) => v.update(cx, |v, cx| v.discard(cx)),
+                _ => (),
+            }
+            self.finish_leave(prompt.target, win, cx);
+        }
+    }
+    fn save_before_leaving(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prompt) = &mut self.pending {
+            prompt.waiting_for_save = true;
+        }
+        match &self.page {
+            Page::Settings(v) => v.update(cx, |v, cx| v.save(cx)),
+            Page::Classification(v) => v.update(cx, |v, cx| v.save(cx)),
+            _ => (),
+        }
+        if !self.saving(cx) {
+            self.keep_editing(win, cx);
+        }
+    }
+    fn refresh_leave_prompt(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prompt) = &self.pending {
+            if prompt.waiting_for_save && !self.saving(cx) && self.dirty(cx) {
+                self.keep_editing(win, cx);
+            } else {
+                cx.notify();
+            }
+        }
     }
     fn keep_editing(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         if let Some(prompt) = self.pending.take() {
@@ -211,11 +373,25 @@ impl MainWindow {
         }
     }
     fn open_history(&mut self, date: i64, win: &mut Window, cx: &mut Context<Self>) {
+        self.pressed = None;
+        self.open_history_after_press(date, None, win, cx);
+    }
+    fn open_history_after_press(
+        &mut self,
+        date: i64,
+        press: Option<PressedHistory>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_opening_page(cx);
-        let view = cx.new(|cx| {
-            History::new(self.client.clone(), date, None, win, cx)
-                .with_cache(std::mem::take(&mut self.history_cache))
-        });
+        let view = press
+            .and_then(|p| p.into_history(&self.client, date, &mut self.history_cache, win, cx))
+            .unwrap_or_else(|| {
+                cx.new(|cx| {
+                    History::new(self.client.clone(), date, None, win, cx)
+                        .with_cache(std::mem::take(&mut self.history_cache))
+                })
+            });
         self.open_when_ready(view, History::ready_to_present, Page::History, win, cx);
     }
     fn open_when_ready<T: 'static>(
@@ -252,8 +428,9 @@ impl MainWindow {
                 }));
         }
         if let Page::Settings(view) = &page {
-            self.edit_observer = Some(cx.observe(view, |this, view, cx| {
+            self.edit_observer = Some(cx.observe_in(view, win, |this, view, win, cx| {
                 this.update_edit_toast(view.read(cx).dirty(), cx);
+                this.refresh_leave_prompt(win, cx);
             }));
             self.feedback_subscription =
                 Some(cx.subscribe(view, |this, _, event: &Feedback, cx| {
@@ -262,9 +439,14 @@ impl MainWindow {
             self.page_subscription = Some(cx.subscribe_in(view, win, Self::page_saved));
         }
         if let Page::Classification(view) = &page {
-            self.edit_observer = Some(cx.observe(view, |this, view, cx| {
+            self.edit_observer = Some(cx.observe_in(view, win, |this, view, win, cx| {
                 this.update_edit_toast(view.read(cx).has_unsaved_changes(cx), cx);
+                this.refresh_leave_prompt(win, cx);
             }));
+            self.feedback_subscription =
+                Some(cx.subscribe(view, |this, _, event: &Feedback, cx| {
+                    this.show_result(event.0.clone(), cx);
+                }));
             self.page_subscription = Some(cx.subscribe_in(view, win, Self::page_saved));
         }
         if let Page::Data(view) = &page {
@@ -298,10 +480,11 @@ impl MainWindow {
             self.show_save_toast(cx);
         }
         if let Some(prompt) = self.pending.take() {
-            self.switch(prompt.target, win, cx);
+            self.finish_leave(prompt.target, win, cx);
         }
     }
     fn switch(&mut self, section: Section, win: &mut Window, cx: &mut Context<Self>) {
+        let pressed = self.pressed.take();
         match section {
             Section::Tools => {
                 self.cancel_opening_page(cx);
@@ -311,28 +494,41 @@ impl MainWindow {
             }
             Section::About => {
                 self.cancel_opening_page(cx);
-                let view =
-                    cx.new(|cx| About::new(self.client.clone(), self.about_status.take(), win, cx));
+                let read = match pressed {
+                    Some(PressedNavigation::About(read)) => Some(read),
+                    _ => None,
+                };
+                let view = cx.new(|cx| {
+                    About::new(self.client.clone(), self.about_status.take(), read, win, cx)
+                });
                 self.open_when_ready(view, About::ready_to_present, Page::About, win, cx);
             }
             Section::Settings => {
                 self.cancel_opening_page(cx);
-                let read = self
-                    .pressed_settings_read
-                    .take()
-                    .unwrap_or_else(|| Box::pin(self.client.preferences()));
+                let read = match pressed {
+                    Some(PressedNavigation::Settings(read)) => read,
+                    _ => Box::pin(self.client.preferences()),
+                };
                 let view = cx.new(|cx| Settings::new(self.client.clone(), read, win, cx));
                 self.open_when_ready(view, Settings::ready_to_present, Page::Settings, win, cx);
             }
             Section::Classification => {
                 self.cancel_opening_page(cx);
-                let view = cx.new(|cx| {
-                    Classification::new(
-                        self.client.clone(),
-                        std::mem::take(&mut self.classification_cache),
-                        win,
-                        cx,
-                    )
+                let view = match pressed {
+                    Some(PressedNavigation::Classification(press)) => {
+                        press.into_page(&self.client, win, cx)
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    cx.new(|cx| {
+                        Classification::new(
+                            self.client.clone(),
+                            std::mem::take(&mut self.classification_cache),
+                            win,
+                            cx,
+                        )
+                    })
                 });
                 self.open_when_ready(
                     view,
@@ -343,12 +539,29 @@ impl MainWindow {
                 );
             }
             Section::History => {
-                self.open_history(chrono::Local::now().timestamp_millis(), win, cx);
+                let read = match pressed {
+                    Some(PressedNavigation::History(read)) => Some(read),
+                    _ => None,
+                };
+                self.open_history_after_press(
+                    chrono::Local::now().timestamp_millis(),
+                    read,
+                    win,
+                    cx,
+                );
             }
             Section::Today => {
                 self.cancel_opening_page(cx);
-                let view = cx
-                    .new(|cx| Today::new(win, self.client.clone(), self.today_snapshot.take(), cx));
+                let read = match pressed {
+                    Some(PressedNavigation::Today(read)) => Some(read),
+                    _ => None,
+                };
+                let snapshot = self.today_snapshot.take();
+                let view = read
+                    .and_then(|p| p.into_today(&self.client, win, cx))
+                    .unwrap_or_else(|| {
+                        cx.new(|cx| Today::new(win, self.client.clone(), snapshot, cx))
+                    });
                 if matches!(self.page, Page::Opening(Section::Today)) {
                     self.present_page(Page::Today(view), win, cx);
                 } else {
@@ -388,16 +601,26 @@ impl MainWindow {
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         Self::open_at(cx, client, MainTarget::Resume)
     }
+    #[cfg(all(test, feature = "test-support"))]
     pub(crate) fn open_at(
         cx: &mut App,
         client: Rc<crate::client::Client>,
         target: MainTarget,
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
-        let (section, tool_target) = match target {
-            MainTarget::Resume => (client.navigation.get().section, None),
-            MainTarget::Today => (Section::Today, None),
-            MainTarget::Tool(tool) => (Section::Tools, Some(tool)),
-        };
+        let start = MainWindowOpen::new(&client, target);
+        Self::open_prepared(cx, client, start)
+    }
+    pub(super) fn open_prepared(
+        cx: &mut App,
+        client: Rc<crate::client::Client>,
+        start: MainWindowOpen,
+    ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
+        let MainWindowOpen {
+            section,
+            tool_target,
+            data_cache,
+            classification_cache,
+        } = start;
         let options = WindowOptions {
             show: section == Section::Today,
             focus: section == Section::Today,
@@ -422,21 +645,16 @@ impl MainWindow {
             window
                 .observe_window_appearance(|_, cx| cx.refresh_windows())
                 .detach();
-            let close = client.clone();
-            window.on_window_should_close(cx, move |window, _| {
-                close.close_main(window);
-                false
-            });
             client.main_opened(window);
             let view = cx.new(|_| Self {
                 page: Page::Opening(section),
                 about_status: None,
                 today_snapshot: None,
                 history_cache: HistoryCache::default(),
-                data_cache: DataCache::default(),
+                data_cache,
                 opening_page: None,
-                classification_cache: Default::default(),
-                pressed_settings_read: None,
+                classification_cache,
+                pressed: None,
                 pending: None,
                 page_subscription: None,
                 edit_observer: None,
@@ -446,6 +664,21 @@ impl MainWindow {
                 notice: None,
                 save_toast: None,
                 client,
+            });
+            view.update(cx, |_, cx| {
+                cx.observe_window_activation(window, |main, win, _| {
+                    if !win.is_window_active() {
+                        main.pressed = None;
+                    }
+                })
+                .detach();
+            });
+            let close = view.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = close.update(cx, |main, cx| {
+                    main.request_leave(LeaveTarget::Close, window, cx)
+                });
+                false
             });
             view.update(cx, |main, cx| main.switch(section, window, cx));
             view
@@ -522,12 +755,11 @@ impl Render for MainWindow {
                             .on_click(|_, win, _| win.zoom_window()),
                     )
                     .child(
-                        caption_button("close", "accessibility.titleBar.close", Icon::X).on_click(
-                            {
-                                let client = self.client.clone();
-                                move |_, win, _| client.close_main(win)
-                            },
-                        ),
+                        caption_button("close", "accessibility.titleBar.close", Icon::X)
+                            .on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
+                            .on_click(cx.listener(|this, _, win, cx| {
+                                this.request_leave(LeaveTarget::Close, win, cx)
+                            })),
                     ),
             )
             .child(
@@ -576,34 +808,38 @@ impl Render for MainWindow {
                     (Section::About, "about.title", Icon::Info),
                 ]
                 .map(|(section, k, icon)| {
-                    let selected = self
+                    let state = if self.page.section() == section {
+                        NavigationItemState::Selected
+                    } else if self
                         .opening_page
                         .as_ref()
-                        .map_or_else(|| self.page.section(), |(page, _)| page.section())
-                        == section;
-                    quietpro::navigation_item(k, label(k), icon, labels, selected, colors)
-                        .when(
-                            section == Section::Settings
-                                && !selected
-                                && self.page.section() != Section::Settings,
-                            |button| {
-                                button
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            if !this.dirty(cx) {
-                                                this.pressed_settings_read =
-                                                    Some(Box::pin(this.client.preferences()));
-                                            }
-                                        }),
-                                    )
-                                    .on_hover(cx.listener(|this, over: &bool, _, _| {
-                                        if !*over {
-                                            this.pressed_settings_read = None;
-                                        }
-                                    }))
-                            },
+                        .is_some_and(|(page, _)| page.section() == section)
+                    {
+                        NavigationItemState::Opening
+                    } else {
+                        NavigationItemState::Idle
+                    };
+                    quietpro::navigation_item(k, label(k), icon, labels, state, colors)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |main, _, win, cx| {
+                                if main.dirty(cx) {
+                                    win.prevent_default();
+                                } else if state == NavigationItemState::Idle {
+                                    main.prepare_on_press(section, win, cx);
+                                }
+                            }),
                         )
+                        .when(state == NavigationItemState::Idle, |button| {
+                            button
+                                .on_mouse_up_out(
+                                    MouseButton::Left,
+                                    cx.listener(move |main, _, _, _| main.cancel_press(section)),
+                                )
+                                .on_mouse_exit(
+                                    cx.listener(move |main, _, _, _| main.cancel_press(section)),
+                                )
+                        })
                         .on_click(
                             cx.listener(move |this, _, win, cx| this.select(section, win, cx)),
                         )
@@ -664,22 +900,36 @@ impl Render for MainWindow {
                     })),
             );
         if let Some(prompt) = &self.pending {
+            use gpui_kit::base::TestSupportExt;
             let weak = cx.weak_entity();
             use quietpro::heading;
+            let editable = !self.saving(cx);
             let actions = quietpro::dialog_actions()
                 .child(
                     quietpro::text_button("keep-editing", label("common.cancel"), colors, true)
                         .on_click(cx.listener(|t, _, win, cx| t.keep_editing(win, cx))),
                 )
                 .child(
-                    quietpro::text_button("save-before-switch", label("common.save"), colors, true)
-                        .on_click(cx.listener(|t, _, _, cx| match &t.page {
-                            Page::Settings(v) => v.update(cx, |v, cx| v.save(cx)),
-                            Page::Classification(v) => v.update(cx, |v, cx| v.save(cx)),
-                            _ => (),
-                        })),
+                    quietpro::text_button(
+                        "discard-edits",
+                        label("app.discardChanges"),
+                        colors,
+                        editable,
+                    )
+                    .on_click(cx.listener(|t, _, win, cx| t.discard(win, cx))),
+                )
+                .child(
+                    quietpro::text_button(
+                        "save-before-switch",
+                        label("common.save"),
+                        colors,
+                        editable,
+                    )
+                    .on_click(cx.listener(|t, _, win, cx| t.save_before_leaving(win, cx))),
                 );
             let content = quietpro::dialog_surface(colors, window.viewport_size())
+                .id("unsaved-confirmation")
+                .test_support()
                 .max_w((window.viewport_size().width - px(48.)).min(px(480.)))
                 .child(heading(label("app.unsavedConfirmTitle")))
                 .child(label("app.unsavedConfirmBody"))
