@@ -50,8 +50,36 @@ fn install_from_session(
     Ok(())
 }
 
-pub(super) fn exit_with_launcher(sender: &async_channel::Sender<Action>) -> io::Result<()> {
-    if session().is_some() {
+pub(super) fn start(
+    sender: &async_channel::Sender<Action>,
+    actions: &async_channel::Receiver<Action>,
+) -> io::Result<bool> {
+    if session().is_none() {
+        return Ok(false);
+    }
+    let previous = patina_ui::preview::PreviewWindows::load().unwrap_or_else(|error| {
+        eprintln!("Read preview windows: {error}");
+        Some(Default::default())
+    });
+    let mut tray_only = false;
+    if let Some(previous) = previous {
+        // Only CLI window requests have been queued at this point.
+        while actions.try_recv().is_ok() {}
+        tray_only = previous.main.is_none() && !previous.mini;
+        if let Some(main) = previous.main {
+            sender
+                .try_send(Action::RestorePreview(main))
+                .map_err(io::Error::other)?;
+        }
+        if previous.mini {
+            sender
+                .try_send(Action::RestoreMini {
+                    foreground_input: previous.mini_foreground_input,
+                })
+                .map_err(io::Error::other)?;
+        }
+    }
+    {
         let sender = sender.clone();
         thread::Builder::new()
             .name("dev-launcher".into())
@@ -60,7 +88,7 @@ pub(super) fn exit_with_launcher(sender: &async_channel::Sender<Action>) -> io::
                 let _ = sender.try_send(Action::Exit);
             })?;
     }
-    Ok(())
+    Ok(tray_only)
 }
 
 #[cfg(test)]

@@ -119,7 +119,14 @@ impl WindowProcess {
         if self.child.try_wait()?.is_some() {
             return Err(io::Error::other("window process has exited"));
         }
-        if matches!(target, Target::Main(_) | Target::Mini { focus: true }) {
+        let may_activate = match target {
+            Target::Main(MainTarget::RestorePreview(saved)) => {
+                !saved.minimized && saved.foreground_input.is_some()
+            }
+            Target::RestoreMini { foreground_input } => foreground_input.is_some(),
+            _ => matches!(target, Target::Main(_) | Target::Mini { focus: true }),
+        };
+        if may_activate {
             // Forward the foreground permission granted by a user's tray action.
             let _ = unsafe {
                 windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(self.child.id())
@@ -206,6 +213,9 @@ pub(super) async fn serve(
                     None
                 }
                 Event::Action(Action::Main) => Some(Target::Main(MainTarget::Resume)),
+                Event::Action(Action::RestorePreview(saved)) => {
+                    Some(Target::Main(MainTarget::RestorePreview(saved)))
+                }
                 Event::Action(Action::Today) => Some(Target::Main(MainTarget::Today)),
                 Event::Action(Action::ToolNotice { dialog }) => Some(Target::Notice { dialog }),
                 Event::Action(Action::WakeTools) => {
@@ -219,6 +229,9 @@ pub(super) async fn serve(
                     None
                 }
                 Event::Action(Action::Mini { focus }) => Some(Target::Mini { focus }),
+                Event::Action(Action::RestoreMini { foreground_input }) => {
+                    Some(Target::RestoreMini { foreground_input })
+                }
                 Event::Action(action @ (Action::Refresh | Action::SetPaused(_))) => {
                     if let Action::SetPaused(paused) = action
                         && let Err(e) = recorder.set_paused(paused).await
@@ -334,7 +347,7 @@ pub(super) async fn serve(
                 Event::Message(_, _) => None,
             };
             if let Some(target) = target {
-                let mini = if matches!(target, Target::Mini { .. }) {
+                let mini = if matches!(target, Target::Mini { .. } | Target::RestoreMini { .. }) {
                     match requests.preferences.mini().await {
                         Ok(prefs) => Some(prefs),
                         Err(error) => {
@@ -397,6 +410,11 @@ pub(super) async fn serve(
                 }
             }
         }
+        #[cfg(debug_assertions)]
+        if let Err(error) = patina_ui::preview::PreviewWindows::default().save() {
+            eprintln!("Save background preview state: {error}");
+        }
+        // A live UI writes its window placements before exiting.
         drop(worker);
         windows_open.store(false, Ordering::Release);
         for task in active {

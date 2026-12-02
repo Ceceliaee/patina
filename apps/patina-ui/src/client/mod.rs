@@ -440,10 +440,17 @@ fn run(
                                         });
                                     }
                                 }
-                                Target::Mini { focus } => {
+                                Target::Mini { .. } | Target::RestoreMini { .. } => {
                                     windows
                                         .open_mini(
-                                            focus,
+                                            || match target {
+                                                Target::RestoreMini { foreground_input } => {
+                                                    crate::preview::still_foreground(
+                                                        foreground_input,
+                                                    )
+                                                }
+                                                _ => matches!(target, Target::Mini { focus: true }),
+                                            },
                                             mini.map(|p| *p).unwrap_or_default(),
                                             &client,
                                             cx,
@@ -486,7 +493,11 @@ fn run(
                         ToWindow::Answer(id, result) => {
                             client.receive_answer(id, result.map(|reply| *reply));
                         }
-                        ToWindow::Exit => break,
+                        ToWindow::Exit => {
+                            #[cfg(debug_assertions)]
+                            cx.update(|cx| windows.save_preview(cx));
+                            break;
+                        }
                     }
                 }
                 client.disconnect();

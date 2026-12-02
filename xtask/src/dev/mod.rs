@@ -144,16 +144,24 @@ fn develop(root: &Path, profile: &Path, args: &[String]) -> io::Result<()> {
                 let executable = staged.path().join("patina.exe");
                 fs::copy(&binary, &executable)?;
                 stop(&mut preview)?;
-                preview = Some(
-                    Command::new(&executable)
-                        .args(args)
-                        .env("PATINA_PROFILE_PARENT", profile)
-                        .env("PATINA_DEV_SESSION", session.path())
-                        .env("PATINA_DEV_BINARY", &binary)
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .stdin(Stdio::piped())
-                        .spawn()?,
-                );
+                let next = Command::new(&executable)
+                    .args(args)
+                    .env("PATINA_PROFILE_PARENT", profile)
+                    .env("PATINA_DEV_SESSION", session.path())
+                    .env("PATINA_DEV_LAUNCHER_PID", std::process::id().to_string())
+                    .env("PATINA_DEV_BINARY", &binary)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::piped())
+                    .spawn()?;
+                if running_dir.is_some() {
+                    // The outgoing foreground UI granted the launcher permission before closing.
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+                            next.id(),
+                        )
+                    };
+                }
+                preview = Some(next);
                 running_dir.replace(staged);
                 running_build = Some(version);
                 eprintln!("Patina started.");

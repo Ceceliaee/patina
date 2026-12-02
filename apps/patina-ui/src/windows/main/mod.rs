@@ -57,6 +57,7 @@ impl PressedNavigation {
 
 pub(super) struct MainWindowOpen {
     section: Section,
+    preview: Option<patina_desktop_protocol::PreviewPlacement>,
     tool_target: Option<patina_activity_model::ToolTarget>,
     data_cache: DataCache,
     classification_cache: ClassificationCache,
@@ -65,12 +66,19 @@ pub(super) struct MainWindowOpen {
 impl MainWindowOpen {
     fn new(client: &crate::client::Client, target: MainTarget) -> Self {
         let (section, tool_target) = match target {
-            MainTarget::Resume => (client.navigation.get().section, None),
+            MainTarget::Resume | MainTarget::RestorePreview(_) => {
+                (client.navigation.get().section, None)
+            }
             MainTarget::Today => (Section::Today, None),
             MainTarget::Tool(tool) => (Section::Tools, Some(tool)),
         };
         Self {
             section,
+            preview: if let MainTarget::RestorePreview(saved) = target {
+                Some(saved)
+            } else {
+                None
+            },
             tool_target,
             data_cache: Default::default(),
             classification_cache: Default::default(),
@@ -124,6 +132,7 @@ struct PendingNavigation {
     previous_focus: Option<FocusHandle>,
 }
 pub(crate) struct MainWindow {
+    preview: Option<patina_desktop_protocol::PreviewPlacement>,
     save_toast: Option<save_toast::SaveToast>,
     notice: Option<Entity<crate::windows::notice::ToolNotice>>,
     tool_target: Option<patina_activity_model::ToolTarget>,
@@ -168,11 +177,15 @@ impl MainWindow {
         }
     }
     pub(crate) fn reopen(&mut self, target: MainTarget, win: &mut Window, cx: &mut Context<Self>) {
+        if matches!(target, MainTarget::RestorePreview(_)) {
+            return;
+        }
+        self.preview = None;
         if !matches!(self.page, Page::Opening(_)) {
             win.activate_window();
         }
         match target {
-            MainTarget::Resume => {}
+            MainTarget::Resume | MainTarget::RestorePreview(_) => {}
             MainTarget::Today => {
                 self.tool_target = None;
                 self.select(Section::Today, win, cx);
@@ -465,7 +478,13 @@ impl MainWindow {
             });
         self.page = page;
         cx.notify();
-        if show_window {
+        if let Some(saved) = self.preview.take() {
+            if let Ok(hwnd) = super::placement::hwnd(win)
+                && let Err(error) = crate::preview::present(hwnd, saved)
+            {
+                eprintln!("Restore preview window: {error}");
+            }
+        } else if show_window {
             win.activate_window();
         }
     }
@@ -617,13 +636,14 @@ impl MainWindow {
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         let MainWindowOpen {
             section,
+            preview,
             tool_target,
             data_cache,
             classification_cache,
         } = start;
         let options = WindowOptions {
-            show: section == Section::Today,
-            focus: section == Section::Today,
+            show: preview.is_none() && section == Section::Today,
+            focus: preview.is_none() && section == Section::Today,
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(scale::WIDTH, scale::HEIGHT)
@@ -647,6 +667,7 @@ impl MainWindow {
                 .detach();
             client.main_opened(window);
             let view = cx.new(|_| Self {
+                preview,
                 page: Page::Opening(section),
                 about_status: None,
                 today_snapshot: None,

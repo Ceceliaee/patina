@@ -24,6 +24,24 @@ pub(crate) struct AppWindows {
 }
 
 impl AppWindows {
+    #[cfg(debug_assertions)]
+    pub(crate) fn save_preview(&self, cx: &mut App) {
+        if std::env::var_os("PATINA_DEV_SESSION").is_none() {
+            return;
+        }
+        let mut native = |handle: AnyWindowHandle| {
+            handle
+                .update(cx, |_, win, _| placement::hwnd(win).ok())
+                .ok()
+                .flatten()
+        };
+        let main = self.main.as_ref().and_then(|(h, _)| native(*h));
+        let mini = self.mini.as_ref().and_then(|(h, _)| native(*h));
+        if let Err(error) = crate::preview::PreviewWindows::capture(main, mini).save() {
+            eprintln!("Save preview windows: {error}");
+        }
+    }
+
     #[cfg(all(test, feature = "test-support"))]
     pub(crate) fn with_test_main(main: (AnyWindowHandle, WeakEntity<MainWindow>)) -> Self {
         Self {
@@ -90,7 +108,7 @@ impl AppWindows {
     }
     pub(crate) async fn open_mini(
         &mut self,
-        focus: bool,
+        focus: impl Fn() -> bool,
         preferences: patina_activity_model::views::mini::MiniPreferences,
         client: &Rc<crate::client::Client>,
         cx: &AsyncApp,
@@ -102,7 +120,7 @@ impl AppWindows {
                         let Some(view) = entity.upgrade() else {
                             return false;
                         };
-                        view.update(cx, |mini, cx| mini.reopen(focus, window, cx));
+                        view.update(cx, |mini, cx| mini.reopen(focus(), window, cx));
                         true
                     })
                     .unwrap_or(false)
@@ -115,7 +133,7 @@ impl AppWindows {
             return;
         }
         cx.update(|cx| {
-            self.mini = match Mini::open(cx, client.clone(), focus, preferences) {
+            self.mini = match Mini::open(cx, client.clone(), focus(), preferences) {
                 Ok(window) => Some(window),
                 Err(error) => {
                     eprintln!("open Mini: {error:#}");

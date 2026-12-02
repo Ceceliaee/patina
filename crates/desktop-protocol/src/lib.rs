@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "18";
+pub const WIRE_VERSION: &str = "19";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -21,6 +21,7 @@ pub enum Target {
     Main(MainTarget),
     Notice { dialog: bool },
     Mini { focus: bool },
+    RestoreMini { foreground_input: Option<u32> },
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -28,6 +29,18 @@ pub enum MainTarget {
     Resume,
     Today,
     Tool(model::ToolTarget),
+    RestorePreview(PreviewPlacement),
+}
+
+/// Window placement for a single reload on the same Windows desktop.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PreviewPlacement {
+    pub normal: [i32; 4],
+    pub minimized: bool,
+    pub maximized: bool,
+    pub maximized_bounds: Option<[i32; 4]>,
+    pub window_above: Option<(usize, u32)>,
+    pub foreground_input: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -262,7 +262,9 @@ pub fn launch(
         result => result?,
     };
     #[cfg(debug_assertions)]
-    dev_preview::exit_with_launcher(&send)?;
+    let restored_tray_only = dev_preview::start(&send, &actions)?;
+    #[cfg(not(debug_assertions))]
+    let restored_tray_only = false;
     patina_windows_integration::enable_monitor_dpi()?;
     let windows_open = Arc::new(AtomicBool::new(false));
     let revision = Arc::new(AtomicU64::new(0));
@@ -336,7 +338,7 @@ pub fn launch(
     );
     let classification = Classification::with_recording(pool.clone(), signals);
     let behavior = initial.desktop;
-    let silent = actions.is_empty() && behavior.start_minimized;
+    let silent = restored_tray_only || (actions.is_empty() && behavior.start_minimized);
     if actions.is_empty() && !silent {
         send.try_send(Action::Main)?;
     }

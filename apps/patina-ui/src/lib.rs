@@ -1,5 +1,6 @@
 mod client;
 mod features;
+pub mod preview;
 #[cfg(all(test, feature = "test-support"))]
 mod test_support;
 mod windows;

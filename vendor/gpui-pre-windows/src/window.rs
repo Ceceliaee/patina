@@ -386,8 +386,11 @@ impl WindowsWindowInner {
                 self.toggle_fullscreen();
             }
             WindowOpenState::Windowed => unsafe {
-                SetWindowPlacement(self.hwnd, &open_status.placement)
-                    .context("failed to set window placement")?;
+                // A native caller may already have shown this HWND with a restored placement.
+                if !IsWindowVisible(self.hwnd).as_bool() {
+                    SetWindowPlacement(self.hwnd, &open_status.placement)
+                        .context("failed to set window placement")?;
+                }
             },
         }
         Ok(())

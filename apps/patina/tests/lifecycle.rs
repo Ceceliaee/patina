@@ -43,6 +43,128 @@ fn launch(root: &Path) -> Result<TestChild, Error> {
     ))
 }
 
+#[test]
+#[ignore = "isolated Win32 desktop"]
+fn preview_reload_preserves_window_visibility() -> Result<(), Error> {
+    use std::process::Stdio;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GUITHREADINFO, GetGUIThreadInfo, IsZoomed, SW_MAXIMIZE, WM_CLOSE,
+    };
+    if !patina_test_support::run_case()? {
+        return Ok(());
+    }
+    let root = tempfile::tempdir()?;
+    let start = || -> Result<TestChild, Error> {
+        Ok(TestChild(
+            Command::new(env!("CARGO_BIN_EXE_patina"))
+                .arg("--today")
+                .env("PATINA_PROFILE_PARENT", root.path())
+                .env("PATINA_DEV_SESSION", root.path())
+                .stdin(Stdio::piped())
+                .spawn()?,
+        ))
+    };
+    let stop = |mut host: TestChild| -> Result<(), Error> {
+        drop(host.0.stdin.take());
+        assert!(
+            wait("preview flushed on launcher EOF", || host
+                .0
+                .try_wait()
+                .ok()
+                .flatten())?
+            .success()
+        );
+        Ok(())
+    };
+    let visible_main = |host: &TestChild| {
+        wait("visible main window", || {
+            let hwnd = children::find(host.0.id(), |pid| window(pid, w!("Patina")))?;
+            unsafe { IsWindowVisible(hwnd) }.as_bool().then_some(hwnd)
+        })
+    };
+    let first = start()?;
+    let main = visible_main(&first)?;
+    unsafe { ShowWindowAsync(main, SW_MAXIMIZE).ok()? };
+    wait("maximized preview", || {
+        unsafe { IsZoomed(main) }.as_bool().then_some(())
+    })?;
+    stop(first)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let pool = patina_activity::open_database(
+            &root
+                .path()
+                .join(patina::PROFILE_DIRECTORY)
+                .join("patina.db"),
+        )
+        .await?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('__ui_main_section','\"Settings\"')",
+        )
+        .execute(&pool)
+        .await?;
+        pool.close().await;
+        Ok::<_, Error>(())
+    })?;
+
+    let second = start()?;
+    let main = visible_main(&second)?;
+    assert!(unsafe { IsZoomed(main) }.as_bool());
+    let tid = unsafe { GetWindowThreadProcessId(main, None) };
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as _,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(tid, &mut info)? };
+    assert_ne!(info.hwndActive, main, "background preview activated itself");
+    unsafe { ShowWindowAsync(main, SW_MINIMIZE).ok()? };
+    wait("user minimized the preview", || {
+        unsafe { IsIconic(main) }.as_bool().then_some(())
+    })?;
+    stop(second)?;
+
+    let third = start()?;
+    let main = visible_main(&third)?;
+    assert!(
+        unsafe { IsIconic(main) }.as_bool(),
+        "first visible state must already be minimized"
+    );
+    let tray = window(third.0.id(), w!("Patina Tray")).ok_or("missing preview tray")?;
+    unsafe { PostMessageW(Some(tray), WM_COMMAND, WPARAM(4), LPARAM(0))? };
+    wait("explicit reopen restores the maximized window", || {
+        unsafe { IsZoomed(main).as_bool() && !IsIconic(main).as_bool() }.then_some(())
+    })?;
+    let window_pid_before_close = window_pid(main);
+    unsafe { PostMessageW(Some(main), WM_CLOSE, WPARAM(0), LPARAM(0))? };
+    wait("closed UI process retired", || {
+        (!children::children(third.0.id())
+            .ok()?
+            .contains(&window_pid_before_close))
+        .then_some(())
+    })?;
+    stop(third)?;
+
+    let fourth = start()?;
+    let tray = wait("tray-only host ready", || {
+        window(fourth.0.id(), w!("Patina Tray"))
+    })?;
+    // A deliberate Mini request passes through the same host queue after startup.
+    unsafe { PostMessageW(Some(tray), WM_COMMAND, WPARAM(1), LPARAM(0))? };
+    wait("Mini opened on request", || {
+        children::find(fourth.0.id(), |pid| window(pid, w!("Patina Mini")))
+    })?;
+    assert!(children::find(fourth.0.id(), |pid| window(pid, w!("Patina"))).is_none());
+    stop(fourth)?;
+    let fifth = start()?;
+    wait("only Mini restored", || {
+        children::find(fifth.0.id(), |pid| window(pid, w!("Patina Mini")))
+    })?;
+    assert!(children::find(fifth.0.id(), |pid| window(pid, w!("Patina"))).is_none());
+    stop(fifth)
+}
+
 fn named(hwnd: HWND, name: &str) -> Option<IUIAutomationElement> {
     controls(hwnd)
         .ok()?
