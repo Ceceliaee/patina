@@ -19,6 +19,10 @@ mod dense;
 mod frames;
 #[path = "foreground_mini.rs"]
 mod mini;
+#[path = "foreground_titles.rs"]
+mod titles;
+#[path = "tray_idle.rs"]
+mod tray_idle;
 
 fn system_sleep_ms() -> u64 {
     // Only the biased interrupt clock advances while Windows is asleep.
@@ -109,7 +113,14 @@ impl Driver {
     fn ready(&self, property: UIA_PROPERTY_ID, value: &str) -> Result<IUIAutomationElement, Error> {
         let from = Instant::now();
         loop {
-            if let Some(el) = self.find(property, value) {
+            if let Some(el) = self.find(property, value)
+                && (!value.starts_with("View details for ")
+                    || unsafe {
+                        el.CurrentControlType()
+                            .is_ok_and(|kind| kind == UIA_ButtonControlTypeId)
+                            && el.CurrentIsEnabled().is_ok_and(|enabled| enabled.as_bool())
+                    })
+            {
                 return Ok(el);
             }
             if from.elapsed() > Duration::from_secs(12) {
@@ -200,6 +211,9 @@ impl Driver {
     }
 
     fn route(&mut self, round: usize, cold: bool, mode: &str) -> Result<(), Error> {
+        if mode == "titles" {
+            return titles::visit(self, round);
+        }
         if mode == "tools" {
             self.visit(round, "Tools", "Reminder", false, Some("Tools"))?;
             self.ready(UIA_NamePropertyId, "Focus")?;
@@ -272,6 +286,16 @@ impl Driver {
 #[test]
 #[ignore = "ten-minute foreground resource measurement on an isolated Windows desktop"]
 fn foreground_pages() -> Result<(), Error> {
+    measure(&env::var("PATINA_MEASURE_MODE").unwrap_or_default())
+}
+
+#[test]
+#[ignore = "title ranking and interval latency on an isolated Windows desktop"]
+fn foreground_titles() -> Result<(), Error> {
+    measure("titles")
+}
+
+fn measure(mode: &str) -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
@@ -295,7 +319,7 @@ fn foreground_pages() -> Result<(), Error> {
     fs::create_dir_all(out.parent().unwrap())?;
     fs::create_dir(&out)?;
     prepare(&seed_path)?;
-    let mode = env::var("PATINA_MEASURE_MODE").unwrap_or_default();
+    let mode = mode.to_owned();
     let temporary = tempfile::tempdir()?;
     let root = if mode.starts_with("soak-") {
         let path = out.join("profile");
@@ -328,6 +352,7 @@ fn foreground_pages() -> Result<(), Error> {
     if !matches!(
         mode.as_str(),
         "" | "smoke"
+            | "titles"
             | "tools"
             | "data"
             | "data-catalog"
@@ -348,9 +373,13 @@ fn foreground_pages() -> Result<(), Error> {
     if matches!(mode.as_str(), "churn" | "data-catalog") {
         churn::seed_catalog(&db)?;
     }
+    if mode == "titles" {
+        titles::seed(&db)?;
+    }
     let quick = matches!(
         mode.as_str(),
         "smoke"
+            | "titles"
             | "tools"
             | "data"
             | "data-catalog"
@@ -446,14 +475,8 @@ fn foreground_pages() -> Result<(), Error> {
         start,
         capture_icons: mode == "frames",
     };
-    d.ready(
-        UIA_NamePropertyId,
-        if combined {
-            "Focus share"
-        } else {
-            "View details for Studio"
-        },
-    )?;
+    let today_rank = "View details for Studio";
+    d.ready(UIA_NamePropertyId, today_rank)?;
     d.event("cold",json!({"host":pid,"ui":renderer,"driver":std::process::id(),"sampler":sample.0.id(),"dpi":unsafe{GetDpiForWindow(hwnd)},"width":rect.right-rect.left,"height":rect.bottom-rect.top,"clientWidth":client.right,"clientHeight":client.bottom}))?;
     let until = |s| thread::sleep(Duration::from_secs(s).saturating_sub(start.elapsed()));
     let navigating = mode != "idle";
@@ -499,7 +522,7 @@ fn foreground_pages() -> Result<(), Error> {
     }
     let count = if soak || matches!(mode.as_str(), "dense" | "dense-frames" | "detail" | "churn") {
         0
-    } else if quick && !matches!(mode.as_str(), "data" | "data-catalog" | "tools") {
+    } else if quick && !matches!(mode.as_str(), "data" | "data-catalog" | "tools" | "titles") {
         2
     } else {
         8
@@ -618,7 +641,7 @@ fn foreground_pages() -> Result<(), Error> {
         d.event("foreground-scroll", json!({}))?;
         if combined {
             d.visit(1, "History", "Day Timeline", false, Some("History"))?;
-            d.visit(1, "Today", "Focus share", false, Some("Today"))?;
+            d.visit(1, "Today", today_rank, false, Some("Today"))?;
         } else {
             d.route(1, false, &mode)?;
         }
@@ -725,17 +748,16 @@ fn foreground_pages() -> Result<(), Error> {
         "reopen-visible",
         json!({"elapsedMs":reopen_start.elapsed().as_secs_f64()*1000.}),
     )?;
+    d.ready(UIA_NamePropertyId, today_rank)?;
+    d.event(
+        "reopen-ready",
+        json!({"marker":today_rank,"elapsedMs":reopen_start.elapsed().as_secs_f64()*1000.}),
+    )?;
     if soak {
         if combined {
-            d.ready(UIA_NamePropertyId, "Focus share")?;
-            d.event(
-                "reopen-ready",
-                json!({"elapsedMs":reopen_start.elapsed().as_secs_f64()*1000.}),
-            )?;
             d.visit(2, "History", "Day Timeline", false, Some("History"))?;
-            d.visit(2, "Today", "Focus share", false, Some("Today"))?;
+            d.visit(2, "Today", today_rank, false, Some("Today"))?;
         } else {
-            d.ready(UIA_NamePropertyId, "View details for Fixture")?;
             d.route(2, false, &mode)?;
         }
         let gaps: Vec<(i64,i64)> = rt.block_on(sqlx::query_as(
@@ -761,8 +783,6 @@ fn foreground_pages() -> Result<(), Error> {
             unexplained, 0,
             "isolated fixture recording has an unexplained gap"
         );
-    } else {
-        d.ready(UIA_NamePropertyId, "View details for Studio")?;
     }
     let mut next_pid = 0;
     unsafe {

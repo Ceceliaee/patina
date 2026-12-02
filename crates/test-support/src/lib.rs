@@ -68,6 +68,23 @@ pub fn dedicated_session() -> io::Result<()> {
 /// The outer libtest case waits for the same exact case in the isolated worker.
 /// Only the worker enters the test body.
 pub fn run_case() -> io::Result<bool> {
+    case_on(None)
+}
+
+/// Attach an individual measurement to a test host already running on a private desktop.
+pub fn run_case_on_desktop(name: &str) -> io::Result<bool> {
+    if !name.strip_prefix(PREFIX).is_some_and(|suffix| {
+        !suffix.is_empty()
+            && suffix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return Err(io::Error::other("expected a named Patina test desktop"));
+    }
+    case_on(Some(name))
+}
+
+fn case_on(desktop: Option<&str>) -> io::Result<bool> {
     let thread = std::thread::current();
     let name = thread
         .name()
@@ -81,14 +98,15 @@ pub fn run_case() -> io::Result<bool> {
             "--nocapture",
         ],
         true,
+        desktop,
     )
 }
 
 pub fn run_verify_example() -> io::Result<bool> {
-    run(&["--verify"], false)
+    run(&["--verify"], false, None)
 }
 
-fn run(args: &[&str], expect_one_test: bool) -> io::Result<bool> {
+fn run(args: &[&str], expect_one_test: bool, existing: Option<&str>) -> io::Result<bool> {
     let here = current()?;
     let mut startup = STARTUPINFOW::default();
     unsafe {
@@ -102,7 +120,7 @@ fn run(args: &[&str], expect_one_test: bool) -> io::Result<bool> {
             ));
         }
     }
-    if here.starts_with(PREFIX) {
+    if here.starts_with(PREFIX) && existing.is_none_or(|name| name == here) {
         if here == input()? {
             return Err(io::Error::other("test desktop is the input desktop"));
         }
@@ -114,7 +132,22 @@ fn run(args: &[&str], expect_one_test: bool) -> io::Result<bool> {
     {
         return Err(io::Error::other("invalid test selector"));
     }
-    let (name, _desktop) = private_desktop()?;
+    let (name, _desktop) = if let Some(name) = existing {
+        if name == input()? {
+            return Err(io::Error::other("test desktop is the input desktop"));
+        }
+        let desktop = unsafe {
+            Owned::new(OpenDesktopW(
+                &HSTRING::from(name),
+                Default::default(),
+                false,
+                DESKTOP_READOBJECTS.0,
+            )?)
+        };
+        (name.to_owned(), desktop)
+    } else {
+        private_desktop()?
+    };
     let (code, report) = run_worker(&name, args)?;
     if code != 0
         || (expect_one_test
@@ -171,7 +204,11 @@ fn run_worker(name: &str, args: &[&str]) -> io::Result<(u32, String)> {
         .create_new(true)
         .custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE.0)
         .share_mode(0)
-        .open(env::temp_dir().join(format!("{name}.log")))?;
+        .open(env::temp_dir().join(format!(
+            "{name}-{}-{}.log",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        )))?;
     let stdin = fs::File::open("NUL")?;
     let inherit = |file: &fs::File| -> windows::core::Result<Owned<HANDLE>> {
         let mut handle = HANDLE::default();
@@ -266,6 +303,21 @@ fn run_worker(name: &str, args: &[&str]) -> io::Result<(u32, String)> {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn attaches_to_an_existing_private_desktop() -> io::Result<()> {
+        assert!(run_case_on_desktop("Default").is_err());
+        let here = current()?;
+        if here.starts_with(PREFIX) {
+            assert!(run_case_on_desktop(&here)?);
+            assert_ne!(here, input()?);
+        } else {
+            let (name, _desktop) = private_desktop()?;
+            assert!(!run_case_on_desktop(&name)?);
+            assert!(run_case_on_desktop(&format!("{name}-missing")).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn worker_and_descendants_share_the_non_input_desktop() -> io::Result<()> {

@@ -1,4 +1,7 @@
 //! Run from the workspace with `cargo run --locked -p patina --example windows-resource-sample -- <PID> <new-output.jsonl> [seconds] [interval] [scenario]`.
+//! Set `PATINA_RESOURCE_GPU=1` to include per-process, per-adapter GPU memory.
+#[path = "windows-resource-sample/gpu.rs"]
+mod gpu;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::{
@@ -243,6 +246,12 @@ fn main() -> Result<()> {
     let duration = Duration::from_secs(number(args.get(2), 600, MAX_DURATION_SECONDS)?);
     let interval = Duration::from_secs(number(args.get(3), 5, 60)?);
     let created = identity(root)?;
+    let gpu_requested = std::env::var_os("PATINA_RESOURCE_GPU").as_deref() == Some("1".as_ref());
+    let (gpu, gpu_open_error) = match gpu_requested.then(gpu::GpuMemory::open) {
+        Some(Ok(query)) => (Some(query), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
+    };
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -257,17 +266,19 @@ fn main() -> Result<()> {
         "durationSeconds":duration.as_secs(), "intervalSeconds":interval.as_secs(),
         "cpuConvention":"one core = 100%; null on first sample or unavailable",
         "memoryConvention":"working-set sum double-counts shared pages",
+        "gpuMemoryRequested":gpu_requested, "gpuOpenError":gpu_open_error,
         "guiConvention":"zero with no Win32 error is a valid count; failures are null"})
     )?;
     let mut known = HashMap::new();
     let mut previous = HashMap::new();
     let mut sample_count = 0_u64;
     let mut unavailable_samples = 0_u64;
+    let mut gpu_errors = 0_u64;
     let mut retried_samples = 0_u64;
     let reason = 'measurement: loop {
         let start = clock.elapsed();
         let mut retried = false;
-        let (samples, next) = loop {
+        let (samples, next, gpu_error) = loop {
             let rows = match processes() {
                 Ok(rows) => rows,
                 Err(error) => {
@@ -284,6 +295,11 @@ fn main() -> Result<()> {
                 None => break 'measurement "root-identity-unavailable",
             }
             known = owned_processes(&rows, root, created, &known);
+            let (mut gpu_sample, gpu_error) = match gpu.as_ref().map(gpu::GpuMemory::collect) {
+                Some(Ok(sample)) => (Some(sample), None),
+                Some(Err(error)) => (None, Some(error)),
+                None => (None, gpu_open_error.clone()),
+            };
             let mut next = HashMap::new();
             let mut samples = Vec::new();
             for row in &rows {
@@ -299,7 +315,11 @@ fn main() -> Result<()> {
                 };
                 let elapsed = clock.elapsed().as_secs_f64();
                 match sample(row, time, elapsed, &previous) {
-                    Ok((value, cpu)) => {
+                    Ok((mut value, cpu)) => {
+                        if gpu_requested {
+                            value["gpuMemoryByAdapter"] =
+                                json!(gpu_sample.as_mut().and_then(|g| g.remove(&row.pid)));
+                        }
                         samples.push(value);
                         next.insert((row.pid, time), (elapsed, cpu));
                     }
@@ -312,11 +332,11 @@ fn main() -> Result<()> {
                 .filter(|s| s["unavailable"] == true)
                 .collect();
             if missing.is_empty() {
-                break (samples, next);
+                break (samples, next, gpu_error);
             }
             if retried {
                 unavailable_samples += 1;
-                break (samples, next);
+                break (samples, next, gpu_error);
             }
             // A process can exit between the Toolhelp snapshot and OpenProcess.
             // Resample the entire tree at one new instant, retaining the failed attempt.
@@ -330,10 +350,11 @@ fn main() -> Result<()> {
         };
         previous = next;
         sample_count += 1;
+        gpu_errors += u64::from(gpu_error.is_some());
         if let Err(error) = writeln!(
             output,
             "{}",
-            json!({"kind":"sample", "utc":Utc::now().to_rfc3339(),
+            json!({"kind":"sample", "utc":Utc::now().to_rfc3339(), "gpuCounterError":gpu_error,
             "elapsedSeconds":clock.elapsed().as_secs_f64(), "collectionSeconds":(clock.elapsed()-start).as_secs_f64(), "processes":samples})
         ) {
             eprintln!("resource sample output failed: {error}");
@@ -347,11 +368,11 @@ fn main() -> Result<()> {
     };
     let summary = json!({"kind":"completed", "stopReason":reason,"elapsedSeconds":clock.elapsed().as_secs_f64(),
             "sampleCount":sample_count, "unavailableSamples":unavailable_samples, "retriedSamples":retried_samples,
-            "complete":reason == "duration" && unavailable_samples == 0});
+            "gpuCounterErrors":gpu_errors, "complete":reason == "duration" && unavailable_samples == 0 && gpu_errors == 0});
     write_summary(&mut output, &summary)?;
-    if reason != "duration" || unavailable_samples > 0 {
+    if reason != "duration" || unavailable_samples > 0 || gpu_errors > 0 {
         return Err(format!(
-            "measurement incomplete: {reason}; unavailable samples: {unavailable_samples}"
+            "measurement incomplete: {reason}; unavailable samples: {unavailable_samples}; GPU counter errors: {gpu_errors}"
         )
         .into());
     }

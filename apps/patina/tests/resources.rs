@@ -269,7 +269,17 @@ impl Run<'_> {
                 }
                 let hwnd = wait("primary tray activation opens Today", main)?;
                 wait("Today UI ready", || {
-                    (!controls(hwnd).ok()?.is_empty()).then_some(())
+                    controls(hwnd).ok()?.into_iter().find(|element| unsafe {
+                        element
+                            .CurrentName()
+                            .is_ok_and(|name| name == "View details for Fixture")
+                            && element
+                                .CurrentControlType()
+                                .is_ok_and(|kind| kind == UIA_ButtonControlTypeId)
+                            && element
+                                .CurrentIsEnabled()
+                                .is_ok_and(|enabled| enabled.as_bool())
+                    })
                 })?;
                 reopen_ms.push(started.elapsed().as_millis() as u64);
                 let mut renderer = 0;
@@ -339,13 +349,14 @@ fn run(smoke: bool, isolated: bool) -> Result<(), Error> {
         None
     };
     let binary = baseline
-        .as_deref()
-        .unwrap_or(Path::new(env!("CARGO_BIN_EXE_patina")));
+        .clone()
+        .or_else(|| env::var_os("PATINA_MEASURE_BINARY").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_patina")));
     let sampler = env::var_os("PATINA_RESOURCE_SAMPLER")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join("target/debug/examples/windows-resource-sample.exe"));
     // Keep each trial on the same build even if Cargo produces another test target.
-    let mut group = vec![binary.to_owned()];
+    let mut group = vec![binary.clone()];
     if baseline.is_some() {
         // Historical split builds need their matching executables beside the host.
         group.extend(
@@ -453,4 +464,14 @@ fn isolated_resource_comparison() -> Result<(), Error> {
         return Ok(());
     }
     run(true, true)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "waits for a full idle metadata interval"]
+fn idle_metadata_workers_release_resources_and_serve_the_first_new_request() {
+    patina_windows_integration::windows::native_probe::acceptance::verify_idle_metadata(Path::new(
+        env!("CARGO_BIN_EXE_patina"),
+    ))
+    .unwrap();
 }
