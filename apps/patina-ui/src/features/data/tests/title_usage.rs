@@ -1,11 +1,13 @@
 use super::*;
+use crate::test_support::click_and_settle;
 use gpui_kit::InputEvent as _;
 
 const LONG_TITLE: &str = "Document 0000 — reviewing the project proposal, implementation schedule, and release checklist with the team";
 
 fn title_report(count: usize) -> Reply {
-    use patina_activity_model::window_titles::{TitleInterval, TitleReport, TitleUsage};
+    use patina_activity_model::window_titles::{TitleReport, TitleUsage};
     Reply::TitleUsage(TitleReport {
+        last_sample: None,
         titles_enabled: true,
         capture: (0..count.min(2))
             .map(|i| (format!("app{i}.exe"), true))
@@ -24,15 +26,7 @@ fn title_report(count: usize) -> Reply {
                     format!("Document {:04}", i / 2)
                 },
                 duration: 30_000,
-                intervals: [120_000, 90_000, 60_000]
-                    .into_iter()
-                    .map(|start| TitleInterval {
-                        start,
-                        end: start + 25_000,
-                        source: format!("app{}.exe", i % 2),
-                        duration: 10_000,
-                    })
-                    .collect(),
+                interval_count: 3,
             })
             .collect(),
     })
@@ -50,6 +44,243 @@ fn next_title_read(requests: &Receiver<FromWindow>) -> u64 {
         .collect();
     assert_eq!(ids.len(), 1);
     ids[0]
+}
+
+#[gpui_kit::test]
+fn finished_title_ranges_refresh_only_after_changes(cx: &mut TestAppContext) {
+    use super::super::{DataPage, DataView, RangeTarget, range_picker::RangeSelection};
+    use patina_activity_model::{
+        AppLinkEdit, AppRule, Locale, StorageRequest, views::storage::StorageReply,
+    };
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.navigation.set(super::super::MainNavigation {
+        data_view: DataView::Titles,
+        ..Default::default()
+    });
+    let yesterday = Local::now().date_naive() - Days::new(1);
+    let (handle, page) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(handle, |_, win, _| win.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let live = next_title_read(&requests);
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            p.ranges[RangeTarget::Destination as usize].selection =
+                RangeSelection::Custom(yesterday, yesterday);
+            p.load_panel(false, cx);
+        })
+    });
+    cx.run_until_parked();
+    let settle = |cx: &mut TestAppContext, count| {
+        client.test_answer(next_title_read(&requests), title_report(count));
+        cx.run_until_parked();
+        assert!(reads(&client, &requests).is_empty());
+        cx.run_until_parked();
+    };
+    settle(cx, 4);
+    client.test_answer(live, title_report(0));
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(30));
+        cx.run_until_parked();
+        assert!(
+            requests.try_iter().next().is_none(),
+            "a closed range was read again"
+        );
+    }
+    for change in 0..5 {
+        match change {
+            0 => drop(client.storage(StorageRequest::Import {
+                path: "test.csv".into(),
+                fingerprint: "fixture".into(),
+            })),
+            1 => drop(client.storage(StorageRequest::DeleteBatch("imported".into()))),
+            2 => drop(client.save_classification_rules(
+                vec![],
+                None,
+                vec![AppLinkEdit {
+                    member: "app1.exe".into(),
+                    parent: Some("app0.exe".into()),
+                    original: None,
+                }],
+                vec![],
+            )),
+            3 => drop(client.save_classification_rules(
+                vec![AppRule {
+                    exe: "app0.exe".into(),
+                    name: "Reader".into(),
+                    category: "other".into(),
+                    color: String::new(),
+                    track: false,
+                    titles: false,
+                    original: None,
+                }],
+                None,
+                vec![],
+                vec![],
+            )),
+            _ => client.locale.set(Locale::ZhCn),
+        }
+        if change < 4 {
+            let FromWindow::Request(id, _) = requests.try_recv().unwrap() else {
+                panic!("missing edit")
+            };
+            client.test_answer(
+                id,
+                if change < 2 {
+                    Reply::Storage(StorageReply::Done)
+                } else {
+                    Reply::Done
+                },
+            );
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(30));
+        cx.run_until_parked();
+        settle(cx, if change >= 3 { 0 } else { 2 });
+    }
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            p.ranges[RangeTarget::Destination as usize].selection = RangeSelection::Rolling(7);
+            p.load_panel(false, cx);
+        })
+    });
+    cx.run_until_parked();
+    settle(cx, 1);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    settle(cx, 2);
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 1usize)).is_some());
+    })
+    .unwrap();
+}
+
+fn title_details(requests: &Receiver<FromWindow>, client: &Client) {
+    let details: Vec<_> = requests
+        .try_iter()
+        .filter_map(|msg| match msg {
+            FromWindow::Request(id, req) => match *req {
+                WindowRequest::TitleIntervals { app, title, .. } => Some((id, app, title)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(details.len(), 1);
+    let (id, app, title) = &details[0];
+    assert_eq!((app.as_str(), title.as_str()), ("app0.exe", LONG_TITLE));
+    client.test_answer(
+        *id,
+        Reply::TitleIntervals(
+            [120_000, 90_000, 60_000]
+                .into_iter()
+                .map(
+                    |start| patina_activity_model::window_titles::TitleInterval {
+                        start,
+                        end: start + 25_000,
+                        source: app.clone(),
+                        duration: 10_000,
+                    },
+                )
+                .collect(),
+        ),
+    );
+}
+
+#[gpui_kit::test]
+fn changed_title_data_closes_the_old_details_and_reconciles_the_ranking(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.navigation.set(super::super::MainNavigation {
+        data_view: super::super::DataView::Titles,
+        ..Default::default()
+    });
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| super::super::DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    client.test_answer(next_title_read(&requests), title_report(2));
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    let close = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| win.press("escape", cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    click_and_settle(cx, handle, ("usage-title-toggle", 0usize));
+    let FromWindow::Request(late, _) = requests.try_recv().unwrap() else {
+        panic!("missing first detail read")
+    };
+    close(cx);
+    click_and_settle(cx, handle, ("usage-title-toggle", 1usize));
+    let FromWindow::Request(current, query) = requests.try_recv().unwrap() else {
+        panic!("missing second detail read")
+    };
+    assert!(matches!(*query, WindowRequest::TitleIntervals { app, .. } if app == "app1.exe"));
+    client.test_reject(late, RequestError::Busy);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("usage-title-details").is_some());
+        assert!(win.try_find("retry-title-intervals").is_none());
+    })
+    .unwrap();
+    client.test_answer(current, Reply::Done);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("retry-title-intervals").is_some());
+    })
+    .unwrap();
+    close(cx);
+    click_and_settle(cx, handle, ("usage-title-toggle", 0usize));
+    let FromWindow::Request(first, _) = requests.try_recv().unwrap() else {
+        panic!("missing detail read")
+    };
+    client.test_reject(first, RequestError::Busy);
+    cx.run_until_parked();
+    click_and_settle(cx, handle, "retry-title-intervals");
+    let FromWindow::Request(id, query) = requests.try_recv().unwrap() else {
+        panic!("missing detail retry")
+    };
+    assert!(
+        matches!(*query, WindowRequest::TitleIntervals { app, title, .. } if app == "app0.exe" && title == LONG_TITLE)
+    );
+    client.test_answer(id, Reply::TitleIntervals(vec![]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find(("usage-title", 0usize)).is_none());
+        assert!(win.try_find("usage-title-details").is_none());
+    })
+    .unwrap();
+    client.test_answer(next_title_read(&requests), title_report(0));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(
+            win.try_find(SharedString::from(patina_activity_model::text(
+                client.locale.get(),
+                "data.titleEmpty"
+            )))
+            .is_some()
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -392,6 +623,14 @@ fn title_page_search_expansion_and_stale_replies(cx: &mut TestAppContext) {
         win.click(toggle, cx);
         assert_eq!(win.find(toggle).expanded(), Some(true));
         assert_eq!(win.find(("usage-title", 1usize)).bounds(), next_row);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    title_details(&requests, &client);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let toggle = ("usage-title-toggle", 0usize);
         let popup = win.find("usage-title-details").bounds();
         let trigger = win.find(toggle).bounds();
         assert!((popup.right() - trigger.right()).abs() <= px(1.));
@@ -504,14 +743,6 @@ fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut Test
     });
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     crate::features::today::tests::answer_empty_today(cx, &client, &requests);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let has_row = |cx: &mut TestAppContext, i| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
@@ -519,7 +750,7 @@ fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut Test
         })
         .unwrap()
     };
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "data.title");
     client.test_answer(next_title_read(&requests), title_report(4));
     cx.run_until_parked();
     assert!(reads(&client, &requests).is_empty());
@@ -545,23 +776,23 @@ fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut Test
     assert!(requests.try_iter().all(
         |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))
     ));
-    click(cx, "dashboard.title");
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "data.title");
     assert!(has_row(cx, 3usize));
     client.test_reject(next_title_read(&requests), RequestError::Busy);
     cx.run_until_parked();
     assert!(has_row(cx, 3usize));
-    click(cx, "title-retry");
+    click_and_settle(cx, handle, "title-retry");
     assert!(has_row(cx, 3usize));
     client.test_answer(next_title_read(&requests), title_report(1));
     cx.run_until_parked();
     assert!(has_row(cx, 0usize));
     assert!(!has_row(cx, 1usize));
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     client
         .activity_revision
         .set(client.activity_revision.get() + 1);
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "data.title");
     assert!(!has_row(cx, 0usize));
     client.test_answer(next_title_read(&requests), title_report(0));
     cx.run_until_parked();
@@ -650,24 +881,39 @@ fn title_page_interaction_measurement(cx: &mut TestAppContext) {
     .unwrap();
     println!("first frame with 2000 rows: {:?}", begin.elapsed());
     let begin = std::time::Instant::now();
-    cx.update_window(handle, |_, win, cx| {
-        for term in ["writer", "Document 0", "19", "reader"]
-            .into_iter()
-            .cycle()
-            .take(20)
-        {
+    let mut cycles = Vec::new();
+    for term in ["writer", "Document 0", "19", "reader"]
+        .into_iter()
+        .cycle()
+        .take(20)
+    {
+        let start = std::time::Instant::now();
+        cx.update_window(handle, |_, win, cx| {
             win.within("title-search").click("input-state", cx);
             win.input(term, cx);
             win.render_frame(cx);
             win.within("title-search").click("clear", cx);
             win.click(("usage-title-toggle", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        title_details(&requests, &client);
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.within("usage-title-details").find_all("10s").len(), 3);
             win.press("escape", cx);
-        }
-    })
-    .unwrap();
+        })
+        .unwrap();
+        cycles.push(start.elapsed());
+    }
+    cycles.sort_unstable();
     println!(
-        "20 search/clear/expand/collapse cycles: {:?}",
-        begin.elapsed()
+        "20 search/clear/expand/collapse cycles: {:?}; p50 {:?}, p95 {:?}, max {:?}",
+        begin.elapsed(),
+        cycles[9],
+        cycles[18],
+        cycles[19]
     );
     assert!(requests.try_iter().all(
         |m| !matches!(m,FromWindow::Request(_,r) if matches!(*r,WindowRequest::TitleUsage(..)))

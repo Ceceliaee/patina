@@ -3,15 +3,40 @@ use crate::features::page_controls::title_details;
 use gpui_kit::base::{Popover, TestSupportExt};
 use patina_activity_model::{
     AppEdit, Locale,
-    window_titles::{TitleReport, TitleUsage},
+    window_titles::{TitleInterval, TitleReport, TitleUsage},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TitleQuery {
     selection: range_picker::RangeSelection,
-    day: NaiveDate,
+    dates: Option<(NaiveDate, NaiveDate)>,
+    includes_today: bool,
     locale: Locale,
     revision: u64,
+}
+impl TitleQuery {
+    fn range(self) -> Option<(i64, i64)> {
+        self.dates.and_then(|(a, b)| noon(a).zip(noon(b)))
+    }
+}
+
+pub(super) struct OpenTitle {
+    app: String,
+    title: String,
+    intervals: Intervals,
+    _read: Task<()>,
+}
+
+enum Intervals {
+    Loading,
+    Ready(Vec<TitleInterval>),
+    Failed,
+}
+
+impl OpenTitle {
+    fn matches(&self, row: &TitleUsage) -> bool {
+        self.app == row.app && self.title == row.title
+    }
 }
 pub(super) struct TitleFrame {
     query: TitleQuery,
@@ -26,6 +51,7 @@ pub(super) struct Titles {
     policy_error: bool,
     scroll: UniformListScrollHandle,
     filtered: Option<(String, Rc<Vec<usize>>)>,
+    pub(super) detail: Option<OpenTitle>,
 }
 
 const ROW_HEIGHT: f32 = 40.;
@@ -86,6 +112,7 @@ impl Titles {
             policy_error: false,
             scroll: UniformListScrollHandle::new(),
             filtered: None,
+            detail: None,
         }
     }
     pub(super) fn report(&self) -> Option<&TitleReport> {
@@ -130,6 +157,69 @@ impl Titles {
 }
 
 impl DataPage {
+    fn read_title_intervals(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(frame) = &self.titles.frame else {
+            return;
+        };
+        let query = frame.query;
+        if query != self.title_query() {
+            return;
+        }
+        let Some(row) = frame.report.rows.get(idx) else {
+            return;
+        };
+        let app = row.app.clone();
+        let title = row.title.clone();
+        let request = self.client.title_intervals(
+            query.range(),
+            app.clone(),
+            title.clone(),
+            frame.report.last_sample,
+        );
+        let read = cx.spawn(async move |view, cx| {
+            let result = request.await;
+            let _ = view.update(cx, |this, cx| {
+                if this.title_query() != query {
+                    return;
+                }
+                let Some(detail) = &mut this.titles.detail else {
+                    return;
+                };
+                let current = this
+                    .titles
+                    .frame
+                    .as_ref()
+                    .and_then(|frame| frame.report.rows.get(idx))
+                    .filter(|row| row.app == detail.app && row.title == detail.title);
+                match (current, result) {
+                    (Some(row), Ok(spans))
+                        if spans.len() == row.interval_count
+                            && spans.iter().map(|span| span.duration).sum::<i64>()
+                                == row.duration =>
+                    {
+                        detail.intervals = Intervals::Ready(spans);
+                    }
+                    (_, Err(_)) => detail.intervals = Intervals::Failed,
+                    _ => {
+                        this.titles.detail = None;
+                        this.titles.frame = None;
+                        this.titles.filtered = None;
+                        this.presented = None;
+                        this.load_titles(true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.titles.detail = Some(OpenTitle {
+            app,
+            title,
+            intervals: Intervals::Loading,
+            _read: read,
+        });
+        cx.notify();
+    }
+
     fn title_intervals(
         &self,
         idx: usize,
@@ -139,7 +229,11 @@ impl DataPage {
         cx: &mut Context<Self>,
     ) -> Popover {
         let locale = self.client.locale.get();
-        let count = row.intervals.len();
+        let count = row.interval_count;
+        let detail = self.titles.detail.as_ref().filter(|d| d.matches(row));
+        let open = detail.is_some();
+        let ready = detail.is_some_and(|d| matches!(d.intervals, Intervals::Ready(_)));
+        let failed = detail.is_some_and(|d| matches!(d.intervals, Intervals::Failed));
         let name = SharedString::from(format!(
             "{} ･ {} ･ {}",
             text(locale, "history.titleDetails"),
@@ -155,12 +249,13 @@ impl DataPage {
             Anchor::TopRight
         };
         let render_intervals = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-            let Some(row) = this.titles.report().and_then(|report| report.rows.get(idx)) else {
+            let Some(Intervals::Ready(spans)) = this.titles.detail.as_ref().map(|d| &d.intervals)
+            else {
                 return Vec::new();
             };
             range
                 .filter_map(|index| {
-                    let span = row.intervals.get(index)?;
+                    let span = spans.get(index)?;
                     let mut date = stamp(span.start, "%Y-%m-%d");
                     let end_date = stamp(span.end, "%Y-%m-%d");
                     if date != end_date {
@@ -195,18 +290,34 @@ impl DataPage {
                 })
                 .collect()
         });
+        let view = cx.weak_entity();
+        let retry = view.clone();
         Popover::new(name.clone())
+            .open(open)
+            .on_open_change(move |opening, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if *opening {
+                        this.read_title_intervals(idx, cx);
+                    } else if this
+                        .titles
+                        .report()
+                        .and_then(|r| r.rows.get(idx))
+                        .is_some_and(|row| {
+                            this.titles.detail.as_ref().is_some_and(|d| d.matches(row))
+                        })
+                    {
+                        this.titles.detail = None;
+                        cx.notify();
+                    }
+                });
+            })
             .anchor(anchor)
             .offset(px(8.))
             .trigger_with(move |open, _, _| {
                 quietpro::IconControl::new(
                     ("usage-title-toggle", idx),
                     name,
-                    if open {
-                        quietpro::Icon::ChevronDown
-                    } else {
-                        quietpro::Icon::ChevronRight
-                    },
+                    title_details::disclosure_icon(open, anchor),
                 )
                 .button(c)
                 .aria_expanded(open)
@@ -221,9 +332,31 @@ impl DataPage {
                 .into_any_element()
             })
             .content(move |_, win, _| {
-                let list = uniform_list("usage-title-intervals", count, render_intervals)
-                    .h(px(title_details::list_height(count)))
-                    .min_h_0();
+                let list = if ready {
+                    uniform_list("usage-title-intervals", count, render_intervals)
+                        .h(px(title_details::list_height(count)))
+                        .min_h_0()
+                        .into_any_element()
+                } else if failed {
+                    let retry = retry.clone();
+                    div()
+                        .child(label(text(locale, "data.titleError")))
+                        .child(
+                            quietpro::text_button(
+                                "retry-title-intervals",
+                                text(locale, "common.retry"),
+                                c,
+                                true,
+                            )
+                            .on_click(move |_, _, cx| {
+                                let _ =
+                                    retry.update(cx, |this, cx| this.read_title_intervals(idx, cx));
+                            }),
+                        )
+                        .into_any_element()
+                } else {
+                    label(text(locale, "common.loading")).into_any_element()
+                };
                 title_details::surface(c, win.viewport_size(), locale, list)
                     .id("usage-title-details")
                     .test_support()
@@ -324,9 +457,16 @@ impl DataPage {
         }
         self.titles.saving_policy = true;
         self.titles.policy_error = false;
+        let previous_revision = self.client.activity_revision.get();
         let save = self
             .client
             .edit_app(app.clone(), AppEdit::CaptureTitles(enabled));
+        if let Some(frame) = &mut self.titles.frame
+            && frame.query.revision == previous_revision
+        {
+            // Enabling or disabling future capture preserves every historical interval.
+            frame.query.revision = self.client.activity_revision.get();
+        }
         self.titles.pending = None;
         cx.spawn(async move |view, cx| {
             let result = save.await;
@@ -355,9 +495,12 @@ impl DataPage {
 
     fn title_query(&self) -> TitleQuery {
         let day = Local::now().date_naive();
+        let selection = self.ranges[RangeTarget::Destination as usize].selection;
+        let dates = selection.bounds(day);
         TitleQuery {
-            selection: self.ranges[RangeTarget::Destination as usize].selection,
-            day,
+            selection,
+            dates,
+            includes_today: dates.is_none_or(|(_, end)| end >= day),
             locale: self.client.locale.get(),
             revision: self.client.activity_revision.get(),
         }
@@ -365,6 +508,19 @@ impl DataPage {
 
     pub(super) fn load_titles(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let stamp = self.title_query();
+        if self.titles.frame.as_ref().is_some_and(|f| f.query != stamp) {
+            self.titles.detail = None;
+        }
+        if let Some(frame) = &self.titles.frame
+            && (frame.query.locale != stamp.locale || frame.query.revision != stamp.revision)
+        {
+            self.titles.frame = None;
+            self.titles.filtered = None;
+            self.titles.detail = None;
+            if self.presented == Some(DataView::Titles) {
+                self.presented = None;
+            }
+        }
         if self
             .titles
             .pending
@@ -376,7 +532,7 @@ impl DataPage {
         self.titles.pending = None;
         self.error = false;
         let cached = self.titles.frame.as_ref().filter(|f| f.query == stamp);
-        let needs_read = refresh || cached.is_none();
+        let needs_read = refresh && stamp.includes_today || cached.is_none();
         let icons = cached.and_then(|f| self.prepare_title_icons(&f.report, cx));
         if cached.is_some() && icons.is_none() {
             self.presented = Some(DataView::Titles);
@@ -385,11 +541,7 @@ impl DataPage {
                 return;
             }
         }
-        let range = stamp
-            .selection
-            .bounds(stamp.day)
-            .and_then(|(a, b)| noon(a).zip(noon(b)));
-        let read = needs_read.then(|| self.client.title_usage(range));
+        let read = needs_read.then(|| self.client.title_usage(stamp.range()));
         self.titles.pending = Some((
             stamp,
             cx.spawn(async move |view, cx| {
@@ -425,7 +577,13 @@ impl DataPage {
                     }
                     match result {
                         Some(Ok(report)) => {
+                            let reload = this.titles.detail.take().and_then(|detail| {
+                                report.rows.iter().position(|row| detail.matches(row))
+                            });
                             this.titles.set_report(stamp, report);
+                            if let Some(idx) = reload {
+                                this.read_title_intervals(idx, cx);
+                            }
                             this.retain_data_icons();
                             this.presented = Some(DataView::Titles);
                         }
@@ -501,7 +659,12 @@ impl DataPage {
         let panel = panel.when(self.titles.policy_error, |s| {
             s.child(label(tr("mapping.quickSaveFailed")).test_support())
         });
-        if self.presented != Some(DataView::Titles) {
+        if self.presented != Some(DataView::Titles)
+            || self.titles.frame.as_ref().is_none_or(|frame| {
+                frame.query.revision != self.client.activity_revision.get()
+                    || frame.query.locale != locale
+            })
+        {
             return panel;
         }
         let lines = self.titles.lines(&query);
