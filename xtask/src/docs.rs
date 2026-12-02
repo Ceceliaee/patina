@@ -117,6 +117,7 @@ struct Syntax {
     id: Regex,
     slug: Regex,
     markdown: Regex,
+    definitions: Regex,
     attributes: Regex,
     external: Regex,
     prohibited: Regex,
@@ -132,6 +133,9 @@ impl Syntax {
             slug: re(r"[^\pL\pN\pM _-]"),
             markdown: re(
                 r#"!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^)\n]*["'])?\s*\)"#,
+            ),
+            definitions: re(
+                r"(?m)^ {0,3}\[[^\]\n\r^][^\]\n\r]*\]:[ \t]*(?:\r?\n {0,3})?(?:<([^>\n\r]+)>|([^\s<>]+))",
             ),
             attributes: re(r#"(?i)\b(srcset|src|href)\s*=\s*["']([^"']+)["']"#),
             external: re(r"(?i)^(?:[a-z][a-z0-9+.-]*:|//)"),
@@ -177,9 +181,9 @@ impl Syntax {
     }
 
     fn links<'a>(&self, text: &'a str) -> Vec<(usize, &'a str)> {
-        let mut out: Vec<_> = self
-            .markdown
-            .captures_iter(text)
+        let mut out: Vec<_> = [&self.markdown, &self.definitions]
+            .into_iter()
+            .flat_map(|pattern| pattern.captures_iter(text))
             .map(|m| {
                 (
                     m.get(0).unwrap().start(),
@@ -226,7 +230,14 @@ fn decoded(value: &str) -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(output)?)
 }
 
-fn validate(root: &Path, files: &BTreeSet<String>, archives: bool) -> Result<(), Box<dyn Error>> {
+mod baseline;
+
+fn validate(
+    root: &Path,
+    files: &BTreeSet<String>,
+    archives: bool,
+    mut baseline: Option<&mut baseline::Tree>,
+) -> Result<(), Box<dyn Error>> {
     let root = fs::canonicalize(root)?;
     let grammar = Syntax::new();
     let mut cache = HashMap::new();
@@ -238,6 +249,7 @@ fn validate(root: &Path, files: &BTreeSet<String>, archives: bool) -> Result<(),
         let path = root.join(file);
         let source = fs::read_to_string(&path)?;
         let visible = markup(&source);
+        let mut occurrences = HashMap::new();
         let policy = ENTRY.contains(&file.as_str()) || top_document(file);
         if policy && grammar.prohibited.is_match(&source) {
             errors.push(format!("{file}: local plugin in repository policy"));
@@ -248,7 +260,6 @@ fn validate(root: &Path, files: &BTreeSet<String>, archives: bool) -> Result<(),
             ));
         }
         for (offset, raw) in grammar.links(&visible.links) {
-            let line = 1 + source[..offset].bytes().filter(|b| *b == b'\n').count();
             let mut check = || -> Result<(), Box<dyn Error>> {
                 let (file_part, fragment) = raw.split_once('#').unwrap_or((raw, ""));
                 let relative = file_part.split('?').next().unwrap_or("");
@@ -281,6 +292,14 @@ fn validate(root: &Path, files: &BTreeSet<String>, archives: bool) -> Result<(),
                 Ok(())
             };
             if let Err(e) = check() {
+                let occurrence = occurrences.entry(raw).or_insert(0);
+                *occurrence += 1;
+                if let Some(tree) = baseline.as_deref_mut()
+                    && tree.already_broken(file, raw, *occurrence, &grammar)?
+                {
+                    continue;
+                }
+                let line = 1 + source[..offset].bytes().filter(|b| *b == b'\n').count();
                 errors.push(format!("{file}:{line}: {e}: {raw}"));
             }
         }
@@ -292,6 +311,10 @@ fn validate(root: &Path, files: &BTreeSet<String>, archives: bool) -> Result<(),
 }
 
 pub fn run(root: &Path, archives: bool) -> Result<(), Box<dyn Error>> {
+    check(root, archives, archives.then_some("HEAD"))
+}
+
+pub fn check(root: &Path, archives: bool, base: Option<&str>) -> Result<(), Box<dyn Error>> {
     let inv = Command::new("git")
         .current_dir(root)
         .args([
@@ -313,7 +336,8 @@ pub fn run(root: &Path, archives: bool) -> Result<(), Box<dyn Error>> {
         .map(str::to_owned)
         .collect();
     files.extend(ENTRY.iter().map(|p| p.to_string()));
-    validate(root, &files, archives)?;
+    let mut baseline = base.map(|rev| baseline::Tree::new(root, rev)).transpose()?;
+    validate(root, &files, archives, baseline.as_mut())?;
     println!(
         "Documentation checks passed ({} documents).",
         files.iter().filter(|p| selected(p, archives)).count()
@@ -324,6 +348,89 @@ pub fn run(root: &Path, archives: bool) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_delta_compares_references_and_inbound_targets_to_a_git_tree() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        git(&["init", "--quiet"]);
+        fs::create_dir_all(root.join("docs/archive")).unwrap();
+        for entry in ENTRY {
+            let file = root.join(entry);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        let old = root.join("docs/archive/a.md");
+        let existing = "[old](gone) [target](b.md#heading)";
+        fs::write(&old, existing).unwrap();
+        let target = root.join("docs/archive/b.md");
+        fs::write(&target, "# Heading").unwrap();
+        fs::write(root.join("README.md"), "[a](docs/archive/a.md)").unwrap();
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "-m",
+            "baseline",
+        ]);
+        fs::write(&old, format!("edited\n{existing}")).unwrap();
+        run(root, true).unwrap();
+        assert!(
+            check(root, true, None)
+                .unwrap_err()
+                .to_string()
+                .contains("gone")
+        );
+        fs::write(&old, format!("{existing} [duplicate](gone)")).unwrap();
+        assert!(run(root, true).unwrap_err().to_string().contains("gone"));
+        fs::write(
+            &old,
+            format!("{existing}\n[details][source]\n[source]: missing.md"),
+        )
+        .unwrap();
+        assert!(
+            run(root, true)
+                .unwrap_err()
+                .to_string()
+                .contains("missing.md")
+        );
+        fs::write(&old, existing).unwrap();
+        fs::write(&target, "# Renamed").unwrap();
+        assert!(
+            run(root, true)
+                .unwrap_err()
+                .to_string()
+                .contains("missing fragment")
+        );
+        fs::rename(&target, root.join("docs/archive/moved.md")).unwrap();
+        assert!(run(root, true).unwrap_err().to_string().contains("b.md"));
+        fs::write(&old, "[target](moved.md#renamed)").unwrap();
+        run(root, true).unwrap();
+        fs::rename(&old, root.join("docs/archive/new.md")).unwrap();
+        assert!(
+            run(root, false)
+                .unwrap_err()
+                .to_string()
+                .contains("docs/archive/a.md")
+        );
+    }
+
     #[test]
     fn links_headings_and_fenced_examples() {
         let g = Syntax::new();
@@ -351,13 +458,13 @@ mod tests {
         let files = BTreeSet::from([path.to_owned()]);
         fs::create_dir(dir.path().join("docs")).unwrap();
         fs::write(dir.path().join(path), "Current code version is 5.4.3").unwrap();
-        assert!(validate(dir.path(), &files, false).is_err());
+        assert!(validate(dir.path(), &files, false, None).is_err());
         fs::write(
             dir.path().join(path),
             "Use the workspace manifest for the version.",
         )
         .unwrap();
-        validate(dir.path(), &files, false).unwrap();
+        validate(dir.path(), &files, false, None).unwrap();
     }
 
     #[test]
@@ -371,7 +478,7 @@ mod tests {
             "# Known\n[good](#known)\n[missing](missing)\n[out](../outside)\n[bad](#other)",
         )
         .unwrap();
-        let result = validate(&root, &BTreeSet::from(["README.md".into()]), false)
+        let result = validate(&root, &BTreeSet::from(["README.md".into()]), false, None)
             .unwrap_err()
             .to_string();
         for e in ["missing target", "outside repository", "missing fragment"] {

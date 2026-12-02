@@ -36,7 +36,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             {
                 ["check"] => docs::run(root, false)?,
                 ["check", "--archives"] => docs::run(root, true)?,
-                _ => return Err("Usage: cargo xtask docs check [--archives]".into()),
+                ["check", "--archives", "--base", rev] => docs::check(root, true, Some(rev))?,
+                ["check", "--all-archives"] => docs::check(root, true, None)?,
+                _ => {
+                    return Err(
+                        "Usage: cargo xtask docs check [--archives [--base REV] | --all-archives]"
+                            .into(),
+                    );
+                }
             }
         }
         Some("audit") => {
@@ -48,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             audit::run(root, offline)?;
         }
         Some("--help" | "-h" | "help") => println!(
-            "cargo xtask dev [--main|--today|--mini] (Windows)\ncargo xtask check [tools|native]\ncargo xtask docs check [--archives]\ncargo xtask i18n --help\ncargo xtask ci intake|candidate\ncargo xtask audit [--offline]\ncargo xtask release --help"
+            "cargo xtask dev [--main|--today|--mini] (Windows)\ncargo xtask check [tools|native]\ncargo xtask docs check [--archives [--base REV] | --all-archives]\ncargo xtask i18n --help\ncargo xtask ci intake|candidate\ncargo xtask audit [--offline]\ncargo xtask release --help"
         ),
         _ => return Err("Unknown task. Run cargo xtask --help.".into()),
     }
