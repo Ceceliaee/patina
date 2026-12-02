@@ -160,14 +160,16 @@ pub async fn run<H: TrackingHost>(
             })
             .filter(|_| poll_outcome.is_successful_sample());
         if let Some(cutoff) = anonymous_cutoff {
-            data.seal_anonymous_activity(tracking_state.resolve_anonymous_cutoff(
-                last_window.as_ref(),
-                last_tracking_status.as_ref(),
-                cutoff,
-                now_ms,
-            ))
-            .await
-            .map_err(|error| error.to_string())?;
+            tracking_state
+                .close_anonymous_segment(
+                    data.as_ref(),
+                    last_window.as_ref(),
+                    last_tracking_status.as_ref(),
+                    cutoff,
+                    now_ms,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
         }
         progress.enter(watchdog::TrackingStage::Snapshot);
         update_runtime_snapshot_state(&app, &tracking_state, now_ms, &poll_outcome, generation);
@@ -344,55 +346,11 @@ pub async fn handle_power_lifecycle_event<H: TrackingHost>(
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_fixtures::{data_store, make_window, setup_test_db};
     use super::*;
     use crate::data::schema as db_schema;
-    use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use serde_json::json;
     use sqlx::{Executor, SqlitePool};
-
-    fn make_window(overrides: &[(&str, &str)]) -> tracker::WindowInfo {
-        let mut window = tracker::WindowInfo {
-            hwnd: "0x100".into(),
-            root_owner_hwnd: "0x100".into(),
-            process_id: 123,
-            window_class: "Chrome_WidgetWin_1".into(),
-            title: "Window".into(),
-            exe_name: "QQ.exe".into(),
-            process_path: r"C:\Program Files\QQ\QQ.exe".into(),
-            app_user_model_id: String::new(),
-            is_afk: false,
-            idle_time_ms: 0,
-        };
-
-        for (key, value) in overrides {
-            match *key {
-                "hwnd" => window.hwnd = (*value).into(),
-                "root_owner_hwnd" => window.root_owner_hwnd = (*value).into(),
-                "process_id" => window.process_id = value.parse().unwrap(),
-                "window_class" => window.window_class = (*value).into(),
-                "title" => window.title = (*value).into(),
-                "exe_name" => window.exe_name = (*value).into(),
-                "process_path" => window.process_path = (*value).into(),
-                "is_afk" => window.is_afk = *value == "true",
-                "idle_time_ms" => window.idle_time_ms = value.parse().unwrap(),
-                _ => {}
-            }
-        }
-
-        window
-    }
-
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
-
-    fn data_store(pool: &SqlitePool) -> TrackingRuntimeDataStore {
-        TrackingRuntimeDataStore::new(pool.clone())
-    }
 
     #[test]
     fn afk_transition_backdates_end_without_starting_new_session() {
@@ -1097,73 +1055,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lock_after_startup_seal_is_a_noop_for_already_closed_session() {
-        let pool = setup_test_db().await;
-        let data = data_store(&pool);
-        let window = make_window(&[]);
+    async fn lock_and_suspend_after_startup_seal_is_a_noop_for_already_closed_session() {
+        for event in ["lock", "suspend"] {
+            let pool = setup_test_db().await;
+            let data = data_store(&pool);
+            let window = make_window(&[]);
 
-        assert!(active_session::start_session(&pool, &window, 1_000)
-            .await
-            .unwrap());
-        tracker_settings::save_tracker_timestamp(
-            &pool,
-            crate::engine::tracking::ports::TRACKER_LAST_SUCCESSFUL_SAMPLE_KEY,
-            8_000,
-        )
-        .await
-        .unwrap();
-
-        let startup_reason = startup::seal_startup_active_session(&data, 20_000)
-            .await
-            .unwrap();
-        let lock_reason = apply_power_lifecycle_event(&data, "lock", 25_000)
+            assert!(active_session::start_session(&pool, &window, 1_000)
+                .await
+                .unwrap());
+            tracker_settings::save_tracker_timestamp(
+                &pool,
+                crate::engine::tracking::ports::TRACKER_LAST_SUCCESSFUL_SAMPLE_KEY,
+                8_000,
+            )
             .await
             .unwrap();
 
-        let ended_sessions: Vec<(i64, i64)> =
-            sqlx::query_as("SELECT end_time, duration FROM sessions WHERE end_time IS NOT NULL")
-                .fetch_all(&pool)
+            let startup_reason = startup::seal_startup_active_session(&data, 20_000)
+                .await
+                .unwrap();
+            let event_reason = apply_power_lifecycle_event(&data, event, 25_000)
                 .await
                 .unwrap();
 
-        assert_eq!(startup_reason, Some(8_000));
-        assert_eq!(lock_reason, None);
-        assert_eq!(ended_sessions, vec![(8_000, 7_000)]);
-    }
-
-    #[tokio::test]
-    async fn suspend_after_startup_seal_is_a_noop_for_already_closed_session() {
-        let pool = setup_test_db().await;
-        let data = data_store(&pool);
-        let window = make_window(&[]);
-
-        assert!(active_session::start_session(&pool, &window, 1_000)
-            .await
-            .unwrap());
-        tracker_settings::save_tracker_timestamp(
-            &pool,
-            crate::engine::tracking::ports::TRACKER_LAST_SUCCESSFUL_SAMPLE_KEY,
-            8_000,
-        )
-        .await
-        .unwrap();
-
-        let startup_reason = startup::seal_startup_active_session(&data, 20_000)
-            .await
-            .unwrap();
-        let suspend_reason = apply_power_lifecycle_event(&data, "suspend", 25_000)
+            let ended_sessions: Vec<(i64, i64)> = sqlx::query_as(
+                "SELECT end_time, duration FROM sessions WHERE end_time IS NOT NULL",
+            )
+            .fetch_all(&pool)
             .await
             .unwrap();
 
-        let ended_sessions: Vec<(i64, i64)> =
-            sqlx::query_as("SELECT end_time, duration FROM sessions WHERE end_time IS NOT NULL")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-
-        assert_eq!(startup_reason, Some(8_000));
-        assert_eq!(suspend_reason, None);
-        assert_eq!(ended_sessions, vec![(8_000, 7_000)]);
+            assert_eq!(startup_reason, Some(8_000));
+            assert_eq!(event_reason, None, "{event}");
+            assert_eq!(ended_sessions, vec![(8_000, 7_000)]);
+        }
     }
 
     #[tokio::test]

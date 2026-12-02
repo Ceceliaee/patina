@@ -120,23 +120,9 @@ fn log_startup_error(message: impl AsRef<str>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_fixtures::{data_store, setup_test_db};
     use super::{resolve_interrupted_session_end, seal_startup_active_session};
     use crate::data::repositories::{sessions, tracker_settings};
-    use crate::data::schema as db_schema;
-    use crate::data::tracking_runtime::TrackingRuntimeDataStore;
-    use sqlx::{Executor, SqlitePool};
-
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
-
-    fn data_store(pool: &SqlitePool) -> TrackingRuntimeDataStore {
-        TrackingRuntimeDataStore::new(pool.clone())
-    }
 
     #[test]
     fn startup_seal_time_requires_a_valid_successful_sample() {

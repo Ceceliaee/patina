@@ -51,7 +51,11 @@ pub trait TrackingDataStore: Send + Sync {
     fn has_anonymous_web_rules(&self) -> TrackingDataFuture<'_, bool>;
     fn observe_anonymous_activity(&self, now_ms: i64, is_web: bool)
         -> TrackingDataFuture<'_, bool>;
-    fn seal_anonymous_activity(&self, cutoff_ms: i64) -> TrackingDataFuture<'_, bool>;
+    fn close_anonymous_segment(
+        &self,
+        segment_end: i64,
+        native_end: Option<i64>,
+    ) -> TrackingDataFuture<'_, bool>;
     fn load_timeline_merge_gap_secs(&self, default_value: u64) -> TrackingDataFuture<'_, u64>;
     fn load_idle_timeout_secs(&self, default_value: u64) -> TrackingDataFuture<'_, u64>;
     fn load_capture_window_title_setting_for_app<'a>(

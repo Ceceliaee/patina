@@ -1,6 +1,5 @@
 use super::ports::{TrackingDataError, TrackingDataStore};
 use crate::platform::windows::app_metadata;
-use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -20,14 +19,6 @@ struct IconNegativeCacheEntry {
 #[derive(Default)]
 pub(crate) struct IconFailureCache {
     entries: Mutex<HashMap<String, IconNegativeCacheEntry>>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct IconNegativeCacheStats {
-    pub entries: usize,
-    pub limit: usize,
-    pub ttl_ms: i64,
-    pub oldest_age_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -277,27 +268,6 @@ fn remember_icon_failure_in_cache(
     cleanup_icon_negative_cache(cache, now_ms);
 }
 
-pub fn icon_negative_cache_stats(now_ms: i64) -> IconNegativeCacheStats {
-    let Ok(cache) = icon_negative_cache().entries.lock() else {
-        return IconNegativeCacheStats {
-            entries: 0,
-            limit: ICON_NEGATIVE_CACHE_LIMIT,
-            ttl_ms: ICON_NEGATIVE_CACHE_TTL_MS,
-            oldest_age_ms: None,
-        };
-    };
-
-    IconNegativeCacheStats {
-        entries: cache.len(),
-        limit: ICON_NEGATIVE_CACHE_LIMIT,
-        ttl_ms: ICON_NEGATIVE_CACHE_TTL_MS,
-        oldest_age_ms: cache
-            .values()
-            .map(|entry| now_ms.saturating_sub(entry.last_failed_at_ms))
-            .max(),
-    }
-}
-
 fn icon_negative_cache() -> &'static IconFailureCache {
     static ICON_NEGATIVE_CACHE: OnceLock<IconFailureCache> = OnceLock::new();
     ICON_NEGATIVE_CACHE.get_or_init(IconFailureCache::default)
@@ -377,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn icon_negative_cache_suppresses_recent_failures() {
+    fn icon_negative_cache_suppresses_then_removes_a_failure() {
         let mut cache = HashMap::<String, IconNegativeCacheEntry>::new();
         let key = icon_negative_cache_key("Missing.exe", "", "", "MainClass");
         remember_icon_failure_in_cache(&mut cache, key.clone(), ICON_NEGATIVE_CACHE_TTL_MS, 10_000);
@@ -386,18 +356,7 @@ mod tests {
         assert!(!should_skip_icon_attempt_in_cache(
             &mut cache, &key, 3_700_001
         ));
-    }
-
-    #[test]
-    fn icon_negative_cache_prunes_expired_entries_on_access() {
-        let mut cache = HashMap::<String, IconNegativeCacheEntry>::new();
-        let key = icon_negative_cache_key("Old.exe", "", "", "MainClass");
-        remember_icon_failure_in_cache(&mut cache, key.clone(), ICON_NEGATIVE_CACHE_TTL_MS, 10_000);
-
-        assert!(!should_skip_icon_attempt_in_cache(
-            &mut cache, &key, 3_700_001
-        ));
-        assert_eq!(cache.len(), 0);
+        assert!(cache.is_empty());
     }
 
     #[test]

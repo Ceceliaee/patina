@@ -205,6 +205,27 @@ mod tests {
     use super::resolve_app_override_executable;
 
     #[test]
+    fn dotted_process_identity_survives_wrapping_case_and_repeated_resolution() {
+        for stem in ["reader", "steamwebhelper", "setup-notion", "editor.worker"] {
+            for extension in ["game", "bin", "app"] {
+                let expected = format!("{stem}.{extension}");
+                for raw in [
+                    expected.clone(),
+                    expected.to_ascii_uppercase(),
+                    format!(" \"{expected}\" "),
+                ] {
+                    let resolved = resolve_app_override_executable(&raw).unwrap();
+                    assert_eq!(resolved, expected, "input {raw:?}");
+                    assert_eq!(
+                        resolve_app_override_executable(&resolved),
+                        Some(expected.clone())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn app_override_identity_resolves_only_verified_derived_components() {
         assert_eq!(
             resolve_app_override_executable(" SteamWebHelper.EXE ").as_deref(),

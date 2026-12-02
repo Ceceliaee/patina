@@ -41,21 +41,34 @@ pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<b
             .execute(&mut *tx)
             .await?;
     }
+    let id = uuid::Uuid::new_v4().to_string();
     sqlx::query("INSERT INTO anonymous_activity (id, start_time, observed_until, is_web) VALUES (?, ?, ?, ?)")
-        .bind(uuid::Uuid::new_v4().to_string()).bind(now_ms).bind(now_ms).bind(is_web)
+        .bind(&id).bind(now_ms).bind(now_ms).bind(is_web)
         .execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO anonymous_activity_live_segments(id) VALUES(?)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(true)
 }
 
-pub async fn seal(pool: &Pool<Sqlite>, cutoff_ms: i64) -> Result<bool, sqlx::Error> {
+pub async fn close_segment(
+    pool: &Pool<Sqlite>,
+    segment_end: i64,
+    native_end: Option<i64>,
+) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let changed = seal_tx(&mut tx, cutoff_ms).await?;
+    let changed = close_open_tx(&mut tx, segment_end).await?;
+    let corrected = match native_end {
+        Some(cutoff) => finish_live_segments_tx(&mut tx, cutoff).await?,
+        None => false,
+    };
     tx.commit().await?;
-    Ok(changed)
+    Ok(changed || corrected)
 }
 
-pub async fn seal_tx(
+async fn close_open_tx(
     tx: &mut sqlx::Transaction<'_, Sqlite>,
     cutoff_ms: i64,
 ) -> Result<bool, sqlx::Error> {
@@ -68,6 +81,39 @@ pub async fn seal_tx(
     .execute(&mut **tx)
     .await?;
     Ok(result.rows_affected() != 0)
+}
+
+const CLIP_LIVE_SEGMENTS_SQL: &str = "UPDATE anonymous_activity
+        SET end_time = MAX(start_time, ?1), observed_until = MAX(start_time, ?1)
+        WHERE id IN (SELECT id FROM anonymous_activity_live_segments)
+          AND end_time > MAX(start_time, ?1)";
+
+async fn finish_live_segments_tx(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    cutoff_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let corrected = sqlx::query(CLIP_LIVE_SEGMENTS_SQL)
+        .bind(cutoff_ms)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM anonymous_activity_live_segments")
+        .execute(&mut **tx)
+        .await?;
+    Ok(corrected.rows_affected() > 0)
+}
+
+pub async fn seal_tx(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    cutoff_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let closed = close_open_tx(tx, cutoff_ms).await?;
+    let corrected = finish_live_segments_tx(tx, cutoff_ms).await?;
+    Ok(closed || corrected)
+}
+
+#[cfg(test)]
+pub async fn seal(pool: &Pool<Sqlite>, cutoff_ms: i64) -> Result<bool, sqlx::Error> {
+    close_segment(pool, cutoff_ms, Some(cutoff_ms)).await
 }
 
 pub async fn seal_web_tx(
@@ -86,12 +132,19 @@ pub async fn seal_web_tx(
 }
 
 pub async fn seal_interrupted(pool: &Pool<Sqlite>, cutoff_ms: i64) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
     let result = sqlx::query(
         "UPDATE anonymous_activity SET end_time = CASE WHEN observed_until BETWEEN start_time AND ? THEN observed_until ELSE start_time END WHERE end_time IS NULL",
     )
     .bind(cutoff_ms)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    // Restart and restore have an upper bound for the open row, but no native idle
+    // decision about already closed segments in the previous recording.
+    sqlx::query("DELETE FROM anonymous_activity_live_segments")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() != 0)
 }
 
@@ -165,7 +218,7 @@ mod tests {
     use super::*;
     use sqlx::Executor;
 
-    async fn setup() -> Pool<Sqlite> {
+    pub(super) async fn setup() -> Pool<Sqlite> {
         let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
         pool.execute(crate::data::schema::CURRENT_BASELINE_SCHEMA_SQL)
             .await
@@ -186,6 +239,9 @@ mod tests {
             .await
             .unwrap();
         pool.execute(SCHEMA_SQL).await.unwrap();
+        pool.execute(crate::data::schema::ANONYMOUS_LIVE_SEGMENTS_SQL)
+            .await
+            .unwrap();
         pool
     }
 
@@ -355,6 +411,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn anonymous_observation_sequences_preserve_each_occupied_tick() {
+        #[derive(Copy, Clone, Debug)]
+        enum Event {
+            NoReport,
+            Desktop,
+            Web,
+            RepeatWeb,
+            WebThenDesktop,
+            Stop,
+        }
+        use Event::*;
+        let events = [NoReport, Desktop, Web, RepeatWeb, WebThenDesktop, Stop];
+        let pool = setup().await;
+        for first in events {
+            for second in events {
+                for third in events {
+                    let sequence = [first, second, third];
+                    pool.execute("DELETE FROM anonymous_activity")
+                        .await
+                        .unwrap();
+                    observe(&pool, 0, false).await.unwrap();
+                    let mut expected = [Some(false); 4];
+                    for (index, event) in sequence.iter().enumerate() {
+                        let tick = index as i64 + 1;
+                        expected[index + 1] = match event {
+                            NoReport => expected[index],
+                            Desktop | WebThenDesktop => {
+                                if matches!(event, WebThenDesktop) {
+                                    observe(&pool, tick, true).await.unwrap();
+                                }
+                                observe(&pool, tick, false).await.unwrap();
+                                Some(false)
+                            }
+                            Web | RepeatWeb => {
+                                observe(&pool, tick, true).await.unwrap();
+                                if matches!(event, RepeatWeb) {
+                                    observe(&pool, tick, true).await.unwrap();
+                                }
+                                Some(true)
+                            }
+                            Stop => {
+                                seal(&pool, tick).await.unwrap();
+                                None
+                            }
+                        };
+                    }
+                    seal(&pool, 4).await.unwrap();
+                    let rows = read_range(&pool, 0, 4).await.unwrap();
+                    for (tick, expected_kind) in expected.iter().enumerate() {
+                        let tick = tick as i64;
+                        let occupying: Vec<_> = rows
+                            .iter()
+                            .filter(|r| r.start_time <= tick && tick < r.end_time.unwrap())
+                            .map(|r| r.is_web)
+                            .collect();
+                        assert_eq!(
+                            occupying,
+                            expected_kind.as_slice(),
+                            "{sequence:?} at {tick}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn anonymous_range_uses_its_effective_end_index() {
         let pool = setup().await;
         let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -387,3 +510,7 @@ mod tests {
         assert!(read_range(&pool, 0, 10_000).await.unwrap().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "anonymous_activity/live_tests.rs"]
+mod live_tests;

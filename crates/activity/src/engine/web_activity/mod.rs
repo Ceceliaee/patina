@@ -5,40 +5,29 @@ use crate::domain::web_activity::{
 };
 use crate::engine::tracking::runtime_snapshot::TrackingRuntimeSnapshotState;
 use crate::engine::tracking::title_state::TitleRecordingRuntimeState;
-use std::future::Future;
-use std::pin::Pin;
-
-pub type WebActivityStoreFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 pub trait WebActivityStore: Send + Sync {
-    fn seal_anonymous(&self, now_ms: i64) -> WebActivityStoreFuture<'_, bool>;
-    fn record_anonymous(&self, now_ms: i64) -> WebActivityStoreFuture<'_, bool>;
-    fn browser_recording_enabled<'a>(
-        &'a self,
-        exe_name: &'a str,
-    ) -> WebActivityStoreFuture<'a, bool>;
-    fn expire_active_segment(&self, now_ms: i64) -> WebActivityStoreFuture<'_, bool>;
-    fn seal_source<'a>(
-        &'a self,
-        client: &'a str,
+    async fn seal_anonymous(&self, now_ms: i64) -> Result<bool, String>;
+    async fn record_anonymous(&self, now_ms: i64) -> Result<bool, String>;
+    async fn browser_recording_enabled(&self, exe_name: &str) -> Result<bool, String>;
+    async fn expire_active_segment(&self, now_ms: i64) -> Result<bool, String>;
+    async fn seal_source(
+        &self,
+        client: &str,
         native_session_id: i64,
         now_ms: i64,
-    ) -> WebActivityStoreFuture<'a, bool>;
-    fn load_domain_recording_enabled<'a>(
-        &'a self,
-        normalized_domain: &'a str,
-    ) -> WebActivityStoreFuture<'a, bool>;
-    fn load_domain_title_recording_enabled<'a>(
-        &'a self,
-        normalized_domain: &'a str,
-    ) -> WebActivityStoreFuture<'a, bool>;
-    fn upsert_active_segment<'a>(
-        &'a self,
-        input: &'a WebActivitySegmentInput,
+    ) -> Result<bool, String>;
+    async fn load_domain_recording_enabled(&self, normalized_domain: &str) -> Result<bool, String>;
+    async fn load_domain_title_recording_enabled(
+        &self,
+        normalized_domain: &str,
+    ) -> Result<bool, String>;
+    async fn upsert_active_segment(
+        &self,
+        input: &WebActivitySegmentInput,
         now_ms: i64,
-    ) -> WebActivityStoreFuture<'a, WebActivityChange>;
-    fn seal_active_segment(&self, now_ms: i64) -> WebActivityStoreFuture<'_, bool>;
+    ) -> Result<WebActivityChange, String>;
+    async fn seal_active_segment(&self, now_ms: i64) -> Result<bool, String>;
 }
 
 #[derive(Debug, Default)]
@@ -239,8 +228,9 @@ mod tests {
     use crate::data::web_activity_store::SqliteWebActivityStore;
     use sqlx::{Executor, SqlitePool};
 
-    #[test]
-    fn browser_eligibility_requires_coherent_fresh_native_facts_and_available_source_evidence() {
+    fn edge_snapshot(
+        sampled_at_ms: i64,
+    ) -> crate::engine::tracking::runtime_snapshot::TrackingRuntimeSnapshot {
         use crate::engine::tracking::runtime_snapshot::{
             TrackingRuntimeProbeDiagnostics, TrackingRuntimeProbeStatus, TrackingRuntimeSnapshot,
         };
@@ -248,7 +238,7 @@ mod tests {
             "hwnd":"1", "root_owner_hwnd":"1", "process_id":1, "window_class":"Browser", "title":"Page",
             "exe_name":"msedge.exe", "process_path":"", "is_afk":false, "idle_time_ms":0
         })).unwrap();
-        let mut snapshot = TrackingRuntimeSnapshot {
+        TrackingRuntimeSnapshot {
             generation: 0,
             source_window: None,
             anonymous: false,
@@ -257,7 +247,7 @@ mod tests {
                 is_tracking_active: true,
                 ..Default::default()
             },
-            sampled_at_ms: 2_000,
+            sampled_at_ms,
             probe_status: TrackingRuntimeProbeStatus::Ok,
             degraded_reason: None,
             probe_diagnostics: TrackingRuntimeProbeDiagnostics::default(),
@@ -269,7 +259,13 @@ mod tests {
                 continuity_group_start_time: 1_000,
                 closed_duration_ms: 0,
             }),
-        };
+        }
+    }
+
+    #[test]
+    fn browser_eligibility_requires_coherent_fresh_native_facts_and_available_source_evidence() {
+        use crate::engine::tracking::runtime_snapshot::TrackingRuntimeProbeStatus;
+        let mut snapshot = edge_snapshot(2_000);
         assert!(accepts_browser_observation(&snapshot, Some("edge"), 3_000));
         assert!(!accepts_browser_observation(
             &snapshot,
@@ -307,17 +303,98 @@ mod tests {
         assert!(!browser_kind_matches_foreground(None, "code.exe"));
     }
 
+    #[tokio::test]
+    async fn web_sync_exclusion_of_either_app_or_domain_only_writes_anonymous_activity() {
+        for (exclude_app, exclude_domain) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let pool = crate::open_database(&dir.path().join("records.db"))
+                .await
+                .unwrap();
+            pool.execute("INSERT INTO sessions(id,app_name,exe_name,start_time) VALUES (1,'Edge','msedge.exe',1000)").await.unwrap();
+            for (excluded, key, value) in [
+                (
+                    exclude_app,
+                    "__app_override::msedge.exe",
+                    r#"{"track":false}"#,
+                ),
+                (
+                    exclude_domain,
+                    "__web_domain_override::example.org",
+                    r#"{"enabled":false}"#,
+                ),
+            ] {
+                if excluded {
+                    crate::data::repositories::tracker_settings::save_setting_value(
+                        &pool, key, value,
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+            let now = crate::platform::clock::unix_timestamp_millis_i64();
+            let tracking = TrackingRuntimeSnapshotState::default();
+            tracking.replace(edge_snapshot(now));
+            let payload = serde_json::from_value(serde_json::json!({
+                "browserKind": "edge", "url": "https://example.org/note", "title": "Fixture",
+                "eventReason": "heartbeat", "capturedAtMs": now
+            }))
+            .unwrap();
+            let result = record_active_tab(
+                WebActivityContext {
+                    runtime: &WebActivityRuntimeState::default(),
+                    tracking: &tracking,
+                    titles: None,
+                },
+                &SqliteWebActivityStore::new(pool.clone()),
+                &WebActivitySettings {
+                    enabled: true,
+                    token: String::new(),
+                },
+                payload,
+                now,
+                0,
+            )
+            .await
+            .unwrap();
+            assert!(result.changed());
+            let named: Vec<(String, String, String)> =
+                sqlx::query_as("SELECT normalized_domain,title,url FROM web_activity_segments")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            let anonymous: Vec<i64> = sqlx::query_scalar("SELECT is_web FROM anonymous_activity")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            if exclude_app || exclude_domain {
+                assert!(named.is_empty());
+                assert_eq!(anonymous, [1]);
+                assert!(tracking.snapshot().unwrap().anonymous);
+            } else {
+                assert_eq!(
+                    named,
+                    [(
+                        "example.org".into(),
+                        "Fixture".into(),
+                        "https://example.org/note".into()
+                    )]
+                );
+                assert!(anonymous.is_empty());
+                assert!(!tracking.snapshot().unwrap().anonymous);
+            }
+            pool.close().await;
+        }
+    }
+
     async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL)
-            .await
-            .unwrap();
+        let pool = crate::data::test_pool(&[
+            db_schema::CURRENT_BASELINE_SCHEMA_SQL,
+            db_schema::WEB_ACTIVITY_SCHEMA_SQL,
+            db_schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL,
+        ])
+        .await;
         crate::data::repositories::sessions::start_session(&pool, "Chrome", "chrome.exe", "", 0, 0)
             .await
             .unwrap();

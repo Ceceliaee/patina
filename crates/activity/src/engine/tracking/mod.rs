@@ -10,6 +10,8 @@ pub mod runtime_snapshot;
 mod session_timeout;
 pub mod startup;
 mod sustained_participation;
+#[cfg(test)]
+mod test_fixtures;
 pub mod title_state;
 pub mod transition;
 pub mod watchdog;

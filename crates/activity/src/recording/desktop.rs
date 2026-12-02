@@ -330,11 +330,6 @@ impl Recorder<'_> {
                     .end_active_sessions(t)
                     .await
                     .map_err(|error| error.to_string())?;
-                self.control
-                    .data
-                    .seal_anonymous_activity(t)
-                    .await
-                    .map_err(|error| error.to_string())?;
             }
             stopped
         });

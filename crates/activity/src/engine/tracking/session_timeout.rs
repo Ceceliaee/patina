@@ -172,56 +172,10 @@ fn sustained_participation_window_ms(sustained_participation_secs: u64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_fixtures::{data_store, make_window, setup_test_db};
     use super::*;
-    use crate::data::schema as db_schema;
-    use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use crate::domain::tracking::SustainedParticipationStatusReason;
     use crate::engine::tracking::active_session;
-    use sqlx::{Executor, SqlitePool};
-
-    fn make_window(overrides: &[(&str, &str)]) -> tracker::WindowInfo {
-        let mut window = tracker::WindowInfo {
-            hwnd: "0x100".into(),
-            root_owner_hwnd: "0x100".into(),
-            process_id: 123,
-            window_class: "Chrome_WidgetWin_1".into(),
-            title: "Window".into(),
-            exe_name: "QQ.exe".into(),
-            process_path: r"C:\Program Files\QQ\QQ.exe".into(),
-            app_user_model_id: String::new(),
-            is_afk: false,
-            idle_time_ms: 0,
-        };
-
-        for (key, value) in overrides {
-            match *key {
-                "hwnd" => window.hwnd = (*value).into(),
-                "root_owner_hwnd" => window.root_owner_hwnd = (*value).into(),
-                "process_id" => window.process_id = value.parse().unwrap(),
-                "window_class" => window.window_class = (*value).into(),
-                "title" => window.title = (*value).into(),
-                "exe_name" => window.exe_name = (*value).into(),
-                "process_path" => window.process_path = (*value).into(),
-                "is_afk" => window.is_afk = *value == "true",
-                "idle_time_ms" => window.idle_time_ms = value.parse().unwrap(),
-                _ => {}
-            }
-        }
-
-        window
-    }
-
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
-
-    fn data_store(pool: &SqlitePool) -> TrackingRuntimeDataStore {
-        TrackingRuntimeDataStore::new(pool.clone())
-    }
 
     #[tokio::test]
     async fn continuity_timeout_seals_active_session_at_continuity_boundary() {

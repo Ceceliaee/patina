@@ -238,17 +238,6 @@ pub(crate) async fn end_active_session_for_exe_tx(
     Ok(true)
 }
 
-pub async fn disable_active_title_for_exe(
-    pool: &Pool<Sqlite>,
-    target_exe_name: &str,
-    timestamp_ms: i64,
-) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let changed = disable_active_title_for_exe_tx(&mut tx, target_exe_name, timestamp_ms).await?;
-    tx.commit().await?;
-    Ok(changed)
-}
-
 pub(crate) async fn disable_active_title_for_exe_tx(
     tx: &mut sqlx::Transaction<'_, Sqlite>,
     target_exe_name: &str,
@@ -277,16 +266,6 @@ pub(crate) async fn disable_active_title_for_exe_tx(
     )
     .await?;
     Ok(changed || !window_title.is_empty())
-}
-
-pub async fn disable_active_title(
-    pool: &Pool<Sqlite>,
-    timestamp_ms: i64,
-) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let changed = disable_active_title_tx(&mut tx, timestamp_ms).await?;
-    tx.commit().await?;
-    Ok(changed)
 }
 
 pub(crate) async fn disable_active_title_tx(
@@ -494,16 +473,9 @@ pub async fn fill_session_name(
 #[cfg(test)]
 mod exclusion_tests {
     use super::*;
-    use crate::data::schema as db_schema;
     use sqlx::{Executor, SqlitePool};
 
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
+    use crate::data::baseline_test_pool as setup_test_db;
 
     #[tokio::test]
     async fn active_session_projection_sums_closed_segments_in_continuity_group() {

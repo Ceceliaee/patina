@@ -511,11 +511,15 @@ mod packaged_app_transition_tests {
         );
         let mut afk = previous.clone();
         afk.is_afk = true;
-        afk.idle_time_ms = 5_000;
-
-        let decision = plan_window_transition(Some(&previous), &afk, 10_000);
-        assert!(decision.should_end_previous);
-        assert!(!decision.should_start_next);
-        assert_eq!(decision.end_time_override, Some(5_000));
+        for last_input in [5_000, 172_800_000] {
+            for idle_ms in [5_000, 300_000, 300_001, 3_600_000, 86_400_000] {
+                afk.idle_time_ms = idle_ms;
+                let resumed_at = last_input + i64::from(idle_ms);
+                let decision = plan_window_transition(Some(&previous), &afk, resumed_at);
+                assert!(decision.should_end_previous);
+                assert!(!decision.should_start_next);
+                assert_eq!(decision.end_time_override, Some(last_input));
+            }
+        }
     }
 }

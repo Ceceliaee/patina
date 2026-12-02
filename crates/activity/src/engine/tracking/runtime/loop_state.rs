@@ -88,11 +88,8 @@ struct CachedPolicy {
     value: bool,
 }
 
-impl CachedPolicy {
-    fn is_fresh(self, now_ms: i64) -> bool {
-        now_ms >= self.loaded_at_ms
-            && now_ms.saturating_sub(self.loaded_at_ms) < TRACKING_SETTINGS_CACHE_TTL_MS
-    }
+fn setting_is_fresh(loaded_at_ms: i64, now_ms: i64) -> bool {
+    now_ms >= loaded_at_ms && now_ms.saturating_sub(loaded_at_ms) < TRACKING_SETTINGS_CACHE_TTL_MS
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -260,7 +257,7 @@ impl TrackingSettingsCache {
     ) -> bool {
         let key = resolve_app_override_executable(exe_name).unwrap_or_default();
         if let Some((cached_key, cached)) = &self.app_tracking {
-            if *cached_key == key && cached.is_fresh(now_ms) {
+            if *cached_key == key && setting_is_fresh(cached.loaded_at_ms, now_ms) {
                 return cached.value;
             }
         }
@@ -289,7 +286,7 @@ impl TrackingSettingsCache {
         now_ms: i64,
     ) -> bool {
         if let Some(cached) = self.anonymous_web_rules {
-            if cached.is_fresh(now_ms) {
+            if setting_is_fresh(cached.loaded_at_ms, now_ms) {
                 return cached.value;
             }
         }
@@ -315,7 +312,7 @@ impl TrackingSettingsCache {
         now_ms: i64,
     ) -> CachedTrackingSettings {
         if let Some(settings) = self.settings {
-            if now_ms.saturating_sub(settings.loaded_at_ms) < TRACKING_SETTINGS_CACHE_TTL_MS {
+            if setting_is_fresh(settings.loaded_at_ms, now_ms) {
                 return settings;
             }
         }
@@ -366,9 +363,8 @@ impl TrackingSettingsCache {
     ) -> bool {
         self.sync_policy_generation(override_generation);
         let exe_key = exe_name.trim().to_ascii_lowercase();
-        self.cleanup_capture_window_title_cache(now_ms);
         if let Some(cached) = self.capture_window_title_by_exe.get_mut(&exe_key) {
-            if now_ms.saturating_sub(cached.loaded_at_ms) < TRACKING_SETTINGS_CACHE_TTL_MS {
+            if setting_is_fresh(cached.loaded_at_ms, now_ms) {
                 cached.last_accessed_at_ms = now_ms;
                 return cached.capture_window_title;
             }
@@ -383,10 +379,8 @@ impl TrackingSettingsCache {
                 log_tracker_error(format!(
                     "failed to load app capture title setting for {exe_name}: {error}"
                 ));
-                self.capture_window_title_by_exe
-                    .get(&exe_key)
-                    .map(|cached| cached.capture_window_title)
-                    .unwrap_or(true)
+                self.capture_window_title_by_exe.remove(&exe_key);
+                return false;
             }
         };
 
@@ -403,9 +397,8 @@ impl TrackingSettingsCache {
     }
 
     fn cleanup_capture_window_title_cache(&mut self, now_ms: i64) {
-        self.capture_window_title_by_exe.retain(|_, cached| {
-            now_ms.saturating_sub(cached.loaded_at_ms) < TRACKING_SETTINGS_CACHE_TTL_MS
-        });
+        self.capture_window_title_by_exe
+            .retain(|_, cached| setting_is_fresh(cached.loaded_at_ms, now_ms));
 
         while self.capture_window_title_by_exe.len() > CAPTURE_WINDOW_TITLE_CACHE_LIMIT {
             let Some(oldest_key) = self
@@ -474,47 +467,59 @@ pub(super) struct TrackingStop {
 }
 
 impl TrackingLoopState {
-    pub(super) fn resolve_anonymous_cutoff(
+    pub(super) async fn close_anonymous_segment(
+        &self,
+        data: &dyn TrackingDataStore,
+        previous_window: Option<&tracker::WindowInfo>,
+        previous_status: Option<&TrackingStatusSnapshot>,
+        grant_end: i64,
+        now_ms: i64,
+    ) -> Result<bool, crate::engine::tracking::ports::TrackingDataError> {
+        let native_end = self.native_anonymous_cutoff(previous_window, previous_status, now_ms);
+        data.close_anonymous_segment(grant_end.min(native_end.unwrap_or(grant_end)), native_end)
+            .await
+    }
+
+    fn native_anonymous_cutoff(
         &self,
         previous_window: Option<&tracker::WindowInfo>,
         previous_status: Option<&TrackingStatusSnapshot>,
-        cutoff: i64,
         now_ms: i64,
-    ) -> i64 {
+    ) -> Option<i64> {
         use super::super::session_timeout::*;
-        let native_cutoff = if self.tracking_paused {
-            now_ms
+        if self.tracking_paused {
+            Some(now_ms)
         } else if should_seal_sustained_participation(
             previous_window,
             previous_status,
             &self.tracked_window,
             &self.tracking_status,
         ) {
-            resolve_sustained_participation_end_time(
+            Some(resolve_sustained_participation_end_time(
                 now_ms,
                 self.tracked_window.idle_time_ms,
                 self.sustained_participation_secs,
-            )
+            ))
         } else if should_suspend_active_tracking(
             previous_window,
             &self.tracked_window,
             self.continuity_window_secs,
             &self.tracking_status,
         ) {
-            resolve_continuity_window_end_time(
+            Some(resolve_continuity_window_end_time(
                 now_ms,
                 self.tracked_window.idle_time_ms,
                 self.continuity_window_secs,
-            )
+            ))
         } else {
-            super::super::transition::plan_window_transition(
+            let plan = super::super::transition::plan_window_transition(
                 previous_window,
                 &self.tracked_window,
                 now_ms,
-            )
-            .resolved_end_time(now_ms)
-        };
-        cutoff.min(native_cutoff)
+            );
+            plan.should_end_previous
+                .then(|| plan.resolved_end_time(now_ms))
+        }
     }
 
     pub(super) async fn seal_stop(
@@ -566,6 +571,10 @@ impl TrackingLoopState {
 }
 
 #[cfg(test)]
+#[path = "anonymous_cutoff_tests.rs"]
+mod anonymous_cutoff_tests;
+
+#[cfg(test)]
 mod tests {
     #[tokio::test]
     async fn timestamp_persistence_recovers_from_reversed_wall_clock_and_reports_write_failure() {
@@ -595,15 +604,9 @@ mod tests {
     use crate::data::repositories::tracker_settings;
     use crate::data::schema as db_schema;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::Executor;
 
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
+    use crate::data::baseline_test_pool as setup_test_db;
 
     #[tokio::test]
     async fn restored_pause_read_failure_is_safe_and_retries_without_waiting() {
@@ -771,6 +774,83 @@ mod tests {
         .unwrap();
         assert!(load_tracking_paused(&data, &pause_state, 62_000).await);
         assert!(!load_tracking_paused(&data, &pause_state, 122_000).await);
+    }
+
+    #[tokio::test]
+    async fn capture_and_idle_preferences_refresh_after_a_clock_rollback() {
+        let pool = setup_test_db().await;
+        let data = TrackingRuntimeDataStore::new(pool.clone());
+        let mut cache = TrackingSettingsCache::default();
+        tracker_settings::save_setting_value(&pool, "idle_timeout_secs", "120")
+            .await
+            .unwrap();
+        assert_eq!(
+            cache
+                .load_tracking_settings(&data, 90_000)
+                .await
+                .sustained_participation_secs,
+            120
+        );
+        assert!(
+            cache
+                .load_capture_window_title_setting(&data, "Code.exe", 90_000, 0)
+                .await
+        );
+        tracker_settings::save_setting_value(&pool, "idle_timeout_secs", "240")
+            .await
+            .unwrap();
+        tracker_settings::save_setting_value(
+            &pool,
+            "__app_override::code.exe",
+            r#"{"captureTitle":false}"#,
+        )
+        .await
+        .unwrap();
+        let idle = cache
+            .load_tracking_settings(&data, 40_000)
+            .await
+            .sustained_participation_secs;
+        let titles = cache
+            .load_capture_window_title_setting(&data, "Code.exe", 40_000, 0)
+            .await;
+        pool.close().await;
+        assert_eq!((idle, titles), (240, false));
+    }
+
+    #[tokio::test]
+    async fn unavailable_title_policy_suppresses_titles_and_retries_the_next_sample() {
+        let pool = setup_test_db().await;
+        let data = TrackingRuntimeDataStore::new(pool.clone());
+        for allowed in [false, true] {
+            let mut cache = TrackingSettingsCache::default();
+            tracker_settings::save_setting_value(
+                &pool,
+                "__app_override::code.exe",
+                &format!(r#"{{"captureTitle":{allowed}}}"#),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                cache
+                    .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0)
+                    .await,
+                allowed
+            );
+            pool.execute("ALTER TABLE settings RENAME TO inaccessible_settings")
+                .await
+                .unwrap();
+            let during = cache
+                .load_capture_window_title_setting(&data, "Code.exe", 7_000, 0)
+                .await;
+            pool.execute("ALTER TABLE inaccessible_settings RENAME TO settings")
+                .await
+                .unwrap();
+            let recovered = cache
+                .load_capture_window_title_setting(&data, "Code.exe", 7_001, 0)
+                .await;
+            assert_eq!((during, recovered), (false, allowed));
+        }
+        pool.close().await;
     }
 
     #[tokio::test]
@@ -1012,6 +1092,7 @@ mod tests {
                 db_schema::IMPORT_DATA_ISOLATION_SCHEMA_SQL,
                 db_schema::ACTIVITY_READ_MODELS_SCHEMA_SQL,
                 crate::data::repositories::anonymous_activity::SCHEMA_SQL,
+                db_schema::ANONYMOUS_LIVE_SEGMENTS_SQL,
             ] {
                 pool.execute(schema).await.unwrap();
             }
@@ -1044,14 +1125,16 @@ mod tests {
             data.observe_anonymous_activity(now - 1, true)
                 .await
                 .unwrap();
-            let cutoff = state.resolve_anonymous_cutoff(
-                Some(&previous),
-                Some(&previous_status),
-                deadline,
-                now,
-            );
-            assert_eq!(cutoff, expected);
-            data.seal_anonymous_activity(cutoff).await.unwrap();
+            state
+                .close_anonymous_segment(
+                    &data,
+                    Some(&previous),
+                    Some(&previous_status),
+                    deadline,
+                    now,
+                )
+                .await
+                .unwrap();
             state
                 .seal_stop(&data, Some(&previous), Some(&previous_status), now, true)
                 .await

@@ -314,6 +314,56 @@ fn is_likely_system_process(lower_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::should_track;
+    use crate::tracking::{is_trackable_window, WindowTrackingCandidate};
+
+    #[test]
+    fn foreground_identity_distinguishes_windows_sharing_an_executable() {
+        for (exe, class, title, foreground) in [
+            ("explorer.exe", "CabinetWClass", "Folder", true),
+            ("explorer.exe", "ExploreWClass", "", true),
+            ("explorer.exe", "WorkerW", "Desktop", false),
+            ("explorer.exe", "Progman", "", false),
+            ("wallpaper64.exe", "Other", "", false),
+            ("wallpaper64.exe", "Other", "Preferences", true),
+            ("reader.exe", "WorkerW", "Desktop", false),
+        ] {
+            for name in [exe.to_owned(), exe.to_ascii_uppercase()] {
+                for class_name in [class.to_owned(), class.to_ascii_lowercase()] {
+                    for afk in [false, true] {
+                        let window = WindowTrackingCandidate::from_window_fields(
+                            &name,
+                            title,
+                            &class_name,
+                            afk,
+                        );
+                        assert_eq!(
+                            is_trackable_window(Some(window)),
+                            foreground && !afk,
+                            "{name} {class_name} {title:?} afk={afk}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn foreground_process_filters_preserve_the_boundary_across_ascii_case() {
+        for (exe, trackable) in [
+            ("hrupdate.exe", false),
+            ("openwith.exe", false),
+            ("tool-setup.exe", false),
+            ("package-3.4.tmp", false),
+            ("geek-uninstaller.exe", true),
+            ("reader.exe", true),
+        ] {
+            for i in 0..exe.len() {
+                let mut name = exe.to_owned();
+                name[i..].make_ascii_uppercase();
+                assert_eq!(should_track(&name), trackable, "{name}");
+            }
+        }
+    }
 
     #[test]
     fn application_frame_host_remains_untrackable() {
