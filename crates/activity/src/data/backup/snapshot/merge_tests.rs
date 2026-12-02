@@ -8,7 +8,6 @@ use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
 async fn snapshot_restore_tolerates_retired_background_preferences() {
-    use crate::data::repositories::app_settings::load_desktop_behavior_settings;
     use crate::domain::settings::{StartupSource, StartupUiStrategy};
     let dir = tests::SnapshotTestDirectory::new("snapshot-retired-background");
     let mut pools = Vec::new();
@@ -28,7 +27,7 @@ async fn snapshot_restore_tolerates_retired_background_preferences() {
                 let prepared_path = &prepared_sources.last().unwrap().db_path;
                 let restored = open_snapshot_pool(prepared_path, false).await.unwrap();
                 pools.push(restored.clone());
-                assert_eq!(load_desktop_behavior_settings(&restored).await.unwrap().startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
+                assert_eq!(crate::load_app_preferences(restored.clone()).await.unwrap().desktop.startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
                 assert_eq!(count_table(&restored,"sessions").await.unwrap(),1);
                 if strategy == RestoreStrategy::Merge {
                     for target_value in [None, Some("0"), Some("1")] {
@@ -44,7 +43,7 @@ async fn snapshot_restore_tolerates_retired_background_preferences() {
                             let candidate = open_snapshot_pool(prepared_path, false).await.unwrap();
                             pools.push(candidate.clone());
                             restore::merge_snapshot_backup(candidate,&target).await.unwrap();
-                            assert_eq!(load_desktop_behavior_settings(&target).await.unwrap().startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
+                            assert_eq!(crate::load_app_preferences(target.clone()).await.unwrap().desktop.startup_ui_strategy(StartupSource::Manual), StartupUiStrategy::OptimizeHidden);
                             let values: Vec<(String,String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key IN ('language','background_optimization') ORDER BY key").fetch_all(&target).await.unwrap();
                             assert_eq!(values,vec![("background_optimization".into(),target_value.unwrap_or(source_value).into()),("language".into(),"zh-CN".into())]);
                             assert_eq!(count_table(&target,"sessions").await.unwrap(),1);
@@ -60,6 +59,70 @@ async fn snapshot_restore_tolerates_retired_background_preferences() {
     drop(prepared_sources);
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
+    }
+}
+
+#[tokio::test]
+async fn snapshot_restore_discards_anonymous_ownership_before_replace_or_merge() {
+    const LIVE_COUNT: &str = "SELECT COUNT(*) FROM anonymous_activity_live_segments";
+    for strategy in [RestoreStrategy::Replace, RestoreStrategy::Merge] {
+        let source = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let target = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for migration in schema::tracker_migrations() {
+            source.execute(migration.sql).await.unwrap();
+            target.execute(migration.sql).await.unwrap();
+        }
+        anonymous_activity::observe(&source, 0, false)
+            .await
+            .unwrap();
+        anonymous_activity::observe(&source, 5, true).await.unwrap();
+        anonymous_activity::observe(&source, 7, true).await.unwrap();
+        restore::prepare_snapshot_restore(&source, 10, strategy)
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(LIVE_COUNT)
+                .fetch_one(&source)
+                .await
+                .unwrap(),
+            0
+        );
+        let restored = match strategy {
+            RestoreStrategy::Replace => source,
+            RestoreStrategy::Merge => {
+                restore::merge_snapshot_backup(source, &target)
+                    .await
+                    .unwrap();
+                target
+            }
+        };
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(LIVE_COUNT)
+                .fetch_one(&restored)
+                .await
+                .unwrap(),
+            0
+        );
+        let before = anonymous_activity::read_range(&restored, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            before
+                .iter()
+                .map(|r| (r.start_time, r.end_time))
+                .collect::<Vec<_>>(),
+            [(0, Some(5)), (5, Some(7))]
+        );
+        anonymous_activity::observe(&restored, 10, false)
+            .await
+            .unwrap();
+        anonymous_activity::seal(&restored, 2).await.unwrap();
+        assert_eq!(
+            anonymous_activity::read_range(&restored, 0, 20)
+                .await
+                .unwrap(),
+            before
+        );
     }
 }
 
@@ -369,14 +432,32 @@ async fn pre_identity_snapshot_replay_preserves_independent_reminders() {
         .await
         .unwrap();
     target.execute("INSERT INTO tool_reminders(label,scheduled_at,created_at,status) VALUES('A',60000,1000,'scheduled')").await.unwrap();
-    for _ in 0..2 {
+    for replay in 0..3 {
         let candidate = prepare_snapshot_backup(&archive, RestoreStrategy::Merge)
             .await
             .unwrap();
         let pool = open_snapshot_pool(&candidate.db_path, false).await.unwrap();
         restore::merge_snapshot_backup(pool, &target).await.unwrap();
+        assert_eq!(count_table(&target, "tool_reminders").await.unwrap(), 3);
+        if replay == 0 {
+            // The two imported reminders originally had the same label and time.
+            // Advance one occurrence and fire the other between imports.
+            target.execute("UPDATE tool_reminders SET scheduled_at=120000 WHERE id=2; UPDATE tool_reminders SET status='fired',fired_at=60001 WHERE id=3;").await.unwrap();
+        }
+        let events: Vec<(i64, String, Option<i64>)> =
+            sqlx::query_as("SELECT scheduled_at,status,fired_at FROM tool_reminders ORDER BY id")
+                .fetch_all(&target)
+                .await
+                .unwrap();
+        assert_eq!(
+            events,
+            [
+                (60000, "scheduled".into(), None),
+                (120000, "scheduled".into(), None),
+                (60000, "fired".into(), Some(60001)),
+            ]
+        );
     }
-    assert_eq!(count_table(&target, "tool_reminders").await.unwrap(), 3);
     target.close().await;
 }
 

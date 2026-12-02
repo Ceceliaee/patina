@@ -1,4 +1,6 @@
 use super::desktop::{RecordingSignals, TrackingHost};
+#[cfg(test)]
+mod capacity_tests;
 use crate::data::{
     backup, export, import, remote_backup::native::Dav, repositories::import_batches,
     user_data_maintenance as cleanup,

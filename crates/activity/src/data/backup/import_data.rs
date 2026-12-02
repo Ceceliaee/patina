@@ -257,36 +257,22 @@ mod tests {
     use sqlx::{Executor, Pool, Row, Sqlite};
 
     async fn setup_pool() -> Pool<Sqlite> {
-        let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(TOOLS_TABLES_SCHEMA_SQL).await.unwrap();
-        pool.execute(SOFTWARE_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(ACTIVITY_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_EXTENSION_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_ENABLED_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::REMINDER_RECURRENCE_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::REMINDER_IDENTITY_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_UNIQUE_TARGET_SQL)
-            .await
-            .unwrap();
-        pool.execute(WEB_ACTIVITY_SCHEMA_SQL).await.unwrap();
-        pool.execute(WEB_FAVICON_CACHE_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
+        let pool = crate::data::test_pool(&[
+            CURRENT_BASELINE_SCHEMA_SQL,
+            TOOLS_TABLES_SCHEMA_SQL,
+            SOFTWARE_REMINDER_RULES_SCHEMA_SQL,
+            ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
+            crate::data::schema::ACTIVITY_REMINDER_EXTENSION_SQL,
+            crate::data::schema::ACTIVITY_REMINDER_ENABLED_SQL,
+            crate::data::schema::REMINDER_RECURRENCE_SQL,
+            crate::data::schema::REMINDER_IDENTITY_SQL,
+            crate::data::schema::ACTIVITY_REMINDER_UNIQUE_TARGET_SQL,
+            WEB_ACTIVITY_SCHEMA_SQL,
+            WEB_FAVICON_CACHE_SCHEMA_SQL,
+            IMPORT_DATA_SCHEMA_SQL,
+            IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+        ])
+        .await;
         for schema in [
             crate::data::schema::SCHEDULED_BACKUP_SCHEMA_SQL,
             crate::data::schema::SCHEDULED_BACKUP_TARGETS_SCHEMA_SQL,

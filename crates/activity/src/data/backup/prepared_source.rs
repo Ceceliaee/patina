@@ -1,10 +1,9 @@
 use super::snapshot;
 use crate::domain::backup::BackupError;
+use patina_activity_model::backup::MAX_ARCHIVE_BYTES;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
-const MAX_BACKUP_FILE_BYTES: u64 = snapshot::MAX_DATABASE_BYTES + 2 * 1024 * 1024;
 
 pub(crate) fn prepare_snapshot_source(
     path: &str,
@@ -21,15 +20,9 @@ pub(crate) fn prepare_snapshot_source(
 }
 
 pub(crate) struct PreparedBackupSource {
-    work_dir: PathBuf,
+    _work_dir: tempfile::TempDir,
     pub(crate) path: PathBuf,
     pub(crate) content_sha256: String,
-}
-
-impl Drop for PreparedBackupSource {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.work_dir);
-    }
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -53,49 +46,43 @@ pub(super) fn prepare_backup_source(
             source_path.display()
         )
     })?;
-    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_BACKUP_FILE_BYTES {
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ARCHIVE_BYTES {
         return Err("backup file size is invalid".to_string());
     }
 
     let work_dir =
         snapshot::create_private_work_dir(&std::env::temp_dir(), "patina-backup-source")?;
-    let prepared_path = work_dir.join("backup.bin");
-    let result = (|| {
-        let source = File::open(source_path).map_err(|error| {
-            format!(
-                "failed to open backup file `{}`: {error}",
-                source_path.display()
-            )
-        })?;
-        let mut source = source.take(MAX_BACKUP_FILE_BYTES + 1);
-        let mut prepared = File::create(&prepared_path)
-            .map_err(|error| format!("failed to prepare backup file: {error}"))?;
-        let copied = std::io::copy(&mut source, &mut prepared)
-            .map_err(|error| format!("failed to prepare backup file: {error}"))?;
-        if copied == 0 || copied > MAX_BACKUP_FILE_BYTES {
-            return Err("backup file size is invalid".to_string());
-        }
-        prepared
-            .flush()
-            .and_then(|()| prepared.sync_all())
-            .map_err(|error| format!("failed to flush prepared backup file: {error}"))?;
-        let content_sha256 = snapshot::sha256_file(&prepared_path)?;
-        if expected_content_sha256.is_some_and(|expected| expected != content_sha256) {
-            return Err(
-                "backup file changed after preview; preview the backup again before restoring"
-                    .to_string(),
-            );
-        }
-        Ok(PreparedBackupSource {
-            work_dir: work_dir.clone(),
-            path: prepared_path.clone(),
-            content_sha256,
-        })
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&work_dir);
+    let prepared_path = work_dir.path().join("backup.bin");
+    let source = File::open(source_path).map_err(|error| {
+        format!(
+            "failed to open backup file `{}`: {error}",
+            source_path.display()
+        )
+    })?;
+    let mut source = source.take(MAX_ARCHIVE_BYTES + 1);
+    let mut prepared = File::create(&prepared_path)
+        .map_err(|error| format!("failed to prepare backup file: {error}"))?;
+    let copied = std::io::copy(&mut source, &mut prepared)
+        .map_err(|error| format!("failed to prepare backup file: {error}"))?;
+    if copied == 0 || copied > MAX_ARCHIVE_BYTES {
+        return Err("backup file size is invalid".to_string());
     }
-    result
+    prepared
+        .flush()
+        .and_then(|()| prepared.sync_all())
+        .map_err(|error| format!("failed to flush prepared backup file: {error}"))?;
+    let content_sha256 = snapshot::sha256_file(&prepared_path)?;
+    if expected_content_sha256.is_some_and(|expected| expected != content_sha256) {
+        return Err(
+            "backup file changed after preview; preview the backup again before restoring"
+                .to_string(),
+        );
+    }
+    Ok(PreparedBackupSource {
+        _work_dir: work_dir,
+        path: prepared_path,
+        content_sha256,
+    })
 }
 
 #[cfg(test)]
@@ -107,7 +94,7 @@ mod tests {
         let work_dir =
             snapshot::create_private_work_dir(&std::env::temp_dir(), "patina-binding-test")
                 .expect("create test directory");
-        let source = work_dir.join("backup.zip");
+        let source = work_dir.path().join("backup.zip");
         fs::write(&source, b"previewed bytes").expect("write previewed backup");
         let previewed = prepare_backup_source(&source, None).expect("prepare preview source");
         let expected = previewed.content_sha256.clone();
@@ -119,6 +106,5 @@ mod tests {
             .expect("changed source must be rejected");
 
         assert!(error.contains("changed after preview"));
-        fs::remove_dir_all(work_dir).expect("remove test directory");
     }
 }

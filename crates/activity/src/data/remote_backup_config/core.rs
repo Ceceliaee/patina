@@ -5,6 +5,10 @@ use crate::platform::credentials::CredentialStore;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
+
 // Save/delete and acquisition of a complete network snapshot share this lock.
 // A network request owns its copied password and does not hold the lock during I/O.
 pub(crate) static CONFIG_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

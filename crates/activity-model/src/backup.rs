@@ -1,6 +1,13 @@
 use serde::Serialize;
 
 pub const CURRENT_BACKUP_VERSION: u32 = 1;
+pub const MAX_DATABASE_BYTES: u64 = 1024 * 1024 * 1024;
+// Allow for deflate expansion, the two metadata entries and ZIP headers.
+pub const MAX_ARCHIVE_BYTES: u64 = MAX_DATABASE_BYTES + 2 * 1024 * 1024;
+
+pub fn oversized_snapshot_bytes(error: &str) -> Option<u64> {
+    error.strip_prefix("snapshot_size_limit:")?.parse().ok()
+}
 
 #[derive(Clone, Debug)]
 pub struct BackupSession {

@@ -1,6 +1,7 @@
 use crate::data::schema;
 use crate::data::sqlite_pool::bootstrap::is_known_migration_prefix;
 use crate::domain::backup::{BackupPreview, CURRENT_BACKUP_VERSION};
+use patina_activity_model::backup::{MAX_ARCHIVE_BYTES, MAX_DATABASE_BYTES};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use tempfile::TempDir;
 
 use zip::read::ZipReadOptions;
 use zip::write::SimpleFileOptions;
@@ -28,8 +29,13 @@ const MANIFEST_ENTRY: &str = "manifest.json";
 const CHECKSUMS_ENTRY: &str = "checksums.json";
 const DATABASE_ENTRY: &str = "database/patina.db";
 const MAX_METADATA_BYTES: u64 = 256 * 1024;
-pub(crate) const MAX_DATABASE_BYTES: u64 = 512 * 1024 * 1024;
-static UNIQUE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn check_compact_size(bytes: u64) -> Result<(), String> {
+    if bytes > MAX_DATABASE_BYTES {
+        return Err(format!("snapshot_size_limit:{bytes}"));
+    }
+    Ok(())
+}
 
 pub(crate) async fn validate_scheduled_snapshot(path: &Path) -> Result<(String, u64), String> {
     let extracted = extract_snapshot_archive(path, false).await?;
@@ -107,45 +113,20 @@ struct SnapshotChecksums {
 
 pub(crate) struct ExtractedSnapshot {
     database_sha256: String,
-    work_dir: PathBuf,
+    _work_dir: TempDir,
     pub(crate) db_path: PathBuf,
     pub(crate) preview: BackupPreview,
-}
-
-impl Drop for ExtractedSnapshot {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.work_dir);
-    }
 }
 
 fn now_ms() -> u64 {
     crate::platform::clock::unix_timestamp_millis_u64()
 }
 
-fn unique_suffix() -> String {
-    format!(
-        "{}-{}-{}",
-        std::process::id(),
-        now_ms(),
-        UNIQUE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
-pub(super) fn create_private_work_dir(parent: &Path, label: &str) -> Result<PathBuf, String> {
-    for _ in 0..8 {
-        let dir = parent.join(format!(".{label}-{}", unique_suffix()));
-        match fs::create_dir(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(format!(
-                    "failed to create backup work directory `{}`: {error}",
-                    dir.display()
-                ))
-            }
-        }
-    }
-    Err("failed to allocate a unique backup work directory".to_string())
+pub(super) fn create_private_work_dir(parent: &Path, label: &str) -> Result<TempDir, String> {
+    tempfile::Builder::new()
+        .prefix(&format!(".{label}-"))
+        .tempdir_in(parent)
+        .map_err(|error| format!("failed to create backup work directory: {error}"))
 }
 
 fn sha256_bytes(bytes: &[u8]) -> String {
@@ -339,6 +320,7 @@ pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), S
     let history = migration_metadata(pool).await?;
     if history.head != current_migration_head()
         || !history.supported
+        || !crate::data::schema_contracts::has_anonymous_live_segments(pool).await?
         || !crate::data::schema_contracts::has_recorded_process_extensions(pool).await?
         || !crate::data::schema_contracts::has_web_activity_session_schema(pool).await?
         || !crate::data::schema_contracts::has_activity_reminder_enabled_schema(pool).await?
@@ -599,6 +581,9 @@ async fn write_snapshot_archive_internal(
     let target = targets
         .first()
         .ok_or_else(|| "backup requires a target path".to_string())?;
+    if target.file_name().is_none() || (replace_existing && target.is_dir()) {
+        return Err("backup target must name a file".into());
+    }
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -606,95 +591,94 @@ async fn write_snapshot_archive_internal(
     fs::create_dir_all(parent)
         .map_err(|error| format!("failed to create backup target directory: {error}"))?;
     let work_dir = create_private_work_dir(parent, "patina-snapshot")?;
-    let db_path = work_dir.join("patina.db");
-    let archive_path = work_dir.join("backup.zip");
-    let result = async {
-        sqlx::query("VACUUM INTO ?")
-            .bind(db_path.to_string_lossy().to_string())
-            .execute(pool)
-            .await
-            .map_err(|error| format!("failed to create consistent sqlite snapshot: {error}"))?;
+    let db_path = work_dir.path().join("patina.db");
+    let archive_path = work_dir.path().join("backup.zip");
+    sqlx::query("VACUUM INTO ?")
+        .bind(db_path.to_string_lossy().to_string())
+        .execute(pool)
+        .await
+        .map_err(|error| format!("failed to create consistent sqlite snapshot: {error}"))?;
 
-        let (migration_head, migration_fingerprint, counts) =
-            inspect_current_database(&db_path, true).await?;
-        let size_bytes = fs::metadata(&db_path)
-            .map_err(|error| format!("failed to read sqlite snapshot metadata: {error}"))?
-            .len();
-        let database_sha256 = sha256_file(&db_path)?;
-        let manifest = SnapshotManifest {
-            format: SNAPSHOT_FORMAT.to_string(),
-            product: "Patina".to_string(),
-            created_at_ms: now_ms(),
-            app_version: app_version.to_string(),
-            database: SnapshotDatabaseManifest {
-                path: DATABASE_ENTRY.to_string(),
-                size_bytes,
-                sha256: database_sha256.clone(),
-                migration_head,
-                migration_fingerprint,
-            },
-            restore: SnapshotRestoreManifest {
-                strategies: vec!["replace".to_string(), "merge".to_string()],
-            },
-            counts,
-        };
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|error| format!("failed to serialize snapshot manifest: {error}"))?;
-        let mut checksum_files = BTreeMap::new();
-        checksum_files.insert(MANIFEST_ENTRY.to_string(), sha256_bytes(&manifest_bytes));
-        checksum_files.insert(DATABASE_ENTRY.to_string(), database_sha256);
-        let checksum_bytes = serde_json::to_vec_pretty(&SnapshotChecksums {
-            algorithm: "sha256".to_string(),
-            files: checksum_files,
-        })
-        .map_err(|error| format!("failed to serialize snapshot checksums: {error}"))?;
+    let size_bytes = fs::metadata(&db_path)
+        .map_err(|error| format!("failed to read sqlite snapshot metadata: {error}"))?
+        .len();
+    check_compact_size(size_bytes)?;
+    let (migration_head, migration_fingerprint, counts) =
+        inspect_current_database(&db_path, true).await?;
+    let database_sha256 = sha256_file(&db_path)?;
+    let manifest = SnapshotManifest {
+        format: SNAPSHOT_FORMAT.to_string(),
+        product: "Patina".to_string(),
+        created_at_ms: now_ms(),
+        app_version: app_version.to_string(),
+        database: SnapshotDatabaseManifest {
+            path: DATABASE_ENTRY.to_string(),
+            size_bytes,
+            sha256: database_sha256.clone(),
+            migration_head,
+            migration_fingerprint,
+        },
+        restore: SnapshotRestoreManifest {
+            strategies: vec!["replace".to_string(), "merge".to_string()],
+        },
+        counts,
+    };
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| format!("failed to serialize snapshot manifest: {error}"))?;
+    let mut checksum_files = BTreeMap::new();
+    checksum_files.insert(MANIFEST_ENTRY.to_string(), sha256_bytes(&manifest_bytes));
+    checksum_files.insert(DATABASE_ENTRY.to_string(), database_sha256);
+    let checksum_bytes = serde_json::to_vec_pretty(&SnapshotChecksums {
+        algorithm: "sha256".to_string(),
+        files: checksum_files,
+    })
+    .map_err(|error| format!("failed to serialize snapshot checksums: {error}"))?;
 
-        let archive_file = File::create(&archive_path)
-            .map_err(|error| format!("failed to create snapshot archive: {error}"))?;
-        let mut zip = ZipWriter::new(archive_file);
-        write_zip_entry(&mut zip, MANIFEST_ENTRY, &manifest_bytes)?;
-        zip.start_file(
-            DATABASE_ENTRY,
-            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
-        )
-        .map_err(|error| format!("failed to start snapshot database entry: {error}"))?;
-        let mut db_file = File::open(&db_path)
-            .map_err(|error| format!("failed to open sqlite snapshot: {error}"))?;
-        std::io::copy(&mut db_file, &mut zip)
-            .map_err(|error| format!("failed to archive sqlite snapshot: {error}"))?;
-        write_zip_entry(&mut zip, CHECKSUMS_ENTRY, &checksum_bytes)?;
-        let archive_file = zip
-            .finish()
-            .map_err(|error| format!("failed to finish snapshot archive: {error}"))?;
-        archive_file
-            .sync_all()
-            .map_err(|error| format!("failed to flush snapshot archive: {error}"))?;
+    let archive_file = File::create(&archive_path)
+        .map_err(|error| format!("failed to create snapshot archive: {error}"))?;
+    let mut zip = ZipWriter::new(archive_file);
+    write_zip_entry(&mut zip, MANIFEST_ENTRY, &manifest_bytes)?;
+    zip.start_file(
+        DATABASE_ENTRY,
+        SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+    )
+    .map_err(|error| format!("failed to start snapshot database entry: {error}"))?;
+    let mut db_file =
+        File::open(&db_path).map_err(|error| format!("failed to open sqlite snapshot: {error}"))?;
+    std::io::copy(&mut db_file, &mut zip)
+        .map_err(|error| format!("failed to archive sqlite snapshot: {error}"))?;
+    drop(db_file);
+    write_zip_entry(&mut zip, CHECKSUMS_ENTRY, &checksum_bytes)?;
+    let archive_file = zip
+        .finish()
+        .map_err(|error| format!("failed to finish snapshot archive: {error}"))?;
+    archive_file
+        .sync_all()
+        .map_err(|error| format!("failed to flush snapshot archive: {error}"))?;
+    drop(archive_file);
+    fs::remove_file(&db_path).map_err(|error| {
+        format!("failed to remove compacted snapshot before verification: {error}")
+    })?;
 
-        let inspected = extract_snapshot_archive(&archive_path, false).await?;
-        if !inspected.preview.restore_supported {
-            return Err(
-                "generated sqlite snapshot is not restorable by this app version".to_string(),
-            );
-        }
-        let preview = inspected.preview.clone();
-        drop(inspected);
-        if replace_existing {
-            publish_archive_atomically(&archive_path, target)?;
-            return Ok((target.clone(), preview));
-        }
-
-        for candidate in targets {
-            match publish_archive_create_new(&archive_path, candidate) {
-                Ok(()) => return Ok((candidate.clone(), preview)),
-                Err(CreateNewPublishError::AlreadyExists) => continue,
-                Err(CreateNewPublishError::Other(error)) => return Err(error),
-            }
-        }
-        Err("all scheduled backup file names are already in use".to_string())
+    let inspected = extract_snapshot_archive(&archive_path, false).await?;
+    if !inspected.preview.restore_supported {
+        return Err("generated sqlite snapshot is not restorable by this app version".to_string());
     }
-    .await;
-    let _ = fs::remove_dir_all(&work_dir);
-    result
+    let preview = inspected.preview.clone();
+    drop(inspected);
+    if replace_existing {
+        publish_archive_atomically(&archive_path, target)?;
+        return Ok((target.clone(), preview));
+    }
+
+    for candidate in targets {
+        match publish_archive_create_new(&archive_path, candidate) {
+            Ok(()) => return Ok((candidate.clone(), preview)),
+            Err(CreateNewPublishError::AlreadyExists) => continue,
+            Err(CreateNewPublishError::Other(error)) => return Err(error),
+        }
+    }
+    Err("all scheduled backup file names are already in use".to_string())
 }
 
 fn read_metadata_entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Vec<u8>, String> {
@@ -745,119 +729,128 @@ pub(super) async fn extract_snapshot_archive(
 ) -> Result<ExtractedSnapshot, String> {
     let parent = std::env::temp_dir();
     let work_dir = create_private_work_dir(&parent, "patina-restore")?;
-    let db_path = work_dir.join("patina.db");
-    let result = async {
-        let file = File::open(backup_path).map_err(|error| {
-            format!(
-                "failed to open backup file `{}`: {error}",
-                backup_path.display()
-            )
-        })?;
-        let mut archive = ZipArchive::new(file).map_err(|error| {
-            format!(
-                "failed to open backup archive `{}`: {error}",
-                backup_path.display()
-            )
-        })?;
-        if archive.len() != 3 {
-            return Err("snapshot archive has an unexpected file set".to_string());
-        }
-        let mut names = BTreeSet::new();
-        for index in 0..archive.len() {
-            let entry = archive
-                .by_index_with_options(
-                    index,
-                    ZipReadOptions::new().enforce_header_consistency(true),
-                )
-                .map_err(|error| format!("failed to inspect snapshot archive: {error}"))?;
-            let name = entry
-                .name()
-                .map_err(|error| format!("snapshot archive has an invalid path: {error}"))?
-                .into_owned();
-            if entry.enclosed_name().is_none() || !names.insert(name) {
-                return Err("snapshot archive contains an unsafe or duplicate path".to_string());
-            }
-        }
-        let expected = BTreeSet::from([
-            MANIFEST_ENTRY.to_string(),
-            CHECKSUMS_ENTRY.to_string(),
-            DATABASE_ENTRY.to_string(),
-        ]);
-        if names != expected {
-            return Err("snapshot archive has an unexpected file set".to_string());
-        }
-        let manifest_bytes = read_metadata_entry(&mut archive, MANIFEST_ENTRY)?;
-        let checksum_bytes = read_metadata_entry(&mut archive, CHECKSUMS_ENTRY)?;
-        let manifest: SnapshotManifest = serde_json::from_slice(&manifest_bytes)
-            .map_err(|error| format!("failed to parse snapshot manifest: {error}"))?;
-        let checksums: SnapshotChecksums = serde_json::from_slice(&checksum_bytes)
-            .map_err(|error| format!("failed to parse snapshot checksums: {error}"))?;
-        if manifest.format != SNAPSHOT_FORMAT
-            || manifest.product != "Patina"
-            || manifest.database.path != DATABASE_ENTRY
-            || checksums.algorithm != "sha256"
-            || manifest.restore.strategies != vec!["replace".to_string(), "merge".to_string()]
-        {
-            return Err("snapshot manifest is not supported".to_string());
-        }
-        let checksum_names = checksums.files.keys().cloned().collect::<BTreeSet<_>>();
-        let expected_checksum_names =
-            BTreeSet::from([MANIFEST_ENTRY.to_string(), DATABASE_ENTRY.to_string()]);
-        if checksum_names != expected_checksum_names {
-            return Err("snapshot checksum file set is invalid".to_string());
-        }
-        let expected_manifest = checksums
-            .files
-            .get(MANIFEST_ENTRY)
-            .ok_or_else(|| "snapshot manifest checksum is missing".to_string())?;
-        if expected_manifest != &sha256_bytes(&manifest_bytes) {
-            return Err("snapshot manifest checksum mismatch".to_string());
-        }
-        let db_entry = archive
-            .by_name(DATABASE_ENTRY)
-            .map_err(|error| format!("snapshot database is missing: {error}"))?;
-        if db_entry.size() == 0
-            || db_entry.size() > MAX_DATABASE_BYTES
-            || db_entry.size() != manifest.database.size_bytes
-        {
-            return Err("snapshot database size is invalid".to_string());
-        }
-        let mut output = File::create(&db_path)
-            .map_err(|error| format!("failed to create extracted snapshot database: {error}"))?;
-        let copied = std::io::copy(&mut db_entry.take(MAX_DATABASE_BYTES + 1), &mut output)
-            .map_err(|error| format!("failed to extract snapshot database: {error}"))?;
-        if copied != manifest.database.size_bytes || copied > MAX_DATABASE_BYTES {
-            return Err("snapshot database extracted size is invalid".to_string());
-        }
-        output
-            .sync_all()
-            .map_err(|error| format!("failed to flush extracted snapshot database: {error}"))?;
-        let digest = sha256_file(&db_path)?;
-        let checksum_digest = checksums
-            .files
-            .get(DATABASE_ENTRY)
-            .ok_or_else(|| "snapshot database checksum is missing".to_string())?;
-        if digest != manifest.database.sha256 || &digest != checksum_digest {
-            return Err("snapshot database checksum mismatch".to_string());
-        }
-        let supported = verify_extracted_database(&db_path, &manifest, full_check).await?;
-        let preview = preview_from_manifest(&manifest, supported);
-        Ok(ExtractedSnapshot {
-            database_sha256: digest,
-            work_dir: work_dir.clone(),
-            db_path: db_path.clone(),
-            preview,
-        })
+    let db_path = work_dir.path().join("patina.db");
+    let file = File::open(backup_path).map_err(|error| {
+        format!(
+            "failed to open backup file `{}`: {error}",
+            backup_path.display()
+        )
+    })?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_ARCHIVE_BYTES {
+        return Err("backup archive exceeds size limit".into());
     }
-    .await;
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&work_dir);
+    let mut archive = ZipArchive::new(file).map_err(|error| {
+        format!(
+            "failed to open backup archive `{}`: {error}",
+            backup_path.display()
+        )
+    })?;
+    if archive.len() != 3 {
+        return Err("snapshot archive has an unexpected file set".to_string());
     }
-    result
+    let mut names = BTreeSet::new();
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index_with_options(
+                index,
+                ZipReadOptions::new().enforce_header_consistency(true),
+            )
+            .map_err(|error| format!("failed to inspect snapshot archive: {error}"))?;
+        let name = entry
+            .name()
+            .map_err(|error| format!("snapshot archive has an invalid path: {error}"))?
+            .into_owned();
+        if entry.enclosed_name().is_none() || !names.insert(name) {
+            return Err("snapshot archive contains an unsafe or duplicate path".to_string());
+        }
+    }
+    let expected = BTreeSet::from([
+        MANIFEST_ENTRY.to_string(),
+        CHECKSUMS_ENTRY.to_string(),
+        DATABASE_ENTRY.to_string(),
+    ]);
+    if names != expected {
+        return Err("snapshot archive has an unexpected file set".to_string());
+    }
+    let manifest_bytes = read_metadata_entry(&mut archive, MANIFEST_ENTRY)?;
+    let checksum_bytes = read_metadata_entry(&mut archive, CHECKSUMS_ENTRY)?;
+    let manifest: SnapshotManifest = serde_json::from_slice(&manifest_bytes)
+        .map_err(|error| format!("failed to parse snapshot manifest: {error}"))?;
+    let checksums: SnapshotChecksums = serde_json::from_slice(&checksum_bytes)
+        .map_err(|error| format!("failed to parse snapshot checksums: {error}"))?;
+    if manifest.format != SNAPSHOT_FORMAT
+        || manifest.product != "Patina"
+        || manifest.database.path != DATABASE_ENTRY
+        || checksums.algorithm != "sha256"
+        || manifest.restore.strategies != vec!["replace".to_string(), "merge".to_string()]
+    {
+        return Err("snapshot manifest is not supported".to_string());
+    }
+    let checksum_names = checksums.files.keys().cloned().collect::<BTreeSet<_>>();
+    let expected_checksum_names =
+        BTreeSet::from([MANIFEST_ENTRY.to_string(), DATABASE_ENTRY.to_string()]);
+    if checksum_names != expected_checksum_names {
+        return Err("snapshot checksum file set is invalid".to_string());
+    }
+    let expected_manifest = checksums
+        .files
+        .get(MANIFEST_ENTRY)
+        .ok_or_else(|| "snapshot manifest checksum is missing".to_string())?;
+    if expected_manifest != &sha256_bytes(&manifest_bytes) {
+        return Err("snapshot manifest checksum mismatch".to_string());
+    }
+    let db_entry = archive
+        .by_name(DATABASE_ENTRY)
+        .map_err(|error| format!("snapshot database is missing: {error}"))?;
+    if db_entry.size() == 0
+        || db_entry.size() > MAX_DATABASE_BYTES
+        || db_entry.size() != manifest.database.size_bytes
+    {
+        return Err("snapshot database size is invalid".to_string());
+    }
+    let mut output = File::create(&db_path)
+        .map_err(|error| format!("failed to create extracted snapshot database: {error}"))?;
+    let copied = std::io::copy(
+        &mut db_entry.take(manifest.database.size_bytes + 1),
+        &mut output,
+    )
+    .map_err(|error| format!("failed to extract snapshot database: {error}"))?;
+    if copied != manifest.database.size_bytes || copied > MAX_DATABASE_BYTES {
+        return Err("snapshot database extracted size is invalid".to_string());
+    }
+    output
+        .sync_all()
+        .map_err(|error| format!("failed to flush extracted snapshot database: {error}"))?;
+    let digest = sha256_file(&db_path)?;
+    let checksum_digest = checksums
+        .files
+        .get(DATABASE_ENTRY)
+        .ok_or_else(|| "snapshot database checksum is missing".to_string())?;
+    if digest != manifest.database.sha256 || &digest != checksum_digest {
+        return Err("snapshot database checksum mismatch".to_string());
+    }
+    let supported = verify_extracted_database(&db_path, &manifest, full_check).await?;
+    let preview = preview_from_manifest(&manifest, supported);
+    Ok(ExtractedSnapshot {
+        database_sha256: digest,
+        _work_dir: work_dir,
+        db_path,
+        preview,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compact_database_limit_includes_its_last_byte() {
+        let limit = super::MAX_DATABASE_BYTES;
+        assert!(super::check_compact_size(limit).is_ok());
+        let error = super::check_compact_size(limit + 1).unwrap_err();
+        assert_eq!(
+            patina_activity_model::backup::oversized_snapshot_bytes(&error),
+            Some(limit + 1)
+        );
+    }
     use super::*;
     use futures_util::FutureExt;
     use sqlx::Executor;
@@ -870,7 +863,11 @@ mod tests {
             let parent = std::env::temp_dir()
                 .canonicalize()
                 .expect("resolve temporary directory");
-            Self(create_private_work_dir(&parent, label).expect("create test directory"))
+            Self(
+                create_private_work_dir(&parent, label)
+                    .expect("create test directory")
+                    .keep(),
+            )
         }
     }
 

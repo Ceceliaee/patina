@@ -1,16 +1,19 @@
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
+use patina_activity_model::backup::MAX_ARCHIVE_BYTES;
 use reqwest::{redirect::Policy, Body, Method, StatusCode, Url};
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
 mod collection;
 
-const MAX_TRANSFER_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TEXT_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_SECONDS: u64 = 90;
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebDavConfig {
@@ -24,6 +27,7 @@ pub struct WebDavClient {
     base_url: Url,
     username: String,
     password: String,
+    transfer_idle_timeout: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +179,7 @@ impl WebDavClient {
             base_url,
             username: config.username.trim().to_string(),
             password,
+            transfer_idle_timeout: Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
         })
     }
 
@@ -411,20 +416,36 @@ impl WebDavClient {
             .await
             .map_err(|error| format!("failed to read local backup metadata: {error}"))?
             .len();
-        if size > MAX_TRANSFER_BYTES {
+        if size > MAX_ARCHIVE_BYTES {
             return Err("local backup exceeds the WebDAV transfer size limit".into());
         }
-        let body = Body::wrap_stream(ReaderStream::new(file));
-        let response = self
+        let start = tokio::time::Instant::now();
+        let last_progress_ms = Arc::new(AtomicU64::new(0));
+        let progress = Arc::clone(&last_progress_ms);
+        let chunks = ReaderStream::with_capacity(file, 64 * 1024).inspect_ok(move |_| {
+            progress.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        });
+        let send = self
             .request(Method::PUT, remote_path)
             .await?
+            .timeout(TRANSFER_TIMEOUT)
             .header(reqwest::header::IF_NONE_MATCH, "*")
             .header("Content-Type", "application/zip")
             .header("Content-Length", size)
-            .body(body)
-            .send()
-            .await
-            .map_err(|error| format!("failed to upload WebDAV backup: {error}"))?;
+            .body(Body::wrap_stream(chunks))
+            .send();
+        tokio::pin!(send);
+        let response = loop {
+            let elapsed = Duration::from_millis(last_progress_ms.load(Ordering::Relaxed));
+            let deadline = start + elapsed + self.transfer_idle_timeout;
+            if tokio::time::Instant::now() >= deadline {
+                return Err("WebDAV backup upload stalled".into());
+            }
+            if let Ok(result) = tokio::time::timeout_at(deadline, &mut send).await {
+                break result
+                    .map_err(|error| format!("failed to upload WebDAV backup: {error}"))?;
+            }
+        };
         let status = response.status();
         if status == StatusCode::PRECONDITION_FAILED {
             Err(crate::ActivityError::Conflict(
@@ -491,11 +512,17 @@ impl WebDavClient {
     }
 
     pub async fn download_file(&self, remote_path: &str, local_path: &Path) -> Result<(), String> {
-        let response = self
+        if local_path.file_name().is_none() || local_path.is_dir() {
+            return Err("WebDAV download target must name a file".into());
+        }
+        let request = self
             .request(Method::GET, remote_path)
             .await?
-            .send()
+            .timeout(TRANSFER_TIMEOUT)
+            .send();
+        let response = tokio::time::timeout(self.transfer_idle_timeout, request)
             .await
+            .map_err(|_| "WebDAV backup download stalled before its response")?
             .map_err(|error| format!("failed to download WebDAV backup: {error}"))?;
         let status = response.status();
         if !status.is_success() {
@@ -503,57 +530,49 @@ impl WebDavClient {
         }
         if response
             .content_length()
-            .is_some_and(|size| size > MAX_TRANSFER_BYTES)
+            .is_some_and(|size| size > MAX_ARCHIVE_BYTES)
         {
             return Err("remote backup exceeds the WebDAV transfer size limit".to_string());
         }
-        if let Some(parent) = local_path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|error| format!("failed to create backup download dir: {error}"))?;
-        }
-        let partial_path = local_path.with_extension("zip.partial");
-        for stale_path in [local_path, partial_path.as_path()] {
-            match tokio::fs::remove_file(stale_path).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!("failed to clear stale backup download: {error}"));
-                }
-            }
-        }
-        let mut file = tokio::fs::File::create(&partial_path)
+        let parent = local_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        tokio::fs::create_dir_all(parent)
             .await
-            .map_err(|error| format!("failed to create downloaded backup: {error}"))?;
+            .map_err(|error| format!("failed to create backup download dir: {error}"))?;
+        let (file, partial) = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|error| format!("failed to create downloaded backup: {error}"))?
+            .into_parts();
+        let mut file = tokio::fs::File::from_std(file);
         let mut received = 0_u64;
         let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = match chunk {
-                Ok(chunk) => chunk,
-                Err(error) => {
-                    drop(file);
-                    let _ = tokio::fs::remove_file(&partial_path).await;
-                    return Err(format!("failed to read WebDAV backup response: {error}"));
-                }
-            };
+        while let Some(chunk) = tokio::time::timeout(self.transfer_idle_timeout, stream.next())
+            .await
+            .map_err(|_| "WebDAV backup download stalled")?
+        {
+            let chunk =
+                chunk.map_err(|error| format!("failed to read WebDAV backup response: {error}"))?;
             received = received.saturating_add(chunk.len() as u64);
-            if received > MAX_TRANSFER_BYTES {
-                let _ = tokio::fs::remove_file(&partial_path).await;
+            if received > MAX_ARCHIVE_BYTES {
                 return Err("remote backup exceeds the WebDAV transfer size limit".to_string());
             }
-            if let Err(error) = file.write_all(&chunk).await {
-                let _ = tokio::fs::remove_file(&partial_path).await;
-                return Err(format!("failed to write downloaded backup: {error}"));
-            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|error| format!("failed to write downloaded backup: {error}"))?;
         }
-        if let Err(error) = file.flush().await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&partial_path).await;
-            return Err(format!("failed to flush downloaded backup: {error}"));
+        if received == 0 {
+            return Err("remote backup is empty".into());
         }
-        drop(file);
-        tokio::fs::rename(&partial_path, local_path)
+        file.flush()
             .await
+            .map_err(|error| format!("failed to flush downloaded backup: {error}"))?;
+        file.sync_all()
+            .await
+            .map_err(|error| format!("failed to sync downloaded backup: {error}"))?;
+        drop(file);
+        partial
+            .persist(local_path)
             .map_err(|error| format!("failed to publish downloaded backup: {error}"))
     }
 }
@@ -637,6 +656,172 @@ mod tests {
         ));
         std::fs::write(&path, contents).unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn stalled_transfers_release_the_request_and_preserve_the_download() {
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = client(format!("http://{}", listener.local_addr().unwrap()));
+        client.transfer_idle_timeout = Duration::from_millis(200);
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (socket, _) = listener.accept().await.unwrap();
+                connections.spawn(async move {
+                    let mut reader = BufReader::new(socket);
+                    let mut request = String::new();
+                    reader.read_line(&mut request).await?;
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).await? == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+                    if request.starts_with("GET /partial.zip ") {
+                        reader
+                            .get_mut()
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+                            .await?;
+                    } else if request.starts_with("GET /steady.zip ") {
+                        reader
+                            .get_mut()
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+                            .await?;
+                        for byte in b"ready" {
+                            reader.get_mut().write_u8(*byte).await?;
+                            tokio::time::sleep(Duration::from_millis(70)).await;
+                        }
+                    }
+                    tokio::io::copy(&mut reader, &mut tokio::io::sink()).await
+                });
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("backup.zip");
+        std::fs::write(&local, b"previous").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(client
+                .upload_file_create_new(&local, "/backup.zip")
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("stalled"));
+            assert!(client
+                .download_file("/backup.zip", &local)
+                .await
+                .unwrap_err()
+                .contains("before its response"));
+            assert_eq!(
+                client
+                    .download_file("/partial.zip", &local)
+                    .await
+                    .unwrap_err(),
+                "WebDAV backup download stalled"
+            );
+        })
+        .await
+        .expect("a stalled remote must release the storage request");
+        assert_eq!(std::fs::read(&local).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        client.download_file("/steady.zip", &local).await.unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), b"ready");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn incomplete_and_oversized_downloads_preserve_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("recover.zip");
+        std::fs::write(&target, b"previous").unwrap();
+        let (url, _) = spawn_canned_server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\ntruncated".into(),
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                super::MAX_ARCHIVE_BYTES + 1
+            ),
+            "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified".into(),
+        ])
+        .await;
+        let client = client(url);
+        assert_eq!(
+            client
+                .download_file("/backup.zip", dir.path())
+                .await
+                .unwrap_err(),
+            "WebDAV download target must name a file"
+        );
+        for _ in 0..3 {
+            assert!(client.download_file("/backup.zip", &target).await.is_err());
+            assert_eq!(std::fs::read(&target).unwrap(), b"previous");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        client.download_file("/backup.zip", &target).await.unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"verified");
+    }
+
+    #[tokio::test]
+    #[ignore = "streams more than 512 MiB in each direction"]
+    async fn large_webdav_transfer_preserves_all_archive_bytes() {
+        use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader};
+        const SIZE: u64 = 512 * 1024 * 1024 + 1;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = client(format!("http://{}", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            for method in ["PUT", "GET"] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with(method));
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                if method == "PUT" {
+                    let count =
+                        tokio::io::copy(&mut (&mut reader).take(SIZE - 1), &mut tokio::io::sink())
+                            .await
+                            .unwrap();
+                    assert_eq!(count, SIZE - 1);
+                    assert_eq!(reader.read_u8().await.unwrap(), 77);
+                    reader.get_mut().write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                } else {
+                    let socket = reader.get_mut();
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {SIZE}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                    tokio::io::copy(&mut tokio::io::repeat(0).take(SIZE - 1), socket)
+                        .await
+                        .unwrap();
+                    socket.write_u8(77).await.unwrap();
+                }
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.zip");
+        let mut file = tokio::fs::File::create(&source).await.unwrap();
+        file.seek(std::io::SeekFrom::Start(SIZE - 1)).await.unwrap();
+        file.write_u8(77).await.unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+        client
+            .upload_file_create_new(&source, "/backup.zip")
+            .await
+            .unwrap();
+        let downloaded = dir.path().join("download.zip");
+        client
+            .download_file("/backup.zip", &downloaded)
+            .await
+            .unwrap();
+        server.await.unwrap();
+        let mut file = tokio::fs::File::open(downloaded).await.unwrap();
+        assert_eq!(file.metadata().await.unwrap().len(), SIZE);
+        file.seek(std::io::SeekFrom::Start(SIZE - 1)).await.unwrap();
+        assert_eq!(file.read_u8().await.unwrap(), 77);
     }
 
     fn collection_response(path: &str) -> String {

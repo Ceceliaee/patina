@@ -1,6 +1,5 @@
-use crate::data::repositories::remote_backup_settings;
 use crate::domain::backup::BackupPreview;
-use crate::platform::webdav::{WebDavClient, WebDavConfig};
+use crate::platform::webdav::WebDavClient;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::{fs, path::Path};
@@ -14,20 +13,6 @@ pub(super) const MAX_INDEX_WRITE_ATTEMPTS: usize = 3;
 pub(super) const MAX_REMOTE_NAME_CANDIDATES: u8 = 99;
 pub(super) static REMOTE_INDEX_LOCK: Mutex<()> = Mutex::const_new(());
 pub(super) static REMOTE_TRANSFER_LOCK: Mutex<()> = Mutex::const_new(());
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebDavBackupConfigDto {
-    pub url: String,
-    pub username: String,
-    pub remote_dir: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebDavTestResult {
-    pub ok: bool,
-}
 
 pub use patina_activity_model::views::dav::{manual_origin, RemoteBackupEntry};
 
@@ -127,17 +112,6 @@ impl RemoteBackupIndex {
 }
 
 pub use patina_activity_model::views::dav::RemoteBackupUploadResult;
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteBackupDownloadResult {
-    pub path: String,
-    pub preview: BackupPreview,
-}
-
-pub(super) fn config_to_webdav(config: WebDavBackupConfigDto) -> Result<WebDavConfig, String> {
-    remote_backup_settings::normalize_config(&config.url, &config.username, &config.remote_dir)
-}
 
 pub(super) fn now_ms() -> u64 {
     crate::platform::clock::unix_timestamp_millis_u64()
