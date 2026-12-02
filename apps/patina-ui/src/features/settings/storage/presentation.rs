@@ -58,17 +58,19 @@ impl StorageCard {
     pub(super) fn formatted(&self, key: &str, args: &[(&str, String)]) -> String {
         format_text(self.client.locale.get(), key, args)
     }
-    pub(super) fn remember_parent(&mut self, _win: &Window, cx: &App) {
+    pub(super) fn remember_parent(&mut self, win: &Window) {
         self.parents.push(ParentView {
             view: self.view,
             result: self.result.clone(),
-            values: std::array::from_fn(|i| {
-                if i == 3 {
-                    String::new()
-                } else {
-                    self.val(i, cx)
-                }
-            }),
+            focus: [
+                &self.header_action_focus,
+                &self.dav_config_focus,
+                &self.range_trigger,
+            ]
+            .into_iter()
+            .find(|trigger| trigger.is_focused(win))
+            .unwrap_or(&self.dialog_content_focus)
+            .clone(),
         });
     }
     pub(super) fn confirmation_dialog(
@@ -242,6 +244,9 @@ impl StorageCard {
         )
     }
     pub(super) fn task_error(&self, code: &str, backup: bool) -> String {
+        if let Some(message) = self.snapshot_size_error(code) {
+            return message;
+        }
         let key = match code {
             "missing_config" => "toast.webDavMissingConfig",
             "authentication_failed" => "toast.webDavTestFailed",
@@ -334,7 +339,7 @@ impl StorageCard {
         (!lines.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(lines))
     }
     pub(super) fn schedule_time(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
-        let value = self.val(4, cx);
+        let value = self.val(&self.schedule.time, cx);
         let parts: Vec<u8> = value.split(':').filter_map(|v| v.parse().ok()).collect();
         let mut row = div().flex().gap(px(4.));
         for part in 0..2 {
@@ -357,13 +362,13 @@ impl StorageCard {
                     c,
                     move |value, w, cx| {
                         let _ = weak.update(cx, |s, cx| {
-                            let old = s.val(4, cx);
+                            let old = s.val(&s.schedule.time, cx);
                             let mut parts: Vec<u8> =
                                 old.split(':').filter_map(|v| v.parse().ok()).collect();
                             parts.resize(2, 0);
                             parts[part] = value;
                             s.set(
-                                4,
+                                &s.schedule.time,
                                 "settings.storageTime",
                                 &format!("{:02}:{:02}", parts[0], parts[1]),
                                 w,
@@ -374,7 +379,7 @@ impl StorageCard {
                     },
                 )
                 .value_typography(px(12.), FontWeight::MEDIUM)
-                .disabled(self.busy || !self.enabled),
+                .disabled(self.busy || !self.schedule.enabled),
             );
             if part == 0 {
                 row = row.child(label(":".into()));
@@ -430,6 +435,9 @@ impl StorageCard {
         }
     }
     pub(super) fn failed(&self, request: &Request, error: &str) -> String {
+        if let Some(message) = self.snapshot_size_error(error) {
+            return message;
+        }
         let key = match error {
             "remote_name_conflict" => "settings.webDavNameConflict",
             "webdav_invalid_file_name" => "settings.webDavInvalidFileName",
@@ -451,5 +459,14 @@ impl StorageCard {
             },
         };
         self.tr(key)
+    }
+
+    fn snapshot_size_error(&self, error: &str) -> Option<String> {
+        let actual = patina_activity_model::backup::oversized_snapshot_bytes(error)?;
+        Some(patina_i18n::messages::backup_snapshot_size_limit(
+            self.client.locale.get(),
+            &actual.to_string(),
+            &patina_activity_model::backup::MAX_DATABASE_BYTES.to_string(),
+        ))
     }
 }

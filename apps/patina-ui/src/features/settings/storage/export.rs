@@ -229,11 +229,23 @@ impl StorageCard {
             NaiveDate::parse_from_str(&self.val(i, cx), "%Y-%m-%d")
                 .unwrap_or(Local::now().date_naive())
         };
-        (read(4), read(5))
+        (read(&self.export_dates.start), read(&self.export_dates.end))
     }
     fn set_dates(&self, a: NaiveDate, b: NaiveDate, win: &mut Window, cx: &mut Context<Self>) {
-        self.set(4, "native.export.field.start_time", &a.to_string(), win, cx);
-        self.set(5, "native.export.field.end_time", &b.to_string(), win, cx);
+        self.set(
+            &self.export_dates.start,
+            "native.export.field.start_time",
+            &a.to_string(),
+            win,
+            cx,
+        );
+        self.set(
+            &self.export_dates.end,
+            "native.export.field.end_time",
+            &b.to_string(),
+            win,
+            cx,
+        );
     }
     pub(super) fn set_period(&self, anchor: NaiveDate, win: &mut Window, cx: &mut Context<Self>) {
         let (a, b) = period(&self.range_mode, anchor);

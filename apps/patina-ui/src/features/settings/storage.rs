@@ -16,7 +16,7 @@ mod presentation;
 struct ParentView {
     view: View,
     result: StorageReply,
-    values: [String; 7],
+    focus: FocusHandle,
 }
 struct Confirmation {
     request: Request,
@@ -110,12 +110,16 @@ pub(super) struct StorageCard {
     view: View,
     dialog_focus: FocusHandle,
     dialog_content_focus: FocusHandle,
+    header_action_focus: FocusHandle,
+    dav_config_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     busy: bool,
     message: String,
     paths: Option<StorageInfo>,
     result: StorageReply,
-    fields: [Entity<InputState>; 7],
+    dav: form::WebDavForm,
+    schedule: form::ScheduleForm,
+    export_dates: form::ExportDates,
     format: &'static str,
     format_focus: [FocusHandle; 4],
     columns: Vec<String>,
@@ -124,11 +128,6 @@ pub(super) struct StorageCard {
     expanded_field_groups: [bool; 6],
     days: u16,
     retention: Entity<SliderState>,
-    enabled: bool,
-    weekly: bool,
-    remote: bool,
-    revealed: bool,
-    saved_password_preview: bool,
     parents: Vec<ParentView>,
     confirmation: Option<Confirmation>,
     export_preferences: ExportPreferences,
@@ -147,15 +146,6 @@ pub(super) struct StorageCard {
 }
 impl StorageCard {
     pub(super) fn new(client: Rc<Client>, win: &mut Window, cx: &mut Context<Self>) -> Self {
-        let fields = std::array::from_fn(|i| cx.new(|cx| InputState::new(win, cx).masked(i == 3)));
-        for input in &fields {
-            cx.subscribe(input, |_, _, event, cx| {
-                if matches!(event, InputEvent::Focus | InputEvent::Blur) {
-                    cx.notify();
-                }
-            })
-            .detach();
-        }
         let retention = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -173,10 +163,32 @@ impl StorageCard {
         let mut card = Self {
             retention,
             client,
-            fields,
+            dav: form::WebDavForm {
+                server: form::input(win, cx, false),
+                username: form::input(win, cx, false),
+                directory: form::input(win, cx, false),
+                password: form::input(win, cx, true),
+                upload_name: form::input(win, cx, false),
+                revealed: false,
+                saved_password_preview: false,
+            },
+            schedule: form::ScheduleForm {
+                time: form::input(win, cx, false),
+                weekday: form::input(win, cx, false),
+                directory: form::input(win, cx, false),
+                enabled: false,
+                weekly: false,
+                remote: false,
+            },
+            export_dates: form::ExportDates {
+                start: form::input(win, cx, false),
+                end: form::input(win, cx, false),
+            },
             view: View::Home,
             dialog_focus: cx.focus_handle(),
             dialog_content_focus: cx.focus_handle(),
+            header_action_focus: cx.focus_handle(),
+            dav_config_focus: cx.focus_handle(),
             return_focus: None,
             busy: false,
             message: String::new(),
@@ -192,11 +204,6 @@ impl StorageCard {
             fields_trigger: cx.focus_handle(),
             expanded_field_groups: [false; 6],
             days: 90,
-            enabled: false,
-            weekly: false,
-            remote: false,
-            revealed: false,
-            saved_password_preview: false,
             parents: Vec::new(),
             confirmation: None,
             export_preferences: ExportPreferences::default(),
@@ -220,8 +227,15 @@ impl StorageCard {
         text(self.client.locale.get(), key)
     }
 
-    fn set(&self, i: usize, key: &str, value: &str, win: &mut Window, cx: &mut Context<Self>) {
-        self.fields[i].update(cx, |f, cx| {
+    fn set(
+        &self,
+        field: &Entity<InputState>,
+        key: &str,
+        value: &str,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        field.update(cx, |f, cx| {
             f.set_accessibility(
                 InputAccessibility::new(Some(Role::TextInput))
                     .with_label(Some(self.tr(key).into())),
@@ -229,10 +243,14 @@ impl StorageCard {
             f.set_value(value.to_string(), win, cx);
         });
     }
-    fn val(&self, i: usize, cx: &App) -> String {
-        self.fields[i].read(cx).value().to_string()
+    fn val(&self, field: &Entity<InputState>, cx: &App) -> String {
+        field.read(cx).value().to_string()
     }
     fn set_view(&mut self, view: View, win: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Dav && view != View::Dav {
+            self.hide_password(win, cx);
+            self.set(&self.dav.password, "settings.webDavPassword", "", win, cx);
+        }
         if self.view == View::Home && view != View::Home {
             self.return_focus = win.focused(cx);
         }
@@ -267,22 +285,9 @@ impl StorageCard {
             if self.view == View::Fields {
                 self.finish_fields(false, win, cx);
             } else if let Some(parent) = self.parents.pop() {
-                let was_calendar = self.view == View::Range;
                 self.set_view(parent.view, win, cx);
                 self.result = parent.result;
-                for (i, value) in parent.values.iter().enumerate() {
-                    if i != 3 {
-                        self.fields[i].update(cx, |f, cx| f.set_value(value.clone(), win, cx));
-                    }
-                }
-                win.focus(
-                    if was_calendar {
-                        &self.range_trigger
-                    } else {
-                        &self.dialog_content_focus
-                    },
-                    cx,
-                );
+                win.focus(&parent.focus, cx);
                 self.message.clear();
                 cx.notify();
             } else {
@@ -311,13 +316,9 @@ impl StorageCard {
     }
     fn open_view(&mut self, view: View, win: &mut Window, cx: &mut Context<Self>) {
         if view != View::Home && self.view != View::Home && view != self.view {
-            self.remember_parent(win, cx);
+            self.remember_parent(win);
         }
         self.message.clear();
-        if self.view == View::Dav {
-            self.hide_password(win, cx);
-            self.set(3, "settings.webDavPassword", "", win, cx);
-        }
         self.set_view(view, win, cx);
         if view == View::Range {
             win.focus(&self.calendar_focus, cx);
@@ -335,31 +336,31 @@ impl StorageCard {
         cx.notify();
     }
     fn hide_password(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if self.saved_password_preview {
-            self.set(3, "settings.webDavPassword", "", win, cx);
+        if self.dav.saved_password_preview {
+            self.set(&self.dav.password, "settings.webDavPassword", "", win, cx);
         }
-        self.fields[3].update(cx, |f, cx| {
+        self.dav.password.update(cx, |f, cx| {
             f.set_masked(true, win, cx);
             f.set_scroll_offset(point(px(0.), px(0.)), cx);
             f.set_readonly(false, cx);
         });
-        self.saved_password_preview = false;
-        self.revealed = false;
+        self.dav.saved_password_preview = false;
+        self.dav.revealed = false;
     }
     fn toggle_password(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if self.revealed {
+        if self.dav.revealed {
             self.hide_password(win, cx);
             cx.notify();
             return;
         }
-        if !self.val(3, cx).is_empty()
+        if !self.val(&self.dav.password, cx).is_empty()
             || !matches!(&self.result, StorageReply::DavConfig(config) if config.has_secret)
         {
-            self.fields[3].update(cx, |f, cx| {
+            self.dav.password.update(cx, |f, cx| {
                 f.set_masked(false, win, cx);
                 f.set_scroll_offset(point(px(0.), px(0.)), cx);
             });
-            self.revealed = true;
+            self.dav.revealed = true;
             cx.notify();
             return;
         }
@@ -375,14 +376,14 @@ impl StorageCard {
                 s.busy = false;
                 match result {
                     Ok(Some(password)) if s.view == View::Dav => {
-                        s.set(3, "settings.webDavPassword", &password, w, c);
-                        s.fields[3].update(c, |f, c| {
+                        s.set(&s.dav.password, "settings.webDavPassword", &password, w, c);
+                        s.dav.password.update(c, |f, c| {
                             f.set_readonly(true, c);
                             f.set_masked(false, w, c);
                             f.set_scroll_offset(point(px(0.), px(0.)), c);
                         });
-                        s.saved_password_preview = true;
-                        s.revealed = true;
+                        s.dav.saved_password_preview = true;
+                        s.dav.revealed = true;
                     }
                     Err(e) => s.message = e.to_string(),
                     _ => (),
@@ -474,9 +475,9 @@ impl StorageCard {
                             cx.notify();
                             return;
                         }
-                        if s.view == View::Dav {
+                        if s.view == View::Dav && next == View::Dav {
                             s.hide_password(win, cx);
-                            s.set(3, "settings.webDavPassword", "", win, cx);
+                            s.set(&s.dav.password, "settings.webDavPassword", "", win, cx);
                         }
                         s.set_view(next, win, cx);
                         if let StorageReply::Info(paths) = &data {
@@ -484,7 +485,7 @@ impl StorageCard {
                         }
                         if next == View::Upload {
                             s.set(
-                                6,
+                                &s.dav.upload_name,
                                 "settings.webDavFileName",
                                 &format!("Patina-backup-{}.zip", Local::now().format("%Y%m%d-%H%M%S")),
                                 win,
@@ -493,33 +494,33 @@ impl StorageCard {
                         }
                         if next == View::Dav && let StorageReply::DavConfig(account) = &data {
                             let cfg=account.config.as_ref();
-                            for (i,key,value) in [
-                                (0,"settings.webDavServerUrl",cfg.map_or("", |cfg| cfg.url.as_str())),
-                                (1,"settings.webDavUsername",cfg.map_or("", |cfg| cfg.username.as_str())),
-                                (2,"settings.webDavDirectory",cfg.map_or("/Patina", |cfg| cfg.remote_dir.as_str()))
-                            ] { s.set(i,key,value,win,cx); }
+                            for (field,key,value) in [
+                                (&s.dav.server,"settings.webDavServerUrl",cfg.map_or("", |cfg| cfg.url.as_str())),
+                                (&s.dav.username,"settings.webDavUsername",cfg.map_or("", |cfg| cfg.username.as_str())),
+                                (&s.dav.directory,"settings.webDavDirectory",cfg.map_or("/Patina", |cfg| cfg.remote_dir.as_str()))
+                            ] { s.set(field,key,value,win,cx); }
                         }
                         if let View::Schedule(b) = next && let Some(cfg) = form::schedule(&data) {
-                            s.enabled = cfg.enabled;
-                            s.weekly = cfg.weekly;
-                            s.remote = cfg.remote;
+                            s.schedule.enabled = cfg.enabled;
+                            s.schedule.weekly = cfg.weekly;
+                            s.schedule.remote = cfg.remote;
                             let mins = cfg.minutes;
                             s.set(
-                                4,
+                                &s.schedule.time,
                                 "settings.storageTime",
                                 &format!("{:02}:{:02}", mins / 60, mins % 60),
                                 win,
                                 cx,
                             );
                             s.set(
-                                5,
+                                &s.schedule.weekday,
                                 "settings.storageWeekday",
                                 &cfg.weekday.unwrap_or(1).to_string(),
                                 win,
                                 cx,
                             );
                             s.set(
-                                6,
+                                &s.schedule.directory,
                                 "settings.storage.dataDirectoryLabel",
                                 cfg.directory,
                                 win,
@@ -588,7 +589,10 @@ impl StorageCard {
                         .timestamp_millis(),
                 )
             };
-            match (day(4, false), day(5, true)) {
+            match (
+                day(&self.export_dates.start, false),
+                day(&self.export_dates.end, true),
+            ) {
                 (Some(a), Some(b)) if a < b => Some((a, b)),
                 _ => {
                     self.message = self.tr("export.timeRangeInvalid");
@@ -655,13 +659,17 @@ impl StorageCard {
                 };
                 let p = path.to_string_lossy().into_owned();
                 if matches!(pick, Pick::Csv | Pick::Restore) {
-                    s.remember_parent(win, cx);
+                    s.remember_parent(win);
                 }
                 match pick {
                     Pick::Move => s.prepare_move(Some(path), win, cx),
-                    Pick::ScheduleDirectory => {
-                        s.set(6, "settings.storage.dataDirectoryLabel", &p, win, cx)
-                    }
+                    Pick::ScheduleDirectory => s.set(
+                        &s.schedule.directory,
+                        "settings.storage.dataDirectoryLabel",
+                        &p,
+                        win,
+                        cx,
+                    ),
                     Pick::Backup => s.fetch(Request::Backup(path), View::Home, win, cx),
                     Pick::Restore => {
                         s.fetch(Request::PreviewRestore(p), View::PreviewBackup, win, cx)
@@ -717,7 +725,7 @@ impl StorageCard {
         text_button(key, self.tr(key), c, !self.busy)
             .on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
     }
-    fn input(&self, i: usize, key: &str, c: quietpro::Palette) -> Div {
+    fn input(&self, field: &Entity<InputState>, key: &'static str, c: quietpro::Palette) -> Div {
         div()
             .flex()
             .flex_col()
@@ -731,39 +739,43 @@ impl StorageCard {
                         l.font_weight(FontWeight::BOLD)
                     }),
             )
-            .child(div().flex().h(px(32.)).child(
-                quietpro::TextInput::new(("storage-input", i), &self.fields[i], c).disabled(
-                    self.busy || (matches!(self.view, View::Schedule(_)) && !self.enabled),
-                ),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .h(px(32.))
+                    .child(quietpro::TextInput::new(key, field, c).disabled(
+                        self.busy
+                            || (matches!(self.view, View::Schedule(_)) && !self.schedule.enabled),
+                    )),
+            )
     }
     fn schedule_save(&mut self, b: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let time = chrono::NaiveTime::parse_from_str(&self.val(4, cx), "%H:%M");
+        let time = chrono::NaiveTime::parse_from_str(&self.val(&self.schedule.time, cx), "%H:%M");
         use chrono::Timelike;
         let Ok(time) = time else {
             self.message = self.tr("settings.storageTime");
             cx.notify();
             return;
         };
-        let weekday = self.val(5, cx).parse::<u8>().ok();
+        let weekday = self.val(&self.schedule.weekday, cx).parse::<u8>().ok();
         use patina_activity_model::{backup_schedule as backup, export_schedule as export};
         let local_time_minutes = (time.hour() * 60 + time.minute()) as u16;
-        let weekday = if self.weekly { weekday } else { None };
+        let weekday = if self.schedule.weekly { weekday } else { None };
         let request = if b {
             Request::SaveBackupSchedule(backup::ScheduledBackupConfigInput {
-                enabled: self.enabled,
+                enabled: self.schedule.enabled,
                 weekday,
                 local_time_minutes,
-                cadence: if self.weekly {
+                cadence: if self.schedule.weekly {
                     backup::ScheduledBackupCadence::Weekly
                 } else {
                     backup::ScheduledBackupCadence::Daily
                 },
-                target: if self.remote {
+                target: if self.schedule.remote {
                     backup::ScheduledBackupTargetInput::WebDav
                 } else {
                     backup::ScheduledBackupTargetInput::Local {
-                        target_dir: self.val(6, cx),
+                        target_dir: self.val(&self.schedule.directory, cx),
                     }
                 },
             })
@@ -774,15 +786,15 @@ impl StorageCard {
                 return;
             };
             Request::SaveExportSchedule(export::ScheduledExportConfigInput {
-                enabled: self.enabled,
+                enabled: self.schedule.enabled,
                 weekday,
                 local_time_minutes,
-                cadence: if self.weekly {
+                cadence: if self.schedule.weekly {
                     export::ScheduledExportCadence::Weekly
                 } else {
                     export::ScheduledExportCadence::Daily
                 },
-                target_dir: self.val(6, cx),
+                target_dir: self.val(&self.schedule.directory, cx),
                 format,
                 selected_fields: self.columns.clone(),
             })
@@ -979,8 +991,9 @@ impl StorageCard {
                     Icon::CalendarClock,
                 ),
             };
-            let control =
-                IconControl::new("storage-header-action", self.tr(key), icon).disabled(self.busy);
+            let control = IconControl::new("storage-header-action", self.tr(key), icon)
+                .disabled(self.busy)
+                .track_focus(&self.header_action_focus);
             let button = if view == Import {
                 control.button(quietpro::Palette {
                     secondary: c.danger,
@@ -1005,12 +1018,12 @@ impl StorageCard {
             head = head.child(quietpro::switch_control(
                 "schedule-enabled",
                 self.tr(key),
-                self.enabled,
+                self.schedule.enabled,
                 !self.busy,
                 c,
                 move |enabled, _, _, cx| {
                     let _ = weak.update(cx, |s, cx| {
-                        s.enabled = enabled;
+                        s.schedule.enabled = enabled;
                         cx.notify();
                     });
                 },
@@ -1446,7 +1459,7 @@ impl StorageCard {
                                 .on_click(cx.listener(
                                     move |s, _, w, c| {
                                         if remote {
-                                            s.remember_parent(w, c);
+                                            s.remember_parent(w);
                                             s.fetch(
                                                 Request::DavDownload(id.clone()),
                                                 PreviewBackup,
@@ -1504,7 +1517,7 @@ impl StorageCard {
                             "/",
                             dir.trim_start_matches('/')
                         )))
-                        .child(self.input(6, "settings.webDavFileName", c));
+                        .child(self.input(&self.dav.upload_name, "settings.webDavFileName", c));
                     actions.push(
                         button("settings.webDavUploadAction", |s, w, c| {
                             let StorageReply::DavConfig(snapshot) = &s.result else {
@@ -1515,7 +1528,7 @@ impl StorageCard {
                             };
                             s.fetch(
                                 Request::DavUpload {
-                                    file: s.val(6, c),
+                                    file: s.val(&s.dav.upload_name, c),
                                     url: cfg.url.clone(),
                                     username: cfg.username.clone(),
                                     directory: cfg.remote_dir.clone(),
@@ -1528,7 +1541,10 @@ impl StorageCard {
                         .into_any_element(),
                     );
                 } else {
-                    body = body.child(view_button("settings.webDavConfigTitle", Dav));
+                    body = body.child(
+                        view_button("settings.webDavConfigTitle", Dav)
+                            .track_focus(&self.dav_config_focus),
+                    );
                 }
             }
             Restore => {
@@ -1601,10 +1617,10 @@ impl StorageCard {
                             )
                             .child(
                                 div().flex().h(px(32.)).child(
-                                    quietpro::TextInput::new("dav-server", &self.fields[0], c)
+                                    quietpro::TextInput::new("dav-server", &self.dav.server, c)
                                         .disabled(self.busy)
                                         .suffix(
-                                            label(self.val(2, cx))
+                                            label(self.val(&self.dav.directory, cx))
                                                 .id("dav-directory-suffix")
                                                 .accessibility_id("dav-directory-suffix")
                                                 .flex_none()
@@ -1619,7 +1635,7 @@ impl StorageCard {
                                 ),
                             ),
                     )
-                    .child(self.input(1, "settings.webDavUsername", c));
+                    .child(self.input(&self.dav.username, "settings.webDavUsername", c));
                 body = body.child(
                     div()
                         .flex()
@@ -1632,17 +1648,17 @@ impl StorageCard {
                         )
                         .child(
                             div().flex().h(px(32.)).child(
-                                quietpro::TextInput::new("dav-password", &self.fields[3], c)
+                                quietpro::TextInput::new("dav-password", &self.dav.password, c)
                                     .disabled(self.busy)
                                     .suffix(
                                         IconControl::new(
                                             "reveal-password",
-                                            self.tr(if self.revealed {
+                                            self.tr(if self.dav.revealed {
                                                 "common.hidePassword"
                                             } else {
                                                 "common.showPassword"
                                             }),
-                                            if self.revealed {
+                                            if self.dav.revealed {
                                                 Icon::EyeOff
                                             } else {
                                                 Icon::Eye
@@ -1660,13 +1676,13 @@ impl StorageCard {
                 );
                 actions.push(
                     button("settings.webDavTestConnection", |s, w, c| {
-                        let password = s.val(3, c);
+                        let password = s.val(&s.dav.password, c);
                         s.fetch(
                             Request::DavTest {
-                                url: s.val(0, c),
-                                username: s.val(1, c),
-                                directory: s.val(2, c),
-                                password: (!s.saved_password_preview && !password.is_empty())
+                                url: s.val(&s.dav.server, c),
+                                username: s.val(&s.dav.username, c),
+                                directory: s.val(&s.dav.directory, c),
+                                password: (!s.dav.saved_password_preview && !password.is_empty())
                                     .then_some(password),
                             },
                             Dav,
@@ -1678,13 +1694,13 @@ impl StorageCard {
                 );
                 actions.push(
                     button("common.save", |s, w, c| {
-                        let password = s.val(3, c);
+                        let password = s.val(&s.dav.password, c);
                         s.fetch(
                             Request::DavSave {
-                                url: s.val(0, c),
-                                username: s.val(1, c),
-                                directory: s.val(2, c),
-                                password: (!s.saved_password_preview && !password.is_empty())
+                                url: s.val(&s.dav.server, c),
+                                username: s.val(&s.dav.username, c),
+                                directory: s.val(&s.dav.directory, c),
+                                password: (!s.dav.saved_password_preview && !password.is_empty())
                                     .then_some(password),
                             },
                             Dav,
@@ -1788,24 +1804,24 @@ impl StorageCard {
                             (false, self.tr("data.heatmapDaily")),
                             (true, self.tr("data.heatmapWeekly")),
                         ],
-                        self.weekly,
+                        self.schedule.weekly,
                         c,
                         move |weekly, _, cx| {
                             let _ = v.update(cx, |s, cx| {
-                                s.weekly = weekly;
+                                s.schedule.weekly = weekly;
                                 cx.notify();
                             });
                         },
                     )
                     .value_typography(px(12.), FontWeight::MEDIUM)
-                    .disabled(self.busy || !self.enabled),
+                    .disabled(self.busy || !self.schedule.enabled),
                 );
             let mut controls = div()
                 .grid()
-                .grid_cols(if self.weekly { 3 } else { 2 })
+                .grid_cols(if self.schedule.weekly { 3 } else { 2 })
                 .gap(px(12.))
                 .child(cadence);
-            if self.weekly {
+            if self.schedule.weekly {
                 let weak = cx.weak_entity();
                 let days =
                     patina_i18n::localized_data(self.client.locale.get(), "date.weekdaysShort")
@@ -1826,16 +1842,24 @@ impl StorageCard {
                                 (1u8..=7).map(|i| {
                                     (i, days[(i - 1) as usize].as_str().unwrap().to_owned())
                                 }),
-                                self.val(5, cx).parse::<u8>().unwrap_or(1),
+                                self.val(&self.schedule.weekday, cx)
+                                    .parse::<u8>()
+                                    .unwrap_or(1),
                                 c,
                                 move |day, w, cx| {
                                     let _ = weak.update(cx, |s, cx| {
-                                        s.set(5, "settings.storageWeekday", &day.to_string(), w, cx)
+                                        s.set(
+                                            &s.schedule.weekday,
+                                            "settings.storageWeekday",
+                                            &day.to_string(),
+                                            w,
+                                            cx,
+                                        )
                                     });
                                 },
                             )
                             .value_typography(px(12.), FontWeight::MEDIUM)
-                            .disabled(self.busy || !self.enabled),
+                            .disabled(self.busy || !self.schedule.enabled),
                         ),
                 );
             }
@@ -1845,31 +1869,35 @@ impl StorageCard {
                 body = body.child(quietpro::slide_switch(
                     "schedule-remote",
                     self.tr("settings.backupTargetRemoteTitle"),
-                    self.remote,
-                    !self.busy && self.enabled,
+                    self.schedule.remote,
+                    !self.busy && self.schedule.enabled,
                     c,
                     move |remote, _, _, cx| {
                         let _ = v.update(cx, |s, cx| {
-                            s.remote = remote;
+                            s.schedule.remote = remote;
                             cx.notify();
                         });
                     },
                 ));
             }
-            if !backup || !self.remote {
+            if !backup || !self.schedule.remote {
                 body = body.child(
                     div()
                         .flex()
                         .items_end()
                         .gap(px(12.))
                         .child(
-                            self.input(6, "settings.storage.dataDirectoryLabel", c)
-                                .flex_1(),
+                            self.input(
+                                &self.schedule.directory,
+                                "settings.storage.dataDirectoryLabel",
+                                c,
+                            )
+                            .flex_1(),
                         )
                         .child(
                             picker("settings.storage.changePathAction", Pick::ScheduleDirectory)
                                 .control_size(ControlSize::Large)
-                                .disabled(self.busy || !self.enabled),
+                                .disabled(self.busy || !self.schedule.enabled),
                         ),
                 );
             }
@@ -2037,181 +2065,4 @@ impl Render for StorageCard {
 impl gpui_kit::EventEmitter<crate::windows::main::Feedback> for StorageCard {}
 
 #[cfg(all(test, feature = "test-support"))]
-mod feedback_tests {
-    use super::{Client, Rc, Request, StorageCard, StorageInfo, StorageReply, View};
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
-    use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
-
-    #[gpui_kit::test]
-    fn storage_icon_tooltips_follow_the_action(cx: &mut TestAppContext) {
-        use gpui_kit::test::TestWindowExt;
-        cx.update(gpui_kit::init);
-        let (client, requests) = Client::test_connection();
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-                cx.new(|cx| StorageCard::new(client.clone(), win, cx))
-            })
-            .unwrap()
-        });
-        cx.run_until_parked();
-        let id = requests
-            .try_iter()
-            .find_map(|msg| match msg {
-                FromWindow::Request(id, r)
-                    if matches!(*r, WindowRequest::Storage(Request::Info)) =>
-                {
-                    Some(id)
-                }
-                _ => None,
-            })
-            .unwrap();
-        client.test_answer(
-            id,
-            Reply::Storage(StorageReply::Info(StorageInfo {
-                install: "fixture/install".into(),
-                install_bytes: 0,
-                data: Some("fixture/data".into()),
-                default: "fixture/data".into(),
-                bytes: 0,
-                pending: None,
-                move_error: None,
-                dav: None,
-            })),
-        );
-        cx.run_until_parked();
-        let tips = crate::test_support::observe_tooltips(cx);
-        for (page, button, key) in [
-            (
-                View::Home,
-                "install",
-                Some("settings.storage.openDirectoryAction"),
-            ),
-            (
-                View::Home,
-                "data",
-                Some("settings.storage.openDirectoryAction"),
-            ),
-            (View::Home, "data-cleanup", None),
-            (
-                View::Export,
-                "storage-header-action",
-                Some("export.scheduledTitle"),
-            ),
-            (View::Import, "storage-header-action", None),
-            (
-                View::Backup,
-                "storage-header-action",
-                Some("settings.storageScheduledBackup"),
-            ),
-            (View::Dav, "reveal-password", Some("common.showPassword")),
-            (View::Dav, "reveal-password", Some("common.hidePassword")),
-        ] {
-            cx.update_window(window, |_, win, cx| {
-                view.update(cx, |card, cx| {
-                    card.set_view(page, win, cx);
-                    cx.notify();
-                });
-                if key == Some("common.hidePassword") {
-                    win.click(button, cx);
-                    win.hover("common.cancel", cx);
-                }
-                win.hover(button, cx);
-            })
-            .unwrap();
-            crate::test_support::assert_tooltip(
-                cx,
-                &tips,
-                key.map(|key| patina_i18n::text(client.locale.get(), key))
-                    .as_deref(),
-            );
-        }
-    }
-    #[gpui_kit::test]
-    fn backup_result_uses_only_one_toast(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let (client, requests) = Client::test_connection();
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-                cx.new(|cx| StorageCard::new(client.clone(), win, cx))
-            })
-            .unwrap()
-        });
-        let messages = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = messages.clone();
-        cx.update(|cx| {
-            cx.subscribe(
-                &view,
-                move |_, event: &crate::windows::main::Feedback, _| {
-                    sink.borrow_mut().push(event.0.clone())
-                },
-            )
-            .detach()
-        });
-        let request_id = || {
-            requests
-                .try_iter()
-                .find_map(|message| match message {
-                    FromWindow::Request(id, request)
-                        if matches!(*request, WindowRequest::Storage(_)) =>
-                    {
-                        Some(id)
-                    }
-                    _ => None,
-                })
-                .expect("storage request")
-        };
-        cx.run_until_parked();
-        client.test_answer(
-            request_id(),
-            Reply::Storage(StorageReply::Info(StorageInfo {
-                install: "fixture/install".into(),
-                install_bytes: 0,
-                data: None,
-                default: "fixture/data".into(),
-                bytes: 0,
-                pending: None,
-                move_error: None,
-                dav: None,
-            })),
-        );
-        cx.run_until_parked();
-        assert!(messages.borrow().is_empty(), "initial load stays silent");
-        for success in [true, false] {
-            cx.update_window(handle, |_, win, cx| {
-                view.update(cx, |card, cx| {
-                    card.fetch(
-                        Request::Backup("fixture/backup.zip".into()),
-                        View::Backup,
-                        win,
-                        cx,
-                    )
-                })
-            })
-            .unwrap();
-            cx.run_until_parked();
-            let id = request_id();
-            if success {
-                client.test_answer(id, Reply::Storage(StorageReply::Done));
-            } else {
-                client.test_reject(id, RequestError::Rejected("disk unavailable".into()));
-            }
-            cx.run_until_parked();
-            cx.update(|cx| {
-                let card = view.read(cx);
-                let expected = if success {
-                    card.completed(
-                        &Request::Backup("fixture/backup.zip".into()),
-                        &StorageReply::Done,
-                    )
-                } else {
-                    card.failed(
-                        &Request::Backup("fixture/backup.zip".into()),
-                        "disk unavailable",
-                    )
-                };
-                assert_eq!(messages.borrow().last(), Some(&expected));
-                assert!(card.message.is_empty());
-            });
-        }
-    }
-}
+mod feedback_tests;

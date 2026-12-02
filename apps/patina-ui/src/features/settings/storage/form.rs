@@ -1,4 +1,44 @@
+use super::{AppContext, Context, Entity, InputEvent, InputState, StorageCard, Window};
 use patina_activity_model::views::storage::StorageReply;
+
+pub(super) struct WebDavForm {
+    pub server: Entity<InputState>,
+    pub username: Entity<InputState>,
+    pub directory: Entity<InputState>,
+    pub password: Entity<InputState>,
+    pub upload_name: Entity<InputState>,
+    pub revealed: bool,
+    pub saved_password_preview: bool,
+}
+
+pub(super) struct ScheduleForm {
+    pub time: Entity<InputState>,
+    pub weekday: Entity<InputState>,
+    pub directory: Entity<InputState>,
+    pub enabled: bool,
+    pub weekly: bool,
+    pub remote: bool,
+}
+
+pub(super) struct ExportDates {
+    pub start: Entity<InputState>,
+    pub end: Entity<InputState>,
+}
+
+pub(super) fn input(
+    win: &mut Window,
+    cx: &mut Context<StorageCard>,
+    masked: bool,
+) -> Entity<InputState> {
+    let input = cx.new(|cx| InputState::new(win, cx).masked(masked));
+    cx.subscribe(&input, |_, _, event, cx| {
+        if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+            cx.notify();
+        }
+    })
+    .detach();
+    input
+}
 
 pub(super) struct Schedule<'a> {
     pub enabled: bool,
@@ -34,10 +74,14 @@ pub(super) fn schedule(reply: &StorageReply) -> Option<Schedule<'_>> {
             success: s.recent_success.as_ref().and_then(|r| r.completed_at_ms),
             failure: s.recent_failure.as_ref().and_then(|r| r.completed_at_ms),
             size: s.recent_success.as_ref().and_then(|r| r.size_bytes),
-            error: s
-                .recent_failure
-                .as_ref()
-                .and_then(|r| r.error_code.as_deref()),
+            error: s.recent_failure.as_ref().and_then(|r| {
+                r.error_message
+                    .as_deref()
+                    .filter(|m| {
+                        patina_activity_model::backup::oversized_snapshot_bytes(m).is_some()
+                    })
+                    .or(r.error_code.as_deref())
+            }),
             cleanup: s
                 .recent_success
                 .as_ref()

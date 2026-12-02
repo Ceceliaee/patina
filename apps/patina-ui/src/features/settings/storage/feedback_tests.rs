@@ -1,0 +1,368 @@
+use super::{Client, Rc, Request, StorageCard, StorageInfo, StorageReply, View};
+use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
+
+#[gpui_kit::test]
+fn webdav_editor_keeps_failed_draft_and_clears_password_on_return(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    use patina_activity_model::views::dav::ConfigSnapshot;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+        })
+        .unwrap()
+    });
+    let next = || {
+        requests
+            .try_iter()
+            .find_map(|msg| match msg {
+                FromWindow::Request(id, request) => match *request {
+                    WindowRequest::Storage(r) => Some((id, r)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("storage request")
+    };
+    let no_account = || {
+        Reply::Storage(StorageReply::DavConfig(ConfigSnapshot {
+            config: None,
+            has_secret: false,
+            operation_id: None,
+            cleanup_pending: false,
+            runtime_refresh_pending: false,
+        }))
+    };
+    cx.run_until_parked();
+    client.test_answer(next().0, Reply::Storage(StorageReply::Done));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |s, cx| {
+            s.open_view(View::Upload, w, cx);
+            s.set(
+                &s.schedule.directory,
+                "settings.storage.dataDirectoryLabel",
+                "schedule-draft",
+                w,
+                cx,
+            );
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (id, request) = next();
+    assert!(matches!(request, Request::DavInfo));
+    client.test_answer(id, no_account());
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| w.click("settings.webDavConfigTitle", cx))
+        .unwrap();
+    cx.run_until_parked();
+    let (id, request) = next();
+    assert!(matches!(request, Request::DavInfo));
+    client.test_answer(id, no_account());
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |s, cx| {
+            s.set(&s.dav.server, "settings.webDavServerUrl", "invalid", w, cx);
+            s.set(
+                &s.dav.password,
+                "settings.webDavPassword",
+                "fixture-secret",
+                w,
+                cx,
+            );
+        });
+        w.click("reveal-password", cx);
+        assert!(
+            !view
+                .read(cx)
+                .dav
+                .password
+                .read(cx)
+                .presentation()
+                .is_masked()
+        );
+        w.click("settings.webDavTestConnection", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (id, request) = next();
+    assert!(
+        matches!(request, Request::DavTest {url,password,..} if url=="invalid" && password.as_deref()==Some("fixture-secret"))
+    );
+    client.test_reject(id, RequestError::Rejected("invalid server".into()));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |s, cx| {
+            assert!(s.view == View::Dav);
+            assert_eq!(s.val(&s.dav.password, cx), "fixture-secret");
+            s.set(
+                &s.dav.server,
+                "settings.webDavServerUrl",
+                "https://fixture.example",
+                w,
+                cx,
+            );
+        });
+        w.click("settings.webDavTestConnection", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (id, request) = next();
+    assert!(
+        matches!(request, Request::DavTest {url,password,..} if url=="https://fixture.example" && password.as_deref()==Some("fixture-secret"))
+    );
+    client.test_answer(id, Reply::Storage(StorageReply::Done));
+    cx.run_until_parked();
+    cx.update_window(window, |_, w, cx| {
+        w.click("common.cancel", cx);
+        let s = view.read(cx);
+        assert!(s.view == View::Upload);
+        assert!(s.dav_config_focus.is_focused(w));
+        assert!(s.val(&s.dav.password, cx).is_empty());
+        assert!(s.dav.password.read(cx).presentation().is_masked());
+        assert_eq!(s.val(&s.schedule.directory, cx), "schedule-draft");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn storage_icon_tooltips_follow_the_action(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let before = cx
+        .update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            ["install", "data"].map(|id| {
+                let button = win.find(id);
+                assert_eq!(button.disabled(), Some(true));
+                button.bounds().size
+            })
+        })
+        .unwrap();
+    let id = requests
+        .try_iter()
+        .find_map(|msg| match msg {
+            FromWindow::Request(id, r) if matches!(*r, WindowRequest::Storage(Request::Info)) => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    client.test_answer(
+        id,
+        Reply::Storage(StorageReply::Info(StorageInfo {
+            install: "fixture/install".into(),
+            install_bytes: 0,
+            data: Some("fixture/data".into()),
+            default: "fixture/data".into(),
+            bytes: 0,
+            pending: None,
+            move_error: None,
+            dav: None,
+        })),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        for (id, size) in ["install", "data"].into_iter().zip(before) {
+            let button = win.find(id);
+            assert_ne!(button.disabled(), Some(true));
+            assert_eq!(button.bounds().size, size);
+        }
+    })
+    .unwrap();
+    for path in [None, Some("fixture/moved-data")] {
+        cx.update_window(window, |_, win, cx| win.click("refresh-storage", cx))
+            .unwrap();
+        cx.run_until_parked();
+        let id = requests
+            .try_iter()
+            .find_map(|request| match request {
+                FromWindow::Request(id, r)
+                    if matches!(*r, WindowRequest::Storage(Request::Info)) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .unwrap();
+        client.test_answer(
+            id,
+            Reply::Storage(StorageReply::Info(StorageInfo {
+                install: "fixture/new-install".into(),
+                install_bytes: 1024,
+                data: path.map(std::path::PathBuf::from),
+                default: "fixture/default".into(),
+                bytes: 2048,
+                pending: None,
+                move_error: None,
+                dav: None,
+            })),
+        );
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            let snapshot = view.read(cx).paths.as_ref().unwrap();
+            assert_eq!(snapshot.data.as_deref(), path.map(std::path::Path::new));
+            assert_eq!(
+                (snapshot.install.as_path(), snapshot.bytes),
+                (std::path::Path::new("fixture/new-install"), 2048)
+            );
+            assert_eq!(win.find("data").disabled() == Some(true), path.is_none());
+            assert_ne!(win.find("install").disabled(), Some(true));
+        })
+        .unwrap();
+    }
+    let tips = crate::test_support::observe_tooltips(cx);
+    for (page, button, key) in [
+        (
+            View::Home,
+            "install",
+            Some("settings.storage.openDirectoryAction"),
+        ),
+        (
+            View::Home,
+            "data",
+            Some("settings.storage.openDirectoryAction"),
+        ),
+        (View::Home, "data-cleanup", None),
+        (
+            View::Export,
+            "storage-header-action",
+            Some("export.scheduledTitle"),
+        ),
+        (View::Import, "storage-header-action", None),
+        (
+            View::Backup,
+            "storage-header-action",
+            Some("settings.storageScheduledBackup"),
+        ),
+        (View::Dav, "reveal-password", Some("common.showPassword")),
+        (View::Dav, "reveal-password", Some("common.hidePassword")),
+    ] {
+        cx.update_window(window, |_, win, cx| {
+            view.update(cx, |card, cx| {
+                card.set_view(page, win, cx);
+                cx.notify();
+            });
+            if key == Some("common.hidePassword") {
+                win.click(button, cx);
+                win.hover("common.cancel", cx);
+            }
+            win.hover(button, cx);
+        })
+        .unwrap();
+        crate::test_support::assert_tooltip(
+            cx,
+            &tips,
+            key.map(|key| patina_i18n::text(client.locale.get(), key))
+                .as_deref(),
+        );
+    }
+}
+#[gpui_kit::test]
+fn backup_result_uses_only_one_toast(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+        })
+        .unwrap()
+    });
+    let messages = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = messages.clone();
+    cx.update(|cx| {
+        cx.subscribe(
+            &view,
+            move |_, event: &crate::windows::main::Feedback, _| {
+                sink.borrow_mut().push(event.0.clone())
+            },
+        )
+        .detach()
+    });
+    let request_id = || {
+        requests
+            .try_iter()
+            .find_map(|message| match message {
+                FromWindow::Request(id, request)
+                    if matches!(*request, WindowRequest::Storage(_)) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .expect("storage request")
+    };
+    cx.run_until_parked();
+    client.test_answer(
+        request_id(),
+        Reply::Storage(StorageReply::Info(StorageInfo {
+            install: "fixture/install".into(),
+            install_bytes: 0,
+            data: None,
+            default: "fixture/data".into(),
+            bytes: 0,
+            pending: None,
+            move_error: None,
+            dav: None,
+        })),
+    );
+    cx.run_until_parked();
+    assert!(messages.borrow().is_empty(), "initial load stays silent");
+    for error in [
+        None,
+        Some("disk unavailable"),
+        Some("snapshot_size_limit:1073741825"),
+    ] {
+        let previous_count = messages.borrow().len();
+        cx.update_window(handle, |_, win, cx| {
+            view.update(cx, |card, cx| {
+                card.fetch(
+                    Request::Backup("fixture/backup.zip".into()),
+                    View::Backup,
+                    win,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let id = request_id();
+        if let Some(error) = error {
+            client.test_reject(id, RequestError::Rejected(error.into()));
+        } else {
+            client.test_answer(id, Reply::Storage(StorageReply::Done));
+        }
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let card = view.read(cx);
+            let expected = if let Some(error) = error {
+                card.failed(&Request::Backup("fixture/backup.zip".into()), error)
+            } else {
+                card.completed(
+                    &Request::Backup("fixture/backup.zip".into()),
+                    &StorageReply::Done,
+                )
+            };
+            assert_eq!(messages.borrow().len(), previous_count + 1);
+            assert_eq!(messages.borrow().last(), Some(&expected));
+            if error.is_some_and(|e| e.starts_with("snapshot_size_limit:")) {
+                assert!(expected.contains("1073741825") && expected.contains("1073741824"));
+                assert_eq!(expected, card.task_error(error.unwrap(), true));
+            }
+            assert!(card.message.is_empty());
+        });
+    }
+}

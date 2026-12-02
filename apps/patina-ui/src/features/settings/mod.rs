@@ -249,9 +249,7 @@ impl Settings {
                         let _ = handle.update(cx, |_, win, _| scale::preview(win, percent));
                     });
                 }
-                s.client.locale.set(saved.locale);
-                s.client.theme.set(saved.theme);
-                cx.refresh_windows();
+                s.apply_appearance(saved, cx);
             }
             if s.picker.is_some() {
                 s.client.scheme_preview.set(None);
@@ -363,19 +361,19 @@ impl Settings {
             cx.notify();
         }
     }
-    fn reset(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reset(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.failure = None;
+        let had_draft = self.draft.is_some();
         self.draft = self.saved.clone();
         if let Some(p) = &self.saved {
-            self.client.window_scale.set(p.window_scale);
-            let limit = scale::limit(win);
+            let previous_scale = self.client.window_scale.replace(p.window_scale);
             self.scale_slider.update(cx, |s, cx| {
-                s.set_value(f32::from(p.window_scale.min(limit)), win, cx)
+                s.set_value(f32::from(p.window_scale).min(s.max_value()), win, cx)
             });
-            scale::preview(win, p.window_scale);
-            self.client.locale.set(p.locale);
-            self.client.theme.set(p.theme);
-            cx.refresh_windows();
+            if had_draft || previous_scale != p.window_scale {
+                scale::preview(win, p.window_scale);
+            }
+            self.apply_appearance(p, cx);
             self.services.reset(p, win, cx);
             for (s, v) in self
                 .sliders
@@ -386,6 +384,13 @@ impl Settings {
             }
         }
         cx.notify();
+    }
+    fn apply_appearance(&self, p: &AppPreferences, cx: &mut App) {
+        let locale = self.client.locale.replace(p.locale);
+        let theme = self.client.theme.replace(p.theme);
+        if locale != p.locale || theme != p.theme {
+            cx.refresh_windows();
+        }
     }
     fn busy(&self) -> bool {
         self.load.is_some() || self.write.is_some()
@@ -424,6 +429,9 @@ impl Settings {
     }
     pub(crate) fn dirty(&self) -> bool {
         self.saved != self.draft || self.services.invalid_port || self.write.is_some()
+    }
+    pub(crate) fn saving(&self) -> bool {
+        self.write.is_some()
     }
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let (Some(p), Some(old)) = (self.draft.clone(), self.saved.clone()) else {
