@@ -4,12 +4,9 @@ use chrono::Datelike;
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn settings_storage_card() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;
@@ -150,8 +147,18 @@ fn settings_storage_card() -> Result<(), Error> {
             _ => "Choose import method",
         };
         wait("returned to parent", || dialog(parent))?;
+        key(hwnd, 13)?;
+        wait(&format!("{nested} reopens from restored focus"), || {
+            dialog(nested)
+        })?;
+        wait("reopened nested view ready", || {
+            button(hwnd, if entry == "Import" { "Close" } else { "Cancel" })
+                .filter(|b| unsafe { b.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
+        })?;
         key(hwnd, 0x1b)?;
-        wait("parent dismissed", || {
+        wait("nested view returned", || dialog(parent))?;
+        key(hwnd, 0x1b)?;
+        wait(&format!("{parent} dismissed"), || {
             dialog(parent).is_none().then_some(())
         })?;
     }
@@ -429,12 +436,9 @@ fn settings_storage_card() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn settings_webdav_layout() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;
@@ -509,12 +513,9 @@ fn settings_webdav_layout() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn storage_refresh_feedback() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;

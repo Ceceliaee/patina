@@ -45,12 +45,9 @@ fn resize_right_edge(hwnd: HWND, percent: u16) -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn window_scale_matches_settings_controls_and_restores_saved_geometry() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     seed(&profile.join("patina.db"))?;

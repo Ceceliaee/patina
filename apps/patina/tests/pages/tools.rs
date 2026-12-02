@@ -64,12 +64,9 @@ fn picker(owner: HWND) -> Option<HWND> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -602,12 +599,9 @@ fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(),
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn focus_modes_and_timer_settings() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     seed(&profile.join("patina.db"))?;
@@ -812,6 +806,21 @@ fn mini_opens_the_selected_tool_and_keeps_dirty_settings() -> Result<(), Error> 
             .find(|s| s.starts_with("+ "))
     })?;
     click(hwnd, &plus)?;
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_SYSKEYDOWN,
+            WPARAM(0x73),
+            LPARAM(1 | (1 << 29)),
+        )?;
+    }
+    wait("Alt+F4 protects the settings draft", || {
+        named(hwnd, "Discard changes")
+    })?;
+    key(hwnd, 0x1b)?;
+    wait("Escape returns to settings", || {
+        named(hwnd, "Discard changes").is_none().then_some(())
+    })?;
     press(mini, shortcut)?;
     wait("unsaved edits confirmation", || named(hwnd, "Save changes"))?;
     click(hwnd, "Cancel")?;
@@ -1000,12 +1009,9 @@ fn pick_file(hwnd: HWND, path: &Path) -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn bundled_tools_can_be_removed_independently() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -1440,12 +1446,9 @@ fn tool_tray_resources() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop and one-minute timer"]
 fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -1533,12 +1536,9 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop and native ZIP picker"]
 fn restore_preinstalled_tools_from_signed_zip() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     seed(&profile.join("patina.db"))?;

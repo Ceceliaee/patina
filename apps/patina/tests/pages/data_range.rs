@@ -48,12 +48,9 @@ fn day(hwnd: HWND, date: chrono::NaiveDate) -> Option<IUIAutomationElement> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn range_draft_apply_and_dismiss() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     seed(&profile.join("patina.db"))?;
@@ -386,12 +383,9 @@ fn overview_heat_layout(hwnd: HWND, date: chrono::NaiveDate) -> Result<(), Error
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn destination_heatmap_year_range() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -602,12 +596,9 @@ fn destination_heatmap_year_range() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop and temporary profile"]
 fn restored_data_tab_follows_the_profile() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");

@@ -48,6 +48,15 @@ use windows::{
 
 use std::path::PathBuf;
 
+fn page_workspace() -> Result<Option<(ComApartment, tempfile::TempDir)>, Error> {
+    if !patina_test_support::run_case()? {
+        return Ok(None);
+    }
+    let com = ComApartment::init()?;
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    Ok(Some((com, tempfile::tempdir()?)))
+}
+
 fn classification_filter_counts(hwnd: HWND) -> Option<[usize; 3]> {
     let labels: Vec<_> = controls(hwnd)
         .ok()?
@@ -165,6 +174,10 @@ fn activate_control(hwnd: HWND, el: &IUIAutomationElement, keyboard: bool) -> Re
         return Ok(key(hwnd, 13)?);
     }
     reveal_control(hwnd, el, 20)?;
+    click_visible_control(hwnd, el)
+}
+
+fn click_visible_control(hwnd: HWND, el: &IUIAutomationElement) -> Result<(), Error> {
     let position = client_center(hwnd, el)?;
     unsafe {
         PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), position)?;
@@ -228,12 +241,9 @@ fn reveal_language_selector(hwnd: HWND, language: &IUIAutomationElement) -> Resu
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn sidebar_opens_empty_history() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -565,12 +575,9 @@ fn check_history_hourly(hwnd: HWND) -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn history_navigation() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -744,12 +751,9 @@ fn history_navigation() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn data_navigation() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
     let db = profile.join("patina.db");
@@ -934,12 +938,9 @@ fn data_navigation() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn classification_navigation() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     let db = dir.join("patina.db");
@@ -1488,12 +1489,9 @@ fn classification_navigation() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn classification_totals() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;
@@ -1562,13 +1560,115 @@ fn classification_totals() -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
-fn settings_navigation() -> Result<(), Error> {
+fn classification_draft_survives_system_close_and_discard_keeps_recording() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
     let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir()?;
+    let profile = root.path().join(patina::PROFILE_DIRECTORY);
+    fs::create_dir(&profile)?;
+    let db = profile.join("patina.db");
+    seed(&db)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut conn = rt.block_on(SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&db),
+    ))?;
+    rt.block_on(
+        sqlx::query("UPDATE settings SET value='0' WHERE key='tracking_paused'").execute(&mut conn),
+    )?;
+    let saved = |conn: &mut SqliteConnection| {
+        rt.block_on(
+            sqlx::query_scalar::<_, String>(
+                "SELECT value FROM settings WHERE key='__app_override::studio.exe'",
+            )
+            .fetch_one(conn),
+        )
+    };
+    let original = saved(&mut conn)?;
+    let exe = r"C:\fixture\fixture.exe";
+    fs::write(
+        root.path().join("native-probe-fixture.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "foreground": {"hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,"window_class":"Fixture",
+                "title":"Fixture","exe_name":"fixture.exe","process_path":exe,"is_afk":false,"idle_time_ms":0}, "names":{(exe):"Fixture"}
+        }))?,
+    )?;
+    let mut host = TestChild(
+        Command::new(env!("CARGO_BIN_EXE_patina"))
+            .env("PATINA_PROFILE_PARENT", root.path())
+            .env("PATINA_E2E_DATA_ROOT", root.path())
+            .env("PATINA_E2E", "1")
+            .env("PATINA_E2E_NATIVE_FIXTURE", "1")
+            .arg("--today")
+            .spawn()?,
+    );
+    let pid = host.0.id();
+    let main = || children::find(pid, |p| window(p, w!("Patina")));
+    let hwnd = wait("main", main)?;
+    let mut window_pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut window_pid)) };
+    click(hwnd, "Classification")?;
+    let control = wait("Studio category", || named(hwnd, "Category ･ Studio"))?;
+    activate_control(hwnd, &control, false)?;
+    let office = wait("Office option", || {
+        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+            el.CurrentControlType().ok() == Some(UIA_ListItemControlTypeId)
+                && el.CurrentName().is_ok_and(|s| s == "Office")
+        })
+    })?;
+    select_list_option(&office)?;
+    let dirty = || {
+        button(hwnd, "Save").filter(|b| unsafe { b.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
+    };
+    wait("unsaved classification", dirty)?;
+    unsafe {
+        PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+    }
+    wait("system close confirmation", || {
+        button(hwnd, "Discard changes")
+    })?;
+    key(hwnd, 0x1b)?;
+    wait("Escape keeps the classification draft", || {
+        button(hwnd, "Discard changes").is_none().then_some(())?;
+        dirty()
+    })?;
+    assert_eq!(saved(&mut conn)?, original);
+    let mut recording = || {
+        rt.block_on(sqlx::query_as::<_,(i64,i64)>(
+        "SELECT s.id,CAST(t.value AS INTEGER) FROM sessions s JOIN settings t ON t.key='__tracker_last_successful_sample_ms'
+        WHERE s.exe_name='fixture.exe' AND s.end_time IS NULL"
+    ).fetch_optional(&mut conn)).ok().flatten()
+    };
+    let before = wait("synthetic recording before close", &mut recording)?;
+    let close_button = wait("title bar close button", || button(hwnd, "Close window"))?;
+    click_visible_control(hwnd, &close_button)?;
+    click(hwnd, "Discard changes")?;
+    wait("main window process exited", || {
+        (main().is_none() && !children::children(pid).ok()?.contains(&window_pid)).then_some(())
+    })?;
+    let closed_at = Utc::now().timestamp_millis();
+    wait(
+        "resident host keeps recording while the window is closed",
+        || {
+            let after = recording()?;
+            (after.0 == before.0 && after.1 > closed_at.max(before.1)).then_some(())
+        },
+    )?;
+    assert_eq!(saved(&mut conn)?, original);
+    command(window(pid, w!("Patina Tray")).ok_or("tray")?, 2)?;
+    assert!(wait("resident exit", || host.0.try_wait().ok().flatten())?.success());
+    Ok(())
+}
+
+#[test]
+#[ignore = "isolated Win32 desktop"]
+fn settings_navigation() -> Result<(), Error> {
+    let Some((_com, root)) = page_workspace()? else {
+        return Ok(());
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     let path = dir.join("patina.db");
@@ -1770,12 +1870,9 @@ fn settings_navigation() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn about_navigation() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let mut config: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../crates/updater/config.json"))?;
     config["endpoints"] = serde_json::json!(["https://fixture.invalid/manifest"]);
@@ -1899,12 +1996,9 @@ fn about_navigation() -> Result<(), Error> {
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn page_header_layout() -> Result<(), Error> {
-    if !patina_test_support::run_case()? {
+    let Some((_com, root)) = page_workspace()? else {
         return Ok(());
-    }
-    let _com = ComApartment::init()?;
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let root = tempfile::tempdir()?;
+    };
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;
@@ -1951,7 +2045,7 @@ fn page_header_layout() -> Result<(), Error> {
             end = rect.right;
         }
         if page == "Data" {
-            for name in ["Overview", "Details"] {
+            for name in ["Overview", "Details", "Titles"] {
                 let option = wait(name, || segment(hwnd, name))?;
                 let rect = unsafe { option.CurrentBoundingRectangle()? };
                 assert!(rect.left >= end && rect.right > rect.left);
