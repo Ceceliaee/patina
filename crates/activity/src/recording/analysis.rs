@@ -1,14 +1,14 @@
 use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
-        classification_settings::load_classification_snapshot_in_tx,
+        classification_settings::load_classification_snapshot,
         sessions::read::earliest_activity_start,
     },
 };
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
 pub use patina_activity_model::views::analysis::{Series, SeriesKind, Trends};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub(super) async fn load(
     pool: sqlx::SqlitePool,
@@ -39,7 +39,7 @@ pub(super) async fn load(
         day = local_day_range_at(day)?.1;
     }
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_classification_snapshot(&mut *tx).await?;
     let mut values = BTreeMap::<String, Series>::new();
     let mut appearance = BTreeMap::new();
     let mut add = |key: String, name: String, start: i64, duration: i64| {
@@ -146,61 +146,30 @@ pub(super) async fn load(
             .await?
             .records;
         tx.commit().await.map_err(|e| e.to_string())?;
-        let mut add_span = |key: String, name: String, start: i64, end: i64| {
-            let mut a = start.max(from);
-            let end = end.min(to);
-            while a < end {
-                let i = days.partition_point(|d| *d <= a);
-                let b = days.get(i).copied().unwrap_or(to).min(end);
-                add(key.clone(), name.clone(), a, b - a);
-                a = b;
-            }
-        };
-        for r in records {
-            if r.anonymous {
-                add_span(
-                    ANONYMOUS_ACTIVITY_KEY.into(),
-                    crate::text(locale, "common.anonymousActivity"),
-                    r.start_time,
-                    r.end_time,
-                );
+        let mut series_by_exe = HashMap::new();
+        for record in records {
+            let mut start = record.start_time.max(from);
+            let end = record.end_time.min(to);
+            if start >= end {
                 continue;
             }
-            let Some(key) = mapping.tracked_app_owner(&r.exe_name) else {
+            let exe = (!record.anonymous).then_some(record.exe_name);
+            let key = series_by_exe.entry(exe).or_insert_with_key(|exe| {
+                let series = app_series(&mapping, kind, exe.as_deref(), &record.app_name, locale)?;
+                let key = series.key.clone();
+                values.entry(key.clone()).or_insert(series);
+                Some(key)
+            });
+            let Some(series) = key.as_ref().and_then(|key| values.get_mut(key)) else {
                 continue;
             };
-            let cat = mapping.category_for_owner(&key);
-            let (key, name) = if kind == SeriesKind::Category {
-                appearance.insert(
-                    cat.id.clone(),
-                    (
-                        super::today::parse_color(&cat.color).unwrap_or(0x8f98a8),
-                        None,
-                        None,
-                    ),
-                );
-                (cat.id, cat.label)
-            } else {
-                let (custom, color) = mapping.app_appearance(&key);
-                let custom_color = color.and_then(super::today::parse_color);
-                let fallback = if cat.id == "other" {
-                    crate::color::app_color(&key)
-                } else {
-                    super::today::parse_color(&cat.color).unwrap_or(0x8f98a8)
-                };
-                appearance.insert(key.clone(), (fallback, custom_color, None));
-                let name = custom
-                    .unwrap_or_else(|| {
-                        if key.eq_ignore_ascii_case(&r.exe_name) && !r.app_name.is_empty() {
-                            &r.app_name
-                        } else {
-                            key.trim_end_matches(".exe")
-                        }
-                    })
-                    .to_owned();
-                (key, name)
-            };
-            add_span(key, name, r.start_time.max(from), r.end_time);
+            let mut index = days.partition_point(|day| *day <= start) - 1;
+            while start < end {
+                let next = days.get(index + 1).copied().unwrap_or(to).min(end);
+                *series.daily.entry(index).or_default() += next - start;
+                start = next;
+                index += 1;
+            }
         }
     }
     let mut series: Vec<_> = values.into_values().collect();
@@ -216,5 +185,59 @@ pub(super) async fn load(
         earliest,
         days,
         series,
+    })
+}
+
+fn app_series(
+    mapping: &crate::domain::classification::ClassificationSnapshot,
+    kind: SeriesKind,
+    exe: Option<&str>,
+    app_name: &str,
+    locale: crate::Locale,
+) -> Option<Series> {
+    let (key, name, color, custom_color) = if let Some(exe) = exe {
+        let key = mapping.tracked_app_owner(exe)?;
+        let category = mapping.category_for_owner(&key);
+        let color = super::today::parse_color(&category.color).unwrap_or(0x8f98a8);
+        if kind == SeriesKind::Category {
+            (category.id, category.label, color, None)
+        } else {
+            let (custom_name, custom_color) = mapping.app_appearance(&key);
+            let name = custom_name
+                .unwrap_or_else(|| {
+                    if key.eq_ignore_ascii_case(exe) && !app_name.is_empty() {
+                        app_name
+                    } else {
+                        key.trim_end_matches(".exe")
+                    }
+                })
+                .to_owned();
+            let color = if category.id == "other" {
+                crate::color::app_color(&key)
+            } else {
+                color
+            };
+            (
+                key,
+                name,
+                color,
+                custom_color.and_then(super::today::parse_color),
+            )
+        }
+    } else {
+        (
+            ANONYMOUS_ACTIVITY_KEY.into(),
+            crate::text(locale, "common.anonymousActivity"),
+            0x8f98a8,
+            None,
+        )
+    };
+    Some(Series {
+        key,
+        name,
+        color,
+        custom_color,
+        daily: BTreeMap::new(),
+        favicon: None,
     })
 }

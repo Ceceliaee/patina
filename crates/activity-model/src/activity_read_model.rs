@@ -593,6 +593,17 @@ mod tests {
 
     #[test]
     fn legacy_lifecycle_facts_match_the_frontend_read_model_contract() {
+        for brand in ["Editor", "Reader", "Studio"] {
+            for action in ["Update", "Installer", "Uninstaller"] {
+                let helper = format!("{brand}{action}");
+                for spelling in [helper.to_ascii_lowercase(), helper.to_ascii_uppercase()] {
+                    let exe = format!("{spelling}.exe");
+                    assert!(!should_track_activity_fact(&exe, &helper, ""), "{exe}");
+                    assert!(!should_track_activity_fact(&exe, "", &helper), "{exe}");
+                    assert!(should_track_activity_fact(&exe, brand, "Document"), "{exe}");
+                }
+            }
+        }
         assert!(!should_track_activity_fact(
             "alma-0.0.750-win-x64.exe",
             "Alma",

@@ -21,32 +21,20 @@ pub(crate) async fn recent_snapshot_in_tx(
         .iter()
         .map(|domain| resolve_owner(domain, &rules))
         .collect();
-    let cached: Vec<(String, String)> = sqlx::query_as(
-        "SELECT normalized_domain,favicon_url FROM web_favicon_cache WHERE trim(favicon_url) <> ''",
-    )
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|error| error.to_string())?;
+    // The primary key covers this scan. Read the icon payload only for a visible owner.
+    let mut cached: Vec<String> =
+        sqlx::query_scalar("SELECT normalized_domain FROM web_favicon_cache WHERE ?")
+            .bind(!owners.is_empty())
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|error| error.to_string())?;
+    cached.retain(|domain| owners.contains(&resolve_owner(domain, &rules)));
     let mut totals = BTreeMap::new();
     let mut favicons = BTreeMap::new();
-    for (domain, icon) in cached {
-        if !owners.contains(&resolve_owner(&domain, &rules)) {
-            continue;
-        }
-        let total: Option<i64> = sqlx::query_scalar(
-            "WITH ordered AS (SELECT browser_client_id,browser_kind,browser_exe_name,start_time,
-             COALESCE(end_time,updated_at) finish,
-             MAX(COALESCE(end_time,updated_at)) OVER (PARTITION BY browser_client_id,browser_kind,browser_exe_name
-             ORDER BY start_time,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) previous_end
-             FROM web_activity_segments WHERE normalized_domain=?)
-             SELECT SUM(MAX(0,finish-MAX(start_time,COALESCE(previous_end,start_time)))) FROM ordered",
-        ).bind(&domain).fetch_one(&mut **tx).await.map_err(|error| error.to_string())?;
-        // The main catalog chooses icons only from domains with retained facts.
-        if let Some(total) = total {
-            domains.insert(domain.clone());
-            totals.insert(domain.clone(), total);
-            favicons.insert(domain, icon);
-        }
+    for (domain, total, icon) in totals::icons_for_domains(tx, &cached).await? {
+        domains.insert(domain.clone());
+        totals.insert(domain.clone(), total);
+        favicons.insert(domain, icon);
     }
     let roots: BTreeMap<String, String> = domains
         .iter()
@@ -76,4 +64,53 @@ pub(crate) async fn recent_snapshot_in_tx(
         totals,
         favicons,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::sqlite_pool::prepare_pool_schema;
+    use sqlx::{sqlite::SqlitePoolOptions, Executor};
+    use std::path::Path;
+
+    #[tokio::test]
+    async fn activity_snapshots_bound_open_observations_and_load_domain_icons() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        prepare_pool_schema(&pool, Path::new(":memory:"))
+            .await
+            .unwrap();
+        pool.execute("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
+        VALUES('test','edge','msedge.exe','example.test','example.test',0,NULL,NULL,0,1000),
+              ('test','edge','msedge.exe','closed.test','closed.test',50000,51000,1000,50000,51000);
+        INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES('example.test','data:image/test',0);")
+        .await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let snapshot = recent_snapshot_in_tx(&mut tx, 0, 60_000, 90_000)
+            .await
+            .unwrap();
+        let segments = snapshot.segments.unwrap();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(
+            (segments[0].end_time, segments[0].duration),
+            (46_000, 46_000)
+        );
+        assert!(segments[0].favicon_url.is_none());
+        assert_eq!(snapshot.favicons["example.test"], "data:image/test");
+        for (start, end) in [(46_000, 50_000), (51_000, 60_000)] {
+            assert!(read_segments_in_tx(&mut tx, start, end, 90_000)
+                .await
+                .unwrap()
+                .is_empty());
+        }
+        let names = vec!["example.test".into(), "reader's.test".into()];
+        let icons = totals::icons_for_domains(&mut tx, &names).await.unwrap();
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].0, "example.test");
+        tx.commit().await.unwrap();
+        pool.close().await;
+    }
 }

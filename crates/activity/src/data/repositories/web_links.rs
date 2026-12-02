@@ -650,35 +650,15 @@ pub struct WebActivityDetailSegment {
     duration: i64,
 }
 
-pub async fn snapshot_range(
-    pool: &sqlx::Pool<Sqlite>,
-    start: i64,
-    end: i64,
-    now: i64,
-) -> Result<WebLinksSnapshot, String> {
-    if start < 0 || end <= start || now < 0 {
-        return Err("invalid website detail range".into());
-    }
-    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mut snapshot = snapshot_in_tx(&mut tx).await?;
-    snapshot.anonymous_activity = Some(
-        super::anonymous_activity::read_range_tx(&mut tx, start, end)
-            .await
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|row| row.is_web)
-            .collect(),
-    );
-    snapshot.segments = Some(read_segments_in_tx(&mut tx, start, end, now).await?);
-    tx.commit().await.map_err(|e| e.to_string())?;
-    Ok(snapshot)
-}
-
 async fn read_overrides_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
 ) -> Result<BTreeMap<String, serde_json::Value>, String> {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT substr(key,24),value FROM settings WHERE substr(key,1,23)='__web_domain_override::'")
-        .fetch_all(&mut **tx).await.map_err(|error| error.to_string())?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT substr(key,24),value FROM settings WHERE key GLOB '__web_domain_override::*'",
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|error| error.to_string())?;
     let overrides: BTreeMap<String, serde_json::Value> = rows
         .into_iter()
         .map(|(key, value)| {

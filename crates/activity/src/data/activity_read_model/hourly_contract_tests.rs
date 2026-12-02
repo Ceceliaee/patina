@@ -13,6 +13,7 @@ pub(super) async fn setup_pool() -> SqlitePool {
         IMPORT_DATA_ISOLATION_SCHEMA_SQL,
         ACTIVITY_READ_MODELS_SCHEMA_SQL,
         crate::data::repositories::anonymous_activity::SCHEMA_SQL,
+        crate::data::schema::ANONYMOUS_LIVE_SEGMENTS_SQL,
     ] {
         pool.execute(schema).await.unwrap();
     }
@@ -135,6 +136,34 @@ async fn classified_game_keeps_its_recorded_extension_in_statistics() {
 }
 
 #[tokio::test]
+async fn retroactive_anonymous_cutoff_invalidates_previously_projected_hours() {
+    use crate::data::repositories::anonymous_activity as anonymous;
+    let pool = setup_pool().await;
+    anonymous::observe(&pool, 0, false).await.unwrap();
+    anonymous::observe(&pool, HOUR_MS * 2, true).await.unwrap();
+    anonymous::observe(&pool, HOUR_MS * 3, true).await.unwrap();
+    drain(&pool).await;
+    assert_eq!(
+        total(&load_range(&pool, 0, HOUR_MS * 2, &[]).await.unwrap()),
+        HOUR_MS * 2
+    );
+    anonymous::seal(&pool, HOUR_MS / 2).await.unwrap();
+    for cached in [false, true] {
+        if cached {
+            drain(&pool).await;
+        }
+        assert_eq!(
+            total(&load_range(&pool, 0, HOUR_MS * 3, &[]).await.unwrap()),
+            HOUR_MS / 2
+        );
+        assert_eq!(
+            total(&load_range(&pool, HOUR_MS, HOUR_MS * 2, &[]).await.unwrap()),
+            0
+        );
+    }
+}
+
+#[tokio::test]
 async fn anonymous_facts_match_projection_and_partial_ranges_without_identity_or_double_counting() {
     use crate::data::repositories::anonymous_activity as anonymous;
     let pool = setup_pool().await;
@@ -247,6 +276,12 @@ async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexe
                 .collect();
             assert!(
                 plan.iter().any(|line| line.contains(index)),
+                "{start}..{end}: {plan:?}"
+            );
+            assert!(
+                plan.iter()
+                    .any(|line| line.contains("idx_import_time_buckets_time")
+                        && line.contains("bucket_start_time>? AND bucket_start_time<?")),
                 "{start}..{end}: {plan:?}"
             );
             let original: Vec<(i64, i64)> = sqlx::query_as(

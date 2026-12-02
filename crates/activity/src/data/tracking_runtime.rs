@@ -222,12 +222,20 @@ impl TrackingDataStore for TrackingRuntimeDataStore {
         })
     }
 
-    fn seal_anonymous_activity(&self, cutoff_ms: i64) -> TrackingDataFuture<'_, bool> {
+    fn close_anonymous_segment(
+        &self,
+        segment_end: i64,
+        native_end: Option<i64>,
+    ) -> TrackingDataFuture<'_, bool> {
         Box::pin(async move {
             let pool = self.pool().await.map_err(tracking_data_error)?;
-            crate::data::repositories::anonymous_activity::seal(&pool, cutoff_ms)
-                .await
-                .map_err(tracking_data_error)
+            crate::data::repositories::anonymous_activity::close_segment(
+                &pool,
+                segment_end,
+                native_end,
+            )
+            .await
+            .map_err(tracking_data_error)
         })
     }
     fn has_anonymous_web_rules(&self) -> TrackingDataFuture<'_, bool> {

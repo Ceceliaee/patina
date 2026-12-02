@@ -26,7 +26,12 @@ fn websites_preserve_sources_grouping_icons_and_privacy() -> Result<(), Error> {
                 .bind((hi-lo)*60000).bind(start+lo*60000).bind(start+hi*60000).execute(&mut c).await?;
         }
         sqlx::query("UPDATE web_activity_segments SET url='https://example.com/page' WHERE normalized_domain='a.example.com'").execute(&mut c).await?;
-        for (domain, value) in [("a.example.com", icon), ("hidden.example.com", "data:image/png;base64,hidden")] {
+        for (domain, value) in [
+            ("a.example.com", icon),
+            ("b.example.com", "   "),
+            ("hidden.example.com", "data:image/png;base64,hidden"),
+            ("orphan.example.com", "data:image/png;base64,orphan"),
+        ] {
             sqlx::query("INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at) VALUES(?,?,?)")
                 .bind(domain).bind(value).bind(start).execute(&mut c).await?;
         }

@@ -67,7 +67,7 @@ const FACT_CANDIDATES_SQL: &str =
               bucket_start_time, bucket_start_time + duration,
               bucket_start_time + 3600000, batch_id, 2
        FROM import_time_buckets
-       WHERE bucket_start_time < ? AND bucket_start_time + 3600000 > ?
+       WHERE bucket_start_time < ? AND bucket_start_time > ? - 3600000
      )
      ORDER BY start_ms ASC, origin_rank ASC, record_id ASC, end_ms ASC";
 
@@ -880,20 +880,17 @@ mod tests {
         ACTIVITY_READ_MODELS_SCHEMA_SQL, CURRENT_BASELINE_SCHEMA_SQL,
         IMPORT_DATA_ISOLATION_SCHEMA_SQL, IMPORT_DATA_SCHEMA_SQL,
     };
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::SqlitePool;
 
     async fn setup_pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
-        pool.execute(crate::data::repositories::anonymous_activity::SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            CURRENT_BASELINE_SCHEMA_SQL,
+            IMPORT_DATA_SCHEMA_SQL,
+            IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+            ACTIVITY_READ_MODELS_SCHEMA_SQL,
+            crate::data::repositories::anonymous_activity::SCHEMA_SQL,
+        ])
+        .await
     }
 
     #[tokio::test]

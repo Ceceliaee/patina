@@ -237,29 +237,47 @@ mod tests {
 
     #[test]
     fn active_tab_sanitizer_preserves_full_url_for_export() {
-        let sanitized = sanitize_active_tab_payload(BrowserActiveTabPayload {
+        let payload = BrowserActiveTabPayload {
             browser_client_id: Some("client-1".into()),
             browser_kind: Some("Chrome".into()),
             extension_version: Some("0.1.0".into()),
             tab_id: Some(1),
             window_id: Some(2),
-            url: Some("https://GitHub.com/Ceceliaee/patina/issues/6".into()),
+            url: None,
             title: Some("Issue #6".into()),
             fav_icon_url: Some("https://github.com/favicon.ico".into()),
             incognito: Some(false),
             captured_at_ms: Some(123),
             event_reason: Some("activated".into()),
-        })
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(sanitized.normalized_domain, "github.com");
-        assert_eq!(sanitized.browser_kind, "chrome");
-        assert_eq!(
-            sanitized.url.as_deref(),
-            Some("https://GitHub.com/Ceceliaee/patina/issues/6")
-        );
-        assert_eq!(sanitized.title.as_deref(), Some("Issue #6"));
+        };
+        for scheme in ["http", "https"] {
+            for (host, domain) in [("Example.test", "example.test"), ("A.B.test", "a.b.test")] {
+                for suffix in ["", "/docs", "/%E6%97%A5?q=a%20b", "/?q=1&q=2#part"] {
+                    let url = format!("{scheme}://{host}{suffix}");
+                    for incognito in [false, true] {
+                        let tab = BrowserActiveTabPayload {
+                            url: Some(format!("  {url}  ")),
+                            incognito: Some(incognito),
+                            ..payload.clone()
+                        };
+                        let sanitized = sanitize_active_tab_payload(tab).unwrap();
+                        if incognito {
+                            assert!(sanitized.is_none());
+                            continue;
+                        }
+                        let input = WebActivitySegmentInput::from_sanitized(
+                            sanitized.unwrap(),
+                            "chrome.exe".into(),
+                            42,
+                        );
+                        assert_eq!(input.normalized_domain, domain);
+                        assert_eq!(input.browser_kind, "chrome");
+                        assert_eq!(input.url.as_deref(), Some(url.as_str()));
+                        assert_eq!(input.title.as_deref(), Some("Issue #6"));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -131,6 +131,41 @@ async fn failed_refresh_retains_old_icon_and_backs_off_even_for_packaged_apps() 
 }
 
 #[tokio::test]
+async fn one_fixture_failure_cannot_hide_another_fixtures_icon() {
+    let exe = "fixture-isolation.exe";
+    for package in ["", "fixture!App"] {
+        for delay in [0, 1, 15_000] {
+            let (_, first) = fixture(exe, None).await;
+            let (_, second) = fixture(exe, None).await;
+            let mut identity = source(exe);
+            identity.app_user_model_id = package;
+            let failed = IconFailureCache::default();
+            let healthy = IconFailureCache::default();
+            refresh(&failed, &first, identity, || 10, || async { None })
+                .await
+                .unwrap();
+            refresh(
+                &healthy,
+                &second,
+                identity,
+                || 10 + delay,
+                || async { Some("new".into()) },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                first.read_icon_cache(exe).await.unwrap().last_updated,
+                Some(None)
+            );
+            assert_eq!(
+                second.read_icon_cache(exe).await.unwrap().last_updated,
+                Some(Some(10 + delay)),
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
     let failures = Arc::new(IconFailureCache::default());
     let exe = "refresh-in-flight.exe";
@@ -152,6 +187,12 @@ async fn in_flight_refresh_is_deduplicated_and_cancellation_releases_guard() {
         .await
     });
     ready.await.unwrap();
+    let visible: String = sqlx::query_scalar("SELECT icon_base64 FROM icon_cache WHERE exe_name=?")
+        .bind(exe)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(visible, "old");
     refresh(
         &failures,
         &store,

@@ -179,13 +179,7 @@ mod tests {
     use crate::data::schema as db_schema;
     use sqlx::{Executor, Row, SqlitePool};
 
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
+    use crate::data::baseline_test_pool as setup_test_db;
 
     #[tokio::test]
     async fn icon_cache_reads_entries_case_insensitively() {
@@ -200,17 +194,23 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(
-            fetch_icon_for_exe(&pool, "dism++x64.exe").await.unwrap(),
-            Some("icon-dism".to_string())
-        );
-        assert_eq!(
-            read_icon_cache(pool.clone(), "DISM++X64.EXE")
-                .await
-                .unwrap()
-                .last_updated,
-            Some(Some(1))
-        );
+        for split in 0..="dism++x64.exe".len() {
+            let (prefix, suffix) = "dism++x64.exe".split_at(split);
+            let name = format!("{}{suffix}", prefix.to_ascii_uppercase());
+            assert_eq!(
+                fetch_icon_for_exe(&pool, &name).await.unwrap().as_deref(),
+                Some("icon-dism"),
+                "{name}"
+            );
+            assert_eq!(
+                read_icon_cache(pool.clone(), &name)
+                    .await
+                    .unwrap()
+                    .last_updated,
+                Some(Some(1)),
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]

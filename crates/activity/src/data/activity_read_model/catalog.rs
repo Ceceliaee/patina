@@ -579,17 +579,14 @@ mod tests {
     use sqlx::{Executor, SqlitePool};
 
     async fn setup_pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(ACTIVITY_READ_MODELS_SCHEMA_SQL).await.unwrap();
-        pool.execute(crate::data::schema::RECORDED_PROCESS_EXTENSIONS_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            CURRENT_BASELINE_SCHEMA_SQL,
+            IMPORT_DATA_SCHEMA_SQL,
+            IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+            ACTIVITY_READ_MODELS_SCHEMA_SQL,
+            crate::data::schema::RECORDED_PROCESS_EXTENSIONS_SQL,
+        ])
+        .await
     }
 
     #[tokio::test]

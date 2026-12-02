@@ -7,7 +7,7 @@ const TOTALS_SQL: &str = "WITH ordered AS (
         PARTITION BY normalized_domain, browser_client_id, browser_kind, browser_exe_name
         ORDER BY start_time,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) previous_end
     FROM web_activity_segments {filter})
-    SELECT normalized_domain,SUM(MAX(0,finish-MAX(start_time,COALESCE(previous_end,start_time))))
+    SELECT normalized_domain,SUM(MAX(0,finish-MAX(start_time,COALESCE(previous_end,start_time)))) AS total
     FROM ordered GROUP BY normalized_domain";
 
 pub(super) async fn read_uncached(
@@ -19,6 +19,29 @@ pub(super) async fn read_uncached(
             .await
             .map_err(|e| e.to_string())?;
     Ok(rows.into_iter().collect())
+}
+
+pub(super) async fn icons_for_domains(
+    tx: &mut Transaction<'_, Sqlite>,
+    domains: &[String],
+) -> Result<Vec<(String, i64, String)>, String> {
+    if domains.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter = "WHERE normalized_domain IN (
+        SELECT normalized_domain FROM web_favicon_cache
+        WHERE normalized_domain IN (SELECT value FROM json_each(?))
+        AND trim(favicon_url) <> '')";
+    let totals = TOTALS_SQL.replace("{filter}", filter);
+    let sql = format!(
+        "SELECT t.normalized_domain,t.total,f.favicon_url
+         FROM ({totals}) AS t JOIN web_favicon_cache AS f USING (normalized_domain)"
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(serde_json::to_string(domains).map_err(|error| error.to_string())?)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 // TEMP tables follow this connection, its transactions and its database lifetime.
