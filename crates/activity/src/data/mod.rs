@@ -25,7 +25,21 @@ pub mod storage_jobs;
 pub mod web_activity_analysis;
 #[path = "web_activity_store/sqlite.rs"]
 pub mod web_activity_store;
-#[path = "web_activity_analysis/range.rs"]
 pub mod web_range;
 pub use patina_storage::sqlite_pool;
 pub mod tracking_runtime;
+
+#[cfg(test)]
+pub(crate) async fn test_pool(statements: &[&'static str]) -> sqlx::SqlitePool {
+    use sqlx::Executor;
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for &statement in statements {
+        pool.execute(statement).await.unwrap();
+    }
+    pool
+}
+
+#[cfg(test)]
+pub(crate) async fn baseline_test_pool() -> sqlx::SqlitePool {
+    test_pool(&[schema::CURRENT_BASELINE_SCHEMA_SQL]).await
+}

@@ -393,34 +393,25 @@ pub async fn load_web_activity_aggregate_range_from_pool(
 }
 
 #[cfg(test)]
+mod property_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::schema;
-    use sqlx::Executor;
 
     async fn setup_test_db() -> Pool<Sqlite> {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(schema::WEB_ACTIVITY_SCHEMA_SQL).await.unwrap();
-        pool.execute(schema::WEB_FAVICON_CACHE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(schema::WEB_ACTIVITY_REVISION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(schema::IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(schema::IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(schema::ACTIVITY_READ_MODELS_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::repositories::anonymous_activity::SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            schema::CURRENT_BASELINE_SCHEMA_SQL,
+            schema::WEB_ACTIVITY_SCHEMA_SQL,
+            schema::WEB_FAVICON_CACHE_SCHEMA_SQL,
+            schema::WEB_ACTIVITY_REVISION_SCHEMA_SQL,
+            schema::IMPORT_DATA_SCHEMA_SQL,
+            schema::IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+            schema::ACTIVITY_READ_MODELS_SCHEMA_SQL,
+            crate::data::repositories::anonymous_activity::SCHEMA_SQL,
+            schema::ANONYMOUS_LIVE_SEGMENTS_SQL,
+        ])
+        .await
     }
 
     #[tokio::test]

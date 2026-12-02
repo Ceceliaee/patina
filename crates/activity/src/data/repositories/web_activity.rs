@@ -6,7 +6,6 @@ use crate::domain::web_activity::{
 };
 use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::HashMap;
-pub mod read;
 
 #[derive(Clone, Debug)]
 struct ActiveWebActivitySegment {
@@ -647,16 +646,12 @@ mod tests {
     use sqlx::{Executor, Row, SqlitePool};
 
     async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL)
-            .await
-            .unwrap();
+        let pool = crate::data::test_pool(&[
+            db_schema::CURRENT_BASELINE_SCHEMA_SQL,
+            db_schema::WEB_ACTIVITY_SCHEMA_SQL,
+            db_schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL,
+        ])
+        .await;
         super::super::sessions::start_session(&pool, "Chrome", "chrome.exe", "", 0, 0)
             .await
             .unwrap();
