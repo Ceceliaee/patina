@@ -3,6 +3,7 @@ use crate::{
     layout::{CHART_TOOLTIP_WIDTH, chart_axis_labels},
     tooltip_surface,
 };
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
 use std::{fmt::Write, time::Duration};
 
@@ -143,34 +144,41 @@ impl RenderOnce for HourlyChart {
             }
             if bar.fraction > 0. && active == Some(hour) {
                 let hover = state.clone();
+                let surface = tooltip_surface(c)
+                    .id(self.tooltip_id)
+                    .test_support()
+                    .accessibility_id(self.tooltip_id)
+                    .role(Role::Tooltip)
+                    .aria_label(description.clone())
+                    .w_full()
+                    .min_h_0()
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .track_scroll(&state.read(cx).scroll)
+                    .on_hover(move |over, _, cx| hover.update(cx, |s, cx| s.hover(hour, *over, cx)))
+                    .child(bar.label)
+                    .children(bar.segments.iter().rev().map(|s| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .mt(px(4.))
+                            .child(div().flex_none().size(px(6.)).rounded_full().bg(s.color))
+                            .child(div().flex_1().min_w_0().child(s.label.clone()))
+                            .child(s.value.clone())
+                    }));
                 tooltip = Some(
-                    tooltip_surface(c)
-                        .id(self.tooltip_id)
-                        .accessibility_id(self.tooltip_id)
-                        .role(Role::Tooltip)
-                        .aria_label(description.clone())
+                    div()
                         .absolute()
+                        .top(px(4.))
                         .bottom(px(4.))
                         .when_else(hour < 12, |s| s.right_0(), |s| s.left_0())
-                        .w(CHART_TOOLTIP_WIDTH)
-                        .max_w_full()
-                        .max_h(px(180.))
-                        .overflow_y_scroll()
-                        .track_scroll(&state.read(cx).scroll)
-                        .on_hover(move |over, _, cx| {
-                            hover.update(cx, |s, cx| s.hover(hour, *over, cx))
-                        })
-                        .child(bar.label)
-                        .children(bar.segments.iter().rev().map(|s| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .mt(px(4.))
-                                .child(div().flex_none().size(px(6.)).rounded_full().bg(s.color))
-                                .child(div().flex_1().min_w_0().child(s.label.clone()))
-                                .child(s.value.clone())
-                        })),
+                        .w(relative(0.5))
+                        .max_w(CHART_TOOLTIP_WIDTH)
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .child(surface),
                 );
             }
             let top = bar.segments.len().saturating_sub(1);
@@ -195,6 +203,7 @@ impl RenderOnce for HourlyChart {
             plot = plot.child(
                 div()
                     .id(("hour", hour))
+                    .test_support()
                     .role(Role::Label)
                     .aria_value(description)
                     .flex_1()
@@ -231,7 +240,15 @@ impl RenderOnce for HourlyChart {
                     .mt(px(HOURLY_AXIS_GAP))
                     .children(
                         ["00:00", "06:00", "12:00", "18:00"]
-                            .map(|h| div().w(relative(0.25)).child(h)),
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, hour)| {
+                                div()
+                                    .id(("hour-label", index))
+                                    .test_support()
+                                    .w(relative(0.25))
+                                    .child(hour)
+                            }),
                     ),
             )
     }

@@ -1,5 +1,6 @@
 use crate::windows::{main::MainWindow, mini::Mini};
 use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, px, size, test::TestWindowExt};
+mod native_edges;
 
 #[test]
 #[ignore = "isolated Win32 desktop with the native renderer"]

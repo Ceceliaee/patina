@@ -239,12 +239,13 @@ struct Controls {
     changes: usize,
 }
 
-struct ButtonSpacing;
+struct ButtonSpacing(usize);
 
 impl Render for ButtonSpacing {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::from(window.appearance());
         let name = "English";
+        let view = cx.weak_entity();
         div()
             .flex()
             .flex_col()
@@ -288,9 +289,14 @@ impl Render for ButtonSpacing {
                         "language",
                         "Language",
                         [(0, name), (1, "A longer option")],
-                        0,
+                        self.0,
                         colors,
-                        |_, _, _| {},
+                        move |index, _, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.0 = index;
+                                cx.notify();
+                            });
+                        },
                     )
                     .value_typography(px(12.), gpui_kit::FontWeight::MEDIUM)
                     .fit_trigger_to_value(),
@@ -304,7 +310,7 @@ fn buttons_fit_label_padding_and_icons(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (handle, _) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-            cx.new(|_| ButtonSpacing)
+            cx.new(|_| ButtonSpacing(0))
         })
         .unwrap()
     });
@@ -328,6 +334,50 @@ fn buttons_fit_label_padding_and_icons(cx: &mut TestAppContext) {
         }
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn dropdown_flips_near_the_bottom_and_both_openings_accept_a_pointer_selection(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| ButtonSpacing(0))
+        })
+        .unwrap()
+    });
+    let bottom = cx
+        .update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("language").bounds().bottom()
+        })
+        .unwrap();
+    for (height, above) in [(bottom + px(160.), false), (bottom + px(8.), true)] {
+        cx.simulate_window_resize(window, gpui_kit::size(px(600.), height));
+        cx.update_window(window, |_, win, cx| {
+            win.click("language", cx);
+            let trigger = win.find("language").bounds();
+            let list = win.find("options").bounds();
+            assert!(
+                if above {
+                    list.bottom() <= trigger.top()
+                } else {
+                    list.top() >= trigger.bottom()
+                },
+                "{trigger:?} {list:?}"
+            );
+            assert!(list.top() >= px(0.) && list.bottom() <= height);
+            let index = usize::from(!above);
+            win.click(("option", index), cx);
+            assert!(win.try_find("options").is_none());
+            assert_eq!(
+                win.find("language").value(),
+                Some(["English", "A longer option"][index])
+            );
+        })
+        .unwrap();
+    }
 }
 
 impl Render for Controls {

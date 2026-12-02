@@ -2,7 +2,7 @@ use crate::{
     ControlSize, Icon, Palette, continuous_corner_layer, glyph, superellipse::superellipse_layer,
 };
 use gpui_kit::{
-    base::{Align, POPUP_PRIORITY, Placement, Positioner, Select},
+    base::{Align, POPUP_PRIORITY, Placement, Positioner, Select, TestSupportExt},
     prelude::*,
     *,
 };
@@ -389,6 +389,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
         };
         let mut root = div()
             .id(self.id)
+            .test_support()
             .role(Role::ComboBox)
             .aria_label(self.label.clone())
             .aria_value(value)
@@ -436,6 +437,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
         if let Some(active) = active {
             let menu = div()
                 .id("options")
+                .test_support()
                 .role(Role::ListBox)
                 .aria_label(self.label)
                 .relative()
@@ -469,6 +471,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 let pick = choose.clone();
                 div()
                     .id(("option", i))
+                    .test_support()
                     .group("dropdown-option")
                     .role(Role::ListBoxOption)
                     .aria_label(name.clone())

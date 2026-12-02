@@ -452,6 +452,7 @@ impl RenderOnce for TrendChart {
             .accessibility_id(self.id)
             .role(Role::Group)
             .aria_label(self.label)
+            .test_support()
             .w_full()
             .flex_1()
             .min_h(px(PLOT_MIN_HEIGHT + AXIS_GAP + 16.))
@@ -470,7 +471,12 @@ impl RenderOnce for TrendChart {
                             .flex_none()
                             .flex_col()
                             .justify_between()
-                            .children(tick_labels.into_iter().map(|label| div().child(label))),
+                            .children(tick_labels.into_iter().enumerate().map(|(index, label)| {
+                                div()
+                                    .id(("trend-y-label", index))
+                                    .test_support()
+                                    .child(label)
+                            })),
                     )
                     .child(grid),
             )
