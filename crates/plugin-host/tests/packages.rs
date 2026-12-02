@@ -18,6 +18,11 @@ fn install_update_restart_uninstall() -> Result<(), Box<dyn std::error::Error>> 
     ));
     let first = host.install(&original, &install, "en-US")?;
     let id = &first.manifest.id;
+    for locale in ["en-US", "zh-CN", "en-US"] {
+        let replay = host.inspect(&original)?;
+        let installed = host.install(&original, &replay, locale)?;
+        assert_eq!(installed.generation, first.generation);
+    }
     let directory = root.join("plugins").join(id);
     assert_eq!(
         fs::read(directory.join("plugin.wasm"))?,

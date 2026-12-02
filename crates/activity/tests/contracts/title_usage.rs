@@ -4,6 +4,168 @@ use patina_activity::{open_database, ActivityQueries, Locale};
 use sqlx::SqlitePool;
 
 const MIN: i64 = 60_000;
+
+#[tokio::test]
+async fn persisted_continuity_groups_do_not_count_the_intervening_application() -> Result<(), Error>
+{
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("continuity.db")).await?;
+    let q = ActivityQueries::new(db.clone());
+    for (day, gap) in [(1, 4 * MIN), (2, 12 * MIN), (3, 30 * MIN)] {
+        let start = time(day, 10, 0);
+        let resumed_at = start + MIN + gap;
+        session(&db, "meeting.exe", "Meeting", start, start + MIN, "Call").await?;
+        session(&db, "chat.exe", "Chat", start + MIN, resumed_at, "Chat").await?;
+        let id = session(
+            &db,
+            "meeting.exe",
+            "Meeting",
+            resumed_at,
+            resumed_at + MIN,
+            "Call",
+        )
+        .await?;
+        for anchor in [resumed_at, start] {
+            sqlx::query("UPDATE sessions SET continuity_group_start_time=? WHERE id=?")
+                .bind(anchor)
+                .bind(id)
+                .execute(&db)
+                .await?;
+            let result = q
+                .history_source(
+                    start,
+                    Some("meeting.exe".into()),
+                    true,
+                    false,
+                    Locale::EnUs,
+                    None,
+                )
+                .await?;
+            let [first, second] = result.records.as_slice() else {
+                panic!("expected exactly two meeting intervals after a gap of {gap}");
+            };
+            let same = anchor == start;
+            assert_eq!(first.group_id == second.group_id, same);
+            for row in [first, second] {
+                assert_eq!(row.end - row.start, MIN);
+                assert_eq!(row.group_duration, if same { 2 * MIN } else { MIN });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn bounded_trends_keep_their_days_and_duration_as_older_sources_arrive() -> Result<(), Error>
+{
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("trend.db")).await?;
+    let q = ActivityQueries::new(db.clone());
+    let start = time(12, 10, 0);
+    let range = Some((time(12, 0, 0), time(18, 0, 0)));
+    let read = || q.trends(range, patina_activity::SeriesKind::App, Locale::EnUs);
+    let empty = read().await?;
+    assert!(empty.earliest.is_none() && empty.series.is_empty());
+    session(&db, "editor.exe", "Editor", start, start + MIN, "Editor").await?;
+    let shown = read().await?;
+    assert_eq!(shown.earliest, Some(start));
+    assert_eq!(shown.days.len(), 7);
+    let series = serde_json::to_value(&shown.series)?;
+    sqlx::query("INSERT INTO import_batches(id,imported_at,source_name,source_kind,source_fingerprint) VALUES('b',0,'test','csv','b')").execute(&db).await?;
+    let sources = [
+        (
+            2023,
+            "INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,start_time,end_time,duration) VALUES('b','exact','Early','early.exe',?1,?1+60000,60000)",
+            "DELETE FROM import_exact_sessions",
+        ),
+        (
+            2022,
+            "INSERT INTO import_time_buckets(batch_id,fingerprint,app_name,exe_name,bucket_start_time,duration) VALUES('b','bucket','Older','older.exe',?1,60000)",
+            "DELETE FROM import_time_buckets",
+        ),
+        (
+            2021,
+            "INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web) VALUES('hidden',?1,?1+60000,?1+60000,0)",
+            "DELETE FROM anonymous_activity",
+        ),
+    ];
+    let before_year = |year| {
+        Local
+            .with_ymd_and_hms(year, 3, 1, 0, 0, 0)
+            .earliest()
+            .unwrap()
+            .timestamp_millis()
+    };
+    for (year, sql, _) in sources {
+        let before = before_year(year);
+        sqlx::query(sql).bind(before).execute(&db).await?;
+        let after = read().await?;
+        assert_eq!(after.earliest, Some(before));
+        assert_eq!(after.days, shown.days);
+        assert_eq!(serde_json::to_value(&after.series)?, series);
+    }
+    sqlx::query("DELETE FROM sessions").execute(&db).await?;
+    for (_, _, delete) in sources {
+        sqlx::query(delete).execute(&db).await?;
+    }
+    for (year, sql, delete) in sources {
+        let before = before_year(year);
+        sqlx::query(sql).bind(before).execute(&db).await?;
+        let only = read().await?;
+        assert_eq!(only.earliest, Some(before));
+        assert_eq!(only.days, shown.days);
+        assert!(only.series.is_empty());
+        sqlx::query(delete).execute(&db).await?;
+    }
+    Ok(())
+}
+#[tokio::test]
+async fn trend_series_keep_the_first_name_and_split_linked_durations_at_midnight(
+) -> Result<(), Error> {
+    use patina_activity::SeriesKind;
+
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("trend-series.db")).await?;
+    let q = ActivityQueries::new(db.clone());
+    let midnight = time(13, 0, 0);
+    sqlx::query(
+        r##"INSERT INTO settings(key,value) VALUES
+            ('__app_link::helper.exe','editor.exe'),
+            ('__app_override::editor.exe','{"category":"office","color":"#123456"}'),
+            ('__app_override::disabled.exe','{"enabled":false}')"##,
+    )
+    .execute(&db)
+    .await?;
+    for (exe, name, start, end) in [
+        ("editor.exe", "First name", -MIN, MIN),
+        ("editor.exe", "Later name", MIN, 2 * MIN),
+        ("helper.exe", "Helper", 2 * MIN, 3 * MIN),
+        ("disabled.exe", "Disabled", 3 * MIN, 4 * MIN),
+    ] {
+        session(&db, exe, name, midnight + start, midnight + end, "").await?;
+    }
+    sqlx::query("INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web) VALUES('hidden',?1,?2,?2,0)")
+        .bind(midnight + 4 * MIN).bind(midnight + 5 * MIN).execute(&db).await?;
+    let range = Some((midnight - MIN, midnight));
+    for (kind, key) in [
+        (SeriesKind::App, "editor.exe"),
+        (SeriesKind::Category, "office"),
+    ] {
+        let data = q.trends(range, kind, Locale::EnUs).await?;
+        assert_eq!(data.series.len(), 2);
+        let series = &data.series[0];
+        assert_eq!(series.key, key);
+        assert_eq!(series.daily, [(0, MIN), (1, 3 * MIN)].into());
+        if kind == SeriesKind::App {
+            assert_eq!(series.name, "First name");
+            assert_eq!(series.custom_color, Some(0x123456));
+        }
+        let anonymous = &data.series[1];
+        assert_eq!(anonymous.key, "activity:anonymous");
+        assert_eq!(anonymous.daily, [(1, MIN)].into());
+    }
+    Ok(())
+}
 fn time(day: u32, h: u32, m: u32) -> i64 {
     Local
         .with_ymd_and_hms(2024, 3, day, h, m, 0)
@@ -32,6 +194,120 @@ async fn sample(db: &SqlitePool, id: i64, start: i64, end: i64, title: &str) -> 
     .bind(title)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interval_lookup_matches_literal_cleaned_titles_and_adjacent_samples() -> Result<(), Error>
+{
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("literal.db")).await?;
+    let queries = ActivityQueries::new(db.clone());
+    let start = time(12, 10, 0);
+    let range = Some((start, start));
+    let title = "文%_ß | Draft";
+    let id = session(&db, "editor.exe", "Editor", start, start + 3 * MIN, "Draft").await?;
+    sample(
+        &db,
+        id,
+        start,
+        start + 3 * MIN,
+        "  文%_ß | Draft — Editor  ",
+    )
+    .await?;
+    sample(
+        &db,
+        id,
+        start + MIN,
+        start + 3 * MIN,
+        "文%_ß | draft — Editor",
+    )
+    .await?;
+    let read = || queries.title_intervals(range, "editor.exe", title, Locale::EnUs, None);
+    let first = read().await?;
+    assert_eq!(
+        first
+            .iter()
+            .map(|r| (r.start, r.end, r.duration))
+            .collect::<Vec<_>>(),
+        [(start, start + MIN, MIN)]
+    );
+    assert!(queries
+        .title_intervals(range, "editor.exe", "文__ß | Draft", Locale::EnUs, None)
+        .await?
+        .is_empty());
+    // Two samples of the same title in one day can require the full visit-group rules.
+    sample(
+        &db,
+        id,
+        start + 2 * MIN,
+        start + 3 * MIN,
+        "文%_ß | Draft | Editor",
+    )
+    .await?;
+    let full = read().await?;
+    assert_eq!(
+        full.iter()
+            .map(|r| (r.start, r.end, r.duration))
+            .collect::<Vec<_>>(),
+        [
+            (start + 2 * MIN, start + 3 * MIN, MIN),
+            (start, start + MIN, MIN)
+        ]
+    );
+    sqlx::query("DELETE FROM session_title_samples WHERE session_id=?")
+        .bind(id)
+        .execute(&db)
+        .await?;
+    assert!(read().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn broad_title_matches_preserve_the_last_literal_match() -> Result<(), Error> {
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("broad.db")).await?;
+    let start = time(12, 0, 0);
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<150)
+        INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration,window_title)
+        SELECT 'reader.exe','Reader',?1+i*60000,?1+i*60000+5000,5000,
+        CASE i WHEN 150 THEN 'Draft — Reader' ELSE printf('Draft %03d — Reader',i) END FROM n",
+    )
+    .bind(start)
+    .execute(&db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO session_title_samples(session_id,title,start_time,end_time)
+        SELECT id,window_title,start_time,end_time FROM sessions",
+    )
+    .execute(&db)
+    .await?;
+    let queries = ActivityQueries::new(db.clone());
+    let range = Some((start, start));
+    for candidates in [151, 129, 128, 127, 1] {
+        sqlx::query("DELETE FROM sessions WHERE start_time < ?")
+            .bind(start + (151 - candidates) * MIN)
+            .execute(&db)
+            .await?;
+        let result = queries
+            .title_intervals(range, "reader.exe", "Draft", Locale::EnUs, None)
+            .await?;
+        assert_eq!(
+            result
+                .iter()
+                .map(|r| (r.start, r.duration))
+                .collect::<Vec<_>>(),
+            [(start + 150 * MIN, 5000)]
+        );
+        let report = queries.title_usage(range, Locale::EnUs, None).await?;
+        let row = report
+            .rows
+            .iter()
+            .find(|r| r.app == "reader.exe" && r.title == "Draft")
+            .unwrap();
+        assert_eq!((row.interval_count, row.duration), (1, 5000));
+    }
     Ok(())
 }
 
@@ -91,10 +367,7 @@ async fn capture_switch_shares_classification_policy_and_keeps_historical_titles
     assert!(after.capture["reader.exe"] && after.capture["renderer.game"]);
     assert_eq!(after.rows[0].duration, before.rows[0].duration);
     assert_eq!(after.rows[0].title, before.rows[0].title);
-    assert_eq!(
-        after.rows[0].intervals.len(),
-        before.rows[0].intervals.len()
-    );
+    assert_eq!(after.rows[0].interval_count, before.rows[0].interval_count);
     let loaded = rules.load_classification_rules().await?;
     let mut member = loaded
         .apps
@@ -161,18 +434,24 @@ async fn ranking_matches_details_across_dates_sources_and_visibility() -> Result
     let report = q.title_usage(range, locale, None).await?;
     assert_eq!(report.rows.len(), 2);
     assert_eq!(
-        (report.rows[0].duration, report.rows[0].intervals.len()),
+        (report.rows[0].duration, report.rows[0].interval_count),
         (124 * MIN, 4)
     );
     assert_eq!(report.rows[0].title, report.rows[1].title);
     assert_eq!(report.rows[1].duration, 52_000);
     assert_eq!(
         report.rows[0].duration,
-        report.rows[0]
-            .intervals
-            .iter()
-            .map(|i| i.duration)
-            .sum::<i64>()
+        q.title_intervals(
+            range,
+            &report.rows[0].app,
+            &report.rows[0].title,
+            locale,
+            None
+        )
+        .await?
+        .iter()
+        .map(|i| i.duration)
+        .sum::<i64>()
     );
     let day = q
         .history_source(start, Some("reader.exe".into()), true, false, locale, None)
@@ -197,6 +476,16 @@ async fn ranking_matches_details_across_dates_sources_and_visibility() -> Result
     assert_eq!(raw, "last title");
     sqlx::query("INSERT INTO settings(key,value) VALUES('__app_override::excel.exe','{\"track\":false,\"enabled\":false}') ON CONFLICT(key) DO UPDATE SET value=excluded.value").execute(&db).await?;
     assert_eq!(q.title_usage(range, locale, None).await?.rows.len(), 1);
+    assert!(q
+        .title_intervals(
+            range,
+            &report.rows[0].app,
+            &report.rows[0].title,
+            locale,
+            None
+        )
+        .await?
+        .is_empty());
     sqlx::query("DELETE FROM settings WHERE key='__app_override::excel.exe'")
         .execute(&db)
         .await?;
@@ -363,7 +652,7 @@ async fn original_and_custom_names_follow_the_source_through_linking() -> Result
         (&*r.rows[0].name, &*r.rows[0].title, r.rows[0].duration),
         ("Codex", "方案讨论", 2 * MIN)
     );
-    assert_eq!(r.rows[0].intervals.len(), 2);
+    assert_eq!(r.rows[0].interval_count, 2);
     assert_eq!(
         r.rows
             .iter()
@@ -407,7 +696,12 @@ async fn original_and_custom_names_follow_the_source_through_linking() -> Result
     let r = q.title_usage(range, Locale::EnUs, None).await?;
     let kept = r.rows.iter().find(|r| r.title == "Codex").unwrap();
     assert_eq!(
-        (&*kept.app, &*kept.intervals[0].source),
+        (
+            &*kept.app,
+            &*q.title_intervals(range, &kept.app, &kept.title, Locale::EnUs, None)
+                .await?[0]
+                .source
+        ),
         ("assistant.exe", "helper.exe")
     );
     let a = start + 9 * MIN;
@@ -423,8 +717,8 @@ async fn original_and_custom_names_follow_the_source_through_linking() -> Result
     let project = report.rows.iter().find(|r| r.title == "项目讨论").unwrap();
     assert_eq!(project.duration, 2 * MIN);
     assert_eq!(
-        project
-            .intervals
+        q.title_intervals(range, &project.app, &project.title, Locale::EnUs, None)
+            .await?
             .iter()
             .map(|i| i.source.as_str())
             .collect::<Vec<_>>(),
@@ -459,10 +753,19 @@ async fn import_yields_to_native_and_anonymous_time_even_without_a_visible_title
     assert_eq!(r.rows.len(), 1);
     let row = &r.rows[0];
     assert_eq!(
-        (&*row.title, row.duration, row.intervals.len()),
+        (&*row.title, row.duration, row.interval_count),
         ("Paper", 2 * MIN, 1)
     );
-    let visit = &row.intervals[0];
+    let visits = q
+        .title_intervals(
+            Some((start, start)),
+            &row.app,
+            &row.title,
+            Locale::EnUs,
+            None,
+        )
+        .await?;
+    let visit = &visits[0];
     assert_eq!(
         (visit.start, visit.end, visit.duration),
         (start, start + 4 * MIN, 2 * MIN)
@@ -501,13 +804,8 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
         sample(&db, id, start + a, start + b, caption).await?;
     }
     let day = Some((start, start));
-    let visits = |report: patina_activity_model::window_titles::TitleReport| {
-        report
-            .rows
-            .into_iter()
-            .find(|r| r.title == title)
-            .unwrap()
-            .intervals
+    let visits = |items: Vec<patina_activity_model::window_titles::TitleInterval>| {
+        items
             .into_iter()
             .map(|i| (i.start - start, i.end - start, i.duration))
             .collect::<Vec<_>>()
@@ -519,7 +817,10 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
     .await?;
     let report = q.title_usage(day, Locale::EnUs, None).await?;
     assert_eq!(report.rows[0].duration, 92_000);
-    let actual = visits(report);
+    let actual = visits(
+        q.title_intervals(day, "chrome.exe", title, Locale::EnUs, None)
+            .await?,
+    );
     assert_eq!(
         actual,
         [
@@ -560,7 +861,10 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
         .execute(&db)
         .await?;
     assert_eq!(
-        visits(q.title_usage(day, Locale::EnUs, None).await?),
+        visits(
+            q.title_intervals(day, "chrome.exe", title, Locale::EnUs, None)
+                .await?
+        ),
         [(162_000, 170_000, 8000), (0, 160_000, 84_000)]
     );
     Ok(())
@@ -588,7 +892,7 @@ async fn title_range_measurement() -> Result<(), Error> {
         let r = q
             .title_usage(Some((base, time(days, 12, 0))), Locale::EnUs, None)
             .await?;
-        let intervals: usize = r.rows.iter().map(|row| row.intervals.len()).sum();
+        let intervals: usize = r.rows.iter().map(|row| row.interval_count).sum();
         assert_eq!(intervals, days as usize * 400);
         println!(
             "{days}d: {intervals} intervals, {} titles, {:?}",
@@ -651,12 +955,10 @@ async fn title_samples_stop_at_midnight_and_the_last_observation() -> Result<(),
     sample(&db, before, midnight - MIN, midnight, "Previous day").await?;
     let next = Some((midnight, midnight));
     let both = q.title_usage(Some((start, midnight)), locale, None).await?;
-    let nights = &both
-        .rows
-        .iter()
-        .find(|r| r.title == "Read")
-        .unwrap()
-        .intervals;
+    let row = both.rows.iter().find(|r| r.title == "Read").unwrap();
+    let nights = q
+        .title_intervals(Some((start, midnight)), &row.app, &row.title, locale, None)
+        .await?;
     assert_eq!(
         nights
             .iter()
@@ -670,7 +972,18 @@ async fn title_samples_stop_at_midnight_and_the_last_observation() -> Result<(),
     let clipped = q.title_usage(next, locale, None).await?;
     assert_eq!(clipped.rows.len(), 1);
     assert_eq!(clipped.rows[0].duration, MIN);
-    assert_eq!(clipped.rows[0].intervals[0].start, midnight);
+    assert_eq!(
+        q.title_intervals(
+            next,
+            &clipped.rows[0].app,
+            &clipped.rows[0].title,
+            locale,
+            None
+        )
+        .await?[0]
+            .start,
+        midnight
+    );
     let legacy_day = q
         .history_source(start, Some("legacy.exe".into()), true, false, locale, None)
         .await?;

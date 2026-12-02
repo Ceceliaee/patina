@@ -1,3 +1,99 @@
+#[tokio::test]
+async fn interrupted_preference_saves_keep_committed_values_and_accept_the_same_retry(
+) -> Result<(), super::Error> {
+    use patina_activity::{Locale, Preferences};
+    use sqlx::{sqlite::SqliteConnectOptions, Connection, SqliteConnection};
+
+    let root = tempfile::tempdir()?;
+    for fault in [
+        "window_scale",
+        "tracking_paused",
+        "title_recording_enabled",
+        "locked",
+        "closed",
+    ] {
+        let database = root.path().join(format!("{fault}.db"));
+        let pool = patina_activity::open_database(&database).await?;
+        let service = Preferences::new(pool.clone(), Locale::EnUs);
+        let original = service.preferences().await?;
+        let mut draft = original.clone();
+        draft.window_scale = if original.window_scale == 110 {
+            120
+        } else {
+            110
+        };
+        draft.paused = !original.paused;
+        draft.titles = !original.titles;
+
+        let mut lock = None;
+        match fault {
+            "closed" => pool.close().await,
+            "locked" => {
+                let mut writer = SqliteConnection::connect_with(
+                    &SqliteConnectOptions::new().filename(&database),
+                )
+                .await?;
+                sqlx::query("BEGIN IMMEDIATE").execute(&mut writer).await?;
+                sqlx::query("PRAGMA busy_timeout=25").execute(&pool).await?;
+                lock = Some(writer);
+            }
+            key => {
+                sqlx::query("CREATE TABLE fault_at (key TEXT NOT NULL)")
+                    .execute(&pool)
+                    .await?;
+                sqlx::query("INSERT INTO fault_at VALUES (?)")
+                    .bind(key)
+                    .execute(&pool)
+                    .await?;
+                sqlx::query(
+                    "CREATE TRIGGER fail_selected_setting BEFORE INSERT ON settings
+                     WHEN NEW.key IN (SELECT key FROM fault_at)
+                     BEGIN SELECT RAISE(ABORT,'write interrupted'); END",
+                )
+                .execute(&pool)
+                .await?;
+            }
+        }
+        let error = service
+            .save_preferences(original.clone(), draft.clone())
+            .await
+            .unwrap_err();
+        if let Some(mut writer) = lock {
+            assert!(error.to_string().contains("locked"), "{error}");
+            sqlx::query("ROLLBACK").execute(&mut writer).await?;
+            writer.close().await?;
+        }
+        if !pool.is_closed() {
+            sqlx::query("DROP TRIGGER IF EXISTS fail_selected_setting")
+                .execute(&pool)
+                .await?;
+            assert!(
+                service.preferences().await? == original,
+                "{fault} changed committed preferences"
+            );
+            service
+                .save_preferences(original.clone(), draft.clone())
+                .await?;
+            pool.close().await;
+        }
+        let reopened = patina_activity::open_database(&database).await?;
+        let service = Preferences::new(reopened.clone(), Locale::EnUs);
+        if fault == "closed" {
+            assert!(
+                service.preferences().await? == original,
+                "closed pool changed preferences"
+            );
+            service.save_preferences(original, draft.clone()).await?;
+        }
+        assert!(
+            service.preferences().await? == draft,
+            "{fault} prevented retry"
+        );
+        reopened.close().await;
+    }
+    Ok(())
+}
+
 #[test]
 fn web_sync_guide_data_is_localized_and_preserves_actions() {
     use patina_activity::{localized_data as data, text, Locale};
