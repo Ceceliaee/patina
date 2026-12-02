@@ -273,8 +273,9 @@ impl Lane {
         // generation before sending the new request; never retry an in-flight
         // request whose native side effects are unknown.
         if let Some(process) = self.process.as_mut() {
-            if process.observe_exit()? {
-                if !process.stop(CLEANUP_BUDGET) {
+            if process.idle_closing || process.observe_exit()? {
+                let closed = process.idle_closing && process.finish(Duration::from_millis(250));
+                if !closed && !process.stop(CLEANUP_BUDGET) {
                     self.retired = true;
                     return Err("probe termination unconfirmed".into());
                 }

@@ -310,25 +310,12 @@ fn get_process_details(process_id: u32) -> (String, String) {
         }
     }
 
-    if let Some(process_path) = process
+    let process_path = process
         .as_ref()
-        .and_then(|process| unsafe { query_process_image_path(process.raw()) })
-    {
-        let details = if let Some(exe_name) = extract_exe_name_from_process_path(&process_path) {
-            (exe_name, process_path)
-        } else {
-            resolve_process_details(Some(process_path), unsafe {
-                get_process_name_from_snapshot(process_id)
-            })
-        };
-        if let Some(created_at) = created_at {
-            write_cached_process_details(process_id, &details, now_ms, created_at);
-        }
-        return details;
-    }
-
-    let details =
-        resolve_process_details(None, unsafe { get_process_name_from_snapshot(process_id) });
+        .and_then(|process| unsafe { query_process_image_path(process.raw()) });
+    let details = resolve_process_details(process_path, || unsafe {
+        get_process_name_from_snapshot(process_id)
+    });
     if let Some(created_at) = created_at {
         write_cached_process_details(process_id, &details, now_ms, created_at);
     }
@@ -374,16 +361,16 @@ fn extract_exe_name_from_process_path(path: &str) -> Option<String> {
 
 fn resolve_process_details(
     process_path: Option<String>,
-    fallback_exe_name: Option<String>,
+    fallback_exe_name: impl FnOnce() -> Option<String>,
 ) -> (String, String) {
     match process_path.filter(|path| !path.trim().is_empty()) {
         Some(path) => (
             extract_exe_name_from_process_path(&path)
-                .or(fallback_exe_name)
+                .or_else(fallback_exe_name)
                 .unwrap_or_default(),
             path,
         ),
-        None => (fallback_exe_name.unwrap_or_default(), String::new()),
+        None => (fallback_exe_name().unwrap_or_default(), String::new()),
     }
 }
 
@@ -652,14 +639,16 @@ mod tests {
     }
 
     #[test]
-    fn process_details_prefers_handle_path_exe_name() {
-        let (exe_name, process_path) = resolve_process_details(
-            Some(r"C:\Program Files\App\App.exe".to_string()),
-            Some("Fallback.exe".to_string()),
-        );
-
-        assert_eq!(exe_name, "App.exe");
-        assert_eq!(process_path, r"C:\Program Files\App\App.exe");
+    fn readable_process_paths_never_enumerate_other_processes() {
+        for dir in [r"C:\Windows", r"C:\Program Files\App", r"D:\应用"] {
+            for name in ["Editor.exe", "with spaces.EXE", "编辑器.exe"] {
+                let path = format!(r"{dir}\{name}");
+                let (exe, observed) = resolve_process_details(Some(path.clone()), || {
+                    panic!("unexpected system process snapshot for {path}")
+                });
+                assert_eq!((exe.as_str(), observed), (name, path));
+            }
+        }
     }
 
     #[test]
@@ -736,7 +725,7 @@ mod tests {
     #[test]
     fn process_details_uses_snapshot_name_when_handle_path_is_missing() {
         let (exe_name, process_path) =
-            resolve_process_details(None, Some("Fallback.exe".to_string()));
+            resolve_process_details(None, || Some("Fallback.exe".to_string()));
 
         assert_eq!(exe_name, "Fallback.exe");
         assert!(process_path.is_empty());

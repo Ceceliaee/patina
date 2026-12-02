@@ -30,6 +30,7 @@ pub(super) struct ProbeProcess {
     job: OwnedHandle,
     io_thread: Option<JoinHandle<()>>,
     startup_error: Option<&'static str>,
+    pub(super) idle_closing: bool,
 }
 
 impl ProbeProcess {
@@ -65,6 +66,7 @@ impl ProbeProcess {
             job,
             io_thread: None,
             startup_error: None,
+            idle_closing: false,
         };
         Ok(process)
     }
@@ -90,10 +92,12 @@ impl ProbeProcess {
             .take()
             .ok_or("probe stdout unavailable")?;
         let (requests, receiver) = mpsc::sync_channel::<Exchange>(1);
+        let kind = self.kind;
+        let pid = observer.child.id();
         let io_thread = std::thread::Builder::new()
             .name(format!("patina-probe-{}", self.kind.argument()))
             .spawn(move || {
-                while let Ok(exchange) = receiver.recv() {
+                while let Some(exchange) = next_exchange(&receiver, kind, pid) {
                     let result = protocol::write_frame(
                         &mut input,
                         &exchange.request,
@@ -196,6 +200,33 @@ impl ProbeProcess {
                 return false;
             }
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn next_exchange(receiver: &Receiver<Exchange>, kind: ProbeKind, pid: u32) -> Option<Exchange> {
+    if !matches!(kind, ProbeKind::Name | ProbeKind::Icon) {
+        return receiver.recv().ok();
+    }
+    loop {
+        match receiver.recv_timeout(Duration::from_secs(60)) {
+            Ok(exchange) => return Some(exchange),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // A caller holds the lane until its reply arrives. Taking that same
+                // lock reserves an idle generation without discarding a queued call.
+                let Ok(mut lane) = super::lanes()[kind as usize].try_lock() else {
+                    continue;
+                };
+                if let Some(process) = lane
+                    .process
+                    .as_mut()
+                    .filter(|p| p.observer.child.id() == pid)
+                {
+                    process.idle_closing = true;
+                    return None;
+                }
+            }
         }
     }
 }

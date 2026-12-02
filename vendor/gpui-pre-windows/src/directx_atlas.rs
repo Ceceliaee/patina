@@ -161,9 +161,20 @@ impl DirectXAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> Option<&mut DirectXAtlasTexture> {
-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(1024),
-            height: DevicePixels(1024),
+        let texture_list = match kind {
+            AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+            AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+            AtlasTextureKind::Subpixel => &mut self.subpixel_textures,
+        };
+        // Vacated slots stay in the list, so only the first page of each format is small.
+        let side = if texture_list.textures.is_empty() {
+            256
+        } else {
+            1024
+        };
+        let floor = Size {
+            width: DevicePixels(side),
+            height: DevicePixels(side),
         };
         // Max texture size for DirectX. See:
         // https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-resources-limits
@@ -171,7 +182,7 @@ impl DirectXAtlasTextures {
             width: DevicePixels(16384),
             height: DevicePixels(16384),
         };
-        let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
+        let size = min_size.min(&MAX_ATLAS_SIZE).max(&floor);
         let pixel_format;
         let bind_flag;
         let bytes_per_pixel;
@@ -217,11 +228,6 @@ impl DirectXAtlasTextures {
         }
         let texture = texture.unwrap();
 
-        let texture_list = match kind {
-            AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
-            AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
-            AtlasTextureKind::Subpixel => &mut self.subpixel_textures,
-        };
         let index = texture_list.free_list.pop();
         let view = unsafe {
             let mut view = None;
@@ -390,6 +396,34 @@ mod tests {
     }
 
     #[test]
+    fn first_pages_fit_the_tile_and_later_pages_use_the_full_size() {
+        let atlas = create_atlas().expect("the texture descriptor test requires a WARP device");
+        let mut state = atlas.0.lock();
+        for (kind, width, height, expected) in [
+            (AtlasTextureKind::Monochrome, 40, 40, (256, 256)),
+            (AtlasTextureKind::Polychrome, 300, 24, (300, 256)),
+            (AtlasTextureKind::Subpixel, 24, 390, (256, 390)),
+            (AtlasTextureKind::Monochrome, 700, 512, (1024, 1024)),
+            (AtlasTextureKind::Polychrome, 1280, 64, (1280, 1024)),
+        ] {
+            let tile = state
+                .backend
+                .allocate(
+                    Size {
+                        width: DevicePixels(width),
+                        height: DevicePixels(height),
+                    },
+                    kind,
+                )
+                .unwrap();
+            let texture = &state.backend.texture(tile.texture_id).unwrap().texture;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            unsafe { texture.GetDesc(&mut desc) };
+            assert_eq!((desc.Width, desc.Height), expected);
+        }
+    }
+
+    #[test]
     fn test_remove_deallocates_tile_space_for_reuse() {
         let Some(atlas) = create_atlas() else {
             return;
@@ -407,6 +441,11 @@ mod tests {
         let keeper_key = make_image_key(1);
         let big_key_a = make_image_key(2);
         let big_key_b = make_image_key(3);
+
+        // Retire the first page so the keeper and the 700px tile share a full-size page.
+        let first_key = make_image_key(0);
+        insert_tile(&atlas, first_key.clone(), small);
+        atlas.remove(&first_key);
 
         let keeper_tile = insert_tile(&atlas, keeper_key, small);
         let tile_a = insert_tile(&atlas, big_key_a.clone(), big);

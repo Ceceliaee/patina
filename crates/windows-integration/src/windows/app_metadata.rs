@@ -496,10 +496,8 @@ fn resolve_icon_source_path(process_path: &str, exe_name: &str) -> Option<String
 
 fn should_skip_window_icon_fallback(exe_name: &str, window_class: &str) -> bool {
     exe_name.eq_ignore_ascii_case("explorer.exe")
-        && !matches!(
-            window_class.to_ascii_lowercase().as_str(),
-            "cabinetwclass" | "explorewclass"
-        )
+        && !window_class.eq_ignore_ascii_case("CabinetWClass")
+        && !window_class.eq_ignore_ascii_case("ExploreWClass")
 }
 
 fn iter_version_translations(version_data: &[u8]) -> Vec<(u16, u16)> {
@@ -619,13 +617,25 @@ mod tests {
 
     #[test]
     fn explorer_shell_surface_skips_window_icon_fallback() {
-        assert!(should_skip_window_icon_fallback("explorer.exe", "Progman"));
-        assert!(should_skip_window_icon_fallback("explorer.exe", "WorkerW"));
-        assert!(!should_skip_window_icon_fallback(
-            "explorer.exe",
-            "CabinetWClass"
-        ));
-        assert!(!should_skip_window_icon_fallback("Code.exe", "Progman"));
+        for (class, folder) in [
+            ("Progman", false),
+            ("WorkerW", false),
+            ("Shell_TrayWnd", false),
+            ("", false),
+            ("CabinetWClass", true),
+            ("ExploreWClass", true),
+        ] {
+            for (exe, shell) in [("explorer.exe", true), ("editor.exe", false)] {
+                for name in [exe.to_ascii_uppercase(), exe.to_ascii_lowercase()] {
+                    for role in [class.to_ascii_lowercase(), class.to_ascii_uppercase()] {
+                        assert_eq!(
+                            should_skip_window_icon_fallback(&name, &role),
+                            shell && !folder
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

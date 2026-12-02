@@ -347,19 +347,23 @@ mod tests {
     #[test]
     fn monochrome_icon_conversion_releases_mask_bitmaps() {
         const CHILD_ENV: &str = "PATINA_ICON_RESOURCE_TEST_CHILD";
+        const CHILD_OBSERVATION: &str = "verified 64 monochrome conversions";
         if std::env::var_os(CHILD_ENV).is_none() {
             // GDI counts belong to the process; isolate them from parallel tests.
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "platform::windows::icon::tests::monochrome_icon_conversion_releases_mask_bitmaps",
+                    std::thread::current().name().expect("named GDI test"),
                     "--nocapture",
                 ])
                 .env(CHILD_ENV, "1")
                 .output()
                 .unwrap();
             assert!(
-                output.status.success(),
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .any(|line| line == CHILD_OBSERVATION),
                 "{}\n{}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
@@ -391,6 +395,7 @@ mod tests {
             assert_eq!(after, before, "monochrome conversion retained GDI objects");
             drop(mask_guard);
         }
+        println!("{CHILD_OBSERVATION}");
     }
 
     fn cache_test_guard() -> std::sync::MutexGuard<'static, ()> {

@@ -1,6 +1,32 @@
 use super::*;
 use std::fs;
 
+#[test]
+fn equivalent_local_paths_identify_the_same_existing_target() {
+    let root = tempfile::tempdir().unwrap();
+    for directory in ["Tools", "Local apps"] {
+        let install = root.path().join(directory);
+        fs::create_dir_all(install.join("support")).unwrap();
+        for basename in ["Editor.exe", "Reader.Tools.exe"] {
+            let binary = install.join(basename);
+            fs::write(&binary, []).unwrap();
+            let identity = local_path(&binary).unwrap();
+            for parent in [&install, &install.join("support").join("..")] {
+                for name in [basename.to_owned(), basename.to_ascii_uppercase()] {
+                    let spelling = parent.join(name);
+                    assert_eq!(
+                        local_path(&spelling).as_ref(),
+                        Some(&identity),
+                        "{spelling:?}"
+                    );
+                }
+            }
+            fs::remove_file(&binary).unwrap();
+            assert!(local_path(&binary).is_none());
+        }
+    }
+}
+
 fn link(path: &Path, target: &Path, args: &str) {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();

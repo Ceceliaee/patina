@@ -2,6 +2,8 @@
 use super::*;
 use protocol::{RequestBody, TestAction};
 mod diagnostics;
+mod metadata;
+pub use metadata::verify_idle_metadata;
 mod shell;
 use diagnostics::verify_diagnostic_admission;
 use shell::{verify_exception_context, verify_shell_lifetime};
