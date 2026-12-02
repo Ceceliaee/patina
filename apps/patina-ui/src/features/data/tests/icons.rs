@@ -39,15 +39,23 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
     cx.run_until_parked();
     click(cx, "data-view", 1usize);
     cx.update(|cx| assert!(!view.read(cx).frame.as_ref().unwrap().request.detailed));
-    let icon_request = requests
-        .try_iter()
-        .find_map(|message| match message {
-            FromWindow::Request(id, req) if matches!(*req, WindowRequest::Icons(_)) => Some(id),
-            _ => None,
-        })
-        .unwrap();
+    let mut icon_request = None;
+    let mut modes_request = None;
+    for message in requests.try_iter() {
+        if let FromWindow::Request(id, req) = message {
+            match *req {
+                WindowRequest::Icons(_) => assert!(icon_request.replace(id).is_none()),
+                WindowRequest::HistoryModes(None) => assert!(modes_request.replace(id).is_none()),
+                _ => {}
+            }
+        }
+    }
     client.test_answer(
-        icon_request,
+        modes_request.expect("detail checks web availability"),
+        Reply::HistoryModes(([0; 2], true)),
+    );
+    client.test_answer(
+        icon_request.expect("prepare the visible app icon"),
         Reply::Icons(vec![("Editor".into(), PNG.into())]),
     );
     cx.run_until_parked();
@@ -110,7 +118,11 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
     });
     assert!(send.send(Some(icon)).is_ok());
     cx.update(|cx| view.update(cx, |page, cx| page.refresh(cx)));
-    for id in reads(&client, &requests) {
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    let fresh = reads(&client, &requests);
+    assert_eq!(fresh.len(), 2);
+    for id in fresh {
         client.test_answer(id, web_data());
     }
     cx.run_until_parked();

@@ -38,6 +38,8 @@ pub(super) enum RangeSelection {
 }
 
 impl RangeSelection {
+    pub(super) const INITIAL: Self = Self::Rolling(7);
+
     pub(super) fn monthly(self, today: NaiveDate) -> bool {
         match self {
             Self::All | Self::Rolling(365) | Self::Period(PickerMode::Year, _) => true,
@@ -165,7 +167,7 @@ pub(super) struct RangeControl {
 impl RangeControl {
     pub(super) fn new(cx: &mut Context<DataPage>) -> Self {
         Self {
-            selection: RangeSelection::Rolling(7),
+            selection: RangeSelection::INITIAL,
             focus: cx.focus_handle(),
             bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
             controls_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
@@ -323,6 +325,7 @@ impl DataPage {
                         .flex_none()
                         .min_w(px(80.))
                         .accessibility_label(text(locale, "data.rangePickerTitle"))
+                        .aria_value(caption.clone())
                         .aria_expanded(picker.is_some())
                         .track_focus(&control.focus)
                         .child(
@@ -507,12 +510,8 @@ impl DataPage {
             ),
             arrow(true),
         );
-        let weekdays = quietpro::calendar_weekdays(
-            std::array::from_fn(|day| {
-                format_text(locale, "date.calendarWeekday", &[("day", day.to_string())])
-            }),
-            c,
-        );
+        let weekdays =
+            quietpro::calendar_weekdays(crate::features::page_controls::weekday_labels(locale), c);
         let mut grid = div()
             .id("range-grid")
             .role(Role::Grid)
@@ -718,6 +717,23 @@ mod tests {
     #[test]
     fn range_labels_use_existing_translations() {
         use patina_activity_model::{Locale, format_text};
+        for (locale, expected) in [
+            (
+                Locale::EnUs,
+                ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            ),
+            (Locale::ZhCn, ["一", "二", "三", "四", "五", "六", "日"]),
+            (Locale::RuRu, ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]),
+            (
+                Locale::Es,
+                ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"],
+            ),
+        ] {
+            assert_eq!(
+                crate::features::page_controls::weekday_labels(locale),
+                expected
+            );
+        }
         assert_eq!(
             format_text(Locale::EnUs, "date.monthLabel", &[("month", "11".into())]),
             "Nov"

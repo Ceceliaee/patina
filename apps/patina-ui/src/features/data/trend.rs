@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::base::TestSupportExt;
 use patina_activity_model::{Series, format_text};
 use quietpro::{Icon, Palette};
 
@@ -487,14 +488,13 @@ impl DataPage {
                 totals[i] += value;
             }
         }
-        let total: i64 = totals.iter().sum();
-
         let mut status = div().flex().gap(px(4.)).items_center();
         for s in &selected {
             status = status.child(self.series_icon(s, c, win));
         }
         let mut list = div()
             .id("trend-objects")
+            .test_support()
             .accessibility_id("trend-objects")
             .role(Role::Group)
             .flex_1()
@@ -578,14 +578,17 @@ impl DataPage {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(quietpro::search_input(
-                "trend-search",
-                search,
-                tr("mapping.clearSearch"),
-                c,
-                win,
-                cx,
-            ))
+            .child(
+                quietpro::search_input(
+                    "trend-search",
+                    search,
+                    tr("mapping.clearSearch"),
+                    c,
+                    win,
+                    cx,
+                )
+                .test_support(),
+            )
             .child(list)
             .child(
                 label(tr(if category {
@@ -600,34 +603,7 @@ impl DataPage {
                 .truncate(),
             );
         let monthly = frame.request.selection.monthly(Local::now().date_naive());
-        let periods = if monthly {
-            data.days
-                .iter()
-                .map(|d| stamp(*d, "%Y-%m"))
-                .collect::<BTreeSet<_>>()
-                .len()
-        } else {
-            data.days.len()
-        };
-        let metrics = [
-            ("data.appTrendTotal", duration(total)),
-            (
-                if monthly {
-                    "data.monthlyAverage"
-                } else {
-                    "data.appTrendAverage"
-                },
-                duration(total / periods.max(1) as i64),
-            ),
-            (
-                "data.appTrendActiveDays",
-                totals.iter().filter(|v| **v > 0).count().to_string(),
-            ),
-            (
-                "data.appTrendPeakDay",
-                duration(totals.iter().copied().max().unwrap_or(0)),
-            ),
-        ];
+        let metrics = trend_metrics(&data.days, &totals, monthly);
         let metrics = quietpro::MetricGroup {
             id: "trend-metrics".into(),
             items: metrics.map(|(key, value)| (tr(key), value)),
@@ -687,7 +663,7 @@ impl DataPage {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .child(heading(title))
+                    .child(heading(title).id("destination-heading").test_support())
                     .child(modes)
                     .child(status)
                     .child(div().ml_auto().flex().flex_none().child(self.range_control(
@@ -711,10 +687,71 @@ impl DataPage {
     }
 }
 
+fn trend_metrics(days: &[i64], totals: &[i64], monthly: bool) -> [(&'static str, String); 4] {
+    let total: i64 = totals.iter().sum();
+    let (average_key, periods) = if monthly {
+        let months = days
+            .iter()
+            .map(|d| stamp(*d, "%Y-%m"))
+            .collect::<BTreeSet<_>>();
+        ("data.monthlyAverage", months.len())
+    } else {
+        ("data.appTrendAverage", days.len())
+    };
+    [
+        ("data.appTrendTotal", duration(total)),
+        (average_key, duration(total / periods.max(1) as i64)),
+        (
+            "data.appTrendActiveDays",
+            totals.iter().filter(|v| **v > 0).count().to_string(),
+        ),
+        (
+            "data.appTrendPeakDay",
+            duration(totals.iter().copied().max().unwrap_or(0)),
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use crate::features::data::heatmap::heatmap_dates;
     use chrono::{Datelike, NaiveDate, Weekday};
+    #[test]
+    fn active_days_and_peak_day_keep_daily_granularity_in_monthly_trends() {
+        use super::{duration, noon, trend_metrics};
+        let days = [(1, 30), (1, 31), (2, 1), (2, 2)]
+            .map(|(month, day)| noon(NaiveDate::from_ymd_opt(2024, month, day).unwrap()).unwrap());
+        for mask in 0u8..16 {
+            let weights = [1i64, 2, 4, 8];
+            let totals = std::array::from_fn::<_, 4, _>(|i| {
+                if mask & (1 << i) == 0 {
+                    0
+                } else {
+                    weights[i] * 60_000
+                }
+            });
+            let sum = i64::from(mask) * 60_000;
+            let max = if mask == 0 {
+                0
+            } else {
+                (1i64 << mask.ilog2()) * 60_000
+            };
+            for (monthly, periods, label) in [
+                (false, 4, "data.appTrendAverage"),
+                (true, 2, "data.monthlyAverage"),
+            ] {
+                assert_eq!(
+                    trend_metrics(&days, &totals, monthly),
+                    [
+                        ("data.appTrendTotal", duration(sum)),
+                        (label, duration(sum / periods)),
+                        ("data.appTrendActiveDays", mask.count_ones().to_string()),
+                        ("data.appTrendPeakDay", duration(max)),
+                    ]
+                );
+            }
+        }
+    }
     #[test]
     fn heatmap_years_keep_calendar_alignment() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();

@@ -1,3 +1,4 @@
+use crate::test_support::click_and_settle;
 use crate::{client::Client, windows::main::MainWindow};
 use chrono::{Days, Local};
 use gpui_kit::{AppContext, SharedString, TestAppContext, px, test::TestWindowExt};
@@ -15,6 +16,7 @@ pub(super) fn reads(client: &Client, requests: &Receiver<FromWindow>) -> Vec<u64
                     client.test_answer(id, Reply::HistoryModes(([0; 2], true)))
                 }
                 WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
+                WindowRequest::TitleIntervals { .. } => panic!("unexpected title detail read"),
                 _ => {}
             }
         }
@@ -38,15 +40,26 @@ pub(super) fn trends(name: &str) -> Reply {
     })
 }
 
+mod first_visit;
 mod title_usage;
 
 #[gpui_kit::test]
 fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    for (enabled, expected) in [(true, SeriesKind::Web), (false, SeriesKind::App)] {
+    for (start, enabled) in [
+        (super::DataView::Detail, true),
+        (super::DataView::Detail, false),
+        (super::DataView::Overview, true),
+        (super::DataView::Overview, false),
+    ] {
+        let expected = if enabled {
+            SeriesKind::Web
+        } else {
+            SeriesKind::App
+        };
         let (client, messages) = Client::test_connection();
         client.navigation.set(super::MainNavigation {
-            data_view: super::DataView::Detail,
+            data_view: start,
             data_kind: SeriesKind::Web,
             ..Default::default()
         });
@@ -61,7 +74,9 @@ fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppC
             for message in messages.try_iter() {
                 if let FromWindow::Request(id, query) = message {
                     match *query {
-                        WindowRequest::HistoryModes(None) => mode = Some(id),
+                        WindowRequest::HistoryModes(None) => {
+                            assert!(mode.replace(id).is_none(), "duplicate mode request");
+                        }
                         WindowRequest::Trends(..) => {
                             panic!("requested trends before checking web availability")
                         }
@@ -71,7 +86,35 @@ fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppC
             }
             mode.unwrap()
         };
+        let answer_trends = |expected| {
+            let mut count = 0;
+            for message in messages.try_iter() {
+                if let FromWindow::Request(id, query) = message {
+                    match *query {
+                        WindowRequest::HistoryModes(_) => panic!("unexpected mode request"),
+                        WindowRequest::Trends(_, kind) => {
+                            assert_eq!(kind, expected);
+                            client.test_answer(id, trends("Fixture"));
+                            count += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(count, 2);
+        };
         cx.run_until_parked();
+        if start == super::DataView::Overview {
+            answer_trends(SeriesKind::App);
+            cx.run_until_parked();
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                win.within("data-view").click(("segment", 1usize), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        cx.update(|cx| page.update(cx, |data, cx| data.refresh(cx)));
         client.test_reject(mode_request(), RequestError::Busy);
         cx.run_until_parked();
         cx.update_window(handle, |_, win, cx| {
@@ -82,17 +125,7 @@ fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppC
         cx.run_until_parked();
         client.test_answer(mode_request(), Reply::HistoryModes(([0; 2], enabled)));
         cx.run_until_parked();
-        let mut queries = 0;
-        for message in messages.try_iter() {
-            if let FromWindow::Request(id, query) = message
-                && let WindowRequest::Trends(_, kind) = *query
-            {
-                assert_eq!(kind, expected);
-                client.test_answer(id, trends("Fixture"));
-                queries += 1;
-            }
-        }
-        assert_eq!(queries, 2);
+        answer_trends(expected);
         cx.run_until_parked();
         assert!(reads(&client, &messages).is_empty());
         cx.run_until_parked();
@@ -101,6 +134,12 @@ fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppC
             assert_eq!(page.read(cx).data_kind, expected);
         });
         assert_eq!(client.navigation.get().data_kind, SeriesKind::Web);
+        if start == super::DataView::Overview && enabled {
+            cx.update(|cx| page.update(cx, |data, cx| data.refresh(cx)));
+            client.test_answer(mode_request(), Reply::HistoryModes(([0; 2], false)));
+            cx.run_until_parked();
+            answer_trends(SeriesKind::App);
+        }
     }
 }
 
@@ -110,14 +149,6 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     let (client, requests) = Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     crate::features::today::tests::answer_empty_today(cx, &client, &requests);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let segment = |cx: &mut TestAppContext, group: &'static str, index: usize| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
@@ -133,7 +164,7 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
         })
         .unwrap()
     };
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "data.title");
     let pending = reads(&client, &requests);
     assert_eq!(pending.len(), 2);
     let Reply::Trends(mut data) = trends("Editor") else {
@@ -162,6 +193,21 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     assert!(has(cx, "trend-open-Editor"));
     cx.update_window(handle, |_, win, cx| {
         win.click_with_modifiers("series-Browser", gpui_kit::Modifiers { control: true, ..Default::default() }, cx);
+        let original_list = win.find("trend-objects").bounds();
+        for query in ["no-such-application", "EDITOR"] {
+            win.within("trend-search").click("input-state", cx);
+            win.input(query, cx);
+            win.render_frame(cx);
+            assert_eq!(win.find("trend-objects").bounds(), original_list);
+            assert_eq!(win.try_find("series-Editor").is_some(), query == "EDITOR");
+            assert!(win.try_find("series-Browser").is_none());
+            win.within("trend-search").click("clear", cx);
+            win.render_frame(cx);
+            assert_eq!(win.find("trend-objects").bounds(), original_list);
+            for row in ["series-Editor", "series-Browser"] {
+                assert_eq!(win.find(row).selected(), Some(true));
+            }
+        }
         let date = Local::now().date_naive();
         win.hover(SharedString::from(format!("selection-trend-{date}")), cx);
         win.render_frame(cx);
@@ -189,16 +235,49 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
         assert!(rows.iter().all(|(name, value)| name.right() < value.left()));
     })
     .unwrap();
-    for (width, height) in [(1080., 720.), (810., 540.), (1080., 720.)] {
+    for (width, height, scale) in [
+        (1080., 720., 1.),
+        (810., 540., 1.25),
+        (1600., 900., 1.5),
+        (1080., 720., 1.),
+    ] {
+        cx.simulate_window_scale_factor_change(handle, scale);
         cx.simulate_window_resize(handle, gpui_kit::size(px(width), px(height)));
+        cx.run_until_parked();
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
             let metrics = [0usize, 1, 2, 3].map(|i| win.find(("metric", i)).bounds());
+            let chart = win.find("selection-trend").bounds();
+            let list = win.find("trend-objects").bounds();
+            let search = win.find("trend-search").bounds();
+            assert!(chart.right() < list.left() && list.right() <= win.viewport_size().width);
+            assert!(search.bottom() <= list.top() && search.size.width > px(48.));
+            assert!((list.left() - search.left()).abs() <= px(1.));
+            assert!((list.right() - search.right()).abs() <= px(1.));
+            let ticks = [0usize, 1, 2, 3].map(|i| win.find(("trend-y-label", i)).bounds());
+            assert!(win.try_find(("trend-y-label", 4usize)).is_none());
+            assert!(
+                ticks
+                    .iter()
+                    .all(|tick| tick.size.height >= px(12.) && tick.size.width > px(12.))
+            );
+            assert!(
+                ticks
+                    .windows(2)
+                    .all(|pair| pair[0].left() == pair[1].left()
+                        && pair[0].bottom() <= pair[1].top())
+            );
+            assert!((metrics[0].left() - chart.left()).abs() <= px(1.));
+            assert!((metrics[3].right() - chart.right()).abs() <= px(1.));
+            assert!(metrics.iter().all(|metric| metric.bottom() <= chart.top()));
             assert!(
                 metrics
                     .windows(2)
-                    .all(|pair| pair[0].origin.y == pair[1].origin.y
-                        && pair[0].right() <= pair[1].origin.x)
+                    .all(
+                        |pair| (pair[0].center().y - pair[1].center().y).abs() <= px(1.)
+                            && pair[0].right() <= pair[1].origin.x + px(1.)
+                    ),
+                "{width} at {scale}x: {metrics:?}"
             );
             let date = Local::now().date_naive();
             let cell = |days| {
@@ -211,6 +290,11 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
             let first = cell(350);
             let last = cell(0);
             let neighbor = cell(343);
+            assert!(first.top() >= chart.bottom() && last.right() <= chart.right() + px(1.));
+            assert!(
+                last.right() - first.left() >= chart.size.width * 0.65,
+                "{width} {chart:?} {first:?} {last:?}"
+            );
             assert!(
                 first.size.width > px(3.) && first.size.height > px(3.),
                 "{first:?}"
@@ -239,14 +323,39 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     client.test_answer(pending[1], trends("Work"));
     cx.run_until_parked();
     assert!(has(cx, "trend-open-Editor"));
-    click(cx, "range-next");
+    let current_frame = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let today = Local::now().date_naive();
+            let bounds = [
+                win.find(("metric", 0usize)).bounds(),
+                win.find("selection-trend").bounds(),
+                win.find(SharedString::from(format!("trend-heat-{today}")))
+                    .bounds(),
+                win.find("data-detail-scroll").bounds(),
+                win.find("data-destination").bounds(),
+            ];
+            let metrics =
+                [0usize, 1, 2, 3].map(|i| win.find(("metric", i)).label().unwrap().to_owned());
+            assert!(win.find("open-range").value().is_some());
+            (
+                bounds,
+                metrics,
+                win.find("open-range").value().unwrap().to_owned(),
+            )
+        })
+        .unwrap()
+    };
+    let committed = current_frame(cx);
+    click_and_settle(cx, handle, "range-next");
+    assert_eq!(current_frame(cx), committed);
     let pending = reads(&client, &requests);
     assert_eq!(pending.len(), 1);
     client.test_reject(pending[0], RequestError::Busy);
     cx.run_until_parked();
     assert!(has(cx, "trend-open-Editor"));
     assert!(has(cx, "retry"));
-    click(cx, "retry");
+    click_and_settle(cx, handle, "retry");
     for id in reads(&client, &requests) {
         client.test_answer(id, trends("Writer"));
     }
@@ -254,8 +363,8 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     assert!(reads(&client, &requests).is_empty());
     cx.run_until_parked();
     assert!(has(cx, "trend-open-Writer"));
-    click(cx, "dashboard.title");
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    click_and_settle(cx, handle, "data.title");
     for id in reads(&client, &requests) {
         client.test_answer(id, trends("Editor"));
     }
@@ -263,20 +372,54 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     assert!(reads(&client, &requests).is_empty());
     cx.run_until_parked();
     assert!(has(cx, "trend-open-Editor"));
+    click_and_settle(cx, handle, "dashboard.title");
+    let impact = patina_activity_model::views::deletion::Impact {
+        target: patina_activity_model::views::deletion::Target::App("Editor".into()),
+        members: ["Editor".into()].into(),
+        links: Default::default(),
+        reminders: Vec::new(),
+    };
+    let deletion = client.delete_source("Editor".into(), false, Some(impact.clone()));
+    let id = requests
+        .try_iter()
+        .find_map(|m| match m {
+            FromWindow::Request(id, r)
+                if matches!(*r, WindowRequest::DeleteApplication(_, Some(_))) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    client.test_answer(id, Reply::Deletion(impact));
+    drop(deletion);
+    click_and_settle(cx, handle, "data.title");
+    assert!(!has(cx, "trend-open-Editor"));
+    let after_delete = reads(&client, &requests);
+    assert_eq!(after_delete.len(), 2);
+    for id in after_delete {
+        client.test_answer(id, trends("Viewer"));
+    }
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    assert!(has(cx, "trend-open-Viewer"));
+    assert!(!has(cx, "trend-open-Editor"));
     segment(cx, "data-view", 0);
     assert_eq!(client.navigation.get().data_view, super::DataView::Overview);
-    click(cx, "dashboard.title");
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "dashboard.title");
+    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, handle, "data.title");
     assert!(has(cx, "open-range"));
     assert!(!has(cx, "trend-open-Editor"));
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     drop(client.edit_app(
         "Editor".into(),
         patina_activity_model::AppEdit::Name("Updated".into()),
     ));
-    click(cx, "data.title");
+    click_and_settle(cx, handle, "data.title");
     assert!(!has(cx, "open-range"));
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     for id in reads(&client, &requests) {
         client.test_answer(id, trends("Late"));
     }

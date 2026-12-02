@@ -83,7 +83,7 @@ impl DataPage {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(false))
                 .collect();
-            entry.active.set(last);
+            entry.active = Rc::new(std::cell::Cell::new(last));
         }
         let focuses = entry.handles.clone();
         let active = entry.active.clone();
@@ -162,40 +162,7 @@ impl DataPage {
                 };
                 let owner = cx.entity().downgrade();
                 column.push(Some(HeatmapCell {
-                    state_key: format!("{}-{}-{date}", view.id, dates[0]).into(),
                     focus: focuses[i * 7 + row].clone(),
-                    focus_changed: {
-                        let active = active.clone();
-                        let owner = cx.entity().downgrade();
-                        Rc::new(move |cx| {
-                            active.set(i * 7 + row);
-                            let _ = owner.update(cx, |_, cx| cx.notify());
-                        })
-                    },
-                    tab_stop: active.get() == i * 7 + row,
-                    navigate: {
-                        let focuses = focuses.clone();
-                        let active = active.clone();
-                        let owner = cx.entity().downgrade();
-                        Rc::new(move |event, win, cx| {
-                            let key = event.keystroke.key.as_str();
-                            if !matches!(key, "left" | "right" | "up" | "down" | "home" | "end") {
-                                return false;
-                            }
-                            if let Some(next) = navigation_index(
-                                i * 7 + row,
-                                first,
-                                last,
-                                key,
-                                event.keystroke.modifiers.control,
-                            ) {
-                                active.set(next);
-                                win.focus(&focuses[next], cx);
-                                let _ = owner.update(cx, |_, cx| cx.notify());
-                            }
-                            true
-                        })
-                    },
                     future: if view.weekly {
                         future_week
                     } else {
@@ -238,15 +205,32 @@ impl DataPage {
             }
             columns.push(column);
         }
-        let weekdays = std::array::from_fn(|day| {
-            format_text(locale, "date.calendarWeekday", &[("day", day.to_string())])
-        });
+        let weekdays = crate::features::page_controls::weekday_labels(locale);
         div()
             .relative()
             .w_full()
             .min_w_0()
             .flex_none()
-            .child(heatmap_layout(view.id, months, weekdays, columns, c))
+            .child(heatmap_layout(
+                view.id,
+                months,
+                weekdays,
+                columns,
+                active,
+                Rc::new(move |index, event, win, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if !matches!(key, "left" | "right" | "up" | "down" | "home" | "end") {
+                        return false;
+                    }
+                    if let Some(next) =
+                        navigation_index(index, first, last, key, event.keystroke.modifiers.control)
+                    {
+                        win.focus(&focuses[next], cx);
+                    }
+                    true
+                }),
+                c,
+            ))
     }
 }
 

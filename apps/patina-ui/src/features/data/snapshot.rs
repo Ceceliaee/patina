@@ -3,8 +3,10 @@ use super::{
     range_picker::RangeSelection,
 };
 use chrono::{Local, NaiveDate};
+use futures::{FutureExt, future::LocalBoxFuture};
 use gpui_kit::{App, Context};
 use patina_activity_model::{Locale, SeriesKind, Trends};
+use patina_desktop_protocol::RequestError;
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +22,39 @@ pub(super) struct PanelRequest {
     pub(super) year: Option<i32>,
     trend: Query,
     heat: Query,
+}
+
+impl PanelRequest {
+    fn new(
+        detailed: bool,
+        selection: RangeSelection,
+        year: Option<i32>,
+        kind: SeriesKind,
+        today: NaiveDate,
+    ) -> Self {
+        let range = selection
+            .bounds(today)
+            .and_then(|(a, b)| noon(a).zip(noon(b)));
+        let (start, end) = heatmap_range(year, today);
+        Self {
+            detailed,
+            selection,
+            year,
+            trend: Query { range, kind },
+            heat: Query {
+                range: noon(start).zip(noon(end.min(today))),
+                kind,
+            },
+        }
+    }
+}
+
+type PanelRead = LocalBoxFuture<'static, Result<(Rc<Trends>, Rc<Trends>), RequestError>>;
+
+struct FirstOverview {
+    started: std::time::Instant,
+    request: PanelRequest,
+    read: PanelRead,
 }
 
 pub(super) struct DataFrame {
@@ -41,12 +76,58 @@ pub(super) struct FrameIcon {
 #[derive(Default)]
 pub(crate) struct DataCache {
     version: Option<(NaiveDate, Locale, u64)>,
+    first_overview: Option<FirstOverview>,
     entries: Vec<(Query, Rc<Trends>)>,
     pub(super) icons: IconCache,
     pub(super) titles: Option<super::titles::TitleFrame>,
 }
 
 impl DataCache {
+    pub(crate) fn prepare_first_visit(&mut self, client: &Client) {
+        if self.version.is_some() || client.navigation.get().data_view != super::DataView::Overview
+        {
+            return;
+        }
+        let stamp = version(client);
+        let request = PanelRequest::new(
+            false,
+            RangeSelection::INITIAL,
+            None,
+            SeriesKind::App,
+            stamp.0,
+        );
+        self.version = Some(stamp);
+        self.first_overview = Some(FirstOverview {
+            started: std::time::Instant::now(),
+            request,
+            read: self.read_panel(client, request, false),
+        });
+    }
+
+    fn read_panel(&self, client: &Client, request: PanelRequest, refresh: bool) -> PanelRead {
+        let fetch = |key: Query| {
+            let cached = self.get(key);
+            let read = (refresh || cached.is_none()).then(|| client.trends(key.range, key.kind));
+            async move {
+                match read {
+                    Some(read) => read.await.map(Rc::new),
+                    None => Ok(cached.expect("cached trends")),
+                }
+            }
+        };
+        let trend = fetch(request.trend);
+        let heat = (request.heat != request.trend).then(|| fetch(request.heat));
+        async move {
+            let trend = trend.await?;
+            let heat = match heat {
+                Some(read) => read.await?,
+                None => trend.clone(),
+            };
+            Ok((trend, heat))
+        }
+        .boxed_local()
+    }
+
     fn get(&self, key: Query) -> Option<Rc<Trends>> {
         self.entries
             .iter()
@@ -126,23 +207,10 @@ impl DataPage {
             (RangeTarget::Overview, SeriesKind::App, self.overview_year)
         };
         let selection = self.ranges[target as usize].selection;
-        let range = selection
-            .bounds(today)
-            .and_then(|(a, b)| noon(a).zip(noon(b)));
-        let (start, end) = heatmap_range(year, today);
-        Some(PanelRequest {
-            detailed,
-            selection,
-            year,
-            trend: Query { range, kind },
-            heat: Query {
-                range: noon(start).zip(noon(end.min(today))),
-                kind,
-            },
-        })
+        Some(PanelRequest::new(detailed, selection, year, kind, today))
     }
 
-    pub(super) fn load_panel(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    pub(super) fn load_panel(&mut self, mut refresh: bool, cx: &mut Context<Self>) {
         let stamp = version(&self.client);
         if self.cache.version != Some(stamp) {
             self.cache = DataCache {
@@ -158,6 +226,7 @@ impl DataPage {
             return;
         }
         self.titles.pending = None;
+        self.titles.detail = None;
         let Some(request) = self.panel_request(stamp.0) else {
             self.read = None;
             self.error = self.modes_read.is_none();
@@ -173,6 +242,22 @@ impl DataPage {
         }
         self.read = None;
         self.error = false;
+        let mut first = self
+            .cache
+            .first_overview
+            .take()
+            .filter(|f| f.request == request);
+        if let Some(prepared) = &mut first
+            && let Some(result) = prepared.read.as_mut().now_or_never()
+        {
+            if let Ok((trend, heat)) = result {
+                self.cache.store(request.trend, trend);
+                self.cache.store(request.heat, heat);
+                refresh &= prepared.started.elapsed() >= super::REFRESH_INTERVAL;
+            }
+            first = None;
+        }
+        let first = first.filter(|prepared| prepared.started.elapsed() < super::REFRESH_INTERVAL);
         let trend = self.cache.get(request.trend);
         let heat = self.cache.get(request.heat);
         if let (Some(trend), Some(heat)) = (&trend, &heat)
@@ -184,26 +269,15 @@ impl DataPage {
             }
         }
         let client = self.client.clone();
-        let fetch = |key: Query, cached: Option<Rc<Trends>>| {
-            let read = (refresh || cached.is_none()).then(|| client.trends(key.range, key.kind));
-            async move {
-                match read {
-                    Some(read) => read.await.map(Rc::new),
-                    None => Ok(cached.expect("cached trends")),
-                }
-            }
-        };
-        let trend = fetch(request.trend, trend);
-        let heat = (request.heat != request.trend).then(|| fetch(request.heat, heat));
+        let used_first_read = first.is_some();
+        let read = first
+            .map(|first| first.read)
+            .unwrap_or_else(|| self.cache.read_panel(&client, request, refresh));
         self.read = Some((
             request,
             cx.spawn(async move |view, cx| {
                 let result = async {
-                    let trend = trend.await?;
-                    let heat = match heat {
-                        Some(read) => read.await?,
-                        None => trend.clone(),
-                    };
+                    let (trend, heat) = read.await?;
                     if request.detailed
                         && let Ok(Some(read)) = view.update(cx, |this, cx| {
                             this.prepare_icons(request.trend.kind, &trend, cx)
@@ -211,12 +285,12 @@ impl DataPage {
                     {
                         read.await;
                     }
-                    Ok::<_, patina_desktop_protocol::RequestError>((trend, heat))
+                    Ok::<_, RequestError>((trend, heat))
                 }
                 .await;
                 let _ = view.update(cx, |this, cx| {
                     this.read = None;
-                    if version(&client) != stamp {
+                    if version(&client) != stamp || (used_first_read && result.is_err()) {
                         this.load_panel(true, cx);
                         return;
                     }

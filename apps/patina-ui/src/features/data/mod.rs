@@ -38,6 +38,7 @@ fn noon(date: NaiveDate) -> Option<i64> {
             .timestamp_millis(),
     )
 }
+const REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub(crate) struct OpenHistoryDay(pub i64);
 
 pub(crate) struct DataPage {
@@ -111,6 +112,16 @@ impl DataPage {
                 data_kind: kind,
                 ..current
             });
+        }
+        if detailed && current.data_view != DataView::Detail {
+            self.web_enabled = None;
+            self.modes_read = None;
+            self.read_detail_modes(cx);
+        }
+        if detailed && kind == SeriesKind::Web && self.modes_read.is_some() {
+            self.read = None;
+            cx.notify();
+            return;
         }
         self.load_panel(false, cx);
     }
@@ -225,9 +236,7 @@ impl DataPage {
         this.refresh(cx);
         this.refresh_timer = Some(cx.spawn_in(win, async move |view, cx| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(30))
-                    .await;
+                cx.background_executor().timer(REFRESH_INTERVAL).await;
                 if view
                     .update_in(cx, |this, win, cx| {
                         if win.is_window_active() {
@@ -249,8 +258,18 @@ impl DataPage {
         this
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.client.navigation.get().data_view == DataView::Titles {
-            self.load_panel(true, cx);
+        let nav = self.client.navigation.get();
+        if nav.data_view == DataView::Detail {
+            self.read_detail_modes(cx);
+            if nav.data_kind == SeriesKind::Web {
+                self.read = None;
+                return;
+            }
+        }
+        self.load_panel(true, cx);
+    }
+    fn read_detail_modes(&mut self, cx: &mut Context<Self>) {
+        if self.modes_read.is_some() {
             return;
         }
         let read = self.client.history_modes(None);
@@ -258,19 +277,18 @@ impl DataPage {
             let result = read.await;
             let _ = view.update(cx, |this, cx| {
                 this.modes_read = None;
-                let previous = this.detail_kind();
-                if let Ok((_, enabled)) = result {
-                    this.web_enabled = Some(enabled);
+                let nav = this.client.navigation.get();
+                if nav.data_view == DataView::Detail {
+                    let previous = this.web_enabled;
+                    this.web_enabled = result.ok().map(|(_, enabled)| enabled);
+                    if nav.data_kind == SeriesKind::Web {
+                        this.load_panel(true, cx);
+                    } else if previous != this.web_enabled {
+                        cx.notify();
+                    }
                 }
-                if this.client.navigation.get().data_view == DataView::Detail
-                    && (previous.is_none() || previous != this.detail_kind())
-                {
-                    this.load_panel(previous.is_none(), cx);
-                }
-                cx.notify();
             });
         }));
-        self.load_panel(true, cx);
     }
 }
 impl DataPage {
@@ -317,8 +335,10 @@ impl DataPage {
                 .gap(px(16.))
                 .child(
                     heading(tr("data.activityTrend"))
+                        .id("overview-trend-heading")
                         .flex_1()
-                        .whitespace_nowrap(),
+                        .whitespace_nowrap()
+                        .test_support(),
                 )
                 .child(
                     div()
@@ -420,7 +440,12 @@ impl DataPage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(heading(tr("data.activityHeatmap")).flex_1())
+                    .child(
+                        heading(tr("data.activityHeatmap"))
+                            .id("overview-heat-heading")
+                            .flex_1()
+                            .test_support(),
+                    )
                     .child({
                         let view = cx.weak_entity();
                         quietpro::segmented_with_medium_labels(
@@ -561,9 +586,6 @@ impl Render for DataPage {
                             this.select_titles(cx);
                         } else {
                             this.select_view(tab == DataView::Detail, cx);
-                            if current.data_view == DataView::Titles && this.web_enabled.is_none() {
-                                this.refresh(cx);
-                            }
                         }
                     }
                 });
@@ -593,38 +615,38 @@ impl Render for DataPage {
                 page
             };
         }
-        let mode_options = [
-            (SeriesKind::App, "data.destinationApp"),
-            (SeriesKind::Category, "data.destinationCategory"),
-            (SeriesKind::Web, "data.destinationWeb"),
-        ];
-        let view = cx.weak_entity();
-        let modes = quietpro::segmented_with_medium_labels(
-            ("destination-mode", tr("data.destinationMode")),
-            std::array::from_fn::<_, 3, _>(|i| {
-                let (kind, key) = mode_options[i];
-                (kind, tr(key), None, self.mode_focus[i].clone())
-            })
-            .into_iter()
-            .take(if self.web_enabled == Some(true) { 3 } else { 2 }),
-            quietpro::SegmentSelection {
-                displayed: self.data_kind,
-                requested: self.detail_kind().unwrap_or(self.data_kind),
-            },
-            true,
-            colors,
-            quietpro::ControlSize::Medium,
-            move |kind, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.select_panel(true, kind, cx);
-                });
-            },
-        );
-
         if self.frame.is_none() {
             return page;
         }
         let panel = if detailed {
+            let mode_options = [
+                (SeriesKind::App, "data.destinationApp"),
+                (SeriesKind::Category, "data.destinationCategory"),
+                (SeriesKind::Web, "data.destinationWeb"),
+            ];
+            let view = cx.weak_entity();
+            let modes = quietpro::segmented_with_medium_labels(
+                ("destination-mode", tr("data.destinationMode")),
+                std::array::from_fn::<_, 3, _>(|i| {
+                    let (kind, key) = mode_options[i];
+                    (kind, tr(key), None, self.mode_focus[i].clone())
+                })
+                .into_iter()
+                .take(if self.web_enabled == Some(true) { 3 } else { 2 }),
+                quietpro::SegmentSelection {
+                    displayed: self.data_kind,
+                    requested: self.detail_kind().unwrap_or(self.data_kind),
+                },
+                true,
+                colors,
+                quietpro::ControlSize::Medium,
+                move |kind, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.select_panel(true, kind, cx);
+                    });
+                },
+            );
+
             self.trend_panel(modes, colors, win, cx)
         } else {
             self.overview_panel(colors, win, cx)
@@ -641,7 +663,8 @@ impl Render for DataPage {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .child(panel),
+                .child(panel.test_support())
+                .test_support(),
         );
         if let Some(detail) = &self.detail {
             let view = cx.weak_entity();

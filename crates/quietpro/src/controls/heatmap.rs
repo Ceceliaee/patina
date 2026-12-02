@@ -3,30 +3,39 @@ use crate::{
     layout::{axis_label_width, chart_axis_labels},
 };
 use gpui_kit::{
-    base::{Align, Button, POPUP_PRIORITY, Placement, Positioner},
+    base::{Align, Button, POPUP_PRIORITY, Placement, Positioner, TestSupportExt},
     prelude::*,
     *,
 };
+use std::{cell::Cell, rc::Rc};
 
 pub const HEATMAP_CELL_SIZE: f32 = 12.;
 pub const HEATMAP_CELL_GAP: f32 = 4.;
 mod paint;
 
-struct CellState {
-    focus: FocusHandle,
-    bounds: Bounds<Pixels>,
-    hovered: bool,
-    focused: bool,
+struct GridState {
+    bounds: Box<[Cell<Bounds<Pixels>>]>,
+    hovered: Cell<Option<usize>>,
+    focused: Cell<Option<usize>>,
+    dismissed: Cell<bool>,
+    tab_stop: Rc<Cell<usize>>,
+}
+
+impl GridState {
+    fn new(slots: usize, tab_stop: Rc<Cell<usize>>) -> Self {
+        Self {
+            bounds: (0..slots).map(|_| Cell::default()).collect(),
+            hovered: Cell::new(None),
+            focused: Cell::new(None),
+            dismissed: Cell::new(false),
+            tab_stop,
+        }
+    }
 }
 
 /// An activity sample, not a general-purpose icon button.
-#[derive(IntoElement)]
 pub struct HeatmapCell {
-    pub state_key: SharedString,
-    pub tab_stop: bool,
     pub focus: FocusHandle,
-    pub focus_changed: std::rc::Rc<dyn Fn(&mut App)>,
-    pub navigate: Navigate,
     pub id: SharedString,
     pub label: String,
     pub description: String,
@@ -38,39 +47,14 @@ pub struct HeatmapCell {
 }
 
 type Activate = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-type Navigate = std::rc::Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
+type Navigate = Rc<dyn Fn(usize, &KeyDownEvent, &mut Window, &mut App) -> bool>;
 
-impl RenderOnce for HeatmapCell {
-    fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
-        let supplied_focus = self.focus.clone();
-        let focus_changed = self.focus_changed;
-        let state = win.use_keyed_state(self.state_key.clone(), cx, |win, cx| {
-            let focus = supplied_focus;
-            cx.on_focus(&focus, win, move |_, win, cx| {
-                let focus_changed = focus_changed.clone();
-                cx.defer_in(win, move |s: &mut CellState, _, cx| {
-                    s.focused = true;
-                    focus_changed(cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-            cx.on_blur(&focus, win, |_, win, cx| {
-                cx.defer_in(win, |s: &mut CellState, _, cx| {
-                    s.focused = false;
-                    cx.notify();
-                });
-            })
-            .detach();
-            CellState {
-                focus,
-                bounds: Bounds::default(),
-                hovered: false,
-                focused: false,
-            }
-        });
+impl HeatmapCell {
+    fn button(self, index: usize, state: &Rc<GridState>, navigate: Navigate) -> Button {
         let c = self.colors;
-        let active = self.enabled && (state.read(cx).hovered || state.read(cx).focused);
+        let active = self.enabled
+            && (state.hovered.get() == Some(index)
+                || (state.focused.get() == Some(index) && !state.dismissed.get()));
         let fill = if self.future {
             c.panel.blend(c.canvas.opacity(0.35))
         } else if self.intensity > 0. {
@@ -87,20 +71,19 @@ impl RenderOnce for HeatmapCell {
         } else {
             fill
         };
-        let focus = state.read(cx).focus.clone();
         let measure = state.clone();
         let hover = state.clone();
         let keys = state.clone();
         let activate = self.activate;
-        let navigate = self.navigate;
         let mut cell = Button::new(self.id.clone())
             .accessibility_id(self.id)
             .accessibility_label(self.label)
             .aria_description(self.description.clone())
             .disabled(!self.enabled)
-            .track_focus(&focus)
-            .tab_stop(self.tab_stop)
-            .relative()
+            .track_focus(&self.focus)
+            .tab_stop(state.tab_stop.get() == index)
+            .absolute()
+            .inset_0()
             .size_full()
             .flex_none()
             .p_0()
@@ -108,9 +91,7 @@ impl RenderOnce for HeatmapCell {
             .when(self.enabled, |s| s.cursor_pointer())
             .child(
                 canvas(
-                    move |bounds, _, cx| {
-                        measure.update(cx, |s, _| s.bounds = bounds);
-                    },
+                    move |bounds, _, _| measure.bounds[index].set(bounds),
                     move |bounds, (), window, cx| {
                         paint::cell(bounds, border, fill, window, cx);
                     },
@@ -119,22 +100,26 @@ impl RenderOnce for HeatmapCell {
                 .inset_0()
                 .size_full(),
             )
-            .on_hover(move |over, _, cx| {
-                hover.update(cx, |s, cx| {
-                    s.hovered = *over;
-                    cx.notify();
-                });
+            .on_hover(move |over, win, _| {
+                if *over {
+                    hover.hovered.set(Some(index));
+                } else if hover.hovered.get() == Some(index) {
+                    hover.hovered.set(None);
+                } else {
+                    return;
+                }
+                win.refresh();
             })
             .on_key_down(move |e, win, cx| {
-                if navigate(e, win, cx) {
+                if navigate(index, e, win, cx) {
                     cx.stop_propagation();
                 }
                 if e.keystroke.key == "escape" {
-                    keys.update(cx, |s, cx| {
-                        s.hovered = false;
-                        s.focused = false;
-                        cx.notify();
-                    });
+                    if keys.hovered.get() == Some(index) {
+                        keys.hovered.set(None);
+                    }
+                    keys.dismissed.set(true);
+                    win.refresh();
                     cx.stop_propagation();
                 }
             })
@@ -148,7 +133,7 @@ impl RenderOnce for HeatmapCell {
         if active {
             cell = cell.child(
                 deferred(
-                    Positioner::side(state.read(cx).bounds)
+                    Positioner::side(state.bounds[index].get())
                         .placement(Placement::Top)
                         .align(Align::Center)
                         .offset(px(8.))
@@ -156,6 +141,7 @@ impl RenderOnce for HeatmapCell {
                         .child(
                             crate::tooltip_surface(c)
                                 .id("heatmap-tooltip")
+                                .test_support()
                                 .role(Role::Tooltip)
                                 .aria_label(self.description.clone())
                                 .text_size(px(12.))
@@ -176,6 +162,8 @@ pub fn heatmap_layout(
     months: Vec<String>,
     weekdays: [String; 7],
     columns: Vec<Vec<Option<HeatmapCell>>>,
+    tab_stop: Rc<Cell<usize>>,
+    navigate: Navigate,
     c: Palette,
 ) -> impl IntoElement {
     HeatmapLayout {
@@ -183,6 +171,8 @@ pub fn heatmap_layout(
         months,
         weekdays,
         columns,
+        tab_stop,
+        navigate,
         colors: c,
     }
 }
@@ -193,18 +183,43 @@ struct HeatmapLayout {
     months: Vec<String>,
     weekdays: [String; 7],
     columns: Vec<Vec<Option<HeatmapCell>>>,
+    tab_stop: Rc<Cell<usize>>,
+    navigate: Navigate,
     colors: Palette,
 }
 
 impl RenderOnce for HeatmapLayout {
-    fn render(self, win: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             id,
             months,
             weekdays,
             columns,
+            tab_stop,
+            navigate,
             colors: c,
         } = self;
+        let slots = columns.len() * 7;
+        let grid = win.use_keyed_state(id.clone(), cx, |_, _| {
+            Rc::new(GridState::new(slots, tab_stop.clone()))
+        });
+        if !Rc::ptr_eq(&grid.read(cx).tab_stop, &tab_stop) {
+            grid.update(cx, |state, _| {
+                *state = Rc::new(GridState::new(slots, tab_stop))
+            });
+        }
+        let state = grid.read(cx).clone();
+        let focused = columns.iter().enumerate().find_map(|(week, days)| {
+            days.iter()
+                .position(|cell| cell.as_ref().is_some_and(|c| c.focus.is_focused(win)))
+                .map(|day| week * 7 + day)
+        });
+        if state.focused.replace(focused) != focused {
+            state.dismissed.set(false);
+            if let Some(index) = focused {
+                state.tab_stop.set(index);
+            }
+        }
         let weekday_width = weekdays
             .iter()
             .step_by(2)
@@ -256,11 +271,11 @@ impl RenderOnce for HeatmapLayout {
                         .child(label),
                 )
             });
-            let cells = columns.iter_mut().map(|week| {
+            let cells = columns.iter_mut().enumerate().map(|(week_index, week)| {
                 slot().aspect_square().children(
                     week.next()
                         .flatten()
-                        .map(|cell| div().absolute().inset_0().child(cell)),
+                        .map(|cell| cell.button(week_index * 7 + index, &state, navigate.clone())),
                 )
             });
             grid = grid.child(row().child(day_label).child(track().children(cells)));
