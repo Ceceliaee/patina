@@ -1,16 +1,21 @@
 use super::{Classification, ClassificationRules, Client, SourceIcon};
 use crate::features::source_icon::cache::{SiteIcons, read_apps};
 use chrono::{Local, NaiveDate};
-use gpui_kit::{App, Context};
+use futures::{FutureExt, future::LocalBoxFuture};
+use gpui_kit::{App, AppContext, Context, Entity, Window};
+use patina_desktop_protocol::RequestError;
 use patina_i18n::Locale;
 use std::{
     collections::{BTreeMap, BTreeSet},
     mem,
     rc::Rc,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 pub(super) type CardIcons = BTreeMap<String, Option<SourceIcon>>;
+type RulesRead = LocalBoxFuture<'static, Result<ClassificationRules, RequestError>>;
+const FIRST_READ_AGE: Duration = Duration::from_secs(30);
 
 #[cfg(all(test, feature = "test-support"))]
 #[path = "tests.rs"]
@@ -19,11 +24,34 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct ClassificationCache {
     version: Option<(NaiveDate, Locale, u64)>,
+    first_read: Option<(Instant, RulesRead)>,
     rules: Option<Rc<ClassificationRules>>,
     apps: Rc<CardIcons>,
     apps_verified: bool,
     pub(super) sites: SiteIcons,
     pub(super) web: bool,
+}
+
+pub(crate) struct PressedClassification {
+    started: Instant,
+    version: (NaiveDate, Locale, u64),
+    view: Entity<Classification>,
+}
+
+impl PressedClassification {
+    pub(crate) fn into_page(
+        self,
+        client: &Client,
+        win: &Window,
+        cx: &App,
+    ) -> Option<Entity<Classification>> {
+        let page = self.view.read(cx);
+        (self.started.elapsed() < FIRST_READ_AGE
+            && self.version == version(client)
+            && page.viewport_height == win.viewport_size().height
+            && !page.error)
+            .then_some(self.view)
+    }
 }
 
 fn version(client: &Client) -> (NaiveDate, Locale, u64) {
@@ -35,6 +63,40 @@ fn version(client: &Client) -> (NaiveDate, Locale, u64) {
 }
 
 impl ClassificationCache {
+    pub(crate) fn prepare_on_press(
+        &mut self,
+        client: Rc<Client>,
+        win: &mut Window,
+        cx: &mut App,
+    ) -> Option<PressedClassification> {
+        let version = version(&client);
+        if self.rules.is_some() && self.version == Some(version) {
+            return None;
+        }
+        let started = self
+            .first_read
+            .as_ref()
+            .filter(|(start, _)| self.version == Some(version) && start.elapsed() < FIRST_READ_AGE)
+            .map_or_else(Instant::now, |(start, _)| *start);
+        let cache = mem::take(self);
+        let view = cx.new(|cx| Classification::new(client, cache, win, cx));
+        Some(PressedClassification {
+            started,
+            version,
+            view,
+        })
+    }
+
+    pub(crate) fn prepare_first_visit(&mut self, client: &Client) {
+        if self.version.is_none() {
+            self.version = Some(version(client));
+            self.first_read = Some((
+                Instant::now(),
+                client.load_classification_rules().boxed_local(),
+            ));
+        }
+    }
+
     pub(super) fn for_client(self, client: &Client) -> Self {
         if self.version == Some(version(client)) {
             self
@@ -84,12 +146,18 @@ impl Classification {
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let stamp = version(&self.client);
-        let read = self.client.load_classification_rules();
+        let first_read = self.cache.first_read.take().filter(|(started, _)| {
+            self.cache.version == Some(stamp) && started.elapsed() < FIRST_READ_AGE
+        });
+        let prepared = first_read.is_some();
+        let read = first_read
+            .map(|(_, read)| read)
+            .unwrap_or_else(|| self.client.load_classification_rules().boxed_local());
         self.read = Some(cx.spawn(async move |view, cx| {
             let result = read.await;
             let _ = view.update(cx, |this, cx| {
                 this.read = None;
-                if stamp != version(&this.client) {
+                if stamp != version(&this.client) || (prepared && result.is_err()) {
                     this.reload(cx);
                     return;
                 }

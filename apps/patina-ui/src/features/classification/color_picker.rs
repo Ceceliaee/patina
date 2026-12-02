@@ -1,5 +1,6 @@
 use crate::client::Client;
 use gpui_kit::{
+    base::TestSupportExt,
     base::input::{InputAccessibility, InputEvent, InputState},
     prelude::*,
     *,
@@ -419,6 +420,7 @@ impl Render for ColorPicker {
         }
         quietpro::color_picker_surface(c)
             .id("color-editor")
+            .test_support()
             .role(Role::Group)
             .aria_label(tr("mapping.color"))
             .child(

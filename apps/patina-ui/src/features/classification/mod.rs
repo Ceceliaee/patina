@@ -7,7 +7,7 @@ mod layout;
 mod links;
 mod presentation;
 use presentation::CardIcons;
-pub(crate) use presentation::ClassificationCache;
+pub(crate) use presentation::{ClassificationCache, PressedClassification};
 mod web;
 
 use crate::features::source_icon::cache::SourceIcon;
@@ -260,6 +260,19 @@ impl Classification {
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.has_unsaved_changes(cx) || (self.busy && !self.saved_reload)
     }
+    pub(crate) fn saving(&self) -> bool {
+        self.busy && !self.saved_reload
+    }
+    pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
+        self.pending.clear();
+        self.web_draft = None;
+        self.web_group = None;
+        self.link_edits.clear();
+        self.category_edits.clear();
+        self.editing_name = None;
+        self.color_picker = None;
+        cx.notify();
+    }
     pub(crate) fn has_unsaved_changes(&self, cx: &App) -> bool {
         if self.saved_reload {
             return false;
@@ -392,6 +405,10 @@ impl Classification {
                         this.search.update(cx, |input, cx| input.focus(win, cx));
                         this.reload(cx);
                         cx.emit(crate::windows::main::Saved { show_toast: false });
+                        cx.emit(crate::windows::main::Feedback(text(
+                            this.client.locale.get(),
+                            "toast.cleanupSuccess",
+                        )));
                     } else {
                         this.delete_impact = Some(impact);
                     }
@@ -419,16 +436,7 @@ impl Render for Classification {
             .child(
                 text_button("cancel", tr("common.cancel"), c, can_apply)
                     .control_size(ControlSize::Large)
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.pending.clear();
-                        t.web_draft = None;
-                        t.web_group = None;
-                        t.link_edits.clear();
-                        t.category_edits.clear();
-                        t.editing_name = None;
-                        t.color_picker = None;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|t, _, _, cx| t.discard(cx))),
             )
             .child(
                 text_button("save", tr("common.save"), c, can_apply)
@@ -911,6 +919,7 @@ impl Render for Classification {
 }
 
 impl gpui_kit::EventEmitter<crate::windows::main::Saved> for Classification {}
+impl gpui_kit::EventEmitter<crate::windows::main::Feedback> for Classification {}
 
 impl Classification {
     fn rule_card(
