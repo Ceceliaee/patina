@@ -3,6 +3,13 @@ use patina_activity::{ExportDataRequest, StorageRequest as R};
 use patina_activity_model::views::storage::StorageReply;
 use serde_json::json;
 
+#[path = "storage/migration.rs"]
+mod migration;
+#[path = "storage/title_evidence.rs"]
+mod title_evidence;
+#[path = "storage/title_property.rs"]
+mod title_property;
+
 macro_rules! response {
     ($value:expr, $kind:ident) => {
         match $value {
@@ -213,6 +220,18 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         assert!(path.metadata()?.len() > 0);
     }
     assert!(request(R::Backup(db.clone())).is_err());
+    assert!(request(R::Backup(".".into()))
+        .err()
+        .expect("the current working directory is not a file-picker destination")
+        .to_string()
+        .contains("absolute"));
+    assert_eq!(
+        request(R::Backup(root.path().to_owned()))
+            .err()
+            .expect("directory cannot receive a snapshot")
+            .to_string(),
+        "backup target must name a file"
+    );
     let archive = root.path().join("snapshot.zip");
     request(R::Backup(archive.clone()))?;
     request(R::DeleteBatch(id.clone()))?;
@@ -368,13 +387,23 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
 #[test]
 #[ignore = "Windows Credential Manager and loopback WebDAV fixture"]
 fn storage_webdav_round_trip() -> Result<(), Error> {
+    storage_webdav_fixture(false)
+}
+
+#[test]
+#[ignore = "Windows Credential Manager and a full-size SQLite backup over loopback"]
+fn large_snapshot_webdav_upload_and_preview() -> Result<(), Error> {
+    storage_webdav_fixture(true)
+}
+
+fn storage_webdav_fixture(large: bool) -> Result<(), Error> {
     use std::{
         collections::HashMap,
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
         sync::{
             atomic::{AtomicBool, Ordering},
-            Arc,
+            Arc, Mutex,
         },
         time::Duration,
     };
@@ -388,6 +417,8 @@ fn storage_webdav_round_trip() -> Result<(), Error> {
     listener.set_nonblocking(true)?;
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
+    let scheduled_digest = Arc::new(Mutex::new(None::<String>));
+    let served_digest = scheduled_digest.clone();
     let server = std::thread::spawn(move || -> std::io::Result<()> {
         let mut objects = HashMap::<String, Vec<u8>>::new();
         while !stop.load(Ordering::Acquire) {
@@ -420,7 +451,7 @@ fn storage_webdav_round_trip() -> Result<(), Error> {
                         length = v.trim().parse().unwrap();
                     }
                     if k.eq_ignore_ascii_case("authorization") {
-                        credential = v.trim() == "Basic Zml4dHVyZTpmaXh0dXJlLXNlY3JldA==";
+                        credential = v.trim() == "Basic Zml4dHVyZTogIGZpeHR1cmUtc2VjcmV0ICA=";
                     }
                     if k.eq_ignore_ascii_case("if-none-match") {
                         create_only = v.trim() == "*";
@@ -447,6 +478,14 @@ fn storage_webdav_round_trip() -> Result<(), Error> {
                         ("201 Created", vec![])
                     }
                     "GET" => match objects.get(&path) {
+                        Some(value) if path.ends_with("/backup-index.json") => {
+                            let mut index: serde_json::Value = serde_json::from_slice(value)?;
+                            if let Some(hash) = served_digest.lock().unwrap().as_ref() {
+                                index["backups"][0]["origin"] = "scheduled".into();
+                                index["backups"][0]["archiveSha256"] = hash.clone().into();
+                            }
+                            ("200 OK", serde_json::to_vec(&index)?)
+                        }
                         Some(value) => ("200 OK", value.clone()),
                         None => ("404 Not Found", vec![]),
                     },
@@ -476,11 +515,15 @@ fn storage_webdav_round_trip() -> Result<(), Error> {
     );
     let request = |r| rt.block_on(storage.request(r));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), Error> {
+        if large {
+            rt.block_on(sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<512)
+                INSERT INTO icon_cache(exe_name,icon_base64,last_updated) SELECT 'large-'||i||'.exe',hex(zeroblob(524288)),1 FROM n").execute(&pool))?;
+        }
         request(R::DavSave {
             url: format!("http://{address}"),
             username: "fixture".into(),
             directory: "/backup".into(),
-            password: Some("fixture-secret".into()),
+            password: Some("  fixture-secret  ".into()),
         })?;
         request(R::DavTest {
             url: format!("http://{address}"),
@@ -499,16 +542,81 @@ fn storage_webdav_round_trip() -> Result<(), Error> {
             Err(patina_activity::ActivityError::Conflict(_))
         ));
         let uploaded = response!(request(upload("/backup"))?, DavUpload);
-        assert!(matches!(
-            request(upload("/backup")),
-            Err(patina_activity::ActivityError::Conflict(_))
-        ));
+        if !large {
+            assert!(matches!(
+                request(upload("/backup")),
+                Err(patina_activity::ActivityError::Conflict(_))
+            ));
+        }
         assert!(uploaded.index_updated, "{:?}", uploaded.index_message);
         let list = response!(request(R::DavList)?, DavList);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].file_name, "Fixture snapshot.zip");
         let preview = response!(request(R::DavDownload(list[0].id.clone()))?, Restore);
         assert!(preview.preview.restore_supported);
+        if !large {
+            let hash = preview.preview.hash.to_ascii_uppercase();
+            *scheduled_digest.lock().unwrap() = Some(hash.clone());
+            let verified = response!(request(R::DavDownload(list[0].id.clone()))?, Restore);
+            assert!(verified.preview.hash.eq_ignore_ascii_case(&hash));
+            for index in [0, 31, 63] {
+                let mut wrong = hash.clone();
+                let replacement = if wrong.as_bytes()[index] == b'0' {
+                    "1"
+                } else {
+                    "0"
+                };
+                wrong.replace_range(index..index + 1, replacement);
+                *scheduled_digest.lock().unwrap() = Some(wrong);
+                let rejected = request(R::DavDownload(list[0].id.clone()));
+                assert!(
+                    matches!(rejected, Err(error) if error.to_string().contains("remote backup checksum mismatch"))
+                );
+            }
+
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let save = |user: &str| R::DavSave {
+                    url: format!("http://{address}"),
+                    username: user.into(),
+                    directory: "/backup".into(),
+                    password: Some(format!("  {user}-secret  ")),
+                };
+                request(save("previous"))?;
+                let [first, second, third] = order.map(|action| match action {
+                    0 => save("replacement"),
+                    1 => R::DavClear,
+                    _ => R::DavInfo,
+                });
+                let (a, b, c) = rt.block_on(async {
+                    tokio::join!(biased; storage.request(first), storage.request(second), storage.request(third))
+                });
+                for reply in [a, b, c] {
+                    let state = response!(reply?, DavConfig);
+                    assert_eq!(state.has_secret, state.config.is_some());
+                }
+                let final_state = response!(request(R::DavInfo)?, DavConfig);
+                let secret = response!(request(R::DavReveal(0))?, Text);
+                let expected = final_state.config.map(|config| {
+                    assert_eq!(config.username, "replacement");
+                    "  replacement-secret  ".to_owned()
+                });
+                assert_eq!(secret, expected, "{order:?}");
+            }
+        }
+        if large {
+            let mut zip = zip::ZipArchive::new(fs::File::open(preview.file_path)?)?;
+            let compact = zip.by_name("database/patina.db")?.size();
+            assert!(compact > 512 * 1024 * 1024);
+            assert_eq!(preview.preview.icon_cache_count, 512);
+            eprintln!("WebDAV compact={compact} zip={}", list[0].size_bytes);
+        }
         Ok(())
     }));
     let cleared = request(R::DavClear);
