@@ -15,6 +15,11 @@ const FEEDBACK: &str = "https://github.com/Ceceliaee/patina/issues/new/choose";
 const SUPPORT: &str = "https://ko-fi.com/ceceliaee";
 mod dialogs;
 
+pub(crate) type StatusRead = futures::future::LocalBoxFuture<
+    'static,
+    Result<Snapshot, patina_desktop_protocol::RequestError>,
+>;
+
 fn update_button(
     id: &'static str,
     caption: String,
@@ -55,6 +60,7 @@ impl About {
     pub(crate) fn new(
         client: Rc<Client>,
         status: Option<Snapshot>,
+        read: Option<StatusRead>,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -73,7 +79,8 @@ impl About {
             link_error: None,
             badge: None,
         };
-        view.update_request(Request::Status, win, cx);
+        let read = read.unwrap_or_else(|| Box::pin(view.client.update(Request::Status)));
+        view.watch_update(Request::Status, read, win, cx);
         view
     }
     pub(crate) fn ready_to_present(&self) -> bool {
@@ -153,7 +160,6 @@ impl About {
         cx.notify();
     }
     fn update_request(&mut self, request: Request, win: &mut Window, cx: &mut Context<Self>) {
-        let client = self.client.clone();
         self.install_error = false;
         if matches!(request, Request::Check) && matches!(self.dialog, Some(DialogKind::Update)) {
             self.dismiss(win, cx);
@@ -165,59 +171,111 @@ impl About {
                     status.release = None;
                     status.received_bytes = 0;
                 }
-                Request::Download => status.phase = Phase::Downloading,
+                Request::Download => {
+                    status.phase = Phase::Downloading;
+                    status.received_bytes = 0;
+                }
                 Request::Status => {}
             }
         }
-        let read = client.update(request);
+        let read = Box::pin(self.client.update(request));
+        self.watch_update(request, read, win, cx);
+    }
+    fn watch_update(
+        &mut self,
+        request: Request,
+        mut read: StatusRead,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use futures::FutureExt;
+
+        let mut pending = if let Some(result) = read.as_mut().now_or_never() {
+            if !self.apply_update(request, result, win, cx) {
+                self.update_task = None;
+                return;
+            }
+            None
+        } else {
+            Some(read)
+        };
+        let client = self.client.clone();
         self.update_task = Some(cx.spawn_in(win, async move |view, cx| {
-            let mut result = read.await;
             loop {
-                let busy = result
-                    .as_ref()
-                    .is_ok_and(|s| matches!(s.phase, Phase::Checking | Phase::Downloading));
-                if view
-                    .update_in(cx, |t, win, cx| {
-                        match result {
-                            Ok(snapshot) => t.status = Some(snapshot),
-                            Err(_)
-                                if matches!(request, Request::Status)
-                                    && t.settled_status().is_some() =>
-                            {
-                                return;
-                            }
-                            Err(error) => {
-                                let status = t.status.get_or_insert_with(|| {
-                                    Snapshot::idle(env!("CARGO_PKG_VERSION"))
-                                });
-                                status.phase = Phase::Failed;
-                                status.error = Some(error.to_string());
-                            }
-                        }
-                        if matches!(request, Request::Check)
-                            && t.dialog.is_none()
-                            && t.status.as_ref().is_some_and(|s| {
-                                matches!(s.phase, Phase::Available | Phase::Failed)
-                            })
-                        {
-                            t.show(DialogKind::Update, win, cx);
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
+                let result = match pending.take() {
+                    Some(read) => read.await,
+                    None => {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(300))
+                            .await;
+                        client.update(Request::Status).await
+                    }
+                };
+                if !view
+                    .update_in(cx, |t, win, cx| t.apply_update(request, result, win, cx))
+                    .unwrap_or(false)
                 {
                     break;
                 }
-                if !busy {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(300))
-                    .await;
-                result = client.update(Request::Status).await;
             }
         }));
         cx.notify();
+    }
+    fn apply_update(
+        &mut self,
+        request: Request,
+        result: Result<Snapshot, patina_desktop_protocol::RequestError>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let busy = result
+            .as_ref()
+            .is_ok_and(|s| matches!(s.phase, Phase::Checking | Phase::Downloading));
+        match result {
+            Ok(snapshot) => self.status = Some(snapshot),
+            Err(_) if matches!(request, Request::Status) && self.settled_status().is_some() => {
+                return false;
+            }
+            Err(error) => {
+                let status = self
+                    .status
+                    .get_or_insert_with(|| Snapshot::idle(env!("CARGO_PKG_VERSION")));
+                status.phase = Phase::Failed;
+                status.error = Some(error.to_string());
+            }
+        }
+        if matches!(request, Request::Check)
+            && self.dialog.is_none()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| matches!(s.phase, Phase::Available | Phase::Failed))
+        {
+            self.show(DialogKind::Update, win, cx);
+        }
+        cx.notify();
+        busy
+    }
+    fn manual_download_button(
+        &self,
+        id: &'static str,
+        status: &Snapshot,
+        c: quietpro::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::base::Button {
+        let url = status.release.as_ref().map_or_else(
+            || format!("{RELEASES}/latest"),
+            |release| release.url.clone(),
+        );
+        update_button(
+            id,
+            text(self.client.locale.get(), "update.manualDownload"),
+            c,
+            !self.opening,
+        )
+        .on_click(cx.listener(move |s, _, w, cx| {
+            s.external(url.clone(), "update.genericErrorDetail", false, w, cx)
+        }))
     }
     fn ask_install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.return_focus = win.focused(cx);
@@ -434,7 +492,7 @@ impl Render for About {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(heading(tr("update.appUpdate")).flex_none())
-                                    .child(label(status).min_w_0().truncate()),
+                                    .child(label(status).min_w_0().truncate().test_support()),
                             )
                             .when(
                                 snapshot.phase == Phase::Downloading
@@ -474,29 +532,7 @@ impl Render for About {
                         )
                     })
                     .when(snapshot.phase == Phase::Failed || self.install_error, |s| {
-                        let url = snapshot.release.as_ref().map_or_else(
-                            || format!("{RELEASES}/latest"),
-                            |release| release.url.clone(),
-                        );
-                        s.child(
-                            update_button(
-                                "downloads",
-                                tr("update.manualDownload"),
-                                c,
-                                !self.opening,
-                            )
-                            .on_click(cx.listener(
-                                move |s, _, w, cx| {
-                                    s.external(
-                                        url.clone(),
-                                        "update.genericErrorDetail",
-                                        false,
-                                        w,
-                                        cx,
-                                    )
-                                },
-                            )),
-                        )
+                        s.child(self.manual_download_button("downloads", snapshot, c, cx))
                     })
                     .test_support(),
             );

@@ -81,43 +81,40 @@ impl About {
     pub(super) fn progress(&self, status: &Snapshot, c: quietpro::Palette) -> Div {
         let tr = |key| text(self.client.locale.get(), key);
         let size = status.release.as_ref().map_or(0, |r| r.size);
-        let percent = if size > 0 {
-            (status.received_bytes as f64 / size as f64).clamp(0., 1.) as f32
-        } else {
-            0.
-        };
+        let percent = (size > 0 && status.received_bytes > 0)
+            .then(|| (status.received_bytes as f64 / size as f64).min(1.) as f32);
         div()
             .flex()
             .flex_col()
             .gap(px(4.))
             .w_full()
-            .child(label(if size == 0 {
-                tr("update.progressPending")
-            } else {
-                format!(
+            .child(label(match percent {
+                None => tr("update.progressPending"),
+                Some(fraction) => format!(
                     "{:.0}% ･ {:.1} / {:.1} MiB",
-                    percent * 100.,
+                    fraction * 100.,
                     status.received_bytes as f64 / 1048576.,
                     size as f64 / 1048576.
-                )
+                ),
             }))
             .child(
                 div()
                     .id("update-progress")
                     .role(Role::ProgressIndicator)
                     .aria_label(tr("update.downloading"))
-                    .aria_value(format!("{:.0}%", percent * 100.))
                     .h(px(6.))
                     .w_full()
                     .bg(c.track)
                     .rounded_full()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(percent))
-                            .bg(c.secondary)
-                            .rounded_full(),
-                    )
+                    .when_some(percent, |bar, fraction| {
+                        bar.aria_value(format!("{:.0}%", fraction * 100.)).child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .bg(c.secondary)
+                                .rounded_full(),
+                        )
+                    })
                     .test_support(),
             )
     }
@@ -190,7 +187,15 @@ impl About {
                 Phase::Failed => "update.checkErrorDetail",
                 _ => "update.dialogAvailableDetail",
             };
-            body = body.child(label(tr(detail)));
+            body = body.child(label(tr(detail)).test_support());
+            if status.phase == Phase::Failed || self.install_error {
+                body = body.child(div().flex().child(self.manual_download_button(
+                    "manual-dialog-download",
+                    status,
+                    c,
+                    cx,
+                )));
+            }
             if status.phase == Phase::Downloading {
                 body = body.child(self.progress(status, c));
             }
@@ -211,7 +216,7 @@ impl About {
             if self.install_error
                 && let Some(error) = &status.error
             {
-                body = body.child(label(error.clone()).text_color(c.danger));
+                body = body.child(label(error.clone()).text_color(c.danger).test_support());
             }
             content = content.child(
                 div()
@@ -396,5 +401,46 @@ impl About {
             cx,
         )
         .close_on_escape(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Locale, localized_notes};
+
+    #[test]
+    fn tagged_release_notes_select_one_available_language() {
+        for &locale in Locale::ALL {
+            for (raw, expected) in [
+                ("", None),
+                (" \t\n", None),
+                ("  Legacy note  ", Some("  Legacy note  ")),
+                ("en-US:  Older English feed  ", Some("Older English feed")),
+            ] {
+                assert_eq!(localized_notes(raw, locale), expected, "{locale:?} {raw:?}");
+            }
+            for chinese in ["", "中文说明"] {
+                for english in ["", "Release notes"] {
+                    let preferred = if locale == Locale::ZhCn {
+                        [chinese, english]
+                    } else {
+                        [english, chinese]
+                    };
+                    let expected = preferred.into_iter().find(|text| !text.is_empty());
+                    for newline in ["\n", "\r\n"] {
+                        for padding in ["", "  "] {
+                            let tagged = format!(
+                                "zh-CN:{padding}{chinese}{padding}{newline}en-US:{padding}{english}{padding}"
+                            );
+                            assert_eq!(
+                                localized_notes(&tagged, locale),
+                                expected,
+                                "{locale:?} {tagged:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
