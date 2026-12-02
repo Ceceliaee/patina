@@ -600,6 +600,24 @@ fn is_disabled(v: &RegValue<'_>) -> io::Result<bool> {
 
 #[test]
 fn startup_approval_requires_a_recognized_binary_record() {
+    for flag in 0..=u8::MAX {
+        for stamp in [0, 0xa5] {
+            let mut bytes = [0; 12];
+            bytes[0] = flag;
+            bytes[4..].fill(stamp);
+            let record = RegValue {
+                vtype: REG_BINARY,
+                bytes: bytes.as_slice().into(),
+            };
+            let expected = match flag {
+                0 if stamp == 0 => Some(false),
+                2 | 6 => Some(false),
+                3 | 7 => Some(true),
+                _ => None,
+            };
+            assert_eq!(is_disabled(&record).ok(), expected, "{flag} {stamp}");
+        }
+    }
     for (bytes, expected) in [
         (vec![0; 12], Some(false)),
         (vec![0; 11], None),
@@ -619,6 +637,41 @@ fn startup_approval_requires_a_recognized_binary_record() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn equivalent_login_commands_require_the_same_installation_and_profile() -> io::Result<()> {
+    let scratch = tempfile::tempdir()?;
+    for folder in ["short", "Example With Spaces", "资料"] {
+        let parent = scratch.path().join(folder);
+        std::fs::create_dir_all(parent.join(super::PROFILE_DIRECTORY))?;
+        let root = super::profile_root(Some(&parent), super::ProfileUse::Inspect)?;
+        let entry = LoginEntry::new(&root, Some(&parent))?;
+        let alternate = scratch.path().join("different installation.exe");
+        let foreign_parent = scratch.path().join("other profile");
+        for (exe, same_executable) in [(&entry.exe, true), (&alternate, false)] {
+            for (profile, same_profile) in [(&parent, true), (&foreign_parent, false)] {
+                let exe = exe.display();
+                let profile = profile.display();
+                for arguments in [
+                    format!(r#"-a "{profile}""#),
+                    format!(r#"--autostart --profile-parent "{profile}""#),
+                    format!(r#"--profile-parent "{profile}" "--autostart""#),
+                ] {
+                    let command = format!(r#""{exe}" {arguments}"#);
+                    assert_eq!(
+                        entry.owns_previous(OsStr::new(&command), false),
+                        same_executable && same_profile
+                    );
+                    assert!(!entry.owns_previous(OsStr::new(&format!("{command} --main")), false));
+                }
+            }
+        }
+        assert!(!foreign_parent.exists());
+        assert_eq!(entry.name.encode_utf16().count(), 17);
+        assert_eq!(command_arguments(&entry.command).len(), 3);
+    }
+    Ok(())
 }
 
 fn delete(path: &str, name: &str) -> io::Result<()> {

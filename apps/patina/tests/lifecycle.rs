@@ -23,7 +23,8 @@ use windows::{
                 IUIAutomationElement, IUIAutomationTogglePattern, UIA_TogglePatternId,
             },
             WindowsAndMessaging::{
-                FindWindowExW, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
+                FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+                SW_MINIMIZE, ShowWindowAsync, WM_COMMAND,
             },
         },
     },
@@ -504,6 +505,43 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
             .fetch_all(&mut db),
     )?;
     assert_eq!(writes, ["category"]);
+    drop(lock()?);
+    let mut restarted = launch(root.path())?;
+    let new_owner = restarted.0.id();
+    let fresh_tray = wait("new resident after explicit quit", || {
+        window(new_owner, w!("Patina Tray"))
+    })?;
+    let fresh = wait("restarted window reads the committed setting", || {
+        let fresh = children::find(new_owner, |pid| window(pid, w!("Patina")))?;
+        named(fresh, "Show total activity").map(|_| fresh)
+    })?;
+    unsafe { ShowWindowAsync(fresh, SW_MINIMIZE).ok()? };
+    wait("window minimized on the private desktop", || {
+        unsafe { IsIconic(fresh).as_bool() }.then_some(())
+    })?;
+    let mut restore = launch(root.path())?;
+    assert!(
+        wait("forwarded request to restore Today", || restore
+            .0
+            .try_wait()
+            .ok()
+            .flatten())?
+        .success()
+    );
+    wait("same window restored with its saved state", || {
+        (unsafe { IsWindowVisible(fresh).as_bool() && !IsIconic(fresh).as_bool() })
+            .then(|| named(fresh, "Show total activity"))
+            .flatten()
+    })?;
+    unsafe { PostMessageW(Some(fresh_tray), WM_COMMAND, WPARAM(2), LPARAM(0))? };
+    assert!(
+        wait("restarted resident exited", || restarted
+            .0
+            .try_wait()
+            .ok()
+            .flatten())?
+        .success()
+    );
     drop(lock()?);
     Ok(())
 }
