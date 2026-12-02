@@ -186,32 +186,38 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/setup-nsis.ps1
 
+      - name: Verify Direct3D textures and idle probe resources
+        shell: pwsh
+        run: |
+          . ./.github/scripts/native-test.ps1
+          Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::first_pages_fit_the_tile_and_later_pages_use_the_full_size '--' --exact --test-threads=1
+          Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::test_remove_deallocates_tile_space_for_reuse '--' --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test resources idle_metadata_workers_release_resources_and_serve_the_first_new_request '--' --ignored --exact --test-threads=1
+
       - name: Verify update interactions and installer lifecycle
         shell: pwsh
         run: |
+          . ./.github/scripts/native-test.ps1
           $env:PATINA_TEST_MAKENSIS = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
-          cargo test --locked -p patina --features distribution,native-tests --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Fresh install login preference failed" }
+          Invoke-NativeTest --locked -p patina --features distribution,native-tests --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out '--' --ignored --exact --test-threads=1
           cargo build --locked -p patina --bin patina
           if ($LASTEXITCODE -ne 0) { throw "Desktop program build failed" }
-          foreach ($case in @("tools::plugin_home_and_reminder_preferences_keep_keyboard_selections", "tools::mini_opens_the_selected_tool_and_keeps_dirty_settings", "tools::in_window_reminder_uses_the_selected_delivery", "tools::separate_reminder_survives_window_release")) {
-            cargo test --locked -p patina --features native-tests --test pages $case -- --ignored --exact --test-threads=1
-            if ($LASTEXITCODE -ne 0) { throw "Native tool interaction failed: $case" }
+          foreach ($case in @(
+            "page_header_layout",
+            "classification_draft_survives_system_close_and_discard_keeps_recording",
+            "tools::plugin_home_and_reminder_preferences_keep_keyboard_selections",
+            "tools::mini_opens_the_selected_tool_and_keeps_dirty_settings",
+            "tools::in_window_reminder_uses_the_selected_delivery",
+            "tools::separate_reminder_survives_window_release"
+          )) {
+            Invoke-NativeTest --locked -p patina --features native-tests --test pages $case '--' --ignored --exact --test-threads=1
           }
-          cargo test --locked -p patina --features native-tests --test pages resident::settings_compensate_and_reopen -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Native settings recovery failed" }
-          cargo test --locked -p patina --features native-tests --test pages resident::equivalent_default_login_entries -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Default login registration failed" }
-          cargo test --locked -p patina --features native-tests --lib login::interrupted_cleanup_preserves_both_commands_and_can_retry -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Login entry migration failed" }
-          cargo test --locked -p patina --features native-tests --test today mini::top_dock_pin_keyboard_and_reopen -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Native Mini placement failed" }
-          cargo test --locked -p patina --features native-tests --test lifecycle -- --ignored --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Desktop process recovery failed" }
-          cargo test --locked -p patina --features ci-update-acceptance --test updater native_update_download_confirmation_and_navigation -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Native update interaction test failed" }
-          cargo test --locked -p patina-updater --features native-tests --test installer native_install_upgrade_shutdown_and_uninstall -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Installer lifecycle test failed" }
+          Invoke-NativeTest --locked -p patina --features native-tests --test pages resident::settings_compensate_and_reopen '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test pages resident::equivalent_default_login_entries '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --lib login::interrupted_cleanup_preserves_both_commands_and_can_retry '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test today mini::top_dock_pin_keyboard_and_reopen '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test lifecycle '--' --ignored --test-threads=1
+          Invoke-NativeTest --locked -p patina --features ci-update-acceptance --test updater native_update_download_confirmation_and_navigation '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer native_install_upgrade_shutdown_and_uninstall '--' --ignored --exact --test-threads=1
           $env:PATINA_TEST_RELEASE_BIN_DIR = (Resolve-Path 'target/debug').Path
-          cargo test --locked -p patina-updater --features native-tests --test installer handoff::published_profile_copy_survives_install_upgrade_and_uninstall -- --ignored --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Historical profile handoff failed" }
+          Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer handoff::published_profile_copy_survives_install_upgrade_and_uninstall '--' --ignored --exact --test-threads=1
