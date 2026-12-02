@@ -778,13 +778,24 @@ fn compile(package: &Package) -> Result<Plugin, String> {
     let manifest = extism::Manifest::new([Wasm::data(package.validated_wasm()?)])
         .with_memory_max(256)
         .with_timeout(Duration::from_millis(250));
-    PluginBuilder::new(manifest)
+    // Keep the compiled instance in the host after its compilation workers exit.
+    let workers = rayon::ThreadPoolBuilder::new()
+        .thread_name(|index| format!("patina-wasm-{index}"))
+        .build();
+    if workers.is_err() {
+        config.parallel_compilation(false);
+    }
+    let builder = PluginBuilder::new(manifest)
         .with_wasmtime_config(config)
         .with_cache_disabled()
         .with_wasi(false)
-        .with_fuel_limit(5_000_000)
-        .build()
-        .map_err(|e| e.to_string())
+        .with_fuel_limit(5_000_000);
+    let compiled = match workers {
+        Ok(pool) => pool.install(|| builder.compile()),
+        Err(_) => builder.compile(),
+    }
+    .map_err(|error| error.to_string())?;
+    Plugin::new_from_compiled(&compiled).map_err(|error| error.to_string())
 }
 
 struct LoadedPlugin {

@@ -5317,6 +5317,7 @@ dependencies = [
  "base64 0.22.1",
  "extism",
  "patina-plugin-sdk",
+ "rayon",
  "ring",
  "serde",
  "serde_json",

@@ -7,6 +7,8 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bin=patina=delayimp.lib");
         for dll in [
+            "comctl32.dll",
+            "crypt32.dll",
             "d3d11.dll",
             "d3dcompiler_47.dll",
             "dcomp.dll",
@@ -14,8 +16,14 @@ fn main() {
             "dwmapi.dll",
             "dxgi.dll",
             "icuuc.dll",
+            "imm32.dll",
             "uiautomationcore.dll",
+            "userenv.dll",
+            "version.dll",
+            "winhttp.dll",
             "winmm.dll",
+            "ws2_32.dll",
+            "wtsapi32.dll",
         ] {
             println!("cargo:rustc-link-arg-bin=patina=/DELAYLOAD:{dll}");
         }

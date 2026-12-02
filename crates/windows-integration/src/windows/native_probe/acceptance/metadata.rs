@@ -1,7 +1,6 @@
 use super::*;
 
-/// Exercise both optional metadata lanes and one continuously needed lane
-/// across a real minute of inactivity, then repeat the same requests.
+/// Check metadata results and process identity across the idle deadline.
 pub fn verify_idle_metadata(executable: &std::path::Path) -> Result<(), String> {
     let kinds = [ProbeKind::Name, ProbeKind::Icon, ProbeKind::Foreground];
     let path =
@@ -64,7 +63,7 @@ pub fn verify_idle_metadata(executable: &std::path::Path) -> Result<(), String> 
     };
     let (first, original) = burst()?;
     let host_before = super::super::super::resource::current_process_resource_snapshot();
-    std::thread::sleep(Duration::from_secs(63));
+    std::thread::sleep(METADATA_IDLE + Duration::from_secs(2));
     let idle = diagnostics()
         .into_iter()
         .filter(|d| kinds.iter().any(|k| k.argument() == d.kind))

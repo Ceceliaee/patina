@@ -9,6 +9,7 @@ base64 = "0.22"
 ring = "0.17"
 extism = { version = "=1.41.0", default-features = false }
 patina-plugin-sdk = { path = "../plugin-sdk" }
+rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

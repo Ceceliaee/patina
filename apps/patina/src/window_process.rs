@@ -277,6 +277,7 @@ pub(super) async fn serve(
                             if serial == current.serial {
                                 windows_open.store(false, Ordering::Release);
                                 worker = None;
+                                requests.storage.release_idle_database_pages();
                             }
                             None
                         }

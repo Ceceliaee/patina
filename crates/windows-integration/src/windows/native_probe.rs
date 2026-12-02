@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 pub use worker::run_if_requested;
 const CALL_BUDGET: Duration = Duration::from_millis(1_500);
 const CLEANUP_BUDGET: Duration = Duration::from_secs(5);
+const METADATA_IDLE: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct ProbeCounters {

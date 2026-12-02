@@ -169,6 +169,20 @@ impl StorageOperations {
             runtime,
         }
     }
+
+    /// Give SQLite a chance to release its page cache after the last window closes.
+    pub fn release_idle_database_pages(&self) {
+        let pool = self.pool.clone();
+        self.runtime.spawn(async move {
+            if let Some(mut connection) = pool.try_acquire() {
+                let _ = sqlx::query("PRAGMA shrink_memory")
+                    .persistent(false)
+                    .execute(&mut *connection)
+                    .await;
+            }
+        });
+    }
+
     pub async fn request(
         &self,
         request: StorageRequest,

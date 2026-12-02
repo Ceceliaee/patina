@@ -209,7 +209,7 @@ fn next_exchange(receiver: &Receiver<Exchange>, kind: ProbeKind, pid: u32) -> Op
         return receiver.recv().ok();
     }
     loop {
-        match receiver.recv_timeout(Duration::from_secs(60)) {
+        match receiver.recv_timeout(super::METADATA_IDLE) {
             Ok(exchange) => return Some(exchange),
             Err(mpsc::RecvTimeoutError::Disconnected) => return None,
             Err(mpsc::RecvTimeoutError::Timeout) => {
