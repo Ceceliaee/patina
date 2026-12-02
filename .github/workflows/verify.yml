@@ -199,7 +199,7 @@ jobs:
         run: |
           . ./.github/scripts/native-test.ps1
           $env:PATINA_TEST_MAKENSIS = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
-          Invoke-NativeTest --locked -p patina --features distribution,native-tests --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features 'distribution,native-tests' --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out '--' --ignored --exact --test-threads=1
           cargo build --locked -p patina --bin patina
           if ($LASTEXITCODE -ne 0) { throw "Desktop program build failed" }
           foreach ($case in @(
