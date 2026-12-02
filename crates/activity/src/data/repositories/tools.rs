@@ -276,33 +276,6 @@ async fn advance_pomodoro_phase(
     }))
 }
 
-pub async fn reset_pomodoro(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), String> {
-    let Some(run) = fetch_latest_pomodoro(pool).await? else {
-        return Ok(());
-    };
-
-    sqlx::query(
-        "UPDATE tool_pomodoro_runs
-         SET phase = ?,
-             status = ?,
-             cycle_index = 1,
-             phase_started_at = NULL,
-             phase_paused_at = NULL,
-             phase_remaining_ms = focus_ms,
-             completed_focus_count = 0,
-             updated_at = ?
-         WHERE id = ?",
-    )
-    .bind(PomodoroPhase::Focus.as_str())
-    .bind(PomodoroStatus::Idle.as_str())
-    .bind(now_ms)
-    .bind(run.id)
-    .execute(pool)
-    .await
-    .map_err(|error| format!("failed to reset pomodoro: {error}"))?;
-    Ok(())
-}
-
 async fn increment_daily_pomodoro_stat_tx(
     tx: &mut Transaction<'_, Sqlite>,
     date_key: &str,
@@ -375,43 +348,22 @@ mod tests {
     }
 
     async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::TOOLS_TABLES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::POMODORO_TASKS_SQL).await.unwrap();
-        pool.execute(db_schema::FREE_FOCUS_SQL).await.unwrap();
-        pool.execute(db_schema::POMODORO_COMPLETIONS_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::SOFTWARE_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::ACTIVITY_REMINDER_EXTENSION_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::ACTIVITY_REMINDER_ENABLED_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::REMINDER_RECURRENCE_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::REMINDER_IDENTITY_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::ACTIVITY_REMINDER_UNIQUE_TARGET_SQL)
-            .await
-            .unwrap();
-        pool.execute(db_schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            db_schema::CURRENT_BASELINE_SCHEMA_SQL,
+            db_schema::TOOLS_TABLES_SCHEMA_SQL,
+            db_schema::POMODORO_TASKS_SQL,
+            db_schema::FREE_FOCUS_SQL,
+            db_schema::POMODORO_COMPLETIONS_SQL,
+            db_schema::SOFTWARE_REMINDER_RULES_SCHEMA_SQL,
+            db_schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
+            db_schema::ACTIVITY_REMINDER_EXTENSION_SQL,
+            db_schema::ACTIVITY_REMINDER_ENABLED_SQL,
+            db_schema::REMINDER_RECURRENCE_SQL,
+            crate::data::schema::REMINDER_IDENTITY_SQL,
+            db_schema::ACTIVITY_REMINDER_UNIQUE_TARGET_SQL,
+            db_schema::WEB_ACTIVITY_SCHEMA_SQL,
+        ])
+        .await
     }
 
     #[tokio::test]

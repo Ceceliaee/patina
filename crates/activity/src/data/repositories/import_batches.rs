@@ -297,19 +297,14 @@ mod tests {
     use sqlx::Executor;
 
     async fn setup_pool() -> Pool<Sqlite> {
-        let pool = Pool::<Sqlite>::connect("sqlite::memory:").await.unwrap();
-        pool.execute(CURRENT_BASELINE_SCHEMA_SQL).await.unwrap();
-        pool.execute(crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(crate::data::schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool.execute(IMPORT_DATA_SCHEMA_SQL).await.unwrap();
-        pool.execute(IMPORT_DATA_ISOLATION_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            CURRENT_BASELINE_SCHEMA_SQL,
+            crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL,
+            crate::data::schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
+            IMPORT_DATA_SCHEMA_SQL,
+            IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+        ])
+        .await
     }
 
     fn record(record_type: ImportRecordType, start: i64) -> CanonicalImportRecord {

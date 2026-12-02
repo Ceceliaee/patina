@@ -20,13 +20,8 @@ struct StoredAppOverride {
 }
 
 pub async fn load_tracking_paused_setting(pool: &Pool<Sqlite>) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(TRACKING_PAUSED_KEY)
-        .fetch_optional(pool)
-        .await?;
-
-    Ok(row
-        .and_then(|row| row.try_get::<String, _>("value").ok())
+    Ok(load_setting_value(pool, TRACKING_PAUSED_KEY)
+        .await?
         .map(|value| parse_boolean_setting(&value, false))
         .unwrap_or(false))
 }
@@ -45,37 +40,35 @@ pub async fn load_title_recording_enabled<'a>(
 }
 
 pub async fn has_anonymous_web_rules(pool: &Pool<Sqlite>) -> Result<bool, sqlx::Error> {
-    let values: Vec<String> = sqlx::query_scalar(
-        "SELECT value FROM settings WHERE substr(key, 1, 23) = '__web_domain_override::'",
-    )
-    .fetch_all(pool)
-    .await?;
+    let values: Vec<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key GLOB '__web_domain_override::*'")
+            .fetch_all(pool)
+            .await?;
     Ok(values
         .iter()
         .any(|value| !crate::domain::web_activity::parse_domain_override_enabled(value)))
+}
+
+async fn load_app_override(
+    pool: &Pool<Sqlite>,
+    exe_name: &str,
+) -> Result<StoredAppOverride, sqlx::Error> {
+    let Some(exe) = resolve_app_override_executable(exe_name) else {
+        return Ok(StoredAppOverride::default());
+    };
+    let value = load_setting_value(pool, &format!("{APP_OVERRIDE_KEY_PREFIX}{exe}")).await?;
+    Ok(value
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
 }
 
 pub async fn load_capture_window_title_setting_for_app(
     pool: &Pool<Sqlite>,
     exe_name: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some(canonical_exe_name) = resolve_app_override_executable(exe_name) else {
-        return Ok(true);
-    };
-
-    let setting_key = format!("{APP_OVERRIDE_KEY_PREFIX}{canonical_exe_name}");
-    let row = sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(setting_key)
-        .fetch_optional(pool)
-        .await?;
-
-    let Some(raw_value) = row.and_then(|row| row.try_get::<String, _>("value").ok()) else {
-        return Ok(true);
-    };
-
-    let parsed_override = serde_json::from_str::<StoredAppOverride>(&raw_value).ok();
-    Ok(parsed_override
-        .and_then(|override_value| override_value.capture_title)
+    Ok(load_app_override(pool, exe_name)
+        .await?
+        .capture_title
         .unwrap_or(true))
 }
 
@@ -83,23 +76,9 @@ pub async fn load_tracking_enabled_setting_for_app(
     pool: &Pool<Sqlite>,
     exe_name: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Some(canonical_exe_name) = resolve_app_override_executable(exe_name) else {
-        return Ok(true);
-    };
-
-    let setting_key = format!("{APP_OVERRIDE_KEY_PREFIX}{canonical_exe_name}");
-    let row = sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(setting_key)
-        .fetch_optional(pool)
-        .await?;
-
-    let Some(raw_value) = row.and_then(|row| row.try_get::<String, _>("value").ok()) else {
-        return Ok(true);
-    };
-
-    Ok(serde_json::from_str::<StoredAppOverride>(&raw_value)
-        .ok()
-        .and_then(|override_value| override_value.track)
+    Ok(load_app_override(pool, exe_name)
+        .await?
+        .track
         .unwrap_or(true))
 }
 
@@ -126,13 +105,8 @@ pub async fn load_tracker_timestamp(
     pool: &Pool<Sqlite>,
     key: &str,
 ) -> Result<Option<i64>, sqlx::Error> {
-    let row = sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(key)
-        .fetch_optional(pool)
-        .await?;
-
-    Ok(row
-        .and_then(|row| row.try_get::<String, _>("value").ok())
+    Ok(load_setting_value(pool, key)
+        .await?
         .and_then(|value| value.parse::<i64>().ok()))
 }
 
@@ -187,16 +161,8 @@ async fn load_u64_setting_or_default(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema as db_schema;
-    use sqlx::{Executor, SqlitePool};
 
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
+    use crate::data::baseline_test_pool as setup_test_db;
 
     #[tokio::test]
     async fn idle_timeout_setting_does_not_fallback_to_legacy_afk_key() {

@@ -1,102 +1,14 @@
 use crate::data::sqlite_error::SqliteOperationError;
-use crate::domain::settings::{
-    parse_boolean_setting, DesktopBehaviorSettings, RemoteStatusBridgeSettings,
-    WebActivityBridgeSettings, WebActivitySettings,
-};
-use sqlx::{Pool, Row, Sqlite};
+use sqlx::{Pool, Sqlite};
 
-const SHOW_TRAY_ICON_KEY: &str = "show_tray_icon";
-const CLOSE_BEHAVIOR_KEY: &str = "close_behavior";
-const LAUNCH_AT_LOGIN_KEY: &str = "launch_at_login";
-const START_MINIMIZED_KEY: &str = "start_minimized";
-const LANGUAGE_KEY: &str = "language";
 const WEB_ACTIVITY_ENABLED_KEY: &str = "web_activity_enabled";
-const WEB_ACTIVITY_PORT_KEY: &str = "web_activity_port";
 const WEB_ACTIVITY_TOKEN_KEY: &str = "web_activity_token";
-const REMOTE_STATUS_BRIDGE_ENABLED_KEY: &str = "remote_status_bridge_enabled";
-const REMOTE_STATUS_BRIDGE_URL_KEY: &str = "remote_status_bridge_url";
-const REMOTE_STATUS_BRIDGE_TOKEN_KEY: &str = "remote_status_bridge_token";
-const REMOTE_STATUS_BRIDGE_MACHINE_ID_KEY: &str = "remote_status_bridge_machine_id";
 const MAX_APP_SETTING_VALUE_LEN: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettingMutation {
     pub key: String,
     pub value: String,
-}
-
-pub async fn migrate_history_timeline_mode(
-    pool: &Pool<Sqlite>,
-    legacy: &str,
-) -> Result<String, String> {
-    if !matches!(legacy, "app" | "category" | "web") {
-        return Err("Invalid history timeline mode".into());
-    }
-    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO settings(key,value) VALUES('history_timeline_mode',?) ON CONFLICT(key) DO NOTHING")
-        .bind(legacy).execute(&mut *tx).await.map_err(|error| error.to_string())?;
-    let value: String =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key='history_timeline_mode'")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|error| error.to_string())?;
-    tx.commit().await.map_err(|error| error.to_string())?;
-    Ok(if matches!(value.as_str(), "app" | "category" | "web") {
-        value
-    } else {
-        "app".into()
-    })
-}
-
-pub async fn load_desktop_behavior_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<DesktopBehaviorSettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)")
-        .bind(SHOW_TRAY_ICON_KEY)
-        .bind(CLOSE_BEHAVIOR_KEY)
-        .bind(LAUNCH_AT_LOGIN_KEY)
-        .bind(START_MINIMIZED_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut show_tray_icon = true;
-    let mut close_behavior_raw: Option<String> = None;
-    let mut launch_at_login_raw: Option<String> = None;
-    let mut start_minimized_raw: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            SHOW_TRAY_ICON_KEY => show_tray_icon = parse_boolean_setting(&value, true),
-            CLOSE_BEHAVIOR_KEY => close_behavior_raw = Some(value),
-            LAUNCH_AT_LOGIN_KEY => {
-                launch_at_login_raw = Some(value);
-            }
-            START_MINIMIZED_KEY => {
-                start_minimized_raw = Some(value);
-            }
-            _ => {}
-        }
-    }
-
-    let mut settings = DesktopBehaviorSettings::from_storage_values(
-        close_behavior_raw.as_deref(),
-        launch_at_login_raw.as_deref(),
-        start_minimized_raw.as_deref(),
-    );
-    settings.show_tray_icon = show_tray_icon;
-    Ok(settings)
-}
-
-pub async fn load_language_setting(pool: &Pool<Sqlite>) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
-        .bind(LANGUAGE_KEY)
-        .fetch_optional(pool)
-        .await?
-        .map(|row| row.try_get::<String, _>("value"))
-        .transpose()
 }
 
 pub async fn commit_app_setting_mutations(
@@ -239,118 +151,12 @@ fn is_allowed_app_setting_key(key: &str) -> bool {
     )
 }
 
-pub async fn load_web_activity_bridge_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<WebActivityBridgeSettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?)")
-        .bind(WEB_ACTIVITY_PORT_KEY)
-        .bind(WEB_ACTIVITY_ENABLED_KEY)
-        .bind(WEB_ACTIVITY_TOKEN_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut port: Option<String> = None;
-    let mut web_activity_enabled: Option<String> = None;
-    let mut web_activity_token: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            WEB_ACTIVITY_PORT_KEY => port = Some(value),
-            WEB_ACTIVITY_ENABLED_KEY => web_activity_enabled = Some(value),
-            WEB_ACTIVITY_TOKEN_KEY => web_activity_token = Some(value),
-            _ => {}
-        }
-    }
-
-    Ok(WebActivityBridgeSettings::from_storage_values(
-        port.as_deref(),
-        web_activity_enabled.as_deref(),
-        web_activity_token.as_deref(),
-    ))
-}
-
-pub async fn load_web_activity_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<WebActivitySettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?)")
-        .bind(WEB_ACTIVITY_ENABLED_KEY)
-        .bind(WEB_ACTIVITY_TOKEN_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut enabled: Option<String> = None;
-    let mut token: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            WEB_ACTIVITY_ENABLED_KEY => enabled = Some(value),
-            WEB_ACTIVITY_TOKEN_KEY => token = Some(value),
-            _ => {}
-        }
-    }
-
-    Ok(WebActivitySettings::from_storage_values(
-        enabled.as_deref(),
-        token.as_deref(),
-    ))
-}
-
-pub async fn load_remote_status_bridge_settings(
-    pool: &Pool<Sqlite>,
-) -> Result<RemoteStatusBridgeSettings, sqlx::Error> {
-    let rows = sqlx::query("SELECT key, value FROM settings WHERE key IN (?, ?, ?, ?)")
-        .bind(REMOTE_STATUS_BRIDGE_ENABLED_KEY)
-        .bind(REMOTE_STATUS_BRIDGE_URL_KEY)
-        .bind(REMOTE_STATUS_BRIDGE_TOKEN_KEY)
-        .bind(REMOTE_STATUS_BRIDGE_MACHINE_ID_KEY)
-        .fetch_all(pool)
-        .await?;
-
-    let mut enabled: Option<String> = None;
-    let mut url: Option<String> = None;
-    let mut token: Option<String> = None;
-    let mut machine_id: Option<String> = None;
-
-    for row in rows {
-        let key: String = row.get("key");
-        let value: String = row.get("value");
-
-        match key.as_str() {
-            REMOTE_STATUS_BRIDGE_ENABLED_KEY => enabled = Some(value),
-            REMOTE_STATUS_BRIDGE_URL_KEY => url = Some(value),
-            REMOTE_STATUS_BRIDGE_TOKEN_KEY => token = Some(value),
-            REMOTE_STATUS_BRIDGE_MACHINE_ID_KEY => machine_id = Some(value),
-            _ => {}
-        }
-    }
-
-    Ok(RemoteStatusBridgeSettings::from_storage_values(
-        enabled.as_deref(),
-        url.as_deref(),
-        token.as_deref(),
-        machine_id.as_deref(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::schema as db_schema;
     use sqlx::{Executor, Row, SqlitePool};
 
-    async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
-    }
+    use crate::data::baseline_test_pool as setup_test_db;
 
     async fn load_setting(pool: &SqlitePool, key: &str) -> Option<String> {
         sqlx::query("SELECT value FROM settings WHERE key = ? LIMIT 1")
@@ -403,9 +209,10 @@ mod tests {
     async fn tray_preference_round_trips_without_changing_residency() {
         let pool = setup_test_db().await;
         assert!(
-            load_desktop_behavior_settings(&pool)
+            crate::load_app_preferences(pool.clone())
                 .await
                 .unwrap()
+                .desktop
                 .show_tray_icon
         );
         for (value, expected) in [
@@ -423,7 +230,10 @@ mod tests {
             )
             .await
             .unwrap();
-            let settings = load_desktop_behavior_settings(&pool).await.unwrap();
+            let settings = crate::load_app_preferences(pool.clone())
+                .await
+                .unwrap()
+                .desktop;
             assert_eq!(settings.show_tray_icon, expected);
             assert!(settings.should_keep_running_in_background());
         }
@@ -443,9 +253,10 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert!(
-            !load_desktop_behavior_settings(&pool)
+            !crate::load_app_preferences(pool.clone())
                 .await
                 .unwrap()
+                .desktop
                 .show_tray_icon
         );
     }
@@ -456,9 +267,9 @@ mod tests {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
             let pool = setup_test_db().await;
             assert_eq!(
-                load_desktop_behavior_settings(&pool)
+                crate::load_app_preferences(pool.clone())
                     .await
-                    .unwrap()
+                    .unwrap().desktop
                     .startup_ui_strategy(StartupSource::Autostart),
                 StartupUiStrategy::OptimizeHidden
             );
@@ -468,7 +279,7 @@ mod tests {
                     .execute(&pool)
                     .await
                     .unwrap();
-                let settings = load_desktop_behavior_settings(&pool).await.unwrap();
+                let settings = crate::load_app_preferences(pool.clone()).await.unwrap().desktop;
                 assert_eq!(
                     settings.startup_ui_strategy(StartupSource::Manual),
                     StartupUiStrategy::OptimizeHidden,
@@ -496,7 +307,7 @@ mod tests {
             )
             .await;
             assert!(result.is_err());
-            assert_eq!(load_language_setting(&pool).await.unwrap(), None);
+            assert_eq!(load_setting(&pool, "language").await, None);
             assert_eq!(
                 load_setting(&pool, "background_optimization")
                     .await
@@ -510,7 +321,7 @@ mod tests {
     async fn language_setting_loads_raw_saved_value_and_preserves_missing_state() {
         let pool = setup_test_db().await;
 
-        assert_eq!(load_language_setting(&pool).await.unwrap(), None);
+        assert_eq!(load_setting(&pool, "language").await, None);
 
         for raw_value in ["zh-CN", "en-US", "future-language"] {
             commit_app_setting_mutations(
@@ -524,7 +335,7 @@ mod tests {
             .unwrap();
 
             assert_eq!(
-                load_language_setting(&pool).await.unwrap(),
+                load_setting(&pool, "language").await,
                 Some(raw_value.to_string())
             );
         }
@@ -585,7 +396,10 @@ mod tests {
         .await
         .unwrap();
 
-        let settings = load_remote_status_bridge_settings(&pool).await.unwrap();
+        let settings = crate::load_app_preferences(pool.clone())
+            .await
+            .unwrap()
+            .remote;
         assert!(settings.enabled);
         assert_eq!(settings.url, "wss://worker.example/ws");
         assert_eq!(settings.token, "secret");

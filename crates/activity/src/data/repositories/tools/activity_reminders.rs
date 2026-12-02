@@ -236,7 +236,7 @@ pub(super) async fn load_activity_reminder_usage(
         return Ok(ActivityReminderUsage::default());
     }
     let classification =
-        crate::data::repositories::classification_settings::load_classification_snapshot_in_tx(tx)
+        crate::data::repositories::classification_settings::load_classification_snapshot(&mut **tx)
             .await?;
     let web_activity_enabled = sqlx::query_scalar::<_, String>(
         "SELECT value FROM settings WHERE key = 'web_activity_enabled' LIMIT 1",

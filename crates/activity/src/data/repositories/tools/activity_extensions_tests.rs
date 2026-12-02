@@ -150,8 +150,8 @@ async fn selected_usage_facts_retain_only_matching_apps_category_members_or_doma
             .unwrap();
         let mut tx = pool.begin().await.unwrap();
         let classification =
-            crate::data::repositories::classification_settings::load_classification_snapshot_in_tx(
-                &mut tx,
+            crate::data::repositories::classification_settings::load_classification_snapshot(
+                &mut *tx,
             )
             .await
             .unwrap();
