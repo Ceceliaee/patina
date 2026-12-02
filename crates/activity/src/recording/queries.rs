@@ -86,6 +86,17 @@ impl ActivityQueries {
         super::titles::load(self, range, locale, last).await
     }
 
+    pub async fn title_intervals(
+        &self,
+        range: Option<(i64, i64)>,
+        app: &str,
+        title: &str,
+        locale: Locale,
+        last: Option<i64>,
+    ) -> Result<Vec<crate::domain::window_titles::TitleInterval>, String> {
+        super::titles::intervals(self, range, app, title, locale, last).await
+    }
+
     pub async fn history_source(
         &self,
         day: i64,

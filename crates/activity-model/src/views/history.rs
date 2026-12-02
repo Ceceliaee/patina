@@ -24,6 +24,9 @@ pub struct HistoryDay {
     #[serde(default)]
     pub timeline_merge_gap_ms: i64,
     pub colors: BTreeMap<String, u32>,
+    /// Category colors that differ from a source color stored under the same label.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub category_colors: BTreeMap<String, u32>,
     pub custom_colors: BTreeMap<String, u32>,
     pub favicons: BTreeMap<String, String>,
     pub hours: [i64; 24],
@@ -31,6 +34,13 @@ pub struct HistoryDay {
     pub categories: Vec<(String, i64)>,
 }
 impl HistoryDay {
+    pub fn category_source_color(&self, label: &str) -> u32 {
+        self.category_colors
+            .get(label)
+            .or_else(|| self.colors.get(label))
+            .copied()
+            .unwrap_or(0x8f98a8)
+    }
     pub fn dominant_records(&self, categories: bool) -> Vec<HistoryRecord> {
         dominant_records(
             &self.records,

@@ -1,7 +1,6 @@
 use super::timeline::{merge_gap_ms, session_spans, TimelineApp};
 use crate::data::repositories::{
-    classification_settings::load_classification_snapshot_in_tx,
-    sessions::read::load_history_range_in_tx,
+    classification_settings::load_classification_snapshot, sessions::read::load_history_range_in_tx,
 };
 use chrono::{Local, TimeZone};
 use patina_activity_model::{
@@ -33,7 +32,7 @@ pub(crate) async fn load(
     let hour_start = now - HOUR_MS;
     let (day_start, _) = crate::platform::clock::local_day_range_at(now)?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_classification_snapshot(&mut *tx).await?;
     let merge_gap = merge_gap_ms(&mut tx).await?;
     let rows = load_history_range_in_tx(&mut tx, day_start.min(hour_start), now, now, false)
         .await

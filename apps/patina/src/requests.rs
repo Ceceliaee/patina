@@ -91,6 +91,7 @@ impl Dispatch {
             | WindowRequest::LoginStatus
             | WindowRequest::Trends(..)
             | WindowRequest::TitleUsage(..)
+            | WindowRequest::TitleIntervals { .. }
             | WindowRequest::History { .. }
             | WindowRequest::Today
             | WindowRequest::Recent
@@ -279,6 +280,25 @@ impl DesktopRequests {
                 Reply::TitleUsage(
                     self.queries
                         .read(|q| async move { q.title_usage(range, locale, last).await })
+                        .await?,
+                )
+            }
+            WindowRequest::TitleIntervals {
+                range,
+                app,
+                title,
+                last_sample,
+            } => {
+                let last = self
+                    .recording
+                    .last_successful_sample_ms()
+                    .zip(last_sample)
+                    .map(|(current, shown)| current.min(shown));
+                Reply::TitleIntervals(
+                    self.queries
+                        .read(|q| async move {
+                            q.title_intervals(range, &app, &title, locale, last).await
+                        })
                         .await?,
                 )
             }

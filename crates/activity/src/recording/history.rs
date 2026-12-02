@@ -2,7 +2,7 @@ use super::timeline::{merge_gap_ms, session_spans, SessionGroups, TimelineApp};
 use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
-        classification_settings::load_classification_snapshot_in_tx,
+        classification_settings::load_classification_snapshot,
         sessions::read::load_history_range_in_tx,
     },
 };
@@ -13,6 +13,14 @@ use std::collections::BTreeMap;
 mod web;
 
 pub use patina_activity_model::views::history::{HistoryDay, HistoryRecord};
+
+fn finish_colors(mut day: HistoryDay) -> HistoryDay {
+    // Keep the existing window response for labels with a single color.
+    day.category_colors.retain(|label, category_color| {
+        day.colors.entry(label.clone()).or_insert(*category_color) != category_color
+    });
+    day
+}
 
 pub(super) async fn load(
     queries: &super::queries::ActivityQueries,
@@ -31,7 +39,7 @@ pub(super) async fn load(
     let cutoff = now.min(end);
     let live = last_sample.unwrap_or(now).min(now);
     let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_classification_snapshot(&mut *tx).await?;
     let minimum_key = if app.is_some() {
         "__ui_detail_min_secs"
     } else {
@@ -66,6 +74,7 @@ pub(super) async fn load(
             minimum_seconds,
             timeline_merge_gap_ms: merge_gap,
             colors: BTreeMap::new(),
+            category_colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
@@ -81,7 +90,7 @@ pub(super) async fn load(
             merge_gap,
             locale,
         )?;
-        return Ok(day);
+        return Ok(finish_colors(day));
     }
     let aggregate = load_range_in_tx(&mut tx, start, cutoff, &[], live).await?;
     let rows = load_history_range_in_tx(&mut tx, start, cutoff, live, titles)
@@ -89,6 +98,7 @@ pub(super) async fn load(
         .map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
     let mut colors = BTreeMap::new();
+    let mut category_colors = BTreeMap::new();
     let mut custom_colors = BTreeMap::new();
     let mut totals = BTreeMap::new();
     let mut hours = [0i64; 24];
@@ -120,7 +130,7 @@ pub(super) async fn load(
                 custom_colors.insert(key.clone(), color);
             }
             colors.insert(key.clone(), custom_color.unwrap_or(fallback_color));
-            colors.insert(category.clone(), category_color);
+            category_colors.insert(category.clone(), category_color);
             *categories.entry(category.clone()).or_insert(0) += (end - a).max(0);
             while a < end {
                 let t = Local
@@ -158,12 +168,30 @@ pub(super) async fn load(
                 r.origin == "native",
             ))
             .or_insert_with(|| {
-                TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale).map(|app| {
-                    (
-                        app,
-                        titles.then(|| super::titles::names(&mapping, r, &local)),
-                    )
-                })
+                TimelineApp::resolve(&mapping, &r.exe_name, &r.app_name, locale).map(
+                    |mut source| {
+                        if app.is_some() {
+                            let member = crate::domain::classification::canonical_exe(&r.exe_name);
+                            if member != source.key {
+                                let observed = r.app_name.trim();
+                                let fallback = if observed.is_empty() {
+                                    member.trim_end_matches(".exe")
+                                } else {
+                                    observed
+                                };
+                                source.name = mapping
+                                    .app_appearance(&member)
+                                    .0
+                                    .unwrap_or(fallback)
+                                    .to_owned();
+                            }
+                        }
+                        (
+                            source,
+                            titles.then(|| super::titles::names(&mapping, r, &local)),
+                        )
+                    },
+                )
             });
         let Some((source, names)) = source.as_ref() else {
             continue;
@@ -201,7 +229,7 @@ pub(super) async fn load(
     for record in &mut records {
         record.group_duration = groups.duration(record.group_id);
     }
-    Ok(HistoryDay {
+    Ok(finish_colors(HistoryDay {
         start,
         end,
         apps,
@@ -209,10 +237,11 @@ pub(super) async fn load(
         minimum_seconds,
         timeline_merge_gap_ms: merge_gap,
         colors,
+        category_colors,
         custom_colors,
         favicons: BTreeMap::new(),
         hours,
         category_hours,
         categories: categories.into_iter().collect(),
-    })
+    }))
 }

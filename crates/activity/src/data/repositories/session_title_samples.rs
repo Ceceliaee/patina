@@ -197,10 +197,7 @@ mod tests {
     use sqlx::{Executor, SqlitePool};
 
     async fn setup_test_db() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(db_schema::CURRENT_BASELINE_SCHEMA_SQL)
-            .await
-            .unwrap();
+        let pool = crate::data::test_pool(&[db_schema::CURRENT_BASELINE_SCHEMA_SQL]).await;
         pool.execute(
             "INSERT INTO sessions (id, app_name, exe_name, window_title, start_time, end_time, duration, continuity_group_start_time)
              VALUES (1, 'Editor', 'editor.exe', 'Doc A', 1000, NULL, NULL, 1000)",

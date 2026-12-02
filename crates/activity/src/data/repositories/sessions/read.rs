@@ -77,49 +77,89 @@ pub(crate) async fn load_history_range_in_tx(
     .bind(now_ms).bind(end_ms).bind(start_ms).bind(now_ms).bind(start_ms)
     .bind(end_ms).bind(start_ms).bind(end_ms).bind(start_ms)
     .fetch_all(&mut **tx).await?;
-    let mut title_samples = Vec::new();
-    if include_title_samples {
+    let title_samples = if include_title_samples {
         let ids: Vec<i64> = sessions
             .iter()
             .filter(|row| row.origin == "native" && row.id > 0)
             .map(|row| row.id)
             .collect();
-        for batch in ids.chunks(900) {
-            let mut query = QueryBuilder::<Sqlite>::new(
-                "SELECT session_id, title, start_time, end_time FROM session_title_samples WHERE session_id IN (",
-            );
-            let mut values = query.separated(", ");
-            for id in batch {
-                values.push_bind(id);
-            }
-            query
-                .push(") AND start_time < ")
-                .push_bind(end_ms)
-                .push(" AND COALESCE(end_time, ")
-                .push_bind(now_ms)
-                .push(") > ")
-                .push_bind(start_ms)
-                .push(" ORDER BY session_id ASC, start_time ASC, id ASC");
-            title_samples.extend(
-                query
-                    .build_query_as::<TitleSampleRow>()
-                    .fetch_all(&mut **tx)
-                    .await?,
-            );
-        }
-    }
+        load_title_samples_in_tx(tx, &ids, start_ms, end_ms, now_ms).await?
+    } else {
+        Vec::new()
+    };
     Ok(HistoryRangeRows {
         sessions,
         title_samples,
     })
 }
 
+pub(crate) async fn load_title_samples_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    ids: &[i64],
+    start_ms: i64,
+    end_ms: i64,
+    now_ms: i64,
+) -> Result<Vec<TitleSampleRow>, sqlx::Error> {
+    let mut title_samples = Vec::new();
+    for batch in ids.chunks(900) {
+        let mut query = QueryBuilder::<Sqlite>::new(
+                "SELECT session_id, title, start_time, end_time FROM session_title_samples WHERE session_id IN (",
+            );
+        let mut values = query.separated(", ");
+        for id in batch {
+            values.push_bind(id);
+        }
+        query
+            .push(") AND start_time < ")
+            .push_bind(end_ms)
+            .push(" AND COALESCE(end_time, ")
+            .push_bind(now_ms)
+            .push(") > ")
+            .push_bind(start_ms)
+            .push(" ORDER BY session_id ASC, start_time ASC, id ASC");
+        title_samples.extend(
+            query
+                .build_query_as::<TitleSampleRow>()
+                .fetch_all(&mut **tx)
+                .await?,
+        );
+    }
+    Ok(title_samples)
+}
+
+pub(crate) async fn title_candidate_sessions(
+    tx: &mut Transaction<'_, Sqlite>,
+    title: &str,
+    from: i64,
+    to: i64,
+    live: i64,
+    limit: i64,
+) -> Result<Vec<HistorySessionRow>, sqlx::Error> {
+    // Removing process-name suffixes and trimming whitespace always leaves a literal substring.
+    sqlx::query_as(
+        "SELECT s.id, 'native' AS origin, s.app_name, s.exe_name, s.window_title,
+                s.start_time, s.end_time, s.duration, s.continuity_group_start_time
+         FROM sessions s WHERE s.start_time < ?2 AND (s.end_time > ?1 OR (s.end_time IS NULL AND ?3 > ?1))
+           AND EXISTS (SELECT 1 FROM session_title_samples t WHERE t.session_id = s.id
+              AND t.start_time < ?2 AND COALESCE(t.end_time, ?3) > ?1 AND instr(t.title, ?4) > 0)
+         UNION ALL
+         SELECT id, 'import_exact', app_name, exe_name, window_title,
+                start_time, end_time, duration, start_time
+         FROM import_exact_sessions
+         WHERE start_time < ?2 AND end_time > ?1 AND instr(window_title, ?4) > 0
+         LIMIT ?5",
+    )
+    .bind(from).bind(to).bind(live).bind(title).bind(limit)
+    .fetch_all(&mut **tx).await
+}
+
 pub async fn earliest_activity_start(pool: &Pool<Sqlite>) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT MIN(start_time) FROM (
-           SELECT start_time FROM sessions UNION ALL SELECT start_time FROM anonymous_activity
-           UNION ALL SELECT start_time FROM import_exact_sessions
-           UNION ALL SELECT bucket_start_time FROM import_time_buckets
+        "SELECT MIN(first) FROM (
+           SELECT MIN(start_time) AS first FROM sessions
+           UNION ALL SELECT MIN(start_time) FROM anonymous_activity
+           UNION ALL SELECT MIN(start_time) FROM import_exact_sessions
+           UNION ALL SELECT MIN(bucket_start_time) FROM import_time_buckets
          )",
     )
     .fetch_one(pool)

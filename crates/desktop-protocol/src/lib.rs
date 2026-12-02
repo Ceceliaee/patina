@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "17";
+pub const WIRE_VERSION: &str = "18";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -61,6 +61,12 @@ pub enum WindowRequest {
     ),
     Trends(Option<(i64, i64)>, patina_activity_model::SeriesKind),
     TitleUsage(Option<(i64, i64)>),
+    TitleIntervals {
+        range: Option<(i64, i64)>,
+        app: String,
+        title: String,
+        last_sample: Option<i64>,
+    },
     History {
         day: i64,
         app: Option<String>,
@@ -117,6 +123,7 @@ pub enum Reply {
     Deletion(model::DeletionImpact),
     Preferences(model::AppPreferences),
     TitleUsage(model::window_titles::TitleReport),
+    TitleIntervals(Vec<model::window_titles::TitleInterval>),
     Trends(model::Trends),
     History(model::HistoryDay),
     Today(model::DaySummary),
@@ -185,7 +192,7 @@ macro_rules! reply_types {
     }
 }
 reply_types! {
-    TitleUsage(model::window_titles::TitleReport), Login(LoginStatus),
+    TitleUsage(model::window_titles::TitleReport), TitleIntervals(Vec<model::window_titles::TitleInterval>), Login(LoginStatus),
     Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes(([u8;2],bool)),
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),

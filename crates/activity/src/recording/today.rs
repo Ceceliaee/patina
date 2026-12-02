@@ -2,7 +2,7 @@ use crate::data::{
     activity_read_model::load_range_in_tx,
     repositories::{
         classification_settings::{
-            apply_classification_setting_mutations_in_tx, load_classification_snapshot_in_tx,
+            apply_classification_setting_mutations_in_tx, load_classification_snapshot,
             ClassificationSettingMutation,
         },
         icon_cache::load_executable_icons,
@@ -32,7 +32,7 @@ pub async fn load_day_summary_at(
     let (day_start_ms, day_end_ms) = local_day_range_at(as_of_ms)?;
     let (yesterday_start_ms, _) = local_day_range_at(day_start_ms - 1)?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let mapping = load_classification_snapshot_in_tx(&mut tx).await?;
+    let mapping = load_classification_snapshot(&mut *tx).await?;
     let prefs: Vec<(String, String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key='refresh_interval_secs' OR key GLOB '__category_default_color_assignment::*'")
         .fetch_all(&mut *tx).await.map_err(|e| e.to_string())?;
     let prefs: BTreeMap<_, _> = prefs.into_iter().collect();
@@ -179,7 +179,7 @@ pub use patina_activity_model::views::today::AppEdit;
 
 pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let snapshot = load_classification_snapshot_in_tx(&mut tx).await?;
+    let snapshot = load_classification_snapshot(&mut *tx).await?;
     if exe.is_empty() || exe == ANONYMOUS_ACTIVITY_KEY {
         return Err("application or category is unavailable".into());
     }

@@ -85,7 +85,8 @@ pub(super) fn populate(
             category_color
         };
         day.colors.insert(key.clone(), custom.unwrap_or(fallback));
-        day.colors.insert(category.label.clone(), category_color);
+        day.category_colors
+            .insert(category.label.clone(), category_color);
         if let Some(color) = custom {
             day.custom_colors.insert(key.clone(), color);
         }
@@ -140,7 +141,7 @@ pub(super) fn populate(
         }
         let name = crate::text(locale, "common.anonymousActivity");
         day.colors.insert(ANONYMOUS_ACTIVITY_KEY.into(), 0x8f98a8);
-        day.colors.insert(name.clone(), 0x8f98a8);
+        day.category_colors.insert(name.clone(), 0x8f98a8);
         day.records.push(HistoryRecord {
             key: ANONYMOUS_ACTIVITY_KEY.into(),
             name: name.clone(),

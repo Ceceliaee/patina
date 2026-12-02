@@ -142,10 +142,11 @@ pub struct TitleUsage {
     pub name: String,
     pub title: String,
     pub duration: i64,
-    pub intervals: Vec<TitleInterval>,
+    pub interval_count: usize,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TitleReport {
+    pub last_sample: Option<i64>,
     pub rows: Vec<TitleUsage>,
     pub capture: std::collections::BTreeMap<String, bool>,
     pub titles_enabled: bool,
@@ -154,6 +155,46 @@ pub struct TitleReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_titles_do_not_span_intervening_foreground_activity() {
+        for pattern in 0..3usize.pow(4) {
+            let cells: [_; 4] =
+                std::array::from_fn(|slot| ["", "A", "B"][pattern / 3usize.pow(slot as u32) % 3]);
+            let mut expected = Vec::new();
+            let mut start = 0usize;
+            while start < cells.len() {
+                let title = cells[start];
+                let length = cells[start..]
+                    .iter()
+                    .take_while(|&&cell| cell == title)
+                    .count();
+                if !title.is_empty() {
+                    expected.push((
+                        title.to_owned(),
+                        start as i64,
+                        (start + length) as i64,
+                        length as i64,
+                    ));
+                }
+                start += length;
+            }
+            let mut group = GroupTitles::default();
+            group.record_activity(0, cells.len() as i64);
+            for (slot, title) in cells.iter().enumerate().rev() {
+                if !title.is_empty() {
+                    group.record_title(slot as i64, slot as i64 + 1, title, None);
+                }
+            }
+            let observed = group
+                .into_runs()
+                .into_iter()
+                .map(|r| (r.title, r.start, r.end, r.duration))
+                .collect::<Vec<_>>();
+            assert_eq!(observed, expected, "{cells:?}");
+        }
+    }
+
     #[test]
     fn only_complete_source_names_are_removed() {
         for (exe, name, custom, raw, want) in [

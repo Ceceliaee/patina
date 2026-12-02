@@ -1,12 +1,15 @@
 use super::timeline::{merge_gap_ms, session_spans, SessionGroups, TimelineApp};
 use crate::data::repositories::{
-    classification_settings::load_classification_snapshot_in_tx,
-    sessions::read::{load_history_range_in_tx, HistorySessionRow, TitleSampleRow},
+    classification_settings::load_classification_snapshot,
+    sessions::read::{
+        load_history_range_in_tx, load_title_samples_in_tx, title_candidate_sessions,
+        HistorySessionRow, TitleSampleRow,
+    },
 };
 use crate::domain::{
     activity_read_model::ANONYMOUS_ACTIVITY_KEY,
     classification::{canonical_exe, ClassificationSnapshot},
-    window_titles::{GroupTitles, TitleInterval, TitleNames, TitleReport, TitleUsage},
+    window_titles::{GroupTitles, TitleInterval, TitleNames, TitleReport, TitleRun, TitleUsage},
 };
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
 use std::collections::{BTreeMap, HashMap};
@@ -87,9 +90,76 @@ pub(super) async fn load(
     locale: crate::Locale,
     last: Option<i64>,
 ) -> Result<TitleReport, String> {
-    let now = unix_timestamp_millis_i64();
-    let live = last.unwrap_or(0).min(now);
-    let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
+    let mut ranking = BTreeMap::new();
+    let mut capture = BTreeMap::new();
+    let titles_enabled = visit_runs(
+        queries,
+        range,
+        locale,
+        last,
+        None,
+        |group, run, snapshot| {
+            for key in [&group.app, &canonical_exe(group.source)] {
+                capture
+                    .entry(key.clone())
+                    .or_insert_with(|| snapshot.captures_app_titles(key));
+            }
+            let usage = ranking
+                .entry((group.app.clone(), run.title.clone()))
+                .or_insert_with(|| TitleUsage {
+                    app: group.app.clone(),
+                    name: group.name.clone(),
+                    title: run.title,
+                    duration: 0,
+                    interval_count: 0,
+                });
+            usage.duration += run.duration;
+            usage.interval_count += 1;
+        },
+    )
+    .await?;
+    let mut rows: Vec<_> = ranking.into_values().collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.duration));
+    Ok(TitleReport {
+        rows,
+        capture,
+        titles_enabled,
+        last_sample: last,
+    })
+}
+
+pub(super) async fn intervals(
+    queries: &super::queries::ActivityQueries,
+    range: Option<(i64, i64)>,
+    app: &str,
+    title: &str,
+    locale: crate::Locale,
+    last: Option<i64>,
+) -> Result<Vec<TitleInterval>, String> {
+    if let Some(intervals) = isolated_native_intervals(queries, range, app, title, last).await? {
+        return Ok(intervals);
+    }
+    let mut intervals = Vec::new();
+    visit_runs(queries, range, locale, last, Some(app), |group, run, _| {
+        if run.title == title {
+            intervals.push(TitleInterval {
+                start: run.start,
+                end: run.end,
+                source: group.source.to_owned(),
+                duration: run.duration,
+            });
+        }
+    })
+    .await?;
+    intervals.sort_by_key(|i| std::cmp::Reverse((i.start, i.end)));
+    Ok(intervals)
+}
+
+async fn bounds(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    range: Option<(i64, i64)>,
+    now: i64,
+) -> Result<(i64, i64), String> {
     let (a, b) = match range {
         Some(range) => range,
         None => {
@@ -99,7 +169,7 @@ pub(super) async fn load(
                    UNION ALL SELECT MIN(start_time) FROM import_exact_sessions
                  )",
             )
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await
             .map_err(|e| e.to_string())?;
             (first.unwrap_or(now), now)
@@ -110,15 +180,141 @@ pub(super) async fn load(
     if to < from {
         return Err("invalid title dates".into());
     }
-    let snapshot = load_classification_snapshot_in_tx(&mut tx).await?;
+    Ok((from, to))
+}
+
+async fn isolated_native_intervals(
+    queries: &super::queries::ActivityQueries,
+    range: Option<(i64, i64)>,
+    app: &str,
+    title: &str,
+    last: Option<i64>,
+) -> Result<Option<Vec<TitleInterval>>, String> {
+    // Broad substring matches, overlapping imports and visits shared by multiple samples
+    // go through the same precedence and grouping rules used by the ranking.
+    const MAX_CANDIDATES: usize = 128;
+    let now = unix_timestamp_millis_i64();
+    let live = last.unwrap_or(0).min(now);
+    let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
+    let (from, to) = bounds(&mut tx, range, now).await?;
+    let snapshot = load_classification_snapshot(&mut *tx).await?;
+    let mut rows =
+        title_candidate_sessions(&mut tx, title, from, to, live, MAX_CANDIDATES as i64 + 1)
+            .await
+            .map_err(|e| e.to_string())?;
+    if rows.len() > MAX_CANDIDATES {
+        return Ok(None);
+    }
+    rows.retain(|r| {
+        r.exe_name != ANONYMOUS_ACTIVITY_KEY
+            && snapshot.tracked_app_owner(&r.exe_name).as_deref() == Some(app)
+            && crate::domain::activity_read_model::should_track_activity_fact(
+                &r.exe_name,
+                &r.app_name,
+                &r.window_title,
+            )
+    });
+    let no_aliases = BTreeMap::new();
+    if rows.iter().any(|r| {
+        r.origin == "import_exact"
+            && names(&snapshot, r, &no_aliases).visible(&r.window_title) == Some(title)
+    }) {
+        return Ok(None);
+    }
+    rows.retain(|r| r.origin == "native" && r.id > 0);
+    let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
+    let samples = load_title_samples_in_tx(&mut tx, &ids, from, to, live)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    let local = queries.local_title_names(!samples.is_empty()).await;
+    let samples = samples_by_session(samples);
+    let mut visits = BTreeMap::new();
+    for row in &rows {
+        let mut matches = Vec::new();
+        visit_titles(
+            row,
+            &samples,
+            &names(&snapshot, row, &local),
+            from.max(row.start_time),
+            to.min(row.end_time.unwrap_or(live)),
+            |a, b, text| {
+                if text == title {
+                    matches.push((a, b));
+                }
+            },
+        );
+        for (mut start, end) in matches {
+            while start < end {
+                let day = local_day_range_at(start)?;
+                let stop = end.min(day.1);
+                let key = (day.0, &row.exe_name);
+                if visits
+                    .insert(
+                        key,
+                        TitleInterval {
+                            start,
+                            end: stop,
+                            duration: stop - start,
+                            source: row.exe_name.clone(),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                start = stop;
+            }
+        }
+    }
+    let mut result: Vec<_> = visits.into_values().collect();
+    result.sort_by_key(|i| std::cmp::Reverse((i.start, i.end)));
+    if result
+        .windows(2)
+        .any(|p| (p[0].start, p[0].end) == (p[1].start, p[1].end))
+    {
+        return Ok(None);
+    }
+    Ok(Some(result))
+}
+
+async fn visit_runs(
+    queries: &super::queries::ActivityQueries,
+    range: Option<(i64, i64)>,
+    locale: crate::Locale,
+    last: Option<i64>,
+    owner: Option<&str>,
+    mut visit: impl FnMut(&SourceTitles<'_>, TitleRun, &ClassificationSnapshot),
+) -> Result<bool, String> {
+    let now = unix_timestamp_millis_i64();
+    let live = last.unwrap_or(0).min(now);
+    let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
+    let (from, to) = bounds(&mut tx, range, now).await?;
+    let snapshot = load_classification_snapshot(&mut *tx).await?;
     let titles_enabled =
         crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
     let merge_gap = merge_gap_ms(&mut tx).await?;
-    let facts = load_history_range_in_tx(&mut tx, from, to, live, true)
+    let mut facts = load_history_range_in_tx(&mut tx, from, to, live, owner.is_none())
         .await
         .map_err(|e| e.to_string())?;
+    if let Some(owner) = owner {
+        // All sessions establish native/import precedence. Only this owner's sources need title text.
+        let ids: Vec<_> = facts
+            .sessions
+            .iter()
+            .filter(|row| {
+                row.origin == "native"
+                    && row.id > 0
+                    && snapshot.tracked_app_owner(&row.exe_name).as_deref() == Some(owner)
+            })
+            .map(|row| row.id)
+            .collect();
+        facts.title_samples = load_title_samples_in_tx(&mut tx, &ids, from, to, live)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     tx.commit().await.map_err(|e| e.to_string())?;
     let samples = samples_by_session(facts.title_samples);
     let local = queries.local_title_names(!samples.is_empty()).await;
@@ -140,6 +336,9 @@ pub(super) async fn load(
         let Some((app, aliases)) = source else {
             continue;
         };
+        if owner.is_some_and(|key| key != app.key) {
+            continue;
+        }
         let id = sessions.assign(row, span.start_ms, span.end_ms, merge_gap);
         let mut start = span.start_ms;
         while start < span.end_ms {
@@ -160,42 +359,10 @@ pub(super) async fn load(
             start = end;
         }
     }
-    let mut ranking = BTreeMap::new();
-    let mut capture = BTreeMap::new();
-    for group in groups.into_values() {
-        for run in group.titles.into_runs() {
-            for key in [&group.app, &canonical_exe(group.source)] {
-                if !capture.contains_key(key) {
-                    capture.insert(key.clone(), snapshot.captures_app_titles(key));
-                }
-            }
-            let usage = ranking
-                .entry((group.app.clone(), run.title.clone()))
-                .or_insert_with(|| TitleUsage {
-                    app: group.app.clone(),
-                    name: group.name.clone(),
-                    title: run.title,
-                    duration: 0,
-                    intervals: Vec::new(),
-                });
-            usage.duration += run.duration;
-            usage.intervals.push(TitleInterval {
-                start: run.start,
-                end: run.end,
-                source: group.source.to_owned(),
-                duration: run.duration,
-            });
+    for mut group in groups.into_values() {
+        for run in std::mem::take(&mut group.titles).into_runs() {
+            visit(&group, run, &snapshot);
         }
     }
-    let mut rows: Vec<_> = ranking.into_values().collect();
-    for row in &mut rows {
-        row.intervals
-            .sort_by_key(|i| std::cmp::Reverse((i.start, i.end)));
-    }
-    rows.sort_by_key(|r| std::cmp::Reverse(r.duration));
-    Ok(TitleReport {
-        rows,
-        capture,
-        titles_enabled,
-    })
+    Ok(titles_enabled)
 }
