@@ -1,0 +1,304 @@
+source	signal	matching_lines	issue_refs	additional_evidence
+CHANGELOG.md:88	2.0.2/Internal	88		outside Fixed; requires triage
+CHANGELOG.md:98	2.0.1/Changed	98		outside Fixed; requires triage
+CHANGELOG.md:127	2.0.0/Internal	127		outside Fixed; requires triage
+CHANGELOG.md:195	1.9.11/Internal	195		outside Fixed; requires triage
+CHANGELOG.md:647	1.8.0/Internal	647		outside Fixed; requires triage
+CHANGELOG.md:1090	1.1.0/Internal	1090		outside Fixed; requires triage
+docs/archive/2026-09-08-dependency-security.md	archive			
+docs/archive/2026-09-13-classification-web-card-parity.md	archive			
+docs/archive/2026-09-13-webdav-backup-execution-plan.md	archive	66,210		
+docs/archive/2026-10-16-tracking-stall-investigation.md	archive	15,61		
+docs/archive/2026-10-17-background-runtime-reliability-plan.md	archive	22,50,117,149,151,162,215,255,302,340,348,428,486,510,525,532,534,543,562,583,584,590,607,619,728,744,798,1157,1177,1224,1242,1258	84	
+docs/archive/2026-10-22-post-soak-toolchain-upgrade-plan.md	archive	11,139,254,353,357,384		
+docs/archive/2026-10-23-structured-backup-retirement-plan.md	archive	97,152,177,346,347		
+docs/archive/2026-10-24-always-on-background-optimization-plan.md	archive	104,109,175,230,266,268,276,313,318,319		
+docs/archive/2026-10-24-mini-window-replacement-plan.md	archive	379		
+docs/archive/2026-10-25-mini-handle-flicker-fix.md	archive	15,27		
+docs/archive/2026-10-25-mini-slide-transition-plan.md	archive			
+docs/archive/2026-10-25-test-feedback-and-desktop-isolation-plan.md	archive	21,287,316,410,427,441,535,543,548,570,582,625,627		
+docs/archive/2026-10-25-widget-retirement-execution-plan.md	archive	447		
+docs/archive/2026-10-26-documentation-governance-plan.md	archive	50		
+docs/archive/2026-10-26-project-validation-plan.md	archive	91,93,94,95,107,123,201,237,243,258,282,292,369,379		
+docs/archive/2026-10-26-reference-driven-documentation-governance-plan.md	archive	105,179,180,267,339,439,444		
+docs/archive/2026-10-28-mini-paged-content-bundle-decision.md	archive	15,17		
+docs/archive/2026-10-28-mini-paged-content-execution-plan.md	archive	167,170,269,393,440,471,538		
+docs/archive/2026-10-30-usage-reminder-bundle-decision.md	archive			
+docs/archive/2026-10-31-usage-rule-controls.md	archive			
+docs/archive/2026-11-01-recurring-reminders-bundle-decision.md	archive			
+docs/archive/2026-11-01-recurring-reminders.md	archive			
+docs/archive/2026-11-01-reminder-calendar-controls.md	archive			
+docs/archive/2026-11-01-reminder-direct-picker-bundle-decision.md	archive			
+docs/archive/2026-11-01-reminder-standard-controls-bundle-decision.md	archive			
+docs/archive/2026-11-01-timed-reminder-bundle-decision.md	archive			
+docs/archive/2026-11-02-tools-timer-removal.md	archive			
+docs/archive/2026-11-03-free-focus.md	archive			
+docs/archive/2026-11-04-data-navigation-bundle-decision.md	archive			
+docs/archive/2026-11-04-mini-tool-slice.md	archive			
+docs/archive/2026-11-04-tools-notification-bundle-decision.md	archive			
+docs/archive/2026-11-04-tools-notification-settings-plan.md	archive			
+docs/archive/2026-11-04-validation-cost-reduction-plan.md	archive	33,160,187,199,200		
+docs/archive/2026-11-05-activity-color-bundle-decision.md	archive			
+docs/archive/2026-11-05-quality-execution-plan.md	archive	31,50,77,102,179		
+docs/archive/2026-11-05-tool-status-entry-unification.md	archive	19		
+docs/archive/2026-11-06-desktop-resource-optimization.md	archive	13,39,53		
+docs/archive/2026-11-06-focus-history-bundle-decision.md	archive			
+docs/archive/2026-11-11-desktop-tray-mini.md	archive	43,255		
+docs/archive/2026-11-12-gpui-tools-plugins.md	archive			
+docs/archive/2026-11-18-desktop-architecture-boundaries.md	archive	99		
+docs/archive/2026-11-18-desktop-process-group.md	archive			
+docs/archive/2026-11-18-documentation-governance.md	archive	31,48,67,102		
+docs/archive/2026-11-18-repository-naming-plan.md	archive	68,98		
+docs/archive/2026-11-18-rust-gpui-architecture.md	archive	16,102,159,187,195,202,227		
+docs/archive/2026-11-20-foreground-resource-plan.md	archive	3,43		
+docs/archive/2026-11-21-navigation-performance.md	archive	18,19		
+docs/archive/2026-11-22-navigation-and-tool-performance.md	archive	29,66,68,91,179		
+docs/archive/2026-11-26-windows-login-startup.md	archive	14,60		
+docs/archive/2026-11-29-in-app-update.md	archive			
+docs/archive/2026-12-01-data-integrity-and-engineering-quality.md	archive	22,30,34		
+docs/archive/2026-12-01-window-title-usage.md	archive		72	
+docs/archive/2026-12-02-tray-idle-first-navigation.md	archive			
+docs/archive/2026-12-02-tray-reopen-page-navigation.md	archive	3,22,24		
+docs/archive/about-feedback-channel-dialog-execution-plan.md	archive			
+docs/archive/activity-timing-accuracy-execution-plan.md	archive	15,95,106,110,118,165,166,167,169,236,253,284,294,318,320,325,461,564,565,589,604,636,640,644,651,653,656		
+docs/archive/agent-instructions-and-documentation-execution-plan-2026-09-12.md	archive	80,197,316,330,363		
+docs/archive/anonymous-activity-bundle-budget-decision.md	archive			
+docs/archive/anonymous-activity-execution-plan.md	archive	258,316		
+docs/archive/app-and-web-exclusion-statistics-semantics-execution-plan.md	archive	259,634,654,731,782,952		
+docs/archive/app-and-web-exclusion-stops-new-time-execution-plan.md	archive			
+docs/archive/app-icon-cache-refresh-execution-plan.md	archive	106,276,283		
+docs/archive/appearance-language-setting-execution-plan.md	archive			
+docs/archive/application-link-runtime-initialization-plan.md	archive	37,39,66,103,184,207,213,225,235		
+docs/archive/architecture-and-engineering-quality-8-5-plus-execution-plan.md	archive			
+docs/archive/architecture-and-engineering-quality-9-plus-execution-plan.md	archive			
+docs/archive/architecture-engineering-quality-9-plus-execution-plan-2026-05-08.md	archive			
+docs/archive/architecture-engineering-quality-9-plus-execution-plan-2026-05-13.md	archive			
+docs/archive/architecture-engineering-quality-9-plus-execution-plan-2026-05-16.md	archive			
+docs/archive/architecture-engineering-quality-9-plus-execution-plan-2026-05-20.md	archive	124		
+docs/archive/architecture-engineering-quality-95-plus-execution-plan-2026-07-04.md	archive	910		
+docs/archive/architecture-engineering-quality-95-plus-execution-plan-2026-07-15.md	archive	14,28,69,88,212,1188,1203		
+docs/archive/architecture-engineering-quality-95-plus-execution-plan-2026-07-28.md	archive	95,857,864,865		
+docs/archive/architecture-engineering-quality-95-plus-execution-plan-2026-08-09.md	archive	20,742		
+docs/archive/architecture-frontend-facade-boundary-execution-plan.md	archive			
+docs/archive/architecture-migration-checklist.md	archive			
+docs/archive/architecture-target.md	archive			
+docs/archive/autostart-background-resource-strategy-execution-plan.md	archive			
+docs/archive/background-resource-optimization-execution-plan.md	archive			
+docs/archive/classification-all-recorded-apps-execution-plan.md	archive		51	
+docs/archive/classification-app-layout-bundle-decision.md	archive			
+docs/archive/classification-app-layout-execution-plan.md	archive			
+docs/archive/classification-catalog-stable-rendering-execution-plan.md	archive	741,742		
+docs/archive/classification-category-filter-bundle-decision.md	archive			
+docs/archive/classification-category-filter-execution-plan.md	archive	219		
+docs/archive/classification-default-mappings-removal-plan.md	archive	517		
+docs/archive/classification-link-layout-bundle-decision.md	archive			
+docs/archive/classification-link-layout-stability-plan.md	archive	120,210,224,229		
+docs/archive/classification-performance-plan.md	archive	5,92,202		
+docs/archive/code-quality-95-execution-plan.md	archive			
+docs/archive/code-quality-target.md	archive			
+docs/archive/codex-theme-contrast-execution-plan.md	archive	277,285		
+docs/archive/codex-theme-contrast/README.md	archive	26		
+docs/archive/compatibility-simplification-plan.md	archive			
+docs/archive/constraint-simplification.md	archive	19		
+docs/archive/copy-module-split-execution-plan.md	archive			
+docs/archive/copy-optimization-execution-plan.md	archive			
+docs/archive/cross-page-app-quick-classification-execution-plan.md	archive	720		
+docs/archive/cross-page-foreground-prewarm-stable-navigation-execution-plan.md	archive			
+docs/archive/cross-page-web-quick-classification-execution-plan.md	archive	98,530		
+docs/archive/css-typography-consolidation-execution-plan.md	archive			
+docs/archive/data-aggregate-session-dto-tightening-execution-plan.md	archive			
+docs/archive/data-category-trend-execution-plan.md	archive	979		
+docs/archive/data-combined-trend-performance-followup.md	archive	3,67,74,75,76,77,78,79,80,81,89,90,91,92,93,94,95,116,117,118,119,147,150,152,156,161,187		
+docs/archive/data-destination-detail-dialog-pilot-execution-plan.md	archive	998		
+docs/archive/data-destination-multi-select-trend-execution-plan.md	archive	769		
+docs/archive/data-export-owner-consolidation-execution-plan.md	archive			
+docs/archive/data-foreground-prewarm-no-loading-execution-plan.md	archive			
+docs/archive/data-history-date-link-execution-plan.md	archive			
+docs/archive/data-history-end-to-end-performance-execution-plan.md	archive			
+docs/archive/data-history-read-model-lightening-plan.md	archive			
+docs/archive/data-page-web-analysis-layout-preserving-execution-plan.md	archive			
+docs/archive/data-period-navigation-and-destination-header-execution-plan.md	archive	360,763		
+docs/archive/data-trend-range-picker-execution-plan.md	archive		6	
+docs/archive/data-web-trend-continuous-refresh-execution-plan.md	archive	387		
+docs/archive/decouple-autostart-and-start-minimized-execution-plan.md	archive		54	
+docs/archive/deleted-web-card-regression-execution-plan.md	archive	28,40,66,109,147,167,174,192,193,202		
+docs/archive/dependency-bundle-budget-update.md	archive	69		
+docs/archive/destination-detail-history-timeline-semantics-unification-execution-plan.md	archive			
+docs/archive/dev-production-profile-isolation-execution-plan-2026-08-13.md	archive			
+docs/archive/dialog-initial-focus-governance-execution-plan.md	archive	459,553		
+docs/archive/documentation-system-restoration-execution-plan-2026-10-02.md	archive	106,224,246,311,312,333,335,340,342		
+docs/archive/engineering-quality-9plus-execution-plan.md	archive	46,53,54,80,87,100,106,184,282,296,302,334,343,358,363,369,519		
+docs/archive/engineering-quality-stabilization-checklist.md	archive			
+docs/archive/engineering-quality-target.md	archive			
+docs/archive/export-ui-dialog-refactor-execution-plan.md	archive	201		
+docs/archive/external-import-backup-precedence-execution-plan.md	archive			
+docs/archive/external-import-category-execution-plan.md	archive			
+docs/archive/external-import-integration-closeout-plan.md	archive			
+docs/archive/external-import-physical-isolation-execution-plan.md	archive			
+docs/archive/firefox-web-sync-execution-plan.md	archive			
+docs/archive/font-weight-unification-execution-plan.md	archive	209,210,211,212,213,286		
+docs/archive/foreground-probe-self-recovery-execution-plan.md	archive			
+docs/archive/foreground-resource-stability-execution-plan.md	archive	69		
+docs/archive/frontend-app-mapping-category-alignment-review-fix-plan.md	archive			
+docs/archive/frontend-app-mapping-category-review-fix-plan.md	archive			
+docs/archive/frontend-app-mapping-color-value-slot-review-fix-plan.md	archive			
+docs/archive/frontend-app-mapping-inline-controls-execution-plan.md	archive			
+docs/archive/frontend-app-mapping-live-refresh-decoupling-execution-plan.md	archive			
+docs/archive/frontend-category-control-modal-compact-review-fix-plan.md	archive			
+docs/archive/frontend-category-control-modal-layout-execution-plan.md	archive			
+docs/archive/frontend-color-format-affordance-execution-plan.md	archive			
+docs/archive/frontend-color-format-affordance-rollback-review-fix-plan.md	archive			
+docs/archive/frontend-color-picker-final-polish-review-fix-plan.md	archive			
+docs/archive/frontend-color-picker-local-format-state-review-fix-plan.md	archive			
+docs/archive/frontend-color-picker-parity-review-fix-plan.md	archive			
+docs/archive/frontend-core-store-boundary-execution-plan.md	archive			
+docs/archive/frontend-custom-titlebar-feasibility-evaluation.md	archive			
+docs/archive/frontend-explicit-save-flow-execution-plan.md	archive			
+docs/archive/frontend-explicit-save-flow-review-fix-plan.md	archive			
+docs/archive/frontend-first-install-default-profile-execution-plan.md	archive			
+docs/archive/frontend-legacy-lib-extraction-execution-plan.md	archive			
+docs/archive/frontend-legacy-lib-review-fix-plan.md	archive			
+docs/archive/frontend-legacy-service-retirement-execution-plan.md	archive			
+docs/archive/frontend-legacy-service-retirement-review-fix-plan.md	archive			
+docs/archive/frontend-manual-app-classification-execution-plan.md	archive		6	
+docs/archive/frontend-page-header-icon-semantics-review-fix-plan.md	archive			
+docs/archive/frontend-page-header-unification-execution-plan.md	archive			
+docs/archive/frontend-quiet-chart-tooltip-execution-plan.md	archive			
+docs/archive/frontend-quiet-pro-color-picker-surface-execution-plan.md	archive			
+docs/archive/frontend-quiet-pro-control-primitives-execution-plan.md	archive			
+docs/archive/frontend-quiet-pro-final-tail-elimination-execution-plan.md	archive			
+docs/archive/frontend-quiet-pro-tail-cleanup-execution-plan.md	archive			
+docs/archive/frontend-quiet-switch-execution-plan.md	archive			
+docs/archive/frontend-runtime-adapter-split-execution-plan.md	archive			
+docs/archive/frontend-settings-about-section-review-fix-plan.md	archive			
+docs/archive/frontend-time-tracker-app-icon-execution-plan.md	archive			
+docs/archive/github-actions-node24-runtime-upgrade-execution-plan-2026-08-11.md	archive			
+docs/archive/global-and-web-title-recording-execution-plan.md	archive	351		
+docs/archive/high-confidence-code-simplification-execution-plan-2026-08-30.md	archive	199,244,564,566,610		
+docs/archive/history-horizontal-timeline-execution-plan.md	archive		6	
+docs/archive/history-stable-first-content-execution-plan.md	archive			
+docs/archive/history-timeline-wheel-zoom-and-drag-execution-plan.md	archive			
+docs/archive/history-timeline-zoom-execution-plan.md	archive		6	
+docs/archive/history-web-timeline-mode-execution-plan.md	archive			
+docs/archive/hourly-category-layer-toggle-plan.md	archive			
+docs/archive/i18n-contract-and-native-localization-execution-plan.md	archive	747,1325		
+docs/archive/issue-13-data-warmup-memory-execution-plan.md	archive	14,48,574,626,627,628		
+docs/archive/issue-2-clean-windows-tracking-execution-plan.md	archive	65,95,635		
+docs/archive/issue-2-cpu-abnormal-usage-execution-plan.md	archive	64,164,260,262,410	2	
+docs/archive/issue-32-custom-category-id-repair-plan-2026-07-05.md	archive	87,91,115	32	
+docs/archive/issue-38-current-backup-deflate-detailed-execution-plan-2026-07-10.md	archive		38	
+docs/archive/lazy-view-preload-execution-plan.md	archive			
+docs/archive/linked-applications-execution-plan.md	archive	98,188		
+docs/archive/long-background-return-home-stable-entry-execution-plan.md	archive			
+docs/archive/main-window-first-visible-frame-readiness-execution-plan.md	archive	289,460		
+docs/archive/markdown-and-data-export-experience-execution-plan.md	archive			
+docs/archive/minimize-widget-execution-plan.md	archive			
+docs/archive/naming-normalization-execution-plan.md	archive			
+docs/archive/node-24-lts-toolchain-upgrade-execution-plan-2026-07-19.md	archive	10,34,44,108,426,477,484,491,523		
+docs/archive/patina-agent-skills-adoption-execution-plan.md	archive	48,1292,1341,1343,1345		
+docs/archive/patina-agent-skills-content-depth-improvement-execution-plan.md	archive	309,461,519,534,606,777,832,871		
+docs/archive/patina-architecture-quality-9-plus-execution-plan.md	archive	110		
+docs/archive/patina-d10-compatibility-cleanup-plan.md	archive			
+docs/archive/patina-document-and-skill-governance-execution-plan.md	archive	11		
+docs/archive/patina-external-agent-skills-retirement-execution-plan.md	archive			
+docs/archive/patina-identity-and-data-directory-migration-plan.md	archive			
+docs/archive/patina-long-lived-document-governance-simplification-execution-plan.md	archive	74,189,200,211,571		
+docs/archive/patina-rename-execution-plan.md	archive			
+docs/archive/patina-web-sync-extraction-execution-plan.md	archive			
+docs/archive/performance-target.md	archive			
+docs/archive/persistent-app-catalog-and-activity-read-model-execution-plan.md	archive			
+docs/archive/pnpm-toolchain-migration-execution-plan.md	archive	135,166,294	56	
+docs/archive/post-95-consolidation-and-next-quality-execution-plan-2026-07-04.md	archive	289,861		
+docs/archive/pr-28-motion-module-implementation-plan.md	archive			
+docs/archive/pr-28-motion-module-refactor-plan.md	archive			
+docs/archive/pr-35-export-merge-hardening-plan.md	archive			
+docs/archive/pr-50-import-schema-regression-fix-plan.md	archive	15		
+docs/archive/pr-50-takeover-post-fetch-plan.md	archive			
+docs/archive/pr-50-takeover-pre-fetch-plan.md	archive			
+docs/archive/pr-intake-gate-execution-plan.md	archive	108		
+docs/archive/project-1-classification-upgrade-preservation-adversarial-review-execution-plan-2026-07-10.md	archive	35,48,79,146,259,462,481,588,591,730,933	37	
+docs/archive/project-1-classification-upgrade-preservation-completion-record-2026-07-10.md	archive	108	37	
+docs/archive/quality-9-execution-plan.md	archive			
+docs/archive/quality-90-plus-execution-plan-2026-09-12.md	archive	22,23,48,67,80,82,93,96,105,114,120,227,260,272,284,285,360,396,402,422,445,492,493,496		
+docs/archive/quality-score-9-plus-execution-plan.md	archive	299		
+docs/archive/quality90-adversarial-review-2026-09-12.md	archive	13,15,16,30,66,69,81		
+docs/archive/quality90-data-bundle-decision-2026-09-12.md	archive	7,36,38,45		
+docs/archive/quiet-pro-component-inventory.md	archive			
+docs/archive/quiet-pro-component-system-execution-plan.md	archive			
+docs/archive/quiet-pro-scroll-region-standardization-execution-plan.md	archive			
+docs/archive/r2-updater-mirror-execution-plan.md	archive		12	
+docs/archive/redundant-code-reduction-execution-plan-2026-09-27.md	archive	329,331,409,410,412		
+docs/archive/release-installer-integrity-and-provenance-execution-plan.md	archive			
+docs/archive/release-workflow-no-actions-commit-plan.md	archive			
+docs/archive/reliability-and-validation-target.md	archive			
+docs/archive/resource-bounded-warmup-execution-plan.md	archive			
+docs/archive/resource-lifecycle-and-performance-execution-plan.md	archive	63,216,242,350		
+docs/archive/resource-performance-execution-plan.md	archive	43,75,81,85,92,155,162,180,186,188,288,292,448,450		
+docs/archive/resource-performance-optimization-execution-plan.md	archive			
+docs/archive/resource-usage-optimization-execution-plan.md	archive			
+docs/archive/runtime-resource-optimization-execution-plan.md	archive			
+docs/archive/russian-localization-execution-plan.md	archive	103	61	
+docs/archive/rust-data-domain-foundation-execution-plan.md	archive			
+docs/archive/rust-data-domain-review-fix-plan.md	archive			
+docs/archive/rust-entry-runtime-boundary-execution-plan.md	archive			
+docs/archive/rust-entry-runtime-review-fix-plan.md	archive			
+docs/archive/rust-settings-domain-boundary-execution-plan.md	archive			
+docs/archive/rust-sqlite-pool-data-boundary-execution-plan.md	archive			
+docs/archive/rust-tracking-runtime-data-boundary-execution-plan.md	archive			
+docs/archive/rust-tray-menu-encoding-review-fix-plan.md	archive			
+docs/archive/rust-tray-settings-repository-execution-plan.md	archive			
+docs/archive/scheduled-data-export-execution-plan.md	archive	617,631,651		
+docs/archive/scheduled-local-backup-execution-plan.md	archive			
+docs/archive/score-9-plus-execution-plan.md	archive			
+docs/archive/settings-language-selector-and-zh-tw-acceptance-execution-plan-2026-08-11.md	archive	1199		
+docs/archive/shared-destination-detail-dialog-rollout-execution-plan.md	archive			
+docs/archive/sidebar-navigation-label-mode-execution-plan.md	archive	832		
+docs/archive/spanish-localization-execution-plan.md	archive	116,198,224,290		
+docs/archive/sqlite-snapshot-backup-execution-plan.md	archive			
+docs/archive/stable-primary-page-navigation-execution-plan.md	archive			
+docs/archive/startup-background-warmup-execution-plan.md	archive			
+docs/archive/storage-location-registry-execution-plan.md	archive	130,281	81	
+docs/archive/storage-maintenance-restart-implementation-plan.md	archive			
+docs/archive/storage-root-and-webview-cache-execution-plan.md	archive			
+docs/archive/taskbar-tracking-tools-viewport-abandoned-plan.md	archive	79		
+docs/archive/test-simplification-execution-plan-2026-09-13.md	archive	104,169		
+docs/archive/test-stability-and-suite-governance-execution-plan-2026-07-16.md	archive			
+docs/archive/theme-mode-execution-plan.md	archive			
+docs/archive/time-tracker-app-icon-design-brief.md	archive			
+docs/archive/today-app-quick-classification-execution-plan.md	archive			
+docs/archive/tools-background-memory-optimization-execution-plan.md	archive			
+docs/archive/tools-category-web-activity-reminder-execution-plan.md	archive	661		
+docs/archive/tools-page-time-tools-execution-plan.md	archive		14	
+docs/archive/tools-performance-execution-plan.md	archive			
+docs/archive/tools-timing-merge-plan.md	archive			
+docs/archive/tracking-continuity-and-effective-time-plan.md	archive			
+docs/archive/tracking-long-term-media-participation-execution-plan.md	archive	142		
+docs/archive/tracking-phase-2-gsmtc-primary-fallback-execution-plan.md	archive			
+docs/archive/tracking-phase-2-sustained-participation-continuity-alignment-execution-plan.md	archive			
+docs/archive/tracking-phase-2-sustained-participation-execution-plan.md	archive			
+docs/archive/tray-icon-taskbar-theme-and-tracking-state-execution-plan.md	archive			
+docs/archive/tray-icon-visibility-execution-plan.md	archive	81,217		
+docs/archive/tray-menu-language-execution-plan.md	archive		61	
+docs/archive/typography-unification-execution-plan.md	archive	79		
+docs/archive/update-github-fallback-and-error-clarity-execution-plan.md	archive			
+docs/archive/uwp-packaged-foreground-identification-execution-plan.md	archive		75	
+docs/archive/v0.8.1-post-release-smoke-checklist.md	archive			
+docs/archive/v1-readiness-quality-performance-architecture-plan.md	archive			
+docs/archive/web-activity-help-dialog-plan.md	archive			
+docs/archive/web-activity-recording-v1-execution-plan.md	archive		6	
+docs/archive/web-auto-grouping-execution-plan.md	archive	74,80,84,167,217		
+docs/archive/web-category-upgrade-repair.md	archive			
+docs/archive/web-detail-consistency-execution-plan.md	archive	72,136,155,169,197,248,314,318,338,373,389,393		
+docs/archive/web-domain-grouping-execution-plan.md	archive	212,225,274,301		
+docs/archive/web-links-execution-plan.md	archive			
+docs/archive/webdav-automatic-backup-execution-plan.md	archive			
+docs/archive/webdav-remote-backup-execution-plan.md	archive		5	
+docs/archive/webview-memory-reduction-execution-plan.md	archive			
+docs/archive/widget-cross-monitor-drag-snap-execution-plan.md	archive	629		
+docs/archive/widget-high-dpi-clipping-execution-plan.md	archive	492,677,988,1012		
+docs/archive/widget-native-smoke-followup.md	archive	3,13,23		
+docs/archive/widget-persistent-expanded-status-execution-plan.md	archive	412,440,441,905	71	
+docs/archive/widget-single-screen-regression-and-cross-monitor-edge-snap-execution-plan.md	archive	23,193,197,485,490,527,694,737		
+docs/archive/window-title-samples-execution-plan.md	archive			
+docs/archive/windows-arm64-release-execution-plan.md	archive	78,265	74	
+docs/archive/windows-login-entry-repair.md	archive	19,22		

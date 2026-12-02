@@ -1,0 +1,2 @@
+# A final tab preserves an empty field in the evidence tables.
+*.tsv whitespace=-blank-at-eol

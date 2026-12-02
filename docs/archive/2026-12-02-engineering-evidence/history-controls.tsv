@@ -1,0 +1,31 @@
+fix	test	fixed_exit	parent_exit	classification	first_observation
+b8dd1799	tests/historyTimelineViewModel.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../src/features/history/services/historyLayoutPreferenceStorage.ts' does not provide an export named 'readHistoryTimelineMode'
+28205a28	tests/updateViewModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+31a208df	tests/dataReadModel.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../src/features/data/services/dataHeatmapReadModel.ts' does not provide an export named 'isDataHeatmapSelectionSettled'
+3a383953	tests/classificationDraftState.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../src/features/classification/services/classificationStore.ts' does not provide an export named 'parsePersistedDeletedCategories'
+e1ee2215	tests/classificationDraftState.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+afee5227	tests/classificationDraftState.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+a6234a73	tests/dataAppSearch.test.ts	0	0	both-pass	
+a6234a73	tests/dataTrendRange.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+a6234a73	tests/dataWebActivityReadModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+72900395	tests/dataReadModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+91142035	tests/classificationDraftState.test.ts	0	1	different-entry-or-error	TypeError: deps.loadObservedAppCandidates is not a function
+f115c11b	tests/dashboardIconRuntimeCache.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: a late child row must not overwrite its new parent's icon
+f115c11b	tests/linkedApplications.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+cbddd4f8	tests/classificationDraftState.test.ts	0	0	both-pass	
+cbddd4f8	tests/webLinks.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: a fresh snapshot clears stale existence even when an unsaved preference remains
+b808d19e	tests/historyReadModel.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../../../platform/persistence/sessionReadRepository.ts' does not provide an export named 'getImportedTimeBucketsInRange'
+b808d19e	tests/historyTimelineViewModel.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../src/features/history/hooks/useHistoryTimelineViews.ts' does not provide an export named 'hasMeaningfulHistoryContent'
+6c089ffd	tests/dataReadModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: overviewTrendViewModel
+6c089ffd	tests/dataTrendRange.test.ts	0	1	old-assertion-failed	"AssertionError [ERR_ASSERTION]: Expected ""actual"" to be strictly unequal to:"
+6c089ffd	tests/persistenceTransaction.test.ts	0	0	both-pass	
+a28aef19	tests/trackerHealthPollingService.test.ts	0	1	old-assertion-failed	FAIL a stalled health request expires locally without accumulating IPC calls
+a28aef19	tests/trackingLifecycle.test.ts	0	1	old-assertion-failed	FAIL imports, deletion and resolved session names invalidate every data cache
+5d32e51e	tests/trackingLifecycle.test.ts	1	1	fixed-entry-did-not-run	Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<fixture>\after\src\app\hooks\trackingDataChangedRuntime.ts' imported from <fixture>\after\tests\trackingLifecycle\shared.ts
+ff32f75f	tests/persistenceTransaction.test.ts	0	0	both-pass	
+ff32f75f	tests/settingsPageState.test.ts	0	1	different-entry-or-error	
+4b8f3519	tests/updateViewModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+4b8f3519	tests/trackingLifecycle.test.ts	0	1	different-entry-or-error	SyntaxError: The requested module '../../src/shared/types/tracking.ts' does not provide an export named 'isCurrentTrackingSnapshot'
+64c2365d	tests/trackingLifecycle.test.ts	0	0	both-pass	
+524787ad	tests/historyWebActivityViewModel.test.ts	0	1	old-assertion-failed	AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+c1d0a1c8	tests/trackingLifecycle.test.ts	0	1	old-assertion-failed	FAIL system windows processes are excluded from tracking

@@ -1,0 +1,66 @@
+number	state	disposition	title	defect_records	archive_references	observation
+1	closed	bug-report	[Bug] 中文名分类重复创建乱码分类	release-L1052		旧分类标识被反复转义。v1.10.0 原始测试已通过。
+2	closed	bug-report	[Bug] CPU异常占用	release-L1026	docs/archive/issue-2-cpu-abnormal-usage-execution-plan.md	旧成功进程路径仍枚举 9/9；当前 9/9 避免枚举。详见 history-resources.md。
+3	closed	other-request	[NewFeature] 柱状图能支持显示分类的颜色吗			
+4	closed	other-request	开放一个本地 WebSocket 接口用于多端同步			
+5	closed	other-request	建议加上WebDAV或者别的云端同步的方式		docs/archive/webdav-remote-backup-execution-plan.md	
+6	open	mixed-report	[Enhancement] 试用多款类似软件后的感受和建议（统计时间筛选/自动分类错误/分类管理/按分类查看/浏览器网页记录）	auto-category	docs/archive/data-trend-range-picker-execution-plan.md,docs/archive/frontend-manual-app-classification-execution-plan.md,docs/archive/history-horizontal-timeline-execution-plan.md,docs/archive/history-timeline-zoom-execution-plan.md,docs/archive/web-activity-recording-v1-execution-plan.md	旧静态分类推断错分的消费者已移除。其余建议按功能请求保留。
+7	open	other-request	希望支持linux			
+8	closed	other-request	功能优化建议			
+11	closed	other-request	功能优化建议			
+12	closed	bug-report	[Bug]: 无法访问更新清单	update-feed-reachability	docs/archive/r2-updater-mirror-execution-plan.md	有当前 updater 回退固定用例。本候选须在允许该目标的 CI 运行。
+13	closed	bug-report	[Bug]: 内存、句柄及线程持续增长，疑似资源泄漏	release-L859,release-L886		旧前端缓存和原生探测两个来源不同，尚不能解释报告的全部增长。
+14	closed	other-request	[Feature]: 增加正计时、番茄钟和单软件使用时长提醒功能		docs/archive/tools-page-time-tools-execution-plan.md	
+15	closed	bug-report	[Bug]: 内存与句柄严重泄漏 (Private Bytes 达 9.8GB) [Regression?]	release-L858,release-L859		有探测任务超时回收的案例。9.8 GB 的原场景未重现。
+17	closed	bug-report	[Bug]: 备份恢复时当日数据丢失			当事人说明恢复过程跨过午夜；没有证实丢失历史记录。
+18	closed	bug-report	[Bug]: 使用 WIN+D 后无法显示主页面	release-L710		原 Win+D 后无法前置，当前仍需相同 Windows 系统动作的回归。
+19	closed	bug-report	[Bug]: cpu占用率飙升 同时电脑伴随卡顿			原触发条件和故障时调用栈未知，未确认修复。
+20	closed	other-request	[Feature]: 数据目录暂时还是在 Windows 用户数据目录，希望能支持自定义数据位置，方便手动备份。			
+22	closed	bug-report	[Bug]: 历史记录数据丢失	release-L744		旧 Time Tracker 自动接管已退役。原讨论确认通过当时独立脚本恢复。
+25	closed	bug-report	[Bug]: 软件更新后数据消失	release-L744		同旧产品改名迁移。独立修复脚本的 SQL 兼容错误另有修正版，当事人恢复结果未知。
+26	closed	bug-report	[Bug]: 侧边挂件显示有遮挡	release-L469		原生侧边挂件的遮挡表现属于已退役消费者；主窗恢复另有现行入口。
+27	closed	mixed-report	[Feature]: 管理分类字数无法超过两个字	category-name-length		旧分类名中文两至六字只接受 1/5，修后 5/5；现行 GPUI 对 80/81 UTF-16 单元及稳定 ID 有边界，三次重开核对名称、颜色和成员。见 history-resources.md。
+29	closed	other-request	[Feature]: 希望支持一下火狐浏览器和zen浏览器			
+30	closed	other-request	[Feature]:希望增加一个置顶时钟			
+32	closed	bug-report	[Bug]: 应用分类错误	release-L576	docs/archive/issue-32-custom-category-id-repair-plan-2026-07-05.md	旧分类标识截断。e1ee2215 的原测试可区分父提交和修复。
+37	closed	bug-report	[Bug]: 灵动视效，1.8.2版本更新后分类配置丢失	release-L549-classification	docs/archive/project-1-classification-upgrade-preservation-adversarial-review-execution-plan-2026-07-10.md,docs/archive/project-1-classification-upgrade-preservation-completion-record-2026-07-10.md	原升级与冷启清理用户配置，原 Rust 回归有两次重开核对，现行部分证据另列。
+38	closed	linked-request	[Feature]: 希望完善数据备份导入相关（zip 识别规则）	release-L549-deflate	docs/archive/issue-38-current-backup-deflate-detailed-execution-plan-2026-07-10.md	原请求涉及旧结构化 Deflate 备份，与当前 SQLite 格式分开。
+40	closed	other-request	[Feature]: 定时备份			
+41	open	recovery-request	[Legacy Recovery] Time Tracker → Patina 遗留数据恢复工具			独立遗留资料转换工具分发请求。
+46	closed	other-request	[Feature]: 希望增加csv导出功能			
+48	closed	other-request	[Feature]: 希望添加桌面小组件功能，不用点开软件就能实时观看时长记录			
+49	closed	other-request	[Feature]: 导入 Tai 数据			
+51	closed	other-request	[Feature]: 分类面板支持自定义时间范围		docs/archive/classification-all-recorded-apps-execution-plan.md	
+53	closed	other-request	[Feature]:			
+54	closed	linked-request	"[Feature]:将""开机自启动""和""启动时最小化""设置独立开"	release-L469,release-L499	docs/archive/decouple-autostart-and-start-minimized-execution-plan.md	
+55	closed	bug-report	[Bug]: 侧边挂件不支持多屏	release-L390,release-L469		旧侧边挂件的多屏定位和不同 DPI，在独立删除提交 60cf0b4b 退役。
+56	closed	other-request	[Feature]: 将包管理器从 npm 迁移至 pnpm		docs/archive/pnpm-toolchain-migration-execution-plan.md	
+61	closed	linked-request	[Feature]: Question about localization files and tray context menu	release-L469	docs/archive/russian-localization-execution-plan.md,docs/archive/tray-menu-language-execution-plan.md	
+62	closed	other-request	[Feature]: 希望数据页可以分网页查看每个网页使用时长；tab栏显示优化			
+63	closed	other-request	[Feature]: Improve tray icon visibility when tracking is active			
+64	closed	bug-report	[Bug]: 最小化到挂件时，挂件吸附到了''虚拟边''而不是真实屏幕边缘	release-L390		原挂件虚拟边问题同上。
+67	closed	other-request	[Feature]: 倒计时、番茄钟的提示改进建议			
+68	closed	other-request	[Feature]: 实体关联、网页分类合并与工作流视图			
+69	closed	other-request	[Feature]: 计时增加置顶显示窗			
+70	closed	other-request	[Feature]: 菜单栏希望增加文字			
+71	closed	bug-report	[Bug]: 悬浮球挂件在屏幕左侧时，点击展开后图标不居中	release-L361	docs/archive/widget-persistent-expanded-status-execution-plan.md	原挂件左侧图标居中随旧控件退役。
+72	closed	other-request	[Feature]: 一级目录增加文档用时排名统计，增加按小时范围过滤		docs/archive/2026-12-01-window-title-usage.md	
+73	closed	other-request	[Feature]: 自由设定每天的起始时间			
+74	closed	other-request	[Feature]: 希望增加ARM64支持		docs/archive/windows-arm64-release-execution-plan.md	
+75	closed	linked-request	[Feature]: 希望能记录到UWP应用	release-L336	docs/archive/uwp-packaged-foreground-identification-execution-plan.md	
+76	closed	other-request	[Feature]: Add Spanish (Español) language support			
+77	open	other-request	[Feature]: 添加年度/月度回顾功能			
+78	closed	other-request	[Feature]: 隐藏托盘图标			
+79	closed	other-request	[Feature]: 添加软件运行总时长			
+80	closed	bug-report	[Bug]: 无法清理缓存			清理后 WebView 重新生成部分缓存；讨论未确认另一个故障。
+81	closed	bug-report	[Bug]: 更改缓存和数据目录失败	release-L212	docs/archive/storage-location-registry-execution-plan.md	旧 Tauri 注册表退出，当前为按 profile 的定位文件。手工删除定位资料后的恢复另有边界。
+82	closed	bug-report	[Bug]: 开启低耗后台，关闭到后台后，内存未被回收	release-L153		当前两构建各运行 27 次关窗和录制续行。缺能重现原内存滞留的旧版对照。
+83	closed	other-request	[Feature]: ui界面美化			
+84	closed	bug-report	[Bug]: 长时间运行后触发 Windows 线程池雪崩与 cross-process OLE/ALPC 级联阻塞，导致 Patina 与 explorer.exe 同步高 CPU 且私有内存暴涨至 11GB+	release-L183	docs/archive/2026-10-17-background-runtime-reliability-plan.md	缺故障时宿主与 Explorer 配对转储、等待链及实际构建身份。
+85	closed	other-request	[Feature]: 我建议加一个应用总时长的功能			
+86	closed	bug-report	[Bug]: Corepack 分发的 pnpm 被判为非原生二进制，导致 dependencyAudit 门禁在本地必失败	corepack-audit		旧 Corepack/pnpm 审计器错误拒绝合法分发，旧校验器已退役。
+87	open	other-request	[Feature]: 功能建议2026.11.11			
+88	open	other-request	[Feature]: 可以加上MCP			
+90	closed	mixed-report	[Bug]: 工具中，使用限制选择应用时候选菜单位置错误；希望可以加回旧版本的计时器工具	reminder-picker		GPUI 中保持非空查询，三种窗口几何均对齐输入框、菜单留在窗口内并能点选；尚无原机实际最大化/显示缩放的复验。另一半是请求恢复计时工具。
+91	open	other-request	[Feature]: 把专注，番茄时钟时间加到数据统计里			
+92	open	other-request	[Feature]: 添加触屏滑动支持			
