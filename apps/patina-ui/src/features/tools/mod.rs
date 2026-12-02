@@ -28,6 +28,12 @@ enum Confirm {
     Remove(Installed, Vec<String>, FocusHandle),
 }
 
+enum PanelRequest {
+    Restore,
+    Open,
+    Action(String),
+}
+
 fn task_list_frame(id: &'static str, title: String, c: quietpro::Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -216,7 +222,15 @@ impl Tools {
                     return;
                 }
                 if this.controls.is_none() {
-                    this.load(None, cx);
+                    let request = if target.is_none()
+                        && this.selected.as_ref().map(|tool| tool.manifest.id.as_str())
+                            == last.as_deref()
+                    {
+                        PanelRequest::Restore
+                    } else {
+                        PanelRequest::Open
+                    };
+                    this.load(request, cx);
                 } else if !this.manager {
                     this.background_refresh(cx);
                 }
@@ -251,12 +265,17 @@ impl Tools {
         self.controls.is_some() || !self.busy
     }
 
-    fn load(&mut self, action: Option<String>, cx: &mut Context<Self>) {
+    fn load(&mut self, request: PanelRequest, cx: &mut Context<Self>) {
         let Some(tool) = &self.selected else {
             self.controls = None;
             return;
         };
-        let remember = action.is_none();
+        let (action, remember) = match request {
+            PanelRequest::Open => (None, true),
+            PanelRequest::Restore => (None, false),
+            PanelRequest::Action(id) => (Some(id), false),
+        };
+        let opening = action.is_none();
         let request = call::panel(
             tool.manifest.id.clone(),
             tool.generation.clone(),
@@ -266,7 +285,7 @@ impl Tools {
         self.run(
             request,
             move |this, controls, cx| {
-                if remember || panel::layout(&controls).is_none() {
+                if opening || panel::layout(&controls).is_none() {
                     this.inputs.clear();
                     this.choices.clear();
                     this.panel = panel::State::new(cx);
@@ -587,9 +606,9 @@ impl Render for Tools {
                                     colors,
                                     ready,
                                 )
-                                .on_click(
-                                    cx.listener(move |t, _, _, cx| t.load(Some(id.clone()), cx)),
-                                ),
+                                .on_click(cx.listener(
+                                    move |t, _, _, cx| t.load(PanelRequest::Action(id.clone()), cx),
+                                )),
                             );
                         }
                         content.child(row)
@@ -700,7 +719,9 @@ impl Render for Tools {
                                 ready,
                             )
                             .accessibility_label(accessible_name)
-                            .on_click(cx.listener(move |t, _, _, cx| t.load(Some(id.clone()), cx)))
+                            .on_click(cx.listener(
+                                move |t, _, _, cx| t.load(PanelRequest::Action(id.clone()), cx),
+                            ))
                         })
                     }
                 };

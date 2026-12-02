@@ -1,4 +1,4 @@
-use super::{Tools, tool_name};
+use super::{PanelRequest, Tools, tool_name};
 use gpui_kit::{prelude::*, *};
 
 impl Tools {
@@ -40,8 +40,16 @@ impl Tools {
                         })
                         .child(name),
                 );
-            let tool = tool.clone();
+            let plugin_id = tool.manifest.id.clone();
+            let generation = tool.generation.clone();
             grid = grid.child(card.on_click(cx.listener(move |this, _, win, cx| {
+                let Some(tool) = this
+                    .tools
+                    .iter()
+                    .find(|tool| tool.manifest.id == plugin_id && tool.generation == generation)
+                else {
+                    return;
+                };
                 this.showing_home = false;
                 win.focus(&this.home_focus, cx);
                 if this.selected.as_ref().is_some_and(|current| {
@@ -52,7 +60,7 @@ impl Tools {
                 } else {
                     this.selected = Some(tool.clone());
                     this.controls = None;
-                    this.load(None, cx);
+                    this.load(PanelRequest::Open, cx);
                 }
             })));
         }

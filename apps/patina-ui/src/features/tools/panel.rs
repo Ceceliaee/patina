@@ -1,4 +1,4 @@
-use super::{Control, Tools, clock, label, schedule::Picker, task_list_frame};
+use super::{Control, PanelRequest, Tools, clock, label, schedule::Picker, task_list_frame};
 use gpui_kit::{base::Button, prelude::*, *};
 use patina_desktop_protocol::tools::layout::{self, Details, Page, Row, Tab};
 use quietpro::{ControlSize, Icon, IconControl, Palette};
@@ -297,7 +297,7 @@ impl Tools {
                 .child(quietpro::glyph(Icon::ChevronRight, c.secondary).size(px(12.)))
                 .on_click(cx.listener(move |t, _, _, cx| {
                     t.panel.opener = Some(opener.clone());
-                    t.load(Some(key.clone()), cx);
+                    t.load(PanelRequest::Action(key.clone()), cx);
                 }));
             row = row.child(button).child(div().flex_1());
         } else {
@@ -332,9 +332,10 @@ impl Tools {
                     (false, _) => control.with_tooltip().button(c),
                 };
                 let key = key.clone();
-                buttons = buttons.child(
-                    button.on_click(cx.listener(move |t, _, _, cx| t.load(Some(key.clone()), cx))),
-                );
+                buttons =
+                    buttons.child(button.on_click(cx.listener(move |t, _, _, cx| {
+                        t.load(PanelRequest::Action(key.clone()), cx)
+                    })));
             }
         }
         quietpro::settings_rows_card(c)
@@ -359,7 +360,9 @@ impl Tools {
                 c,
                 ready,
             )
-            .on_click(cx.listener(move |t, _, _, cx| t.load(Some(key.clone()), cx))),
+            .on_click(
+                cx.listener(move |t, _, _, cx| t.load(PanelRequest::Action(key.clone()), cx)),
+            ),
         )
     }
     pub(super) fn details_dialog(
@@ -378,7 +381,7 @@ impl Tools {
             if let Some(f) = t.panel.opener.take() {
                 win.focus(&f, cx);
             }
-            t.load(Some(key.clone()), cx);
+            t.load(PanelRequest::Action(key.clone()), cx);
         };
         let button_close = close.clone();
         let header = quietpro::settings_title(c, icon(details.icon), details.title.clone()).child(

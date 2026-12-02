@@ -303,14 +303,35 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
     let (id, ToolRequest::Panel { .. }) = next_tool_request(&requests) else {
         panic!("expected tool panel")
     };
+    cx.update(|cx| {
+        page.update(cx, |page, cx| {
+            for _ in 0..3 {
+                page.background_refresh(cx);
+            }
+        })
+    });
+    assert!(requests.try_recv().is_err());
+    client.test_answer(id, Reply::Panel(vec![]));
+    cx.run_until_parked();
+    let (
+        refresh,
+        ToolRequest::Panel {
+            remember: false, ..
+        },
+    ) = next_tool_request(&requests)
+    else {
+        panic!("expected a single refresh for the current tool")
+    };
+    assert!(requests.try_recv().is_err());
     client.test_answer(
-        id,
+        refresh,
         Reply::Panel(vec![Control::Input {
             id: "draft".into(),
             label: "Draft".into(),
             value: String::new(),
         }]),
     );
+    client.test_answer(id, Reply::Panel(vec![]));
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
@@ -520,7 +541,7 @@ fn custom_page_submits_only_its_declared_fields(cx: &mut TestAppContext) {
         tabs: vec![tab("notes"), tab("drafts")],
         dialog: None,
     })));
-    client.test_answer(id, Reply::Panel(controls));
+    client.test_answer(id, Reply::Panel(controls.clone()));
     cx.run_until_parked();
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
@@ -540,7 +561,7 @@ fn custom_page_submits_only_its_declared_fields(cx: &mut TestAppContext) {
     })
     .unwrap();
     let (
-        _,
+        submission,
         ToolRequest::Submit {
             id, button, fields, ..
         },
@@ -556,4 +577,35 @@ fn custom_page_submits_only_its_declared_fields(cx: &mut TestAppContext) {
             .into_iter()
             .collect()
     );
+    for control in &mut controls {
+        if let Control::Input { id, value, .. } = control
+            && id == "drafts-text"
+        {
+            *value = "Saved entry".into();
+        }
+    }
+    client.test_answer(submission, Reply::Panel(controls));
+    cx.run_until_parked();
+    cx.update(|cx| view.update(cx, |page, cx| page.background_refresh(cx)));
+    let (read, ToolRequest::Panel { action: None, .. }) = next_tool_request(&requests) else {
+        panic!("expected refresh after save")
+    };
+    client.test_reject(read, patina_desktop_protocol::RequestError::Busy);
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        let fields = &view.read(cx).inputs;
+        assert_eq!(
+            fields["drafts-text"].read(cx).value().as_str(),
+            "Saved entry"
+        );
+        assert_eq!(
+            fields["notes-text"].read(cx).value().as_str(),
+            "Keep this draft"
+        );
+        win.click("retry-tools", cx);
+    })
+    .unwrap();
+    assert!(matches!(next_tool_request(&requests).1, ToolRequest::List));
+    assert!(requests.try_recv().is_err());
 }

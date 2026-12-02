@@ -1,4 +1,4 @@
-use super::{Control, Tools, panel::action_label};
+use super::{Control, PanelRequest, Tools, panel::action_label};
 use gpui_kit::{base::Popover, prelude::*, *};
 use patina_desktop_protocol::tools::Capability;
 use patina_desktop_protocol::tools::layout::{
@@ -187,7 +187,9 @@ impl Tools {
                 button.font_weight(FontWeight::MEDIUM)
             });
         let key = key.clone();
-        Some(button.on_click(cx.listener(move |t, _, _, cx| t.load(Some(key.clone()), cx))))
+        Some(button.on_click(
+            cx.listener(move |t, _, _, cx| t.load(PanelRequest::Action(key.clone()), cx)),
+        ))
     }
     pub(super) fn render_field(
         &mut self,

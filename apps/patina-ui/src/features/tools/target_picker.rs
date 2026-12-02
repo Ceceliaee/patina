@@ -23,6 +23,9 @@ use std::{
 const OPTION_HEIGHT: f32 = 28.;
 const SEARCH_TEXT_SIZE: f32 = 14.;
 
+#[cfg(test)]
+mod tests;
+
 struct OptionRow {
     target: Target,
     kind_label: String,
@@ -346,7 +349,7 @@ impl TargetPicker {
         .detach();
     }
 
-    fn option(&self, index: usize, c: Palette, cx: &Context<Self>) -> Stateful<Div> {
+    fn option(&self, index: usize, c: Palette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let option = &self.options[self.filtered[index]];
         let target = &option.target;
         let icon = match target.kind {
@@ -380,6 +383,7 @@ impl TargetPicker {
         let weak = cx.weak_entity();
         let selected = self.selected.as_ref() == Some(target);
         quietpro::menu_item_frame(("target-option", index), index == self.active, selected, c)
+            .test_support()
             .role(Role::ListBoxOption)
             .aria_label(format!("{} · {}", target.label, option.kind_label))
             .aria_selected(selected)
@@ -427,6 +431,7 @@ impl Render for TargetPicker {
             c,
         )
         .role(Role::ListBox)
+        .test_support()
         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
             if !this.bounds.contains(&event.position) {
                 cx.emit(PickerEvent::Dismiss {
@@ -461,6 +466,7 @@ impl Render for TargetPicker {
         };
         div()
             .id("activity-target-editor")
+            .test_support()
             .relative()
             .w_full()
             .when(!has_query, |field| {
