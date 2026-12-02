@@ -120,6 +120,7 @@ pub struct ClassificationSnapshot {
     color_overrides: HashMap<String, String>,
     color_defaults: HashMap<String, String>,
     custom_categories: HashSet<String>,
+    app_category_aliases: HashMap<String, String>,
     deleted_categories: HashSet<String>,
     locale: Locale,
 }
@@ -192,6 +193,17 @@ impl ClassificationSnapshot {
                 snapshot.deleted_categories.insert(category.to_string());
             }
         }
+        for rule in snapshot.app_overrides.values() {
+            let Some(id) = &rule.category else { continue };
+            if snapshot.app_category_aliases.contains_key(id)
+                || snapshot.deleted_categories.contains(id)
+            {
+                continue;
+            }
+            if let Some(known) = recover_category_reference(id, &snapshot.custom_categories) {
+                snapshot.app_category_aliases.insert(id.clone(), known);
+            }
+        }
         snapshot
     }
 
@@ -240,7 +252,8 @@ impl ClassificationSnapshot {
         let raw_category = self
             .app_overrides
             .get(owner)
-            .and_then(|value| value.category.clone())
+            .and_then(|value| value.category.as_deref())
+            .map(|id| self.stored_app_category(id).to_owned())
             .unwrap_or_else(|| {
                 if SYSTEM_EXECUTABLES.contains(&owner) {
                     "system".to_string()
@@ -249,6 +262,12 @@ impl ClassificationSnapshot {
                 }
             });
         self.resolve_category(raw_category)
+    }
+
+    pub fn stored_app_category<'a>(&'a self, id: &'a str) -> &'a str {
+        self.app_category_aliases
+            .get(id)
+            .map_or_else(|| normalize_category_id(id), String::as_str)
     }
 
     pub fn resolve_web_category(&self, normalized_domain: &str) -> ResolvedCategory {
@@ -504,25 +523,59 @@ fn extended_category_label(category: &str) -> Option<String> {
     if raw.is_empty() || raw.starts_with("category_") {
         return None;
     }
-    Some(percent_decode(raw).trim().chars().take(20).collect())
+    let mut label = raw.to_owned();
+    for _ in 0..4 {
+        let Some(decoded) = percent_decode(&label) else {
+            break;
+        };
+        label = decoded;
+    }
+    Some(label.trim().chars().take(20).collect())
 }
 
-fn percent_decode(value: &str) -> String {
+fn recover_category_reference(id: &str, definitions: &HashSet<String>) -> Option<String> {
+    let raw = id.strip_prefix("custom:")?;
+    if definitions.contains(id) {
+        return None;
+    }
+    if raw.starts_with("category_") {
+        let mut matches = definitions.iter().filter(|known| known.starts_with(id));
+        let first = matches.next()?;
+        return matches.next().is_none().then(|| first.clone());
+    }
+    let mut encoded = raw.to_owned();
+    // Released settings may wrap an already percent-encoded label up to four times.
+    for _ in 0..3 {
+        encoded = percent_decode(&encoded)?;
+        let candidate = format!("custom:{encoded}");
+        if definitions.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> Option<String> {
+    if !value.contains('%') {
+        return None;
+    }
     let bytes = value.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                output.push(byte);
-                index += 3;
-                continue;
+        if bytes[index] == b'%' {
+            let pair = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
+            if !pair.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return None;
             }
+            output.push(u8::from_str_radix(pair, 16).ok()?);
+            index += 3;
+            continue;
         }
         output.push(bytes[index]);
         index += 1;
     }
-    String::from_utf8(output).unwrap_or_else(|_| value.to_string())
+    String::from_utf8(output).ok()
 }
 
 #[cfg(test)]

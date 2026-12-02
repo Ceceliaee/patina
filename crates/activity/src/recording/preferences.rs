@@ -474,19 +474,25 @@ impl Preferences {
             sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
                     .bind(serde_json::to_string(&modes).map_err(|e| e.to_string())?).execute(&pool).await.map_err(|e| e.to_string())?;
         }
-        let modes = sqlx::query_scalar::<_, String>(
-            "SELECT value FROM settings WHERE key='__ui_history_modes'",
+        let (modes, enabled, token): (Option<String>, Option<String>, Option<String>) =
+            sqlx::query_as(
+                "SELECT (SELECT value FROM settings WHERE key='__ui_history_modes'),
+                    (SELECT value FROM settings WHERE key='web_activity_enabled'),
+                    (SELECT value FROM settings WHERE key='web_activity_token')",
+            )
+            .fetch_one(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let modes = modes
+            .and_then(|v| serde_json::from_str::<[u8; 2]>(&v).ok())
+            .filter(|v| v[0] <= 2 && v[1] <= 2)
+            .unwrap_or_default();
+        let enabled = crate::WebActivityBridgeSettings::from_storage_values(
+            None,
+            enabled.as_deref(),
+            token.as_deref(),
         )
-        .fetch_optional(&pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|v| serde_json::from_str::<[u8; 2]>(&v).ok())
-        .filter(|v| v[0] <= 2 && v[1] <= 2)
-        .unwrap_or_default();
-        let enabled = super::preferences::load_preferences(pool)
-            .await?
-            .web
-            .enabled;
+        .enabled;
         Ok((modes, enabled))
     }
 

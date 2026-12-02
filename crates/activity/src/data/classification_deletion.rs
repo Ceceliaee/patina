@@ -158,7 +158,7 @@ async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> 
         "DELETE FROM import_exact_sessions WHERE exe_name IN (SELECT value FROM json_each(?))",
         "DELETE FROM import_time_buckets WHERE exe_name IN (SELECT value FROM json_each(?))",
         "DELETE FROM icon_cache WHERE exe_name IN (SELECT value FROM json_each(?))",
-     ] {
+    ] {
         sqlx::query(query).bind(&keys).execute(&mut **tx).await?;
     }
     sqlx::query("DELETE FROM settings WHERE key IN (SELECT ? || value FROM json_each(?))")
@@ -189,8 +189,12 @@ async fn delete_web(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), String> {
     for query in [
         "DELETE FROM web_activity_segments WHERE normalized_domain IN (SELECT value FROM json_each(?))",
         "DELETE FROM web_favicon_cache WHERE normalized_domain IN (SELECT value FROM json_each(?))",
-     ] {
-        sqlx::query(query).bind(&keys).execute(&mut **tx).await.map_err(|e|e.to_string())?;
+    ] {
+        sqlx::query(query)
+            .bind(&keys)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     sqlx::query("DELETE FROM settings WHERE key IN (SELECT ? || value FROM json_each(?))")
         .bind(WEB_DOMAIN_OVERRIDE_KEY_PREFIX)
@@ -285,6 +289,162 @@ mod tests {
     use super::*;
     use sqlx::Executor;
 
+    #[tokio::test]
+    async fn deleting_an_application_removes_its_merged_series_from_loaded_and_reopened_trends() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("trends.db");
+        let pool = crate::open_database(&db).await.unwrap();
+        const START: i64 = 1_700_000_000_000;
+        for (index, (name, exe)) in [
+            ("Editor", "Editor.EXE"),
+            ("Editor", "editor.exe"),
+            ("Viewer", "viewer.exe"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let start = START + index as i64 * 60_000;
+            sqlx::query("INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration) VALUES (?,?,?,?,60000)")
+                .bind(name).bind(exe).bind(start).bind(start+60_000).execute(&pool).await.unwrap();
+        }
+        async fn totals(queries: &crate::ActivityQueries) -> Vec<(String, i64)> {
+            let data = queries
+                .trends(
+                    Some((START, START + 180_000)),
+                    crate::SeriesKind::App,
+                    crate::Locale::EnUs,
+                )
+                .await
+                .unwrap();
+            let mut totals: Vec<_> = data
+                .series
+                .into_iter()
+                .map(|series| (series.key.to_ascii_lowercase(), series.daily.values().sum()))
+                .collect();
+            totals.sort();
+            totals
+        }
+        let queries = crate::ActivityQueries::new(pool.clone());
+        assert_eq!(
+            totals(&queries).await,
+            [("editor.exe".into(), 120000), ("viewer.exe".into(), 60000)]
+        );
+        let service = crate::Classification::new(pool.clone());
+        let impact = service
+            .delete_application("EDITOR.EXE".into(), None)
+            .await
+            .unwrap();
+        service
+            .delete_application("EDITOR.EXE".into(), Some(impact))
+            .await
+            .unwrap();
+        let expected = [("viewer.exe".into(), 60000)];
+        assert_eq!(totals(&queries).await, expected);
+        pool.close().await;
+        let reopened = crate::open_database(&db).await.unwrap();
+        assert_eq!(
+            totals(&crate::ActivityQueries::new(reopened.clone())).await,
+            expected
+        );
+        reopened.close().await;
+    }
+
+    #[tokio::test]
+    async fn deleted_website_cards_only_return_after_a_new_permitted_visit() {
+        use crate::data::repositories::web_activity::upsert_active_segment;
+        use crate::domain::web_activity::WebActivitySegmentInput;
+        for upgrade in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join("patina.db");
+            let mut pool = crate::open_database(&db).await.unwrap();
+            pool.execute("INSERT INTO sessions(id,app_name,exe_name,start_time) VALUES(1,'Chrome','chrome.exe',0);
+                 INSERT INTO settings(key,value) VALUES
+                    ('__web_domain_override::www.example.com','{\"knownDomain\":true,\"displayName\":\"Old\"}'),
+                    ('__web_site::example.com','{\"version\":2,\"exceptions\":[\"keep.example.com\"]}'),
+                    ('__web_domain_override::keep.example.com','{\"enabled\":false}');
+                 INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
+                    VALUES('a','chromium','chrome.exe','www.example.com','www.example.com',0,10,10,0,10),
+                          ('a','chromium','chrome.exe','keep.example.com','keep.example.com',0,5,5,0,5)").await.unwrap();
+            let group = group_key("example.com");
+            let service = crate::Classification::new(pool.clone());
+            let impact = service.delete_website(group.clone(), None).await.unwrap();
+            assert_eq!(
+                impact
+                    .members
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["www.example.com"]
+            );
+            service
+                .delete_website(group.clone(), Some(impact))
+                .await
+                .unwrap();
+            if upgrade {
+                // Recreate the preceding supported schema, whose only missing objects belong to v29.
+                pool.execute("DROP TRIGGER trg_named_start_closes_anonymous; DROP TABLE anonymous_activity_live_segments;
+                    DELETE FROM _sqlx_migrations WHERE version=29").await.unwrap();
+            }
+            for reopen in [false, true] {
+                if reopen {
+                    pool.close().await;
+                    pool = crate::open_database(&db).await.unwrap();
+                }
+                let rules = crate::Classification::new(pool.clone())
+                    .load_classification_rules()
+                    .await
+                    .unwrap();
+                let cards = rules.websites.cards();
+                assert!(cards.iter().all(|r| r.identity != group));
+                assert!(cards
+                    .iter()
+                    .any(|r| r.identity == "keep.example.com" && !r.track));
+            }
+            let input = WebActivitySegmentInput {
+                native_session_id: 1,
+                browser_client_id: "a".into(),
+                browser_kind: "chromium".into(),
+                browser_exe_name: "chrome.exe".into(),
+                domain: "www.example.com".into(),
+                normalized_domain: "www.example.com".into(),
+                title: Some("Fresh visit".into()),
+                url: None,
+                favicon_url: None,
+            };
+            for (key, value) in [
+                ("__app_override::chrome.exe", r#"{"track":false}"#),
+                (
+                    "__web_domain_override::www.example.com",
+                    r#"{"enabled":false}"#,
+                ),
+            ] {
+                sqlx::query("INSERT INTO settings(key,value) VALUES(?,?)")
+                    .bind(key)
+                    .bind(value)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                upsert_active_segment(&pool, &input, 20).await.unwrap();
+                let visible:i64=sqlx::query_scalar("SELECT count(*) FROM web_activity_segments WHERE normalized_domain='www.example.com'").fetch_one(&pool).await.unwrap();
+                assert_eq!(visible, 0);
+                sqlx::query("DELETE FROM settings WHERE key=?")
+                    .bind(key)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            upsert_active_segment(&pool, &input, 30).await.unwrap();
+            let items:Vec<(String,i64)>=sqlx::query_as("SELECT title,start_time FROM web_activity_segments WHERE normalized_domain='www.example.com'").fetch_all(&pool).await.unwrap();
+            assert_eq!(items, [("Fresh visit".to_owned(), 30)]);
+            let rules = crate::Classification::new(pool.clone())
+                .load_classification_rules()
+                .await
+                .unwrap();
+            assert!(rules.websites.cards().iter().any(|r| r.identity == group));
+            pool.close().await;
+        }
+    }
+
     async fn database() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
@@ -345,8 +505,37 @@ mod tests {
                 0
             );
         }
-        for (query,expected) in [("SELECT count(*) FROM sessions WHERE exe_name='child.exe'",1),("SELECT count(*) FROM sessions WHERE exe_name='root.exe'",0),("SELECT count(*) FROM icon_cache",1),("SELECT count(*) FROM settings WHERE key GLOB '__app_link::*'",0),("SELECT count(*) FROM settings WHERE key='__app_override::root.exe'",0),("SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Shared'",1),("SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Dedicated'",0)]{
-            assert_eq!(sqlx::query_scalar::<_,i64>(query).fetch_one(&pool).await.unwrap(),expected);
+        for (query, expected) in [
+            (
+                "SELECT count(*) FROM sessions WHERE exe_name='child.exe'",
+                1,
+            ),
+            ("SELECT count(*) FROM sessions WHERE exe_name='root.exe'", 0),
+            ("SELECT count(*) FROM icon_cache", 1),
+            (
+                "SELECT count(*) FROM settings WHERE key GLOB '__app_link::*'",
+                0,
+            ),
+            (
+                "SELECT count(*) FROM settings WHERE key='__app_override::root.exe'",
+                0,
+            ),
+            (
+                "SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Shared'",
+                1,
+            ),
+            (
+                "SELECT count(*) FROM tool_activity_reminder_rules WHERE label_snapshot='Dedicated'",
+                0,
+            ),
+        ] {
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(query)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                expected
+            );
         }
     }
 

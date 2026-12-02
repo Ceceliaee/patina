@@ -1,5 +1,9 @@
 #[path = "contracts/classification_color.rs"]
 mod classification_color;
+#[path = "contracts/classification_handoff.rs"]
+mod classification_handoff;
+#[path = "contracts/classification_linked_history.rs"]
+mod classification_linked_history;
 #[path = "contracts/classification_web.rs"]
 mod classification_web;
 #[path = "../../test-support/recording.rs"]
@@ -147,6 +151,15 @@ fn detail_preferences_and_current_activity() -> Result<(), Error> {
         assert_eq!(preferences.history_modes(None).await?.0, [2,1]);
         assert!(preferences.history_modes(Some([0,3])).await.is_err());
         assert_eq!(preferences.history_modes(None).await?.0, [2,1]);
+        for (enabled, token, expected) in [
+            ("1", "   ", false),
+            ("invalid", "fixture-token", false),
+            ("true", " fixture-token ", true),
+        ] {
+            sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES('web_activity_enabled',?),('web_activity_token',?)")
+                .bind(enabled).bind(token).execute(&pool).await?;
+            assert_eq!(preferences.history_modes(None).await?, ([2, 1], expected));
+        }
         preferences.history_zoom(Some(8.)).await?;
         preferences.detail_zoom(Some(8.2)).await?;
         assert_eq!(preferences.detail_zoom(None).await?, 8.2);

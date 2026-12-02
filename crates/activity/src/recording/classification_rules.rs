@@ -1,5 +1,5 @@
 use crate::data::repositories::classification_settings::{
-    apply_classification_setting_mutations_in_tx, load_classification_snapshot_in_tx,
+    apply_classification_setting_mutations_in_tx, load_classification_snapshot,
     ClassificationSettingMutation,
 };
 use patina_activity_model::views::website_rules;
@@ -9,11 +9,49 @@ mod web;
 pub use patina_activity_model::views::classification::{AppLinkEdit, AppRule, ClassificationRules};
 pub use website_rules::{WebsiteRule, WebsiteRuleDraft};
 
+#[cfg(test)]
+#[tokio::test]
+async fn saved_language_changes_catalog_labels_and_retains_custom_names_after_reopen() {
+    use crate::{Classification, Locale, Preferences};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("patina.db");
+    for (locale, expected) in [
+        (Locale::EnUs, "Game"),
+        (Locale::RuRu, "Игры"),
+        (Locale::Es, "Juegos"),
+        (Locale::ZhCn, "游戏"),
+    ] {
+        let pool = crate::open_database(&path).await.unwrap();
+        sqlx::query("INSERT OR IGNORE INTO settings(key,value) VALUES('__category_label_override::other','Team alias')")
+            .execute(&pool).await.unwrap();
+        let settings = Preferences::new(pool.clone(), Locale::ZhCn);
+        let old = settings.preferences().await.unwrap();
+        let mut next = old.clone();
+        next.locale = locale;
+        settings.save_preferences(old, next).await.unwrap();
+        for catalog in [
+            Classification::new(pool.clone()),
+            Classification::new(crate::open_database(&path).await.unwrap()),
+        ] {
+            let labels: BTreeMap<_, _> = catalog
+                .load_classification_rules()
+                .await
+                .unwrap()
+                .categories
+                .into_iter()
+                .collect();
+            assert_eq!(labels["game"], expected);
+            assert_eq!(labels["other"], "Team alias");
+        }
+        pool.close().await;
+    }
+}
+
 pub(super) async fn load_classification_rules(
     pool: SqlitePool,
 ) -> Result<ClassificationRules, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot_in_tx(&mut tx).await?;
+    let classification = load_classification_snapshot(&mut *tx).await?;
     let websites = web::load_draft_in_tx(&mut tx).await?;
     let titles_enabled =
         crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
@@ -80,16 +118,15 @@ pub(super) async fn load_classification_rules(
                     &fallback
                 })
                 .to_owned(),
-            category: crate::domain::classification::normalize_category_id(
-                raw["category"]
-                    .as_str()
-                    .unwrap_or(if app_links.contains_key(&exe) {
+            category: classification
+                .stored_app_category(raw["category"].as_str().unwrap_or(
+                    if app_links.contains_key(&exe) {
                         "other"
                     } else {
                         &resolved_category.id
-                    }),
-            )
-            .to_owned(),
+                    },
+                ))
+                .to_owned(),
             color: color.unwrap_or("").into(),
             track: classification.is_app_enabled(&exe),
             titles: raw["captureTitle"].as_bool().unwrap_or(true),
@@ -137,7 +174,7 @@ pub(super) async fn save_classification_rules(
     categories: &[CategoryEdit],
 ) -> Result<(), crate::ActivityError> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot_in_tx(&mut tx).await?;
+    let classification = load_classification_snapshot(&mut *tx).await?;
     let category_plan =
         crate::data::repositories::category_management::plan(&classification, categories)?;
     let labels = &category_plan.labels;
@@ -207,7 +244,7 @@ pub(super) async fn save_classification_rules(
         });
     }
     category_plan
-        .rewrite_assignments(&mut tx, &mut mutations)
+        .rewrite_assignments(&mut tx, &mut mutations, &classification)
         .await?;
     apply_classification_setting_mutations_in_tx(&mut tx, &mutations).await?;
     let now = crate::platform::clock::unix_timestamp_millis_i64();

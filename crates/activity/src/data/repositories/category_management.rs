@@ -129,6 +129,7 @@ impl CategoryPlan {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         mutations: &mut Vec<ClassificationSettingMutation>,
+        snapshot: &ClassificationSnapshot,
     ) -> Result<(), String> {
         if self.replacements.is_empty() {
             return Ok(());
@@ -149,8 +150,12 @@ impl CategoryPlan {
             let mut raw: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_str(&value).map_err(|e| e.to_string())?;
             let Some(target) = raw.get("category").and_then(|v| v.as_str()).and_then(|id| {
-                self.replacements
-                    .get(crate::domain::classification::normalize_category_id(id))
+                let id = if key.starts_with("__app_override::") {
+                    snapshot.stored_app_category(id)
+                } else {
+                    crate::domain::classification::normalize_category_id(id)
+                };
+                self.replacements.get(id)
             }) else {
                 continue;
             };
@@ -297,7 +302,7 @@ mod tests {
         let plan = plan(&snapshot, &[change]).unwrap();
         let mut mutations = plan.mutations.clone();
         let mut tx = pool.begin().await.unwrap();
-        plan.rewrite_assignments(&mut tx, &mut mutations)
+        plan.rewrite_assignments(&mut tx, &mut mutations, &snapshot)
             .await
             .unwrap();
         for key in [
