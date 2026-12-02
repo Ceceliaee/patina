@@ -1,4 +1,5 @@
 use super::{Client, History, HistoryDay};
+use crate::test_support::click_and_settle;
 use gpui_kit::{AppContext, TestAppContext, WindowOptions};
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use std::sync::mpsc::Receiver;
@@ -6,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use crate::windows::main::MainWindow;
 use gpui_kit::{px, test::TestWindowExt};
 use patina_desktop_protocol::RequestError;
+mod scrolled_details;
 
 fn day(start: i64) -> HistoryDay {
     HistoryDay {
@@ -16,6 +18,7 @@ fn day(start: i64) -> HistoryDay {
         minimum_seconds: 0,
         timeline_merge_gap_ms: 0,
         colors: Default::default(),
+        category_colors: Default::default(),
         custom_colors: Default::default(),
         favicons: Default::default(),
         hours: [0; 24],
@@ -38,9 +41,8 @@ fn wait_for_day(
                     WindowRequest::HistoryModes(None) => {
                         client.test_answer(id, Reply::HistoryModes(([0; 2], false)))
                     }
-                    WindowRequest::HistoryZoom(None) | WindowRequest::DetailZoom(None) => {
-                        client.test_answer(id, Reply::Zoom(4.))
-                    }
+                    WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
+                    WindowRequest::DetailZoom(None) => client.test_answer(id, Reply::Zoom(24.)),
                     WindowRequest::History { day, .. } if day == expected => return id,
                     _ => panic!("unexpected request during history load"),
                 }
@@ -48,6 +50,219 @@ fn wait_for_day(
         }
     }
     panic!("history did not request date {expected}");
+}
+
+#[gpui_kit::test]
+fn history_press_completes_enabled_overviews_once_before_committing(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    let date = chrono::Local::now().timestamp_millis();
+    let mut cache = super::HistoryCache::default();
+    let press = cx
+        .update(|cx| History::prepare_on_press(client.clone(), &cache, date, cx))
+        .unwrap();
+    let mut sources = Vec::new();
+    for _ in 0..3 {
+        cx.run_until_parked();
+        for message in requests.try_iter() {
+            if let FromWindow::Request(id, request) = message {
+                match *request {
+                    WindowRequest::HistoryModes(None) => {
+                        client.test_answer(id, Reply::HistoryModes(([2, 2], true)))
+                    }
+                    WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(6.0)),
+                    WindowRequest::History {
+                        day: selected,
+                        app: None,
+                        titles: false,
+                        web,
+                    } => {
+                        assert_eq!(selected, date);
+                        sources.push(web);
+                        client.test_answer(id, Reply::History(day(date)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(sources, [false, true]);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(16));
+    assert!(!requests.try_iter().any(|msg| matches!(msg, FromWindow::Request(_, req) if matches!(*req, WindowRequest::History {..}))));
+    cx.update_window(window, |_, win, cx| {
+        let view = press
+            .into_history(&client, date, &mut cache, win, cx)
+            .unwrap();
+        view.update(cx, |page, _| {
+            assert!(page.ready_to_present() && page.web_data.is_some());
+            assert!(page.by_web && page.timeline_web);
+            assert_eq!(page.hours, 6.);
+            cache = page.take_cache();
+        });
+        assert!(History::prepare_on_press(client.clone(), &cache, date, cx).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn switching_timeline_legends_shows_the_selected_names_and_colors(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let date = 86_400_000;
+    let (window, history) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| History::new(client.clone(), date, None, win, cx))
+        })
+        .unwrap()
+    });
+    let id = wait_for_day(cx, &client, &requests, date);
+    let mut data = day(date);
+    data.apps = vec![("editor.exe".into(), "Editor alias".into(), 60_000)];
+    data.categories = vec![("editor.exe".into(), 60_000)];
+    data.colors.insert("editor.exe".into(), 0x2050b0);
+    data.category_colors.insert("editor.exe".into(), 0xb05020);
+    client.test_answer(id, Reply::History(data));
+    for _ in 0..3 {
+        cx.run_until_parked();
+        for message in requests.try_iter() {
+            if let FromWindow::Request(id, request) = message {
+                match *request {
+                    WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
+                    WindowRequest::HistoryModes(None) => {
+                        client.test_answer(id, Reply::HistoryModes(([0; 2], false)))
+                    }
+                    WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    for (index, (label, rgb)) in [
+        ("Editor alias", 0x2050b0),
+        ("editor.exe", 0xb05020),
+        ("Editor alias", 0x2050b0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.update_window(window, |_, win, cx| {
+            if index != 0 {
+                win.click("timeline-mode", cx);
+            }
+            win.render_frame(cx);
+            let colors = client.palette(win);
+            let dark = client.dark(win);
+            let expected = quietpro::activity_display_color(rgb, colors.canvas, dark);
+            let legends = history.update(cx, |view, cx| {
+                view.day_timeline(view.timeline_data(), colors, dark, cx)
+                    .legends
+            });
+            assert_eq!(legends, [(label.into(), expected)]);
+            let header_action = win.find("timeline-mode").bounds().scale(win.scale_factor());
+            let size = px(quietpro::LEGEND_DOT_SIZE).scale(win.scale_factor());
+            assert!(win.painted_quads().iter().any(|quad| {
+                let bounds = quad.bounds;
+                bounds.size.width == size
+                    && bounds.size.height == size
+                    && bounds.center().y >= header_action.top()
+                    && bounds.center().y <= header_action.bottom()
+                    && bounds.right() <= header_action.left()
+                    && quad.background == expected.into()
+            }));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let date = 86_400_000;
+    for (explicit_web, enabled) in [
+        (false, Some(true)),
+        (false, Some(false)),
+        (false, None),
+        (true, None),
+    ] {
+        let (client, requests) = Client::test_connection();
+        let (window, history) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |win, cx| {
+                let target = explicit_web.then(|| ("example.test".into(), "Example".into()));
+                cx.new(|cx| {
+                    History::new_source(client.clone(), date, target, explicit_web, win, cx)
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let mut mode = None;
+        let mut zoom = None;
+        let mut app = None;
+        for message in requests.try_iter() {
+            if let FromWindow::Request(id, request) = message {
+                let slot = match *request {
+                    WindowRequest::HistoryModes(None) => &mut mode,
+                    WindowRequest::HistoryZoom(None) if !explicit_web => &mut zoom,
+                    WindowRequest::DetailZoom(None) if explicit_web => &mut zoom,
+                    WindowRequest::History {
+                        day, web: false, ..
+                    } if !explicit_web && day == date => &mut app,
+                    _ => panic!("unexpected read before history mode resolved"),
+                };
+                assert!(slot.replace(id).is_none());
+            }
+        }
+        assert_eq!(app.is_some(), !explicit_web);
+        if let Some(app) = app {
+            client.test_answer(app, Reply::History(day(date)));
+        }
+        client.test_answer(zoom.unwrap(), Reply::Zoom(4.));
+        cx.run_until_parked();
+        assert!(requests.try_iter().next().is_none());
+        assert!(cx.update(|cx| history.read(cx).data.is_none()));
+        if enabled == Some(false) {
+            client
+                .activity_revision
+                .set(client.activity_revision.get() + 1);
+        }
+        if let Some(enabled) = enabled {
+            let saved = if enabled { [0; 2] } else { [1; 2] };
+            client.test_answer(mode.unwrap(), Reply::HistoryModes((saved, enabled)));
+        } else {
+            client.test_reject(mode.unwrap(), RequestError::Busy);
+        }
+        cx.run_until_parked();
+        if enabled == Some(false) {
+            assert!(cx.update(|cx| history.read(cx).data.is_none()));
+            let fresh = wait_for_day(cx, &client, &requests, date);
+            client.test_answer(fresh, Reply::History(day(date)));
+            cx.run_until_parked();
+            assert!(cx.update(|cx| history.read(cx).by_category && history.read(cx).timeline_categories));
+        }
+        if enabled == Some(true) || explicit_web {
+            let FromWindow::Request(id, request) = requests.try_recv().unwrap() else {
+                panic!("missing website history");
+            };
+            assert!(
+                matches!(*request, WindowRequest::History { web: true, ref app, day, .. }
+                if day == date && app.as_deref() == explicit_web.then_some("example.test"))
+            );
+            client.test_answer(id, Reply::History(day(date)));
+            cx.run_until_parked();
+        }
+        assert!(requests.try_iter().next().is_none());
+        cx.update_window(window, |_, win, cx| {
+            assert_eq!(history.read(cx).data.as_ref().unwrap().start, date);
+            assert_eq!(history.read(cx).web_data.is_some(), enabled == Some(true));
+            win.remove_window();
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]
@@ -152,14 +367,6 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     crate::features::today::tests::answer_empty_today(cx, &client, &requests);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let layout = |cx: &mut TestAppContext, editor: bool| {
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
@@ -178,6 +385,7 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     let next_read = |cx: &TestAppContext| {
         for _ in 0..8 {
             cx.run_until_parked();
+            let mut overview = None;
             for message in requests.try_iter() {
                 if let FromWindow::Request(id, request) = message {
                     match *request {
@@ -190,11 +398,16 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
                             app: None,
                             web: false,
                             ..
-                        } => return (id, day),
+                        } => {
+                            assert!(overview.replace((id, day)).is_none(), "duplicate overview");
+                        }
                         WindowRequest::History { .. } => panic!("unexpected history source"),
                         _ => {}
                     }
                 }
+            }
+            if let Some(request) = overview {
+                return request;
             }
         }
         panic!("missing overview request");
@@ -221,10 +434,13 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
             .timestamp_millis());
         data.apps
             .push(("editor.exe".into(), "Editor".into(), 60_000));
-        data.hours[8] = 60_000;
+        for hour in [8, 11, 12, 18] {
+            data.hours[hour] = 15_000;
+        }
+        data.category_hours.insert("work".into(), data.hours);
         data
     };
-    click(cx, "history.title");
+    click_and_settle(cx, window, "history.title");
     let (first, date) = next_read(cx);
     waiting_on_previous_page(cx);
     cx.executor()
@@ -259,12 +475,12 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     };
     let today_caption = caption(cx);
 
-    click(cx, "prev-date");
+    click_and_settle(cx, window, "prev-date");
     let (previous, yesterday) = next_read(cx);
     assert!(yesterday < date);
     assert_eq!(layout(cx, true), ready);
     assert_eq!(caption(cx), today_caption);
-    click(cx, "prev-date");
+    click_and_settle(cx, window, "prev-date");
     let (earlier, earlier_date) = next_read(cx);
     assert!(earlier_date < yesterday);
     client.test_answer(previous, Reply::History(day(yesterday)));
@@ -276,20 +492,25 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(layout(cx, false), ready);
     assert_ne!(caption(cx), today_caption);
-    click(cx, "next-date");
+    click_and_settle(cx, window, "next-date");
     let _previous = next_read(cx);
-    click(cx, "next-date");
+    click_and_settle(cx, window, "next-date");
+    let (_, restored_date) = next_read(cx);
+    assert_eq!(
+        populated_day(restored_date).start,
+        populated_day(date).start
+    );
     assert_eq!(layout(cx, true), ready);
     assert_eq!(caption(cx), today_caption);
 
-    click(cx, "dashboard.title");
-    click(cx, "history.title");
+    click_and_settle(cx, window, "dashboard.title");
+    click_and_settle(cx, window, "history.title");
     assert_eq!(layout(cx, true), ready);
     let (refresh, _) = next_read(cx);
     client.test_reject(refresh, RequestError::Busy);
     cx.run_until_parked();
     assert_eq!(layout(cx, true), ready);
-    click(cx, "retry-history");
+    click_and_settle(cx, window, "retry-history");
     let (retry, _) = next_read(cx);
     client.test_answer(retry, Reply::History(populated_day(date)));
     cx.run_until_parked();
@@ -301,22 +522,55 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
         }
     }
     cx.run_until_parked();
-    click(cx, "dashboard.title");
+    if !client.navigation.get().hourly_by_category {
+        click_and_settle(cx, window, "history-hour-mode");
+    }
+    for (width, height, scale) in [(1080., 720., 1.), (860., 600., 1.25), (1600., 900., 1.5)] {
+        cx.simulate_window_scale_factor_change(window, scale);
+        cx.simulate_window_resize(window, gpui_kit::size(px(width), px(height)));
+        for hour in [8usize, 11, 12, 18] {
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                let column = ("hour", hour);
+                win.hover(column, cx);
+                win.render_frame(cx);
+                let tip = win.find("history-hour-tooltip").bounds();
+                let bar = win.find(column).bounds();
+                let chart = win.find("history-hourly-chart").bounds();
+                crate::test_support::assert_hour_axis_fits(win);
+                assert!(
+                    tip.left() >= chart.left() - px(1.)
+                        && tip.right() <= chart.right() + px(1.)
+                        && tip.top() >= chart.top() - px(1.)
+                        && tip.bottom() <= chart.bottom() + px(1.),
+                    "{width}×{height} hour {hour}: chart {chart:?}, bar {bar:?}, tip {tip:?}"
+                );
+                assert!(if hour < 12 {
+                    tip.left() >= bar.right() - px(1.)
+                } else {
+                    tip.right() <= bar.left() + px(1.)
+                });
+                assert!((bar.bottom() - tip.bottom() - px(4.)).abs() <= px(1.));
+            })
+            .unwrap();
+        }
+    }
+    click_and_settle(cx, window, "dashboard.title");
     drop(client.edit_app(
         "editor.exe".into(),
         patina_activity_model::AppEdit::Name("Changed".into()),
     ));
-    click(cx, "history.title");
+    click_and_settle(cx, window, "history.title");
     waiting_on_previous_page(cx);
     let (abandoned, selected) = next_read(cx);
-    click(cx, "dashboard.title");
+    click_and_settle(cx, window, "dashboard.title");
     client.test_answer(
         abandoned,
         Reply::History(day(populated_day(selected).start)),
     );
     cx.run_until_parked();
     waiting_on_previous_page(cx);
-    click(cx, "history.title");
+    click_and_settle(cx, window, "history.title");
     let (failed, _) = next_read(cx);
     client.test_reject(failed, RequestError::Busy);
     cx.run_until_parked();

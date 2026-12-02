@@ -7,6 +7,12 @@ mod logo_tests;
 pub(crate) mod quick_edit;
 pub(crate) mod title_details;
 
+pub(crate) fn weekday_labels(locale: patina_i18n::Locale) -> [String; 7] {
+    std::array::from_fn(|day| {
+        patina_i18n::messages::date_calendar_weekday(locale, &day.to_string())
+    })
+}
+
 pub(crate) fn stamp(ms: i64, format: &str) -> String {
     Local
         .timestamp_millis_opt(ms)

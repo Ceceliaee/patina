@@ -16,6 +16,14 @@ pub(crate) struct HistoryCache {
 }
 
 impl HistoryCache {
+    pub(super) fn has_day(&self, client: &super::Client, date: i64) -> bool {
+        self.version == Some((client.locale.get(), client.activity_revision.get()))
+            && self
+                .days
+                .iter()
+                .any(|cached| (cached.day.start..cached.day.end).contains(&date))
+    }
+
     pub(super) fn set_version(&mut self, version: (Locale, u64)) {
         if self.version != Some(version) {
             self.days.clear();
@@ -26,6 +34,12 @@ impl HistoryCache {
 }
 
 impl History {
+    pub(super) fn adopt_press_cache(&mut self, cache: &mut HistoryCache) {
+        if cache.version == Some(self.cache_version()) {
+            self.cache = mem::take(cache);
+        }
+    }
+
     pub(crate) fn with_cache(mut self, cache: HistoryCache) -> Self {
         self.cache = cache;
         self.restore_day();

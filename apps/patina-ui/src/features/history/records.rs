@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::page_controls::title_details;
-use gpui_kit::base::Popover;
+use gpui_kit::base::{Popover, TestSupportExt};
 use patina_activity_model::window_titles::{GroupTitles, TitleRun};
 use quietpro::{Icon, IconControl};
 use std::collections::BTreeMap;
@@ -97,7 +97,12 @@ pub(super) fn groups_in_range(
     groups
 }
 
-fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window) -> Div {
+fn title_rows(
+    titles: &[TitleRun],
+    colors: Palette,
+    locale: Locale,
+    win: &Window,
+) -> impl IntoElement + use<> {
     let viewport = win.viewport_size();
     let width = f32::from(title_details::width(viewport));
     let measure = |value: &str| {
@@ -110,6 +115,7 @@ fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window
     };
     let mut list = div()
         .id("timeline-title-list")
+        .test_support()
         .overflow_y_scroll()
         .min_h_0()
         .flex_initial()
@@ -129,6 +135,7 @@ fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window
         list = list.child(
             title_details::card(colors)
                 .id(("timeline-title", index))
+                .test_support()
                 .child(
                     div()
                         .flex_1()
@@ -138,6 +145,7 @@ fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window
                         .child(
                             label(title.clone())
                                 .id(("title-text", index))
+                                .test_support()
                                 .truncate()
                                 .text_size(px(12.))
                                 .when(truncated || url.is_some(), |label| {
@@ -157,6 +165,8 @@ fn title_rows(titles: &[TitleRun], colors: Palette, locale: Locale, win: &Window
         );
     }
     title_details::surface(colors, viewport, locale, list)
+        .id("record-title-panel")
+        .test_support()
 }
 
 struct TitleTip(String, Palette);
@@ -165,6 +175,7 @@ impl Render for TitleTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         quietpro::tooltip_surface(self.1)
             .id("record-title-tooltip")
+            .test_support()
             .role(Role::Tooltip)
             .aria_label(self.0.clone())
             .child(self.0.clone())
@@ -196,8 +207,7 @@ impl History {
             .aria_label(tr("history.timeline"))
             .flex_initial()
             .min_h_0()
-            .max_h(px(RECORD_LIST_MAX_HEIGHT))
-            .when(data.is_none(), |rows| rows.h(px(RECORD_LIST_MAX_HEIGHT)))
+            .h(px(RECORD_LIST_MAX_HEIGHT))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -219,10 +229,7 @@ impl History {
             );
         }
         if !groups.is_empty() {
-            let height = ((RECORD_CARD_HEIGHT + RECORD_CARD_GAP) * groups.len() as f32
-                - RECORD_CARD_GAP)
-                .min(RECORD_LIST_MAX_HEIGHT);
-            rows = rows.h(px(height)).child(self.visible_records(
+            rows = rows.child(self.visible_records(
                 "history-group-rows",
                 groups,
                 self.records_view.web,
@@ -354,7 +361,8 @@ impl History {
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                 })
-                .child(rows),
+                .child(rows)
+                .test_support(),
         )
     }
 
@@ -440,13 +448,10 @@ impl History {
                         )
                         .h(px(RECORD_CARD_HEIGHT + RECORD_CARD_GAP))
                         .pb(px(RECORD_CARD_GAP))
-                        .child(this.record_card(
-                            &groups[index],
-                            day,
-                            colors,
-                            win,
-                            cx,
-                        ))
+                        .child(
+                            this.record_card(&groups[index], day, colors, win, cx)
+                                .test_support(),
+                        )
                     })
                     .collect()
             }),
@@ -569,11 +574,7 @@ impl History {
                         IconControl::new(
                             ("record-details-trigger", id),
                             name,
-                            if open {
-                                Icon::ChevronDown
-                            } else {
-                                Icon::ChevronRight
-                            },
+                            title_details::disclosure_icon(open, anchor),
                         )
                         .button(colors)
                         .track_focus(&trigger_focus)
@@ -699,6 +700,7 @@ mod tests {
             timeline_merge_gap_ms: 180_000,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
+            category_colors: BTreeMap::new(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             category_hours: BTreeMap::new(),

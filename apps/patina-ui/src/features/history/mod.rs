@@ -1,3 +1,4 @@
+use crate::features::activity_day::{PageCommit, PressedDay};
 use crate::{client::Client, features::format::duration};
 use chrono::Local;
 use gpui_kit::base::TestSupportExt;
@@ -24,6 +25,30 @@ mod timeline;
 
 const HOUR: i64 = 3_600_000;
 use crate::features::page_controls::{label, stamp};
+
+pub(crate) type PressedHistory = PressedDay<History>;
+
+impl PressedHistory {
+    pub(crate) fn into_history(
+        self,
+        client: &Client,
+        date: i64,
+        cache: &mut HistoryCache,
+        win: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<History>> {
+        let day = chrono::DateTime::from_timestamp_millis(date)?
+            .with_timezone(&Local)
+            .date_naive();
+        let view = self.commit(client, day, |v| v.error || v.web_error, cx)?;
+        view.update(cx, |page, cx| {
+            page.adopt_press_cache(cache);
+            History::observe_window(win, cx);
+            page.load_favicons(cx);
+        });
+        Some(view)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Overlay {
@@ -273,6 +298,27 @@ impl History {
     ) -> Self {
         Self::new_source(client, date, target, false, win, cx)
     }
+    pub(crate) fn prepare_on_press(
+        client: Rc<Client>,
+        cache: &HistoryCache,
+        date: i64,
+        cx: &mut App,
+    ) -> Option<PressedHistory> {
+        if cache.has_day(&client, date) {
+            return None;
+        }
+        let day = chrono::DateTime::from_timestamp_millis(date)?
+            .with_timezone(&Local)
+            .date_naive();
+        Some(PressedHistory::new(&client, day, |commit| {
+            cx.new(|cx| {
+                let mut page = Self::unstarted(client.clone(), date, None, false, cx);
+                page.refresh_after_press(commit, cx);
+                page
+            })
+        }))
+    }
+
     pub(crate) fn new_source(
         client: Rc<Client>,
         date: i64,
@@ -281,10 +327,23 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::observe_window(win, cx);
+        let mut page = Self::unstarted(client, date, target, web, cx);
+        page.refresh(cx);
+        page
+    }
+
+    fn unstarted(
+        client: Rc<Client>,
+        date: i64,
+        target: Option<(String, String)>,
+        web: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let detail = target.is_some();
         let hours = if detail { 24. } else { 4. };
         let zoom_view = timeline::ZoomState::new(hours, cx);
-        let mut this = Self {
+        Self {
             quick_edit: None,
             overlay: None,
             web,
@@ -330,7 +389,10 @@ impl History {
             detail: None,
             detail_focus: cx.focus_handle(),
             detail_trigger: None,
-        };
+        }
+    }
+
+    fn observe_window(win: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(win, |this: &mut Self, win, cx| {
             if win.is_window_active() {
                 this.refresh(cx);
@@ -342,8 +404,6 @@ impl History {
             }
         })
         .detach();
-        this.refresh(cx);
-        this
     }
     fn open_overlay(&mut self, kind: Overlay, win: &mut Window, cx: &mut Context<Self>) {
         if kind == Overlay::Zoom && self.timeline_data().is_none() {
@@ -380,15 +440,42 @@ impl History {
         cx.notify();
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_after_press(PageCommit::default(), cx);
+    }
+
+    fn refresh_after_press(&mut self, mut commit: PageCommit, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let date = self.date;
         let app = self.target.as_ref().map(|t| t.0.clone());
         let titles = self.titles;
         let web = self.web;
         let load_zoom = !self.zoom_loaded;
+        let read_day = {
+            let client = client.clone();
+            let app = app.clone();
+            move || {
+                let version = (client.locale.get(), client.activity_revision.get());
+                (version, client.history(date, app.clone(), titles, web))
+            }
+        };
+        let initial_reads = {
+            let client = client.clone();
+            let read_day = read_day.clone();
+            let detail = app.is_some();
+            move || {
+                let modes = client.history_modes(None);
+                let zoom = load_zoom.then(|| client.zoom(detail, None));
+                (modes, zoom, (!web).then(&read_day))
+            }
+        };
+        let first = commit.awaiting_click().then(&initial_reads);
         self.read = Some(cx.spawn(async move |view, cx| {
-            let modes = client.history_modes(None).await;
-            let read_web_overview = !web && app.is_none() && !matches!(modes, Ok((_, false)));
+            let (modes, zoom, mut first_app) = first.unwrap_or_else(initial_reads);
+            let modes = modes.await;
+            if commit.committed().is_err() {
+                return;
+            }
+            let read_web_overview = !web && app.is_none() && matches!(modes, Ok((_, true)));
             let _ = view.update(cx, |this, cx| {
                 if let Ok((modes, enabled)) = modes {
                     this.web_enabled = enabled;
@@ -406,8 +493,8 @@ impl History {
                 this.modes_ready = true;
                 cx.notify();
             });
-            if load_zoom {
-                let saved = client.zoom(app.is_some(), None).await;
+            if let Some(zoom) = zoom {
+                let saved = zoom.await;
                 let _ = view.update(cx, |this, cx| {
                     if !this.zoom_loaded {
                         if let Ok(hours) = saved {
@@ -424,10 +511,15 @@ impl History {
             let mut checked = HashSet::new();
             let mut checked_at = Instant::now();
             loop {
-                let version = (client.locale.get(), client.activity_revision.get());
-                let app_read = client.history(date, app.clone(), titles, web);
+                if commit.committed().is_err() {
+                    break;
+                }
+                let (version, app_read) = first_app.take().unwrap_or_else(&read_day);
                 let web_read = read_web_overview.then(|| client.history(date, None, titles, true));
                 let result = app_read.await;
+                if commit.committed().is_err() {
+                    break;
+                }
                 let mut images = Vec::new();
                 if !web && let Ok(day) = &result {
                     if checked_at.elapsed() >= Duration::from_secs(60) {
@@ -455,6 +547,11 @@ impl History {
                     Some(read) => Some(read.await),
                     None => None,
                 };
+                if version != (client.locale.get(), client.activity_revision.get())
+                    && !commit.wait().await
+                {
+                    break;
+                }
                 let repeat = view.update(cx, |this, cx| {
                     if this.date != date {
                         return false;
@@ -526,7 +623,9 @@ impl History {
                             if this.target.is_some() && this.offset.is_none() {
                                 this.reset_zoom_position();
                             }
-                            this.load_favicons(cx);
+                            if matches!(commit.committed(), Ok(true)) {
+                                this.load_favicons(cx);
+                            }
                             this.error = false;
                         }
                         Err(_) => this.error = true,
@@ -538,11 +637,12 @@ impl History {
                         && !client.paused()
                         && !this.error
                 });
-                if !matches!(repeat, Ok(true)) {
+                let ready_at = Instant::now();
+                if !matches!(repeat, Ok(true)) || !commit.wait().await {
                     break;
                 }
                 cx.background_executor()
-                    .timer(Duration::from_secs(15))
+                    .timer(Duration::from_secs(15).saturating_sub(ready_at.elapsed()))
                     .await;
             }
         }));
@@ -575,7 +675,7 @@ impl History {
     }
     fn source_color(&self, day: &HistoryDay, key: &str, category: bool) -> u32 {
         if category {
-            day.colors.get(key).copied().unwrap_or(0x8f98a8)
+            day.category_source_color(key)
         } else {
             day.app_source_color(key, self.icons.get(key).and_then(|icon| icon.color))
         }
@@ -638,7 +738,7 @@ impl History {
         colors: Palette,
         dark: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> quietpro::TimelineOverview {
         use quietpro::{Icon, IconControl};
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
@@ -731,14 +831,14 @@ impl History {
                 button.track_focus(&self.zoom_view.trigger_focus)
             }));
         }
-        div().flex_none().child(quietpro::TimelineOverview {
+        quietpro::TimelineOverview {
             title: tr("history.timelineAxis"),
             legends,
             segments,
             actions: actions.into_any_element(),
             notice: (self.timeline_web && self.web_error).then(|| tr("destinationDetail.dayError")),
             colors,
-        })
+        }
     }
 }
 
@@ -1068,7 +1168,7 @@ impl Render for History {
                     .flex()
                     .flex_col()
                     .gap(px(quietpro::CARD_GAP))
-                    .child(timeline)
+                    .child(div().flex_none().child(timeline))
                     .child(
                         div()
                             .flex_1()

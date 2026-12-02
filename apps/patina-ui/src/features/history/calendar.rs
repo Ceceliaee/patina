@@ -343,12 +343,8 @@ impl History {
                     }),
                 ),
             ));
-        let weekdays = quietpro::calendar_weekdays(
-            std::array::from_fn(|day| {
-                format_text(locale, "date.calendarWeekday", &[("day", day.to_string())])
-            }),
-            c,
-        );
+        let weekdays =
+            quietpro::calendar_weekdays(crate::features::page_controls::weekday_labels(locale), c);
         let mut grid = div()
             .id("calendar-grid")
             .role(Role::Grid)

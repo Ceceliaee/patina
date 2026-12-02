@@ -761,6 +761,22 @@ mod tests {
 
     #[test]
     fn lanes_clip_visible_time_and_group_categories() {
+        use chrono::{Local, TimeZone};
+        let time = |hour, minute| {
+            Local
+                .with_ymd_and_hms(2025, 1, 15, hour, minute, 0)
+                .earliest()
+                .unwrap()
+                .timestamp_millis()
+        };
+        let day_end = Local
+            .with_ymd_and_hms(2025, 1, 16, 0, 0, 0)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(super::clock_label(time(15, 42), day_end), "15:42");
+        assert_eq!(super::clock_label(time(23, 59), day_end), "23:59");
+        assert_eq!(super::clock_label(day_end, day_end), "24:00");
         let record = |key: &str, start, end| HistoryRecord {
             key: key.into(),
             name: key.into(),
@@ -785,6 +801,7 @@ mod tests {
             timeline_merge_gap_ms: 180_000,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
+            category_colors: BTreeMap::new(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
@@ -823,6 +840,32 @@ mod tests {
                 .iter()
                 .all(|lane| lane.key != "a")
         );
+        day.records = vec![record("short", 0, 12_000)];
+        assert_eq!(lanes(&day, 0, HOUR, false)[0].duration, 12_000);
+
+        for limit in [0, 30_000, 180_000] {
+            day.timeline_merge_gap_ms = limit;
+            for gap in [0, 1, 29_999, 30_000, 30_001, 179_999, 180_000, 180_001] {
+                for categories in [false, true] {
+                    let key = if categories { "second app" } else { "a" };
+                    day.records = vec![
+                        record(key, 60_000 + gap, 120_000 + gap),
+                        record("a", 0, 60_000),
+                    ];
+                    let result = lanes(&day, 0, HOUR, categories);
+                    assert_eq!(result.len(), 1);
+                    let lane = &result[0];
+                    assert_eq!(lane.duration, 120_000);
+                    assert_eq!(lane.records.len(), if gap <= limit { 1 } else { 2 });
+                    assert_eq!(lane.records.first().unwrap().start, 0);
+                    assert_eq!(lane.records.last().unwrap().end, 120_000 + gap);
+                    assert_eq!(
+                        lane.records.iter().map(|r| r.group_duration).sum::<i64>(),
+                        120_000
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -846,6 +889,7 @@ mod tests {
             timeline_merge_gap_ms: 0,
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
+            category_colors: BTreeMap::new(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
@@ -924,6 +968,7 @@ mod tests {
             timeline_merge_gap_ms: 0,
             colors: Default::default(),
             custom_colors: Default::default(),
+            category_colors: Default::default(),
             favicons: Default::default(),
             hours: [0; 24],
             categories: Vec::new(),

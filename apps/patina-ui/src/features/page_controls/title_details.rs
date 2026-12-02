@@ -22,6 +22,14 @@ pub(crate) fn opens_above(rect: Bounds<Pixels>, viewport: Size<Pixels>, count: u
     below < px(height + 8.) && rect.top() > below
 }
 
+pub(crate) fn disclosure_icon(open: bool, anchor: Anchor) -> quietpro::Icon {
+    match (open, anchor) {
+        (false, _) => quietpro::Icon::ChevronRight,
+        (true, Anchor::BottomLeft | Anchor::BottomRight) => quietpro::Icon::ChevronUp,
+        (true, _) => quietpro::Icon::ChevronDown,
+    }
+}
+
 pub(crate) fn surface(
     colors: Palette,
     viewport: Size<Pixels>,
@@ -65,4 +73,27 @@ pub(crate) fn timing(duration: String, time: String, colors: Palette) -> Div {
         .whitespace_nowrap()
         .child(label(duration).test_support())
         .child(label(time).test_support().text_color(colors.secondary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disclosure_icon;
+    use gpui_kit::Anchor;
+    use quietpro::Icon;
+
+    #[test]
+    fn disclosure_points_toward_the_visible_title_panel() {
+        for (anchor, expanded) in [
+            (Anchor::BottomLeft, Icon::ChevronUp),
+            (Anchor::BottomRight, Icon::ChevronUp),
+            (Anchor::TopLeft, Icon::ChevronDown),
+            (Anchor::TopRight, Icon::ChevronDown),
+        ] {
+            assert_eq!(
+                disclosure_icon(false, anchor).path(),
+                Icon::ChevronRight.path()
+            );
+            assert_eq!(disclosure_icon(true, anchor).path(), expanded.path());
+        }
+    }
 }
