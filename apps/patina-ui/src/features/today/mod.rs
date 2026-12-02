@@ -1,4 +1,7 @@
-use crate::features::page_controls::{anonymous, label};
+use crate::features::{
+    activity_day::{PageCommit, PressedDay},
+    page_controls::{anonymous, label},
+};
 use quietpro::{CARD_TITLE_GAP, CONTENT_INSET, content_card};
 mod apps;
 mod charts;
@@ -63,11 +66,63 @@ pub(crate) struct Today {
     popup: Option<Popup>,
 }
 
+pub(crate) type PressedToday = PressedDay<Today>;
+
+impl PressedToday {
+    pub(crate) fn into_today(
+        self,
+        client: &crate::client::Client,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<Today>> {
+        let view = self.commit(
+            client,
+            chrono::Local::now().date_naive(),
+            |v| v.error.is_some(),
+            cx,
+        )?;
+        view.update(cx, |_, cx| Today::observe_window(window, cx));
+        Some(view)
+    }
+}
+
 impl Today {
+    pub(crate) fn prepare_on_press(
+        client: Rc<crate::client::Client>,
+        snapshot: Option<&TodaySnapshot>,
+        cx: &mut App,
+    ) -> Option<PressedToday> {
+        if snapshot.is_some_and(|s| s.reusable(&client)) {
+            return None;
+        }
+        Some(PressedDay::new(
+            &client,
+            chrono::Local::now().date_naive(),
+            |commit| cx.new(|cx| Self::start(client.clone(), None, true, commit, cx)),
+        ))
+    }
+
     pub(crate) fn new(
         window: &mut Window,
         client: Rc<crate::client::Client>,
         snapshot: Option<TodaySnapshot>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::observe_window(window, cx);
+        Self::start(
+            client,
+            snapshot,
+            window.is_window_active(),
+            PageCommit::default(),
+            cx,
+        )
+    }
+
+    fn start(
+        client: Rc<crate::client::Client>,
+        snapshot: Option<TodaySnapshot>,
+        repeat: bool,
+        commit: PageCommit,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -79,6 +134,11 @@ impl Today {
             error: None,
             popup: None,
         };
+        view.refresh_after_press(repeat, commit, cx);
+        view
+    }
+
+    fn observe_window(window: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if window.is_window_active() {
                 this.refresh(true, cx);
@@ -89,8 +149,6 @@ impl Today {
         .detach();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
-        view.refresh(window.is_window_active(), cx);
-        view
     }
 
     fn label(&self, key: &str) -> String {
@@ -106,7 +164,27 @@ impl Today {
     }
 
     pub(crate) fn refresh(&mut self, repeat: bool, cx: &mut Context<Self>) {
+        self.refresh_after_press(repeat, PageCommit::default(), cx);
+    }
+
+    fn refresh_after_press(
+        &mut self,
+        repeat: bool,
+        mut commit: PageCommit,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.client.clone();
+        let read_summary = {
+            let client = client.clone();
+            move || {
+                (
+                    client.activity_revision.get(),
+                    client.locale.get(),
+                    client.load_today_summary(),
+                )
+            }
+        };
+        let mut first = commit.awaiting_click().then(&read_summary);
         self.read = Some(cx.spawn(async move |view, cx| {
             let mut checked = HashSet::new();
             let mut checked_at = Instant::now();
@@ -125,9 +203,11 @@ impl Today {
                 {
                     break;
                 }
-                let revision = client.activity_revision.get();
-                let locale = client.locale.get();
-                let result = client.load_today_summary().await;
+                let (revision, locale, read) = first.take().unwrap_or_else(&read_summary);
+                let result = read.await;
+                if commit.committed().is_err() {
+                    break;
+                }
                 let mut images = Vec::new();
                 if let Ok(data) = &result {
                     if checked_at.elapsed() >= Duration::from_secs(60) {
@@ -148,6 +228,9 @@ impl Today {
                     }
                 }
                 if revision != client.activity_revision.get() || locale != client.locale.get() {
+                    if !commit.wait().await {
+                        break;
+                    }
                     checked.clear();
                     continue;
                 }
@@ -215,7 +298,13 @@ impl Today {
                 if !repeat && !delay.is_zero() {
                     break;
                 }
-                cx.background_executor().timer(delay).await;
+                let ready_at = Instant::now();
+                if !commit.wait().await {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(delay.saturating_sub(ready_at.elapsed()))
+                    .await;
             }
         }));
     }

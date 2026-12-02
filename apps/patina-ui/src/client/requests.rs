@@ -12,7 +12,7 @@ impl Client {
     }
     pub(crate) fn load_today_summary(
         &self,
-    ) -> impl Future<Output = Result<DaySummary, RequestError>> + 'static {
+    ) -> impl Future<Output = Result<DaySummary, RequestError>> + 'static + use<> {
         self.request(WindowRequest::Today)
     }
 
@@ -30,13 +30,28 @@ impl Client {
     {
         self.request(WindowRequest::TitleUsage(range))
     }
+    pub(crate) fn title_intervals(
+        &self,
+        range: Option<(i64, i64)>,
+        app: String,
+        title: String,
+        last_sample: Option<i64>,
+    ) -> impl Future<Output = Result<Vec<model::window_titles::TitleInterval>, RequestError>> + 'static
+    {
+        self.request(WindowRequest::TitleIntervals {
+            range,
+            app,
+            title,
+            last_sample,
+        })
+    }
     pub(crate) fn history(
         &self,
         day: i64,
         app: Option<String>,
         titles: bool,
         web: bool,
-    ) -> impl Future<Output = Result<patina_activity_model::HistoryDay, RequestError>> + 'static
+    ) -> impl Future<Output = Result<patina_activity_model::HistoryDay, RequestError>> + 'static + use<>
     {
         self.request(WindowRequest::History {
             day,
@@ -158,14 +173,14 @@ impl Client {
     pub(crate) fn history_modes(
         &self,
         modes: Option<[u8; 2]>,
-    ) -> impl Future<Output = Result<([u8; 2], bool), RequestError>> + 'static {
+    ) -> impl Future<Output = Result<([u8; 2], bool), RequestError>> + 'static + use<> {
         self.request(WindowRequest::HistoryModes(modes))
     }
     pub(crate) fn zoom(
         &self,
         detail: bool,
         hours: Option<f32>,
-    ) -> impl Future<Output = Result<f32, RequestError>> + 'static {
+    ) -> impl Future<Output = Result<f32, RequestError>> + 'static + use<> {
         self.request(if detail {
             WindowRequest::DetailZoom(hours)
         } else {

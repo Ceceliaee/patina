@@ -1,4 +1,5 @@
 use super::{AppUsage, DaySummary, Locale, TodaySnapshot};
+use crate::test_support::click_and_settle;
 use crate::{client::Client, windows::main::MainWindow};
 use gpui_kit::{
     AppContext, TestAppContext, px,
@@ -69,14 +70,6 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     let (client, requests) = Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     let request = |matches| next_request(&requests, matches);
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            win.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let panels = |cx: &mut TestAppContext, has_app: bool| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
@@ -92,7 +85,7 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     };
 
     let leave_today = |cx: &mut TestAppContext| {
-        click(cx, "about.title");
+        click_and_settle(cx, handle, "about.title");
         let status = request(|r| matches!(r, WindowRequest::Update(_)));
         client.test_answer(
             status,
@@ -118,7 +111,7 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     cx.executor().advance_clock(Duration::from_secs(2));
     assert_eq!(panels(cx, false), cold);
     leave_today(cx);
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     let today = request(|r| matches!(r, WindowRequest::Today));
     client.test_answer(first, Reply::Today(summary()));
     cx.run_until_parked();
@@ -135,7 +128,18 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     cx.run_until_parked();
     still_on_about(cx);
     let fresh = request(|r| matches!(r, WindowRequest::Today));
-    client.test_answer(fresh, Reply::Today(summary()));
+    let mut fresh_summary = summary();
+    fresh_summary.apps[0].hourly_duration_ms[12] = 60_000;
+    fresh_summary
+        .categories
+        .push(patina_activity_model::views::today::CategoryUsage {
+            id: "other".into(),
+            label: "Other".into(),
+            color: 0x4285aa,
+            hourly_duration_ms: fresh_summary.apps[0].hourly_duration_ms,
+            duration_ms: 60_000,
+        });
+    client.test_answer(fresh, Reply::Today(fresh_summary));
     cx.run_until_parked();
     let icons = request(|r| matches!(r, WindowRequest::Icons(keys) if keys == &["editor.exe"]));
     let icon_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
@@ -145,8 +149,37 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     );
     cx.run_until_parked();
     assert_eq!(panels(cx, true), cold);
+    let original = cx
+        .update_window(handle, |_, win, _| win.viewport_size())
+        .unwrap();
+    for (width, height, scale) in [(810., 540., 1.), (1080., 720., 1.25), (1600., 900., 1.5)] {
+        cx.simulate_window_scale_factor_change(handle, scale);
+        cx.simulate_window_resize(handle, gpui_kit::size(px(width), px(height)));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            crate::test_support::assert_hour_axis_fits(win);
+        })
+        .unwrap();
+    }
+    cx.simulate_window_scale_factor_change(handle, 1.);
+    cx.simulate_window_resize(handle, original);
+    cx.run_until_parked();
+    if !client.navigation.get().hourly_by_category {
+        click_and_settle(cx, handle, "chart-mode");
+    }
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.hover(("hour", 12usize), cx);
+        win.render_frame(cx);
+        let tip = win.find("hour-tooltip").bounds();
+        let bar = win.find(("hour", 12usize)).bounds();
+        assert!(tip.top() >= bar.top() && tip.right() <= bar.left() + px(1.));
+        assert!((bar.bottom() - tip.bottom() - px(4.)).abs() <= px(1.));
+    })
+    .unwrap();
     leave_today(cx);
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     let refresh = request(|r| matches!(r, WindowRequest::Today));
     assert_eq!(panels(cx, true), cold);
     client.test_reject(refresh, RequestError::Busy);
@@ -157,7 +190,7 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
         win.find("retry");
     })
     .unwrap();
-    click(cx, "retry");
+    click_and_settle(cx, handle, "retry");
     answer_empty_today(cx, &client, &requests);
     assert_eq!(panels(cx, false), cold);
 
@@ -166,14 +199,14 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
         "editor.exe".into(),
         patina_activity_model::AppEdit::Name("Writer".into()),
     ));
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     let cancelled = request(|r| matches!(r, WindowRequest::Today));
     still_on_about(cx);
-    click(cx, "about.title");
+    click_and_settle(cx, handle, "about.title");
     client.test_answer(cancelled, Reply::Today(summary()));
     cx.run_until_parked();
     still_on_about(cx);
-    click(cx, "dashboard.title");
+    click_and_settle(cx, handle, "dashboard.title");
     let failed = request(|r| matches!(r, WindowRequest::Today));
     client.test_reject(failed, RequestError::Busy);
     cx.run_until_parked();
@@ -209,6 +242,82 @@ fn cached_summary_requires_the_same_day_language_and_unmodified_data() {
         patina_activity_model::AppEdit::Name("Updated".into()),
     ));
     assert!(!snapshot.reusable(&client));
+}
+
+#[gpui_kit::test]
+fn pressing_a_cold_day_reads_its_icons_once_and_only_reuses_current_success(
+    cx: &mut TestAppContext,
+) {
+    use super::Today;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let press = |cx: &mut TestAppContext| {
+        let press = cx.update(|cx| Today::prepare_on_press(client.clone(), None, cx).unwrap());
+        cx.run_until_parked();
+        press
+    };
+    let today = chrono::Local::now().date_naive();
+    let request = || next_request(&requests, |r| matches!(r, WindowRequest::Today));
+    let no_page_reads = || {
+        for message in requests.try_iter() {
+            if let FromWindow::Request(_, req) = message {
+                assert!(
+                    !matches!(*req, WindowRequest::Today | WindowRequest::Icons(_)),
+                    "unexpected {}",
+                    serde_json::to_string(&req).unwrap()
+                );
+            }
+        }
+    };
+    let cancelled = press(cx);
+    let abandoned = request();
+    drop(cancelled);
+    cx.run_until_parked();
+    client.test_answer(abandoned, Reply::Today(summary()));
+    cx.run_until_parked();
+    no_page_reads();
+
+    let failed = press(cx);
+    client.test_reject(request(), RequestError::Busy);
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| failed.commit(&client, today, |v| v.error.is_some(), cx))
+            .is_none()
+    );
+
+    let expired = press(cx);
+    let old = request();
+    client
+        .activity_revision
+        .set(client.activity_revision.get() + 1);
+    assert!(
+        cx.update(|cx| expired.commit(&client, today, |v| v.error.is_some(), cx))
+            .is_none()
+    );
+    client.test_answer(old, Reply::Today(summary()));
+    cx.run_until_parked();
+    no_page_reads();
+
+    let ready = press(cx);
+    client.test_answer(request(), Reply::Today(summary()));
+    cx.run_until_parked();
+    let icons = next_request(
+        &requests,
+        |r| matches!(r, WindowRequest::Icons(keys) if keys == &["editor.exe"]),
+    );
+    client.test_answer(icons, Reply::Icons(vec![]));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(65));
+    let view = cx
+        .update(|cx| ready.commit(&client, today, |v| v.error.is_some(), cx))
+        .unwrap();
+    let snapshot = cx.update(|cx| view.update(cx, |view, _| view.snapshot.take().unwrap()));
+    assert_eq!(snapshot.summary.apps[0].key, "editor.exe");
+    assert!(
+        cx.update(|cx| Today::prepare_on_press(client.clone(), Some(&snapshot), cx))
+            .is_none()
+    );
+    no_page_reads();
 }
 
 #[gpui_kit::test]
@@ -290,6 +399,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
             timeline_merge_gap_ms: 0,
             colors: Default::default(),
             custom_colors: Default::default(),
+            category_colors: Default::default(),
             favicons: Default::default(),
             hours: [0; 24],
             category_hours: Default::default(),

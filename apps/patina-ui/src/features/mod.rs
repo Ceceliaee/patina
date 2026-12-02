@@ -1,4 +1,5 @@
 pub(crate) mod about;
+mod activity_day;
 pub(crate) mod classification;
 pub(crate) mod data;
 pub(crate) mod format;

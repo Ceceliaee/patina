@@ -17,7 +17,11 @@ use std::{
 };
 
 type Reply = Result<patina_desktop_protocol::Reply, RequestError>;
-type Pending = RefCell<HashMap<u64, async_channel::Sender<Reply>>>;
+struct PendingReply {
+    sender: async_channel::Sender<Reply>,
+    changes_activity: bool,
+}
+type Pending = RefCell<HashMap<u64, PendingReply>>;
 
 struct PendingRequest {
     id: u64,
@@ -26,7 +30,11 @@ struct PendingRequest {
 impl Drop for PendingRequest {
     fn drop(&mut self) {
         if let Some(requests) = self.requests.upgrade() {
-            requests.borrow_mut().remove(&self.id);
+            // A committed write must invalidate readers even if its page has closed.
+            let mut requests = requests.borrow_mut();
+            if requests.get(&self.id).is_some_and(|r| !r.changes_activity) {
+                requests.remove(&self.id);
+            }
         }
     }
 }
@@ -64,7 +72,7 @@ impl Client {
             shortcut_revision: Cell::new(0),
             clock: Default::default(),
             locale: Cell::new(locale),
-            activity_revision: Cell::new(0),
+            activity_revision: Default::default(),
             theme: Cell::new(theme),
             window_scale: Cell::new(patina_activity_model::AppPreferences::default_scale()),
             schemes: RefCell::new(schemes),
@@ -85,7 +93,11 @@ impl Client {
 
     fn receive_answer(&self, id: u64, result: Reply) {
         if let Some(waiter) = self.pending.borrow_mut().remove(&id) {
-            let _ = waiter.try_send(result);
+            if waiter.changes_activity && result.is_ok() {
+                self.activity_revision
+                    .set(self.activity_revision.get().wrapping_add(1));
+            }
+            let _ = waiter.sender.try_send(result);
         }
     }
 
@@ -217,6 +229,19 @@ impl Client {
     pub(crate) fn current_activity(&self) -> CurrentActivity {
         self.activity.borrow().clone()
     }
+    fn apply_recording_change(
+        &self,
+        revision: u64,
+        activity: CurrentActivity,
+        paused: bool,
+    ) -> Option<bool> {
+        if revision <= self.revision.get() {
+            return None;
+        }
+        self.revision.set(revision);
+        self.activity.replace(activity);
+        Some(self.paused.replace(paused) != paused)
+    }
     pub(crate) fn paused(&self) -> bool {
         self.paused.get()
     }
@@ -251,9 +276,9 @@ impl Client {
     fn request<T: FromReply>(
         &self,
         request: WindowRequest,
-    ) -> impl Future<Output = Result<T, RequestError>> + 'static {
+    ) -> impl Future<Output = Result<T, RequestError>> + 'static + use<T> {
         use patina_activity_model::StorageRequest;
-        if matches!(
+        let changes_activity = matches!(
             &request,
             WindowRequest::Edit(..)
                 | WindowRequest::SavePreferences(..)
@@ -267,24 +292,32 @@ impl Client {
                         | StorageRequest::Cleanup(_)
                         | StorageRequest::Move(_)
                 )
-        ) {
-            self.activity_revision
-                .set(self.activity_revision.get().wrapping_add(1));
-        }
+        );
         let id = self.next_request_id.get();
         let (tx, rx) = async_channel::bounded(1);
         let reservation = if self.pending.borrow().len() >= MAX_PENDING {
             Err(RequestError::Busy)
         } else if let Some(next) = id.checked_add(1) {
             self.next_request_id.set(next);
-            self.pending.borrow_mut().insert(id, tx);
-            let guard = PendingRequest {
-                id,
-                requests: Rc::downgrade(&self.pending),
-            };
             self.tx
                 .send(FromWindow::Request(id, Box::new(request)))
-                .map(|()| guard)
+                .map(|()| {
+                    if changes_activity {
+                        self.activity_revision
+                            .set(self.activity_revision.get().wrapping_add(1));
+                    }
+                    self.pending.borrow_mut().insert(
+                        id,
+                        PendingReply {
+                            sender: tx,
+                            changes_activity,
+                        },
+                    );
+                    PendingRequest {
+                        id,
+                        requests: Rc::downgrade(&self.pending),
+                    }
+                })
                 .map_err(|_| RequestError::Disconnected)
         } else {
             Err(RequestError::SequenceExhausted)
@@ -437,14 +470,13 @@ fn run(
                             activity,
                             paused,
                         } => {
-                            if revision <= client.revision.get() {
+                            let Some(pause_changed) =
+                                client.apply_recording_change(revision, activity, paused)
+                            else {
                                 continue;
-                            }
-                            client.revision.set(revision);
-                            client.activity.replace(activity);
-                            let previous = client.paused.replace(paused);
+                            };
                             cx.update(|cx| {
-                                if previous != paused {
+                                if pause_changed {
                                     windows.pause_changed(cx)
                                 } else {
                                     windows.recording_changed(cx)
@@ -498,6 +530,40 @@ mod tests {
     };
 
     #[test]
+    fn late_recording_notifications_preserve_the_latest_pause_and_activity() {
+        for sequence in [
+            [1, 2, 3],
+            [1, 3, 2],
+            [2, 1, 3],
+            [2, 3, 1],
+            [3, 1, 2],
+            [3, 2, 1],
+        ] {
+            let (client, _requests) = Client::test_connection();
+            let mut newest = 0;
+            for revision in sequence.into_iter().chain(sequence) {
+                let activity = match revision {
+                    1 => CurrentActivity::Paused,
+                    2 => CurrentActivity::Application("Editor".into()),
+                    _ => CurrentActivity::Unavailable,
+                };
+                let accepted = client.apply_recording_change(revision, activity, revision == 1);
+                assert_eq!(
+                    accepted,
+                    (revision > newest).then_some((newest == 1) != (revision == 1))
+                );
+                newest = newest.max(revision);
+                assert_eq!(client.paused(), newest == 1);
+                match (newest, client.current_activity()) {
+                    (1, CurrentActivity::Paused) | (3, CurrentActivity::Unavailable) => {}
+                    (2, CurrentActivity::Application(name)) => assert_eq!(name, "Editor"),
+                    _ => panic!("wrong activity for revision {newest}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn request_keeps_the_error_category_until_the_view_handles_it() {
         let (client, _requests) = Client::test_connection();
         let mut cx = Context::from_waker(Waker::noop());
@@ -516,6 +582,22 @@ mod tests {
                 other => panic!("unexpected response: {other:?}"),
             }
         }
+    }
+    #[test]
+    fn an_abandoned_edit_still_invalidates_the_snapshot_at_commit() {
+        let (client, requests) = Client::test_connection();
+        drop(client.edit_app(
+            "reader.exe".into(),
+            patina_activity_model::AppEdit::CaptureTitles(false),
+        ));
+        let FromWindow::Request(id, _) = requests.recv().unwrap() else {
+            panic!("missing edit")
+        };
+        let before_commit = client.activity_revision.get();
+        assert_eq!(client.pending.borrow().len(), 1);
+        client.test_answer(id, patina_desktop_protocol::Reply::Done);
+        assert_ne!(client.activity_revision.get(), before_commit);
+        assert!(client.pending.borrow().is_empty());
     }
     #[test]
     fn cancel_releases_request_capacity_and_ignores_late_responses() {
