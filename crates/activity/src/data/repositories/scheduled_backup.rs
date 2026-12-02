@@ -661,15 +661,14 @@ mod tests {
     use crate::domain::backup_schedule::{
         ScheduledBackupCadence, ScheduledBackupConfig, ScheduledBackupTarget,
     };
-    use sqlx::{Executor, SqlitePool};
+    use sqlx::SqlitePool;
 
     async fn pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(SCHEDULED_BACKUP_SCHEMA_SQL).await.unwrap();
-        pool.execute(SCHEDULED_BACKUP_TARGETS_SCHEMA_SQL)
-            .await
-            .unwrap();
-        pool
+        crate::data::test_pool(&[
+            SCHEDULED_BACKUP_SCHEMA_SQL,
+            SCHEDULED_BACKUP_TARGETS_SCHEMA_SQL,
+        ])
+        .await
     }
 
     fn config() -> ScheduledBackupConfig {

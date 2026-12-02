@@ -11,6 +11,7 @@ pub mod focus_history;
 pub mod free_focus;
 pub mod icon_color;
 pub mod reminder_schedule;
+mod schedule_calendar;
 pub mod settings;
 pub mod tool_notifications;
 pub mod tools;

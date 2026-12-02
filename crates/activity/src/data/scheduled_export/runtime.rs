@@ -799,10 +799,16 @@ async fn published_file_matches(run: &ScheduledExportRun, path: &Path) -> Result
 
 #[cfg(target_os = "windows")]
 fn publish_without_overwrite(staging: &Path, target: &Path) -> Result<(), String> {
-    if path_entry_exists(target) {
-        return Err("target_conflict".to_string());
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+
+    let source = HSTRING::from(staging.as_os_str());
+    let destination = HSTRING::from(target.as_os_str());
+    if source.contains(&0) || destination.contains(&0) {
+        return Err("publish_failed: file name contains NUL".to_owned());
     }
-    fs::rename(staging, target).map_err(|error| {
+    // The move itself must reject a destination created by another writer.
+    unsafe { MoveFileExW(&source, &destination, MOVEFILE_WRITE_THROUGH) }.map_err(|error| {
         if path_entry_exists(target) {
             "target_conflict".to_string()
         } else {
@@ -978,6 +984,100 @@ mod tests {
         assert!(target.is_dir());
         assert!(is_regular_file(&staging));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn competing_exports_publish_one_file_and_retain_the_other_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.csv");
+        let gate = std::sync::Barrier::new(2);
+        let first = dir.path().join("first.part");
+        let second = dir.path().join("second.part");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+
+        let publish = |staging: &Path| {
+            gate.wait();
+            publish_without_overwrite(staging, &target)
+        };
+        let (first_result, second_result) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| publish(&first));
+            let second_result = publish(&second);
+            (worker.join().unwrap(), second_result)
+        });
+        let (winner, saved, loser, retained) = match (first_result, second_result) {
+            (Ok(()), Err(error)) if error == "target_conflict" => {
+                (first, b"first".as_slice(), second, b"second".as_slice())
+            }
+            (Err(error), Ok(())) if error == "target_conflict" => {
+                (second, b"second".as_slice(), first, b"first".as_slice())
+            }
+            results => panic!("expected one successful publication, got {results:?}"),
+        };
+        assert_eq!(fs::read(&target).unwrap(), saved);
+        assert!(!winner.exists());
+        assert_eq!(fs::read(&loser).unwrap(), retained);
+        let retry_target = dir.path().join("report-02.csv");
+        publish_without_overwrite(&loser, &retry_target).unwrap();
+        assert_eq!(fs::read(&retry_target).unwrap(), retained);
+        assert_eq!(fs::read(&target).unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn interrupted_publication_reconciles_only_matching_export_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(crate::data::schema::SCHEDULED_EXPORT_SCHEMA_SQL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let jobs = StorageJobs {
+            pool: pool.clone(),
+            profile: dir.path().into(),
+            legacy: dir.path().into(),
+            database: dir.path().join("history.db"),
+            temp: dir.path().join("tmp"),
+            backups: dir.path().join("backups"),
+            target: Box::new(|| unreachable!()),
+            snapshot: Box::new(|_| unreachable!()),
+        };
+        let mut config = load_or_create_config(&jobs, &pool).await.unwrap();
+        config.enabled = true;
+        for (day, bytes, status) in [(2, b"original", "succeeded"), (3, b"modified", "failed")] {
+            let slot = LogicalExportSlot {
+                date: NaiveDate::from_ymd_opt(2026, 1, day).unwrap(),
+                local_time_minutes: 0,
+            };
+            let run = new_run(&config, slot, 1).unwrap();
+            assert!(repository::claim_run(&pool, &run).await.unwrap());
+            let staging = staging_path(&run).unwrap();
+            fs::write(&staging, b"original").unwrap();
+            repository::mark_written(&pool, &run.run_key, &staging.to_string_lossy(), 0, 2)
+                .await
+                .unwrap();
+            let (hash, size) = hash_file(staging.clone()).await.unwrap();
+            repository::mark_validated(&pool, &run.run_key, &hash, size, 3)
+                .await
+                .unwrap();
+            let target = Path::new(&run.target_path);
+            publish_without_overwrite(&staging, target).unwrap();
+            if bytes != b"original" {
+                fs::write(target, bytes).unwrap();
+            }
+            execute_or_record_failure(&jobs, &pool, &config, run.clone(), 4)
+                .await
+                .unwrap();
+            let stored = repository::load_run(&pool, &run.run_key)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.status, status);
+            assert_eq!(
+                stored.error_code.as_deref(),
+                (status == "failed").then_some("target_conflict")
+            );
+            assert_eq!(fs::read(target).unwrap(), bytes);
+        }
     }
 
     #[test]

@@ -530,9 +530,7 @@ mod tests {
     use sqlx::{Executor, SqlitePool};
 
     async fn pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        pool.execute(SCHEDULED_EXPORT_SCHEMA_SQL).await.unwrap();
-        pool
+        crate::data::test_pool(&[SCHEDULED_EXPORT_SCHEMA_SQL]).await
     }
 
     fn config() -> ScheduledExportConfig {

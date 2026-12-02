@@ -1,4 +1,5 @@
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use crate::schedule_calendar::ScheduleCalendar;
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -127,6 +128,17 @@ impl ScheduledExportConfigInput {
 }
 
 impl ScheduledExportConfig {
+    fn calendar(&self) -> Option<ScheduleCalendar> {
+        if !self.enabled {
+            return None;
+        }
+        let weekday = match self.cadence {
+            ScheduledExportCadence::Daily => None,
+            ScheduledExportCadence::Weekly => Some(self.weekday?),
+        };
+        ScheduleCalendar::new(self.local_time_minutes, weekday)
+    }
+
     pub fn validate_shape(&self) -> Result<(), String> {
         ScheduledExportConfigInput {
             enabled: self.enabled,
@@ -249,75 +261,22 @@ pub fn latest_due_slot(
     anchor_local: NaiveDateTime,
     config: &ScheduledExportConfig,
 ) -> Option<LogicalExportSlot> {
-    if !config.enabled || now_local < anchor_local {
-        return None;
-    }
-    let time = NaiveTime::from_num_seconds_from_midnight_opt(
-        u32::from(config.local_time_minutes) * 60,
-        0,
-    )?;
-    let mut date = now_local.date();
-    if now_local.time() < time {
-        date = date.pred_opt()?;
-    }
-    if config.cadence == ScheduledExportCadence::Weekly {
-        let target = weekday_from_number(config.weekday?)?;
-        let days_back =
-            (date.weekday().num_days_from_monday() + 7 - target.num_days_from_monday()) % 7;
-        date = date.checked_sub_signed(Duration::days(i64::from(days_back)))?;
-    }
-    let slot = LogicalExportSlot {
-        date,
+    Some(LogicalExportSlot {
+        date: config
+            .calendar()?
+            .latest_due_date(now_local, anchor_local)?,
         local_time_minutes: config.local_time_minutes,
-    };
-    (slot.local_datetime() >= anchor_local).then_some(slot)
+    })
 }
 
 pub fn next_slot_after(
     now_local: NaiveDateTime,
     config: &ScheduledExportConfig,
 ) -> Option<LogicalExportSlot> {
-    if !config.enabled {
-        return None;
-    }
-    let time = NaiveTime::from_num_seconds_from_midnight_opt(
-        u32::from(config.local_time_minutes) * 60,
-        0,
-    )?;
-    let mut date = now_local.date();
-    match config.cadence {
-        ScheduledExportCadence::Daily => {
-            if now_local.time() >= time {
-                date = date.succ_opt()?;
-            }
-        }
-        ScheduledExportCadence::Weekly => {
-            let target = weekday_from_number(config.weekday?)?;
-            let mut days_forward =
-                (target.num_days_from_monday() + 7 - date.weekday().num_days_from_monday()) % 7;
-            if days_forward == 0 && now_local.time() >= time {
-                days_forward = 7;
-            }
-            date = date.checked_add_signed(Duration::days(i64::from(days_forward)))?;
-        }
-    }
     Some(LogicalExportSlot {
-        date,
+        date: config.calendar()?.next_date(now_local)?,
         local_time_minutes: config.local_time_minutes,
     })
-}
-
-fn weekday_from_number(value: u8) -> Option<Weekday> {
-    match value {
-        1 => Some(Weekday::Mon),
-        2 => Some(Weekday::Tue),
-        3 => Some(Weekday::Wed),
-        4 => Some(Weekday::Thu),
-        5 => Some(Weekday::Fri),
-        6 => Some(Weekday::Sat),
-        7 => Some(Weekday::Sun),
-        _ => None,
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

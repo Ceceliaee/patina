@@ -481,13 +481,7 @@ impl Render for Picker {
                 self.month_button(true, cx),
             ))
             .child(quietpro::calendar_weekdays(
-                std::array::from_fn(|day| {
-                    format_text(
-                        self.locale,
-                        "date.calendarWeekday",
-                        &[("day", day.to_string())],
-                    )
-                }),
+                crate::features::page_controls::weekday_labels(self.locale),
                 c,
             ))
             .child(grid)

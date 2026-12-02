@@ -416,7 +416,9 @@ pub(crate) fn classify_error(error: &str) -> &'static str {
         "remote_name_conflict"
     } else if lower.contains("remote_index_conflict") {
         "remote_index_conflict"
-    } else if lower.contains("exceeds") && lower.contains("limit") {
+    } else if patina_activity_model::backup::oversized_snapshot_bytes(error).is_some()
+        || lower.contains("exceeds") && lower.contains("limit")
+    {
         "backup_too_large"
     } else if lower.contains("remote_validation_failed")
         || lower.contains("integrity")
@@ -449,12 +451,16 @@ async fn record_execution_failure(
     now_ms: i64,
 ) -> Result<(), String> {
     let error_code = classify_error(error);
-    let message = if run.target_kind == "webdav" {
+    let message = if patina_activity_model::backup::oversized_snapshot_bytes(error).is_some() {
+        error.to_owned()
+    } else if run.target_kind == "webdav" {
         format!("scheduled WebDAV backup failed: {error_code}")
     } else {
         safe_error_message(error)
     };
-    if run.target_kind != "webdav" || is_retryable_error(error_code) {
+    if error_code != "backup_too_large"
+        && (run.target_kind != "webdav" || is_retryable_error(error_code))
+    {
         repository::mark_failed_or_retry(
             pool,
             &run.run_key,
