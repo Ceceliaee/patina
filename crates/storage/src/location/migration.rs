@@ -17,7 +17,10 @@ fn regular(path: &Path) -> Result<fs::Metadata, String> {
     Ok(meta)
 }
 
-pub fn resolve_destination(profile: &Path, selected: Option<&Path>) -> Result<PathBuf, String> {
+pub(super) fn selected_destination(
+    profile: &Path,
+    selected: Option<&Path>,
+) -> Result<PathBuf, String> {
     let Some(selected) = selected else {
         return Ok(profile.to_owned());
     };
@@ -37,6 +40,42 @@ pub fn resolve_destination(profile: &Path, selected: Option<&Path>) -> Result<Pa
         regular(&target)?;
     }
     Ok(target)
+}
+
+pub(super) fn check_move_paths(
+    profile: &Path,
+    state: &Location,
+    next: &Path,
+) -> Result<(), String> {
+    use crate::storage_path_safety::ensure_destructive_paths_are_disjoint;
+    if !next.is_absolute() {
+        return Err("The migration destination must be absolute".into());
+    }
+    let source = state
+        .backups
+        .clone()
+        .unwrap_or_else(|| profile.join("backups"));
+    ensure_destructive_paths_are_disjoint(&source, next)?;
+    if next.exists() {
+        regular(next)?;
+    }
+    for path in [
+        Some(next.join("backups")),
+        state.staged_backups.clone(),
+        state.staged.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if path.parent() != Some(next) {
+            return Err("Invalid migration staging directory".into());
+        }
+        if path.exists() {
+            regular(&path)?;
+            ensure_destructive_paths_are_disjoint(&source, &path)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
@@ -101,6 +140,10 @@ pub(super) fn publish_backups(
             .unwrap_or_else(|| profile.join("backups"));
         if source.exists() {
             regular(&source)?;
+            crate::storage_path_safety::ensure_destructive_paths_are_disjoint(
+                &source,
+                temp.path(),
+            )?;
             copy_tree(&source, temp.path())?;
         }
         let stage = temp.path().to_owned();

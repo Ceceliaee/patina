@@ -6,7 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 mod migration;
-pub use migration::{directory_size_bytes, resolve_destination};
+#[cfg(test)]
+mod recovery_tests;
+#[cfg(test)]
+mod restore_tests;
+mod source;
+pub use migration::directory_size_bytes;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Location {
@@ -160,6 +165,7 @@ fn publish_candidate(
     old: &Path,
     next: &Path,
     destination: &Path,
+    rt: &tokio::runtime::Runtime,
 ) -> Result<PathBuf, String> {
     // A hard link makes publication exclusive. The staged link identifies our
     // candidate after an interruption between publication and pointer commit.
@@ -176,10 +182,6 @@ fn publish_candidate(
             .map_err(|e| e.to_string())?
             .into_temp_path();
         let stage = temp.to_path_buf();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
         rt.block_on(async {
             let mut db = sqlx::SqliteConnection::connect_with(
                 &sqlx::sqlite::SqliteConnectOptions::new()
@@ -238,8 +240,41 @@ pub fn prepare_database_for_startup(profile: &Path) -> Result<PathBuf, String> {
         return Err("Configured database is unavailable".into());
     }
     if let Some(next) = state.pending.take() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let source = source::MigrationSource::open(&old)
+            .map_err(|error| format!("Could not secure database for migration: {error}"))?;
+        rt.block_on(async {
+            let mut connection = sqlx::SqliteConnection::connect_with(
+                &sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&source.database)
+                    .create_if_missing(false)
+                    .read_only(!source.is_private_copy()),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            crate::sqlite_pool::ensure_supported_migration_version(&mut connection).await?;
+            connection.close().await.map_err(|error| error.to_string())
+        })?;
+        if let Err(error) = migration::check_move_paths(profile, &state, &next) {
+            // An old pending location can point back into live data. Leave every file in place.
+            state.staged = None;
+            state.staged_backups = None;
+            state.move_error = Some(error);
+            save_location(profile, &state)?;
+            return Ok(old);
+        }
         let destination = next.join("patina.db");
-        let stage = match publish_candidate(profile, &mut state, &old, &next, &destination) {
+        let stage = match publish_candidate(
+            profile,
+            &mut state,
+            &source.database,
+            &next,
+            &destination,
+            &rt,
+        ) {
             Ok(stage) => stage,
             Err(error) => {
                 state.pending = None;
@@ -264,10 +299,8 @@ pub fn prepare_database_for_startup(profile: &Path) -> Result<PathBuf, String> {
         let backup_stage = state.staged_backups.take();
         state.active = next;
         save_location(profile, &state)?;
-        // Only remove the previous DB after the location pointer is durable.
-        // Leave a closed source in place if Windows refuses to delete it.
         let _ = fs::remove_file(stage);
-        let _ = fs::remove_file(&old);
+        source.retire();
         migration::finish_backups(
             &previous_backups,
             state.backups.as_ref().unwrap(),
@@ -278,15 +311,32 @@ pub fn prepare_database_for_startup(profile: &Path) -> Result<PathBuf, String> {
     Ok(old)
 }
 
+pub fn resolve_destination(profile: &Path, directory: Option<&Path>) -> Result<PathBuf, String> {
+    move_destination(profile, directory, &load_location(profile)?)
+}
+
+fn move_destination(
+    profile: &Path,
+    directory: Option<&Path>,
+    state: &Location,
+) -> Result<PathBuf, String> {
+    let dest = migration::selected_destination(profile, directory)?;
+    if !crate::storage_path_safety::resolved_paths_equal(&state.active, &dest)? {
+        migration::check_move_paths(profile, state, &dest)?;
+    }
+    Ok(dest)
+}
+
 pub fn schedule_storage_move(profile: &Path, directory: Option<&Path>) -> Result<(), String> {
-    let dest = migration::resolve_destination(profile, directory)?;
+    let mut state = load_location(profile)?;
+    let dest = move_destination(profile, directory, &state)?;
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     let dest = dest.canonicalize().map_err(|e| e.to_string())?;
-    let mut state = load_location(profile)?;
-    if state.active != dest {
+    let move_needed = !crate::storage_path_safety::resolved_paths_equal(&state.active, &dest)?;
+    if move_needed {
         check_destination(&dest)?;
     }
-    state.pending = (state.active != dest).then_some(dest);
+    state.pending = move_needed.then_some(dest);
     state.move_error = None;
     save_location(profile, &state)?;
     Ok(())
