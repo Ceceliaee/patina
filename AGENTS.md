@@ -38,7 +38,7 @@ Use `Ceceliaee` for maintainer attribution in repository content and public GitH
 
 - Push requires an explicit current-task request with a repository or remote destination. Infer that intent from the request, not an exact phrase. Local commit, finish, archive, sync or continue alone is not push authority.
 - Authority covers only the confirmed scope and expires after the authorized push; later changes need a new request. Tags, releases, force-push, and Issue mutations require their own authorization. Read-only monitoring of an existing Actions run requires no new push permission.
-- “Push all/everything” includes all current uncommitted changes, grouped into logical commits and pushed to `origin/main` unless another target is specified. Otherwise include only confirmed task changes. A local-commit request creates local commits only. Create no branch or PR unless requested.
+- Create branches or pull requests only when requested.
 - Before committing, follow [commit preparation and message rules](CONTRIBUTING.md#43-write-clear-commits) for staged checks, size limits, exceptions and issue references.
 - Do not close, reopen, label or otherwise mutate Issues without the corresponding explicit request, including through issue-closing keywords in commits, changelogs, PR descriptions or GitHub comments.
 
