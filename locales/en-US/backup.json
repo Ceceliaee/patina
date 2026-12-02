@@ -5,5 +5,6 @@
   "backup.importItemCounts": {"$type":"message","body":{"$op":"concat","parts":["External imports: ",{"$op":"arg","name":"batchCount"}," batches, ",{"$op":"arg","name":"exactCount"}," exact records, ",{"$op":"arg","name":"bucketCount"}," hour summaries"]}},
   "backup.itemCounts": {"$type":"message","body":{"$op":"concat","parts":["Patina-native activity: ",{"$op":"arg","name":"sessionCount"},", settings: ",{"$op":"arg","name":"settingCount"},", cached icons: ",{"$op":"arg","name":"iconCacheCount"},""]}},
   "backup.restoreMessage": {"$type":"message","body":{"$op":"arg","name":"fallback"}},
+  "backup.snapshotSizeLimit": {"$type":"message","body":{"$op":"concat","parts":["The compacted database is ",{"$op":"arg","name":"actual"}," bytes. The full backup limit is ",{"$op":"arg","name":"limit"}," bytes. Keep the original database. You can export activity by date."]}},
   "backup.restoreSafety": {"$type":"message","body":{"$op":"concat","parts":["Restore status: ",{"$op":"arg","name":"message"},""]}}
 }

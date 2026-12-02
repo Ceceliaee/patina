@@ -56,6 +56,7 @@ pub fn accessibility_title_bar_close(locale: Locale) -> String { super::format_t
 pub fn accessibility_title_bar_maximize(locale: Locale) -> String { super::format_text(locale, "accessibility.titleBar.maximize", &[]) }
 pub fn accessibility_title_bar_minimize(locale: Locale) -> String { super::format_text(locale, "accessibility.titleBar.minimize", &[]) }
 pub fn accessibility_title_bar_restore(locale: Locale) -> String { super::format_text(locale, "accessibility.titleBar.restore", &[]) }
+pub fn app_discard_changes(locale: Locale) -> String { super::format_text(locale, "app.discardChanges", &[]) }
 pub fn app_unsaved_confirm_body(locale: Locale) -> String { super::format_text(locale, "app.unsavedConfirmBody", &[]) }
 pub fn app_unsaved_confirm_title(locale: Locale) -> String { super::format_text(locale, "app.unsavedConfirmTitle", &[]) }
 pub fn backup_app_version(locale: Locale, version: &str) -> String { super::format_text(locale, "backup.appVersion", &[("version", version.to_owned())]) }
@@ -64,6 +65,7 @@ pub fn backup_format_label(locale: Locale) -> String { super::format_text(locale
 pub fn backup_import_item_counts(locale: Locale, batch_count: f64, exact_count: f64, bucket_count: f64) -> String { super::format_text(locale, "backup.importItemCounts", &[("batchCount", batch_count.to_string()), ("exactCount", exact_count.to_string()), ("bucketCount", bucket_count.to_string())]) }
 pub fn backup_item_counts(locale: Locale, session_count: f64, setting_count: f64, icon_cache_count: f64) -> String { super::format_text(locale, "backup.itemCounts", &[("sessionCount", session_count.to_string()), ("settingCount", setting_count.to_string()), ("iconCacheCount", icon_cache_count.to_string())]) }
 pub fn backup_restore_safety(locale: Locale, message: &str) -> String { super::format_text(locale, "backup.restoreSafety", &[("message", message.to_owned())]) }
+pub fn backup_snapshot_size_limit(locale: Locale, actual: &str, limit: &str) -> String { super::format_text(locale, "backup.snapshotSizeLimit", &[("actual", actual.to_owned()), ("limit", limit.to_owned())]) }
 pub fn categories_other(locale: Locale) -> String { super::format_text(locale, "categories.other", &[]) }
 pub fn categories_short_browser(locale: Locale) -> String { super::format_text(locale, "categories.short.browser", &[]) }
 pub fn categories_short_communication(locale: Locale) -> String { super::format_text(locale, "categories.short.communication", &[]) }

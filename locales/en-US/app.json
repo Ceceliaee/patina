@@ -1,8 +1,9 @@
 {
+  "app.discardChanges": "Discard changes",
   "app.historyDeleted": "App records deleted.",
   "app.loadingView": "Loading view...",
   "app.mappingUpdated": "Classification rules updated.",
-  "app.unsavedConfirmBody": "This page has unsaved changes. Save before switching pages.",
+  "app.unsavedConfirmBody": "This page has unsaved changes. Save them before leaving?",
   "app.unsavedConfirmSave": "Save",
   "app.unsavedConfirmTitle": "Save changes"
 }

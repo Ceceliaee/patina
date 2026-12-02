@@ -93,7 +93,7 @@
     "app.mappingUpdated": "c5267a587057a8a9",
     "app.historyDeleted": "66d35fe064a5ece6",
     "app.unsavedConfirmTitle": "ca2ccb69705e887f",
-    "app.unsavedConfirmBody": "2774f7e581774840",
+    "app.unsavedConfirmBody": "aed6b9a02d5358cc",
     "app.unsavedConfirmSave": "e55d2d5fac4f4029",
     "backup.formatLabel": "b163b33c82c87a7a",
     "backup.exportedAt": "029ae269905adb2b",
@@ -999,6 +999,8 @@
     "tools.home": "5657bd5082ef9deb",
     "tools.activityReminderNoMatchingTargets": "d7514124024973b9",
     "settings.windowScale": "ff2925c3c091fafe",
-    "time.selectedDuration": "ce0c5204ce4dee28"
+    "time.selectedDuration": "ce0c5204ce4dee28",
+    "app.discardChanges": "df641e812bda1047",
+    "backup.snapshotSizeLimit": "0ddc9e6fb80ecb47"
   }
 }

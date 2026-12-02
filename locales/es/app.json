@@ -1,8 +1,9 @@
 {
+  "app.discardChanges": "Descartar cambios",
   "app.historyDeleted": "Registros de la app eliminados.",
   "app.loadingView": "Cargando vista...",
   "app.mappingUpdated": "Reglas de clasificación actualizadas.",
-  "app.unsavedConfirmBody": "Esta página tiene cambios sin guardar. Guarda antes de cambiar de página.",
+  "app.unsavedConfirmBody": "Hay cambios sin guardar en esta página. ¿Quieres guardarlos antes de salir?",
   "app.unsavedConfirmSave": "Guardar",
   "app.unsavedConfirmTitle": "Guardar cambios"
 }
