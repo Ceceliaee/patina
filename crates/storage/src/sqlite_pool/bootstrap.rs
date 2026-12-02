@@ -105,6 +105,54 @@ mod tests {
     use sqlx::Executor;
 
     #[tokio::test]
+    async fn migration_29_never_assigns_live_ownership_to_existing_anonymous_facts() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let prefix = schema::tracker_migrations()
+            .into_iter()
+            .filter(|m| m.version < schema::ANONYMOUS_LIVE_SEGMENTS_VERSION)
+            .collect();
+        Migrator::new(InlineMigrationList(prefix))
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        pool.execute(
+            "INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web)
+            VALUES ('archived',0,10,10,0),('interrupted',10,NULL,13,1)",
+        )
+        .await
+        .unwrap();
+        for _ in 0..2 {
+            super::super::prepare_pool_schema(&pool, Path::new(":memory:"))
+                .await
+                .unwrap();
+            let owners: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM anonymous_activity_live_segments")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            let rows: Vec<(String, Option<i64>, i64)> = sqlx::query_as(
+                "SELECT id,end_time,observed_until FROM anonymous_activity ORDER BY start_time",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(owners, 0);
+            assert_eq!(
+                rows,
+                [
+                    ("archived".into(), Some(10), 10),
+                    ("interrupted".into(), None, 13)
+                ]
+            );
+            assert!(crate::schema_contracts::has_anonymous_live_segments(&pool)
+                .await
+                .unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn upgrade_preserves_recorded_names_and_invalidates_distinct_catalog_keys() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         let old = schema::tracker_migrations()

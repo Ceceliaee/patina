@@ -135,6 +135,17 @@ pub async fn has_anonymous_activity_schema(pool: &Pool<Sqlite>) -> Result<bool, 
         && trigger_count == 3)
 }
 
+pub async fn has_anonymous_live_segments(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT
+        (SELECT count(*) = 1 AND sum(name = 'id' AND pk = 1 AND \"notnull\" = 1) = 1
+         FROM pragma_table_info('anonymous_activity_live_segments'))
+        AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('anonymous_activity_live_segments')
+                   WHERE \"table\" = 'anonymous_activity' AND \"from\" = 'id' AND \"to\" = 'id' AND on_delete = 'CASCADE')
+        AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger'
+                   AND tbl_name = 'sessions' AND name = 'trg_named_start_closes_anonymous')")
+        .fetch_one(pool).await.map_err(|error| error.to_string())
+}
+
 pub async fn has_session_range_index(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let index = sqlx::query("SELECT \"unique\", partial FROM pragma_index_list('sessions') WHERE name = 'idx_sessions_end_start'")
         .fetch_optional(pool).await.map_err(|error| error.to_string())?;
@@ -460,10 +471,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::REMINDER_IDENTITY_MIGRATION_VERSION as usize
                 && has_focus_history(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::FOCUS_HISTORY_VERSION as usize
                 && has_recorded_process_extensions(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::RECORDED_PROCESS_EXTENSIONS_VERSION as usize
+                && has_anonymous_live_segments(pool).await?,
         ))
 }
 

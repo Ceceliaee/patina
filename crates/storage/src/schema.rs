@@ -47,6 +47,7 @@ pub const FREE_FOCUS_MIGRATION_VERSION: i64 = 25;
 pub const REMINDER_IDENTITY_MIGRATION_VERSION: i64 = 26;
 pub const FOCUS_HISTORY_VERSION: i64 = 27;
 pub const RECORDED_PROCESS_EXTENSIONS_VERSION: i64 = 28;
+pub const ANONYMOUS_LIVE_SEGMENTS_VERSION: i64 = 29;
 pub const RECORDED_PROCESS_EXTENSIONS_SQL: &str = include_str!("recorded_process_extensions.sql");
 pub const REMINDER_IDENTITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS tool_reminder_identities (
@@ -1341,8 +1342,29 @@ pub fn tracker_migrations() -> Vec<Migration> {
             description: "preserve recorded process extensions in catalog keys",
             sql: RECORDED_PROCESS_EXTENSIONS_SQL,
         },
+        Migration {
+            version: ANONYMOUS_LIVE_SEGMENTS_VERSION,
+            description: "track anonymous segments pending a native boundary",
+            sql: ANONYMOUS_LIVE_SEGMENTS_SQL,
+        },
     ]
 }
+
+pub const ANONYMOUS_LIVE_SEGMENTS_SQL: &str = "
+CREATE TABLE IF NOT EXISTS anonymous_activity_live_segments (
+    id TEXT PRIMARY KEY NOT NULL REFERENCES anonymous_activity(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS trg_named_start_closes_anonymous AFTER INSERT ON sessions
+WHEN NEW.end_time IS NULL BEGIN
+    UPDATE anonymous_activity SET end_time = MAX(start_time, NEW.start_time),
+        observed_until = MAX(start_time, NEW.start_time) WHERE end_time IS NULL;
+    UPDATE anonymous_activity SET end_time = MAX(start_time, NEW.start_time),
+        observed_until = MAX(start_time, NEW.start_time)
+        WHERE id IN (SELECT id FROM anonymous_activity_live_segments)
+          AND end_time > MAX(start_time, NEW.start_time);
+    DELETE FROM anonymous_activity_live_segments;
+END;
+";
 
 /// Anonymous facts intentionally have no foreign key to a named activity.
 pub const ANONYMOUS_ACTIVITY_SCHEMA_SQL: &str = "

@@ -11,7 +11,7 @@ pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_p
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::RECORDED_PROCESS_EXTENSIONS_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::ANONYMOUS_LIVE_SEGMENTS_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
@@ -19,6 +19,10 @@ use import_schema::{has_import_data_schema, has_import_data_v6_schema};
 pub use maintenance::QUERY_STATISTICS_OPTIMIZE_MASK;
 pub async fn prepare_pool_schema(pool: &Pool<Sqlite>, db_path: &Path) -> Result<(), String> {
     validate_schema_inspection_coverage()?;
+    {
+        let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
+        ensure_supported_migration_version(&mut connection).await?;
+    }
 
     if repair_legacy_schema_before_baseline_normalization(pool).await? {
         eprintln!("[sql] repaired legacy sqlite schema before baseline normalization");
@@ -68,6 +72,27 @@ fn validate_schema_inspection_coverage() -> Result<(), String> {
         return Err(format!(
             "sqlite schema inspection covers migration head {VALIDATED_SCHEMA_MIGRATION_HEAD}, but registered head is {registered_head}"
         ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn ensure_supported_migration_version(
+    connection: &mut sqlx::SqliteConnection,
+) -> Result<(), String> {
+    let has_history: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = '_sqlx_migrations' COLLATE NOCASE)",
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|error| format!("failed to inspect database migration history: {error}"))?;
+    if has_history {
+        let head: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+            .fetch_one(connection)
+            .await
+            .map_err(|error| format!("failed to read database migration version: {error}"))?;
+        if let Some(version) = head.filter(|v| *v > VALIDATED_SCHEMA_MIGRATION_HEAD) {
+            return Err(format!("Database migration {version} exceeds the supported version {VALIDATED_SCHEMA_MIGRATION_HEAD}. Open it with the newer Patina version, or restore a backup made before upgrading in a separate profile."));
+        }
     }
     Ok(())
 }
@@ -299,23 +324,7 @@ async fn ensure_session_title_samples_schema(pool: &Pool<Sqlite>) -> Result<bool
         changed = true;
     }
 
-    let inserted = sqlx::query(
-        "INSERT INTO session_title_samples (session_id, title, start_time, end_time)
-         SELECT id, TRIM(window_title), start_time, end_time
-         FROM sessions
-         WHERE TRIM(COALESCE(window_title, '')) <> ''
-           AND NOT EXISTS (
-             SELECT 1
-             FROM session_title_samples
-             WHERE session_title_samples.session_id = sessions.id
-           )",
-    )
-    .execute(pool)
-    .await
-    .map_err(|error| format!("failed to backfill legacy title samples: {error}"))?
-    .rows_affected();
-
-    Ok(changed || inserted > 0)
+    Ok(changed)
 }
 
 async fn repair_legacy_schema_before_baseline_normalization(
@@ -611,6 +620,7 @@ pub async fn has_web_favicon_cache_schema(pool: &Pool<Sqlite>) -> Result<bool, S
 
 async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let checks = [
+        schema_contracts::has_anonymous_live_segments(pool).await?,
         schema_contracts::has_recorded_process_extensions(pool).await?,
         schema_contracts::has_pomodoro_tasks_schema(pool).await?,
         schema_contracts::has_free_focus_schema(pool).await?,
@@ -1635,54 +1645,63 @@ mod tests {
         });
     }
 
-    #[test]
-    fn legacy_schema_repair_dedupes_active_sessions() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    #[tokio::test]
+    async fn legacy_schema_repair_dedupes_active_sessions() {
+        let facts = [(1_i64, 200_i64), (2, 100), (3, 200)];
+        for open_mask in 0..8 {
             let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-            pool.execute(
-                "CREATE TABLE sessions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    app_name TEXT NOT NULL,
-                    exe_name TEXT NOT NULL,
-                    window_title TEXT,
-                    start_time INTEGER NOT NULL,
-                    end_time INTEGER,
-                    duration INTEGER
-                );
-                CREATE INDEX idx_sessions_date ON sessions(start_time);
-                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE icon_cache (
-                    exe_name TEXT PRIMARY KEY,
-                    icon_base64 TEXT NOT NULL,
-                    last_updated INTEGER
-                );
-                INSERT INTO sessions (app_name, exe_name, window_title, start_time, end_time, duration)
-                VALUES ('A', 'a.exe', 'A', 100, NULL, NULL),
-                       ('B', 'b.exe', 'B', 200, NULL, NULL);",
-            )
-            .await
-            .unwrap();
-
-            repair_legacy_schema_before_baseline_normalization(&pool)
+            create_legacy_schema_without_continuity_column(&pool).await;
+            pool.execute("DROP INDEX idx_sessions_single_active")
                 .await
                 .unwrap();
-
-            let active_count: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE end_time IS NULL")
-                    .fetch_one(&pool)
+            let is_open = |id: i64| open_mask & (1 << (id - 1)) != 0;
+            let winner = facts
+                .iter()
+                .filter(|(id, _)| is_open(*id))
+                .map(|&(id, start)| (start, id))
+                .max();
+            for (id, start) in facts {
+                let end = (!is_open(id)).then_some(start + 17);
+                sqlx::query("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(?,'A','a.exe',?,?,?)")
+                    .bind(id).bind(start).bind(end).bind(end.map(|e| e - start))
+                    .execute(&pool).await.unwrap();
+            }
+            for _ in 0..2 {
+                repair_legacy_schema_before_baseline_normalization(&pool)
                     .await
                     .unwrap();
-            let sealed_count: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE duration = 0")
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
-            assert_eq!(active_count, 1);
-            assert_eq!(sealed_count, 1);
-            assert!(sessions_has_index(&pool, "idx_sessions_single_active")
+                let rows: Vec<(i64, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+                    "SELECT id,start_time,end_time,duration FROM sessions ORDER BY id",
+                )
+                .fetch_all(&pool)
                 .await
-                .unwrap());
-        });
+                .unwrap();
+                let expected = facts.map(|(id, start)| {
+                    let duration = if !is_open(id) {
+                        Some(17)
+                    } else if winner == Some((start, id)) {
+                        None
+                    } else {
+                        Some(0)
+                    };
+                    (id, start, duration.map(|d| start + d), duration)
+                });
+                assert_eq!(rows, expected, "open rows {open_mask:03b}");
+            }
+            let insert =
+                "INSERT INTO sessions(app_name,exe_name,start_time) VALUES('B','b.exe',500)";
+            if winner.is_none() {
+                pool.execute(insert).await.unwrap();
+            }
+            assert!(pool
+                .execute(insert)
+                .await
+                .unwrap_err()
+                .as_database_error()
+                .unwrap()
+                .is_unique_violation());
+            pool.close().await;
+        }
     }
 
     #[test]
@@ -1717,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_schema_repair_creates_title_samples_and_backfills_once() {
+    fn legacy_schema_repair_preserves_tail_text_without_inventing_title_intervals() {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
             let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
             create_legacy_schema_without_continuity_column(&pool).await;
@@ -1745,7 +1764,10 @@ mod tests {
             .await
             .unwrap();
 
-            assert_eq!(samples, vec![(1, "Doc".to_string(), 100, Some(150))]);
+            assert!(samples.is_empty());
+            let tail: (String, i64) = sqlx::query_as("SELECT window_title,duration FROM sessions WHERE id=1")
+                .fetch_one(&pool).await.unwrap();
+            assert_eq!(tail, ("Doc".to_string(), 50));
             assert!(has_current_baseline_schema(&pool).await.unwrap());
         });
     }
