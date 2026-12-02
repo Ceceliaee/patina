@@ -73,6 +73,8 @@ cargo test --locked -p quietpro --features native-tests --test controls accessib
 
 一次执行同一领域时可使用模块过滤器；不能用 `--include-ignored` 无差别执行带资源、凭据或专用会话前提的用例。Cargo 零匹配可能返回成功退出码，验收还须核对实际执行数非零；`--no-run` 只证明编译。移动测试时核对新旧清单、断言与 ignore 理由，保持默认聚合可达。
 
+Windows E2E 工作流通过[具名测试入口](../.github/scripts/native-test.ps1)校验 Cargo 退出码和 libtest 最终摘要。精确选名须恰好通过一项，用例组须至少通过一项。测量托盘重开时，终点取临时资料中已录制应用的可操作排行行出现的时刻；窗口句柄第一次出现的耗时可单列。
+
 显式启用的原生窗口用例从 Cargo 入口自动进入[临时 Win32 测试桌面](../crates/test-support/src/lib.rs)，驱动、Patina 和渲染进程在同一非输入桌面完成交互，退出后释放。纯数据和控件模型用例直接运行。
 
 测试入口受阻时，标明未运行的用例。其他入口获得的证据单独说明实际覆盖的行为。
@@ -124,6 +126,16 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 - 窗口资源策略变更时验证后台资源、重开延迟与状态恢复。须区分常驻录制进程和可释放的窗口进程，并复核可见性与窗口世代。
 
 托盘与 Mini 的资源测量见[常驻场景](../apps/patina/tests/resources.rs)。[前台切页场景](../apps/patina/tests/pages/foreground_resources.rs)使用页面测试的侧栏和原生控件驱动。两者共用 [Windows 进程树采样器](../apps/patina/examples/windows-resource-sample.rs)。长期口径是固定场景后比较 average、p50、p95 与 max，以子进程失败、预算超限或不允许的 SQLite table scan 为失败；不得并发运行制造虚假吞吐，也不得把模拟数据路径描述成真实 SQLite I/O。生命周期测量必须等待可信 read model 与实际内容提交，以窗口内容实际提交为测量终点，保留同等加载工作。
+
+测量显存时，为采样器设置进程环境变量 `PATINA_RESOURCE_GPU=1`。每条进程记录的 `gpuMemoryByAdapter` 按 Windows 适配器实例分别报告 `dedicatedBytes` 与 `sharedBytes`。用 PID 和创建时间核对进程身份；缺少实例或计数时保留空值。多个进程可引用同一共享表面，跨进程相加无法得出整机物理显存用量。[显存计数实现](../apps/patina/examples/windows-resource-sample/gpu.rs)
+
+排查托盘久置后的首次切页时，可对已有隔离宿主做[两段短采](../apps/patina/tests/pages/tray_idle.rs)。准备英文合成资料、默认子页和已打开的主窗。通过进程环境指定隔离桌面名 `PATINA_MEASURE_DESKTOP`、宿主 PID `PATINA_MEASURE_HOST_PID` 和本次独立输出目录 `PATINA_MEASURE_OUTPUT`。将 `PATINA_MEASURE_TRAY_ACTION` 设为 `arm`，从仓库根运行以下具名用例。它关闭测试主窗并退出。下次需要重开该宿主时，沿用桌面、PID 和输出目录，将动作改为 `resume` 再运行同一命令。两次之间没有采样进程。
+
+```powershell
+cargo test --locked -p patina --features native-tests --test pages foreground_resources::tray_idle::tray_navigation -- --ignored --exact --test-threads=1
+```
+
+两圈从同一落地页出发、顺序一致。比较鼠标松开到标题、正文控件与代表操作可用的时间，将落地页的回访单列。图像呈现须另取帧证据。本机受拦截目标继续执行[验证范围](#验证范围)的约定。
 
 ## 外部 PR 的风险与证据
 
