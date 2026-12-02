@@ -113,6 +113,12 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     assert!(source.starts_with(&fixtures));
     let old_bytes = fs::read(&source)?;
     assert_eq!(sample(&source)?, (27, 60000, "v1.10.0".into()));
+    let current_version = patina_storage::schema::tracker_migrations()
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .expect("tracker migrations");
+    let upgraded_sample = (current_version, 60000, String::from("v1.10.0"));
     let id = format!("Patina.Handoff.Test.{}", std::process::id());
     let _cleanup = Cleanup { id: id.clone() };
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
@@ -302,7 +308,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 Err("active".into())
             }
         })?;
-        assert_eq!(sample(&database)?, (28, 60000, "v1.10.0".into()));
+        assert_eq!(sample(&database)?, upgraded_sample);
         Ok(())
     };
     setup_and_exit(true)?;
@@ -480,7 +486,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     assert_eq!(fs::read(&control)?, location);
     assert!(!parent.join("Patina.Desktop").exists());
     assert!(!parent.join("Patina.GPUI.Experimental").exists());
-    assert_eq!(sample(&database)?, (28, 60000, "v1.10.0".into()));
+    assert_eq!(sample(&database)?, upgraded_sample);
     assert_eq!(fs::read(&source)?, old_bytes);
     // An installation without a custom directory uses its roaming database.
     let default_parent = root.path().join("fresh-roaming");
