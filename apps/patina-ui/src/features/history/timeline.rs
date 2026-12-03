@@ -400,8 +400,10 @@ impl History {
     fn zoom_lanes(
         &self,
         day: Option<&HistoryDay>,
+        title: String,
         colors: Palette,
         dark: bool,
+        win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let rows = div()
@@ -409,7 +411,6 @@ impl History {
             .flex_initial()
             .min_h_0()
             .max_h(px(40. * 5.))
-            .overflow_hidden()
             .flex()
             .flex_col();
         let Some(day) = day else {
@@ -441,11 +442,32 @@ impl History {
                 return Vec::new();
             };
             range
-                .map(|index| this.zoom_lane(index, &lanes[index], day, colors, dark))
+                .map(|index| {
+                    this.zoom_lane(index, &lanes[index], day, colors, dark)
+                        .test_support()
+                })
                 .collect()
         });
-        rows.h(px(40. * count.min(5) as f32))
-            .child(uniform_list("zoom-lane-list", count, render).size_full())
+        let scroll = win.use_keyed_state("zoom-lane-scroll", cx, |_, _| {
+            UniformListScrollHandle::new()
+        });
+        let scroll = scroll.read(cx);
+        let list = uniform_list("zoom-lane-list", count, render)
+            .track_scroll(scroll)
+            .flex_1()
+            .min_w_0()
+            .h_full();
+        rows.h(px(40. * count.min(5) as f32)).child(
+            crate::features::page_controls::scrollable_rows(
+                "history-lanes-scrollbar",
+                list,
+                &scroll.0.borrow().base_handle,
+                px(40.),
+                title,
+                self.client.locale.get(),
+                colors,
+            ),
+        )
     }
 
     fn zoom_lane(
@@ -626,6 +648,16 @@ impl History {
                 (overview, axis)
             })
             .unzip();
+        let lane_title = text(
+            locale,
+            if self.timeline_categories {
+                "history.timelineCategoryLanes"
+            } else if self.web || self.timeline_web {
+                "history.timelineWebLanes"
+            } else {
+                "history.timelineAppLanes"
+            },
+        );
         popup
             .child(
                 div()
@@ -639,20 +671,11 @@ impl History {
                     .child(div().h(px(48.)).flex_none().children(overview))
                     .child(div().h(px(TICK_HEIGHT)).flex_none().children(axis)),
             )
+            .child(heading(lane_title.clone()).text_size(px(14.)))
             .child(
-                heading(text(
-                    locale,
-                    if self.timeline_categories {
-                        "history.timelineCategoryLanes"
-                    } else if self.web || self.timeline_web {
-                        "history.timelineWebLanes"
-                    } else {
-                        "history.timelineAppLanes"
-                    },
-                ))
-                .text_size(px(14.)),
+                self.zoom_lanes(day.map(|day| &day.day), lane_title, colors, dark, win, cx)
+                    .test_support(),
             )
-            .child(self.zoom_lanes(day.map(|day| &day.day), colors, dark, cx))
     }
 }
 
@@ -723,7 +746,7 @@ impl History {
                     cx.notify();
                 }
             }))
-            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, win, cx| {
                 let d = e.delta.pixel_delta(px(16.));
                 if e.modifiers.shift || d.x.abs() > d.y.abs() {
                     if let Some(day) = this.timeline_data() {
@@ -742,6 +765,10 @@ impl History {
                         cx.notify();
                     }
                 } else if d.y != px(0.) {
+                    // A wheel notch performs one zoom step and consumes the scroll animation.
+                    if matches!(e.delta, ScrollDelta::Lines(_)) {
+                        win.prevent_default();
+                    }
                     let b = this.plot_bounds.get();
                     let ratio = (f32::from(e.position.x - b.origin.x)
                         / f32::from(b.size.width).max(1.))

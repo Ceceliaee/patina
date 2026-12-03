@@ -1,6 +1,6 @@
 use crate::features::{
     activity_day::{PageCommit, PressedDay},
-    page_controls::{anonymous, label},
+    page_controls::{anonymous, label, scrollable_rows},
 };
 use quietpro::{CARD_TITLE_GAP, CONTENT_INSET, content_card};
 mod apps;
@@ -27,6 +27,7 @@ use std::{
 
 const OVERVIEW_MIN_WIDTH: f32 = 260.;
 const SUMMARY_MIN_HEIGHT: f32 = 250.;
+const RANKING_ROW_HEIGHT: f32 = 64.;
 
 fn regular_caption(text: String, colors: Palette) -> Div {
     quietpro::caption(text, colors).text_color(colors.text)
@@ -62,6 +63,7 @@ pub(crate) struct Today {
     read: Option<Task<()>>,
     writing: bool,
     overview_gap: Pixels,
+    ranking_scroll: ScrollHandle,
     error: Option<&'static str>,
     popup: Option<Popup>,
 }
@@ -131,6 +133,7 @@ impl Today {
             read: None,
             writing: false,
             overview_gap: px(quietpro::CARD_GAP),
+            ranking_scroll: ScrollHandle::new(),
             error: None,
             popup: None,
         };
@@ -438,11 +441,13 @@ impl Render for Today {
                 .aria_value(count)
         });
         let rows = data.map(|data| {
-            div()
+            let list = div()
                 .id("apps")
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.ranking_scroll)
                 .flex()
                 .flex_col()
                 .gap(px(quietpro::APP_CARD_GAP))
@@ -455,7 +460,16 @@ impl Render for Today {
                     s.items_center()
                         .justify_center()
                         .child(regular_caption(self.label("dashboard.emptyState"), colors))
-                })
+                });
+            scrollable_rows(
+                "today-ranking-scrollbar",
+                list.test_support(),
+                &self.ranking_scroll,
+                px(RANKING_ROW_HEIGHT + quietpro::APP_CARD_GAP),
+                self.label("dashboard.topApps"),
+                locale,
+                colors,
+            )
         });
         let ranking = content_card(colors.border, colors.panel)
             .id("today-ranking-panel")

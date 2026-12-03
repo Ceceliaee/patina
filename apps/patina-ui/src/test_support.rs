@@ -33,6 +33,39 @@ pub(crate) fn assert_hour_axis_fits(win: &gpui_kit::Window) {
     );
 }
 
+pub(crate) fn assert_popover_scroll_limits(
+    win: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+    panel: &'static str,
+    body: &'static str,
+    top_button: &'static str,
+    bottom_button: &'static str,
+) {
+    use gpui_kit::{ScrollDelta, point, px};
+    let frame = win.find(panel).bounds();
+    let viewport = win.find(body).bounds();
+    let first = win.within(panel).find(top_button).bounds();
+    assert!(frame.top() < viewport.top() && viewport.bottom() < frame.bottom());
+    assert!(first.top() >= viewport.top() && first.bottom() <= viewport.bottom());
+    for delta in [500., 500., -16.] {
+        win.scroll(body, ScrollDelta::Pixels(point(px(0.), px(delta))), cx);
+        let shift = if delta < 0. { px(-16.) } else { px(0.) };
+        assert_eq!(
+            win.within(panel).find(top_button).bounds().top(),
+            first.top() + shift
+        );
+    }
+    for _ in 0..2 {
+        win.scroll(body, ScrollDelta::Pixels(point(px(0.), px(-2000.))), cx);
+        assert_eq!(win.find(panel).bounds(), frame);
+        assert_eq!(win.find(body).bounds(), viewport);
+        let last = win.within(panel).find(bottom_button).bounds();
+        assert!(last.top() >= viewport.top() && last.bottom() <= viewport.bottom());
+        assert!(last.size.height >= px(24.));
+    }
+    win.within(panel).click(bottom_button, cx);
+}
+
 pub(crate) fn observe_tooltips(cx: &mut TestAppContext) -> mpsc::Receiver<SharedString> {
     let (sender, receiver) = mpsc::channel();
     cx.update(|cx| {

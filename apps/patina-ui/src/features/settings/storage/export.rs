@@ -503,17 +503,17 @@ impl StorageCard {
                 }),
             )
         };
-        let mut cal = quietpro::calendar_surface(c)
+        let cal = quietpro::calendar_surface(c)
             .id("export-range-panel")
             .role(Role::Group)
             .aria_label(self.tr("data.rangePickerTitle"))
             .max_h(win.viewport_size().height - px(16.))
-            .overflow_y_scroll()
             .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if s.view == View::Range && !s.range_group_bounds.get().contains(&e.position) {
                     s.close(w, cx);
                 }
-            }))
+            }));
+        let mut body = quietpro::popover_scroll_body("export-range-scroll")
             .child(
                 label(summary)
                     .text_size(px(12.))
@@ -603,7 +603,7 @@ impl StorageCard {
             }
             grid = grid.child(row);
         }
-        cal = cal
+        body = body
             .child(
                 div()
                     .flex()
@@ -627,7 +627,7 @@ impl StorageCard {
                 .offset(px(4.))
                 .margin(px(8.))
                 .occlude()
-                .child(cal),
+                .child(cal.child(body.test_support()).test_support()),
         )
         .with_priority(POPUP_PRIORITY)
     }

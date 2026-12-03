@@ -205,7 +205,7 @@ impl Today {
             .flex_none()
             .items_center()
             .gap(px(16.))
-            .h(px(64.))
+            .h(px(RANKING_ROW_HEIGHT))
             .py(px(8.))
             .child(icon)
             .child(

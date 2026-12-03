@@ -27,6 +27,36 @@ pub(crate) fn label(s: String) -> Stateful<Div> {
         .aria_value(s.clone())
         .child(s)
 }
+
+/// Place the scrollbar in the enclosing panel's right inset, level with its viewport.
+pub(crate) fn scrollable_rows(
+    id: &'static str,
+    content: impl IntoElement,
+    scroll: &ScrollHandle,
+    step: Pixels,
+    label: String,
+    locale: patina_i18n::Locale,
+    colors: quietpro::Palette,
+) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .mr(-px(quietpro::CONTENT_INSET))
+        .child(content)
+        .child(quietpro::VerticalScrollbar {
+            id,
+            scroll: scroll.clone(),
+            step,
+            label: label.into(),
+            up_label: patina_i18n::messages::accessibility_scroll_up_one_item(locale).into(),
+            down_label: patina_i18n::messages::accessibility_scroll_down_one_item(locale).into(),
+            colors,
+            auto_hide: None,
+        })
+}
+
 pub(crate) fn save_status(status: String, colors: quietpro::Palette) -> Stateful<Div> {
     quietpro::caption(status.clone(), colors)
         .id("save-status")

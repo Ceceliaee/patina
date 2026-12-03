@@ -203,12 +203,12 @@ impl History {
         let count = groups.len();
         let mut rows = div()
             .id("timeline-record-list")
+            .test_support()
             .role(Role::Group)
             .aria_label(tr("history.timeline"))
             .flex_initial()
             .min_h_0()
             .h(px(RECORD_LIST_MAX_HEIGHT))
-            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(px(RECORD_CARD_GAP));
@@ -380,7 +380,6 @@ impl History {
             .flex_initial()
             .min_h_0()
             .h(px(DETAIL_RECORD_LIST_HEIGHT))
-            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(px(RECORD_CARD_GAP));
@@ -432,7 +431,7 @@ impl History {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let count = groups.len();
-        uniform_list(
+        let list = uniform_list(
             id,
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
@@ -459,7 +458,30 @@ impl History {
         .track_scroll(&self.records_view.scroll)
         .flex_1()
         .min_h_0()
-        .w_full()
+        .mb(-px(RECORD_CARD_GAP));
+        let viewport = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(list);
+        let (bar_id, label) = if self.target.is_some() {
+            ("detail-records-scrollbar", "destinationDetail.records")
+        } else {
+            ("history-records-scrollbar", "history.timeline")
+        };
+        let locale = self.client.locale.get();
+        crate::features::page_controls::scrollable_rows(
+            bar_id,
+            viewport,
+            &self.records_view.scroll.0.borrow().base_handle,
+            px(RECORD_CARD_HEIGHT + RECORD_CARD_GAP),
+            text(locale, label),
+            locale,
+            colors,
+        )
     }
 
     fn record_card(

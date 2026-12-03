@@ -532,10 +532,19 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
             cx.update_window(window, |_, win, cx| {
                 win.render_frame(cx);
                 let column = ("hour", hour);
-                win.hover(column, cx);
-                win.render_frame(cx);
-                let tip = win.find("history-hour-tooltip").bounds();
                 let bar = win.find(column).bounds();
+                // The previous hour's scrollable tooltip can cover this column's center.
+                win.dispatch_event(
+                    gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                        position: gpui_kit::point(bar.center().x, bar.top() + px(1.)),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                win.render_frame(cx);
+                let tooltip = win.find("history-hour-tooltip");
+                let tip = tooltip.bounds();
+                assert_eq!(tooltip.label(), win.find(column).value());
                 let chart = win.find("history-hourly-chart").bounds();
                 crate::test_support::assert_hour_axis_fits(win);
                 assert!(

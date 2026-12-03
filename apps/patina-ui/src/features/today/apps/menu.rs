@@ -221,6 +221,7 @@ impl Today {
             false,
             colors,
         )
+        .test_support()
         .aria_expanded(menu.category.is_some())
         .child(div().flex_1())
         .child(glyph(Icon::ChevronRight, colors.text).size(px(12.)))
@@ -288,25 +289,29 @@ impl Today {
         }))
         .child(rename)
         .child(categories);
+        let margin = px(8.);
         let mut overlay = div().absolute().child(
             deferred(
                 Positioner::corner(Anchor::TopLeft, menu.position)
-                    .margin(px(8.))
+                    .margin(margin)
                     .occlude()
                     .child(root),
             )
             .with_priority(POPUP_PRIORITY),
         );
         if menu.category.is_some() {
-            let mut submenu = quietpro::menu_surface(
+            let submenu = quietpro::menu_surface(
                 "app-category-menu",
                 self.label("mapping.quickCategoryMenuLabel"),
                 submenu_width,
                 colors,
-            );
+            )
+            .test_support()
+            .max_h((win.viewport_size().height - margin * 2.).clamp(px(0.), px(400.)));
+            let mut options = quietpro::popover_scroll_body("app-category-options").gap_0();
             for (i, (id, name)) in data.category_choices.iter().enumerate() {
                 let selected = app.category == *id;
-                submenu = submenu.child(
+                options = options.child(
                     quietpro::menu_item(
                         ("category", i),
                         name.clone(),
@@ -314,6 +319,7 @@ impl Today {
                         selected,
                         colors,
                     )
+                    .test_support()
                     .role(Role::MenuItemRadio)
                     .aria_toggled(if selected {
                         Toggled::True
@@ -350,10 +356,10 @@ impl Today {
                         .placement(Placement::Right)
                         .align(Align::Start)
                         .offset(px(4.))
-                        .margin(px(8.))
+                        .margin(margin)
                         .occlude()
                         .on_position(move |position| bounds.set(position.bounds))
-                        .child(submenu.max_h(px(400.)).overflow_y_scroll()),
+                        .child(submenu.child(options)),
                 )
                 .with_priority(POPUP_PRIORITY + 1),
             );

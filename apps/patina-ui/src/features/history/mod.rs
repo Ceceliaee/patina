@@ -76,6 +76,7 @@ pub(crate) struct History {
     date_trigger: calendar::DateTrigger,
     overlay_date_trigger: calendar::DateTrigger,
     distribution_focus: [FocusHandle; 3],
+    distribution_scroll: ScrollHandle,
 
     quick_edit: Option<Entity<crate::features::page_controls::quick_edit::QuickEdit>>,
     client: Rc<Client>,
@@ -367,6 +368,7 @@ impl History {
                 cx,
             ),
             distribution_focus: std::array::from_fn(|_| cx.focus_handle()),
+            distribution_scroll: ScrollHandle::new(),
             client,
             date,
             target,
@@ -1022,7 +1024,9 @@ impl Render for History {
                 .test_support()
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.distribution_scroll)
                 .flex()
                 .flex_col();
             let distribution = if self.by_web {
@@ -1157,7 +1161,15 @@ impl Render for History {
             if distribution.is_none() && (self.error || (self.by_web && self.web_error)) {
                 rows = rows.child(label(tr("destinationDetail.dayError")));
             }
-            right_col = right_col.child(rows);
+            right_col = right_col.child(crate::features::page_controls::scrollable_rows(
+                "history-distribution-scrollbar",
+                rows,
+                &self.distribution_scroll,
+                px(quietpro::DISTRIBUTION_ROW_HEIGHT),
+                tr("history.dayDistribution"),
+                locale,
+                colors,
+            ));
             page = page.child(
                 div()
                     .id("history-overview")

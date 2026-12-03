@@ -3,6 +3,46 @@ use gpui_kit::{AppContext, TestAppContext, WindowOptions};
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 
 #[gpui_kit::test]
+fn export_range_stops_at_scroll_limits(cx: &mut TestAppContext) {
+    use crate::test_support::assert_popover_scroll_limits;
+    use gpui_kit::{px, size, test::TestWindowExt};
+
+    cx.update(gpui_kit::init);
+    let (client, _requests) = Client::test_connection();
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.simulate_window_resize(window, size(px(800.), px(240.)));
+    cx.update_window(window, |_, win, cx| {
+        view.update(cx, |s, cx| {
+            s.busy = false;
+            s.set_view(View::Export, win, cx);
+        });
+        win.render_frame(cx);
+        view.update(cx, |s, cx| s.open_view(View::Range, win, cx));
+        win.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert_popover_scroll_limits(
+            win,
+            cx,
+            "export-range-panel",
+            "export-range-scroll",
+            "previous-export-month",
+            "common.cancel",
+        );
+        assert!(view.read(cx).view != View::Range);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn webdav_editor_keeps_failed_draft_and_clears_password_on_return(cx: &mut TestAppContext) {
     use gpui_kit::test::TestWindowExt;
     use patina_activity_model::views::dav::ConfigSnapshot;

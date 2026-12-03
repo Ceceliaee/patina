@@ -9,6 +9,82 @@ use patina_activity_model::HistoryDay;
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::{collections::HashMap, sync::mpsc::Receiver, time::Duration};
 
+mod category_menu;
+
+#[gpui_kit::test]
+fn ranking_scrollbar_uses_the_panel_inset_and_scrolls_only_app_rows(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut short_bounds = None;
+    for count in [1, 16] {
+        let (client, requests) = Client::test_connection();
+        let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        cx.run_until_parked();
+        let mut data = summary();
+        for index in 1..count {
+            data.apps.push(AppUsage {
+                key: format!("editor-{index}.exe"),
+                name: format!("Editor {index}"),
+                ..summary().apps.pop().unwrap()
+            });
+        }
+        data.total_duration_ms = data.apps.iter().map(|app| app.duration_ms).sum();
+        let read = next_request(&requests, |r| matches!(r, WindowRequest::Today));
+        client.test_answer(read, Reply::Today(data));
+        cx.run_until_parked();
+        let icons = next_request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
+        client.test_answer(icons, Reply::Icons(vec![]));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let viewport = win.find("apps").bounds();
+            let panel = win.find("today-ranking-panel").bounds();
+            assert_eq!(
+                viewport.left() - panel.left(),
+                panel.right() - viewport.right()
+            );
+            assert!(!cx.should_auto_hide_scrollbars());
+            assert_eq!(win.try_find("scrollbar-thumb").is_some(), count > 1);
+            win.hover("today-ranking-scrollbar", cx);
+            if count == 1 {
+                assert!(win.try_find("scrollbar-thumb").is_none());
+                short_bounds = Some(viewport);
+            } else {
+                assert_eq!(Some(viewport), short_bounds);
+                let gutter = win.find("today-ranking-scrollbar").bounds();
+                assert_eq!(gutter.left(), viewport.right());
+                assert_eq!(gutter.top(), viewport.top());
+                assert_eq!(gutter.bottom(), viewport.bottom());
+                let second = win.find("app-editor-1.exe").bounds();
+                win.click("scrollbar-down", cx);
+                let after = win.find("app-editor-1.exe").bounds();
+                assert_eq!(second.top() - after.top(), px(64. + quietpro::APP_CARD_GAP));
+                assert_eq!(win.find("apps").bounds(), viewport);
+                assert_eq!(win.find("today-ranking-panel").bounds(), panel);
+            }
+        })
+        .unwrap();
+        if count > 1 {
+            for scale in [1., 1.25, 1.5] {
+                cx.simulate_window_scale_factor_change(handle, scale);
+                cx.update_window(handle, |_, win, cx| {
+                    win.render_frame(cx);
+                    assert_eq!(win.scale_factor(), scale);
+                    let bounds = |id| win.find(id).bounds().scale(scale).map(|p| p.round());
+                    let list = bounds("apps");
+                    let up = bounds("scrollbar-up");
+                    let down = bounds("scrollbar-down");
+                    let side = px(16.).scale(scale);
+                    assert_eq!(up.size, gpui_kit::size(side, side), "scale {scale}");
+                    assert_eq!(down.size, up.size, "scale {scale}");
+                    assert_eq!(up.top(), list.top(), "scale {scale}");
+                    assert_eq!(down.bottom(), list.bottom(), "scale {scale}");
+                })
+                .unwrap();
+            }
+        }
+    }
+}
+
 fn next_request(requests: &Receiver<FromWindow>, matches: fn(&WindowRequest) -> bool) -> u64 {
     requests
         .try_iter()

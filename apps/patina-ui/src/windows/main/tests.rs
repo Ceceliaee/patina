@@ -234,6 +234,46 @@ fn preferences() -> AppPreferences {
 }
 
 #[gpui_kit::test]
+fn settings_scrollbar_moves_the_body_and_keeps_save_in_place(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.simulate_window_resize(window, size(px(1080.), px(720.)));
+    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, window, "settings.title");
+    let id = requests
+        .try_iter()
+        .find_map(|message| match message {
+            FromWindow::Request(id, request) if matches!(*request, WindowRequest::Preferences) => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    client.test_answer(id, Reply::Preferences(preferences()));
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        let save = win.find("save").bounds();
+        let viewport = win.find("settings-scroll").bounds();
+        let gutter = win.find("settings-scrollbar").bounds();
+        assert_eq!(gutter.top(), viewport.top());
+        assert_eq!(gutter.bottom(), viewport.bottom());
+        assert_eq!(gutter.left(), viewport.right());
+        let first = win.find("settings.trackingPausedLabel").bounds();
+        win.click("scrollbar-down", cx);
+        assert_eq!(
+            first.top() - win.find("settings.trackingPausedLabel").bounds().top(),
+            px(quietpro::SETTINGS_ROW_HEIGHT)
+        );
+        assert_eq!(win.find("save").bounds(), save);
+        assert_eq!(win.find("settings-scroll").bounds(), viewport);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn refreshing_language_choices_and_confirming_or_canceling_a_scheme_preserve_the_language_draft(
     cx: &mut TestAppContext,
 ) {

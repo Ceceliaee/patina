@@ -1,9 +1,10 @@
 use crate::windows::main::scale;
 use crate::{
     client::Client,
-    features::page_controls::{label, save_status},
+    features::page_controls::{label, save_status, scrollable_rows},
 };
 use gpui_kit::{
+    base::TestSupportExt,
     base::slider::{SliderEvent, SliderState, SliderValue},
     prelude::*,
     *,
@@ -48,6 +49,7 @@ enum LoginCheck {
 
 pub(crate) struct Settings {
     storage: Entity<storage::StorageCard>,
+    scroll: ScrollHandle,
     client: Rc<Client>,
     saved: Option<AppPreferences>,
     login_status: Option<LoginStatus>,
@@ -271,6 +273,7 @@ impl Settings {
         .detach();
         let mut this = Self {
             storage,
+            scroll: ScrollHandle::new(),
             services,
             client,
             saved: None,
@@ -801,11 +804,15 @@ impl Render for Settings {
                 launch_group,
             ],
         );
-        shell = shell.child(
+        shell = shell.child(scrollable_rows(
+            "settings-scrollbar",
             div()
                 .id("settings-scroll")
+                .test_support()
                 .min_h_0()
+                .min_w_0()
                 .flex_1()
+                .track_scroll(&self.scroll)
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
@@ -819,7 +826,12 @@ impl Render for Settings {
                     cx,
                 ))
                 .child(self.storage.clone()),
-        );
+            &self.scroll,
+            px(SETTINGS_ROW_HEIGHT),
+            tr("settings.title"),
+            self.client.locale.get(),
+            c,
+        ));
         if let Some(picker) = &self.picker {
             shell = shell.child(self.scheme_dialog(picker, c, win, cx));
         }
