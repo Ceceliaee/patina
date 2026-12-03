@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     client::Client,
-    features::data::tests::{reads, trends},
+    features::data::tests::{PNG, reads, trends},
 };
 use base64::Engine;
 use gpui_kit::{
@@ -10,9 +10,6 @@ use gpui_kit::{
 };
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use std::{sync::Arc, time::Duration};
-
-const PNG: &str =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
 
 #[gpui_kit::test]
 fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut TestAppContext) {

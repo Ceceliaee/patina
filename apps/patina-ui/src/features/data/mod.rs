@@ -25,10 +25,11 @@ pub(crate) use snapshot::DataCache;
 use snapshot::DataFrame;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
+mod title_rules;
 mod titles;
 mod trend;
 use patina_activity_model::views::preferences::DataView;
-use range_picker::{RangeControl, RangePicker, RangeTarget};
+use range_picker::{RangeControl, RangePicker};
 
 fn noon(date: NaiveDate) -> Option<i64> {
     Some(
@@ -57,7 +58,7 @@ pub(crate) struct DataPage {
     mode_focus: [FocusHandle; 3],
     heatmap_mode_focus: [FocusHandle; 2],
     range_picker: Option<RangePicker>,
-    ranges: [RangeControl; 2],
+    ranges: [RangeControl; 3],
 
     data_kind: SeriesKind,
     modes_read: Option<Task<()>>,
@@ -360,7 +361,7 @@ impl DataPage {
                         .flex_1()
                         .flex()
                         .justify_end()
-                        .child(self.range_control(RangeTarget::Overview, colors, cx)),
+                        .child(self.range_control(DataView::Overview, colors, cx)),
                 ),
         );
         let make_chart = |id: &'static str, values: &[i64], height: f32| {
@@ -574,13 +575,9 @@ impl Render for DataPage {
                     let current = this.client.navigation.get();
                     if current.data_view != tab {
                         this.close_range(false, win, cx);
-                        if tab == DataView::Titles && current.data_view == DataView::Overview {
-                            this.ranges[RangeTarget::Destination as usize].selection =
-                                this.ranges[RangeTarget::Overview as usize].selection;
-                        }
-                        if current.data_view == DataView::Titles && tab == DataView::Overview {
-                            this.ranges[RangeTarget::Overview as usize].selection =
-                                this.ranges[RangeTarget::Destination as usize].selection;
+                        if tab == DataView::Titles || current.data_view == DataView::Titles {
+                            this.ranges[tab as usize].chosen =
+                                this.ranges[current.data_view as usize].chosen;
                         }
                         if tab == DataView::Titles {
                             this.select_titles(cx);
@@ -609,6 +606,9 @@ impl Render for DataPage {
         }
         if displayed == DataView::Titles {
             page = page.child(self.title_panel(colors, win, cx));
+            if let Some((manager, confirmation)) = self.title_rule_dialogs(colors, win, cx) {
+                return page.child(manager).children(confirmation);
+            }
             return if self.range_picker.is_some() {
                 page.child(self.range_popup(colors, win, cx))
             } else {

@@ -1,4 +1,4 @@
-use super::{DataPage, HashMap, SeriesKind, Trends};
+use super::{DataPage, HashMap, SeriesKind, Trends, trend::TREND_ROW_HEIGHT};
 use crate::features::source_icon::cache::SiteIcons;
 pub(super) use crate::features::source_icon::cache::SourceIcon;
 use gpui_kit::{Context, Task};
@@ -90,10 +90,10 @@ impl DataPage {
             height
         } else {
             f32::from(self.viewport_height)
-        }) / 44.)
+        }) / TREND_ROW_HEIGHT)
             .ceil() as usize
             + 2;
-        let start = (-f32::from(scroll.offset().y) / 44.) as usize;
+        let start = (-f32::from(scroll.offset().y) / TREND_ROW_HEIGHT) as usize;
         let search = self.searches[kind as usize]
             .read(cx)
             .value()
@@ -160,6 +160,21 @@ impl DataPage {
                 .collect(),
             cx,
         )
+    }
+
+    pub(super) fn prepare_blocked_title_icons(
+        &mut self,
+        rows: &[patina_activity_model::window_titles::BlockedTitle],
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        let apps: std::collections::BTreeSet<_> = rows.iter().map(|row| row.app.as_str()).collect();
+        for &app in &apps {
+            if matches!(self.cache.icons.apps.get(app), Some(None)) {
+                self.cache.icons.apps.remove(app);
+            }
+        }
+        let visible = apps.iter().map(|app| app.to_lowercase()).collect();
+        self.prepare_app_icons(apps.into_iter(), visible, cx)
     }
 
     pub(super) fn prepare_app_icons<'a>(

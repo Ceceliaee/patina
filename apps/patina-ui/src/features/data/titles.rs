@@ -2,9 +2,10 @@ use super::*;
 use crate::features::page_controls::title_details;
 use gpui_kit::base::{Popover, TestSupportExt};
 use patina_activity_model::{
-    AppEdit, Locale,
+    Locale,
     window_titles::{TitleInterval, TitleReport, TitleUsage},
 };
+use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TitleQuery {
@@ -44,10 +45,12 @@ pub(super) struct TitleFrame {
     search_keys: Vec<(String, String)>,
 }
 pub(super) struct Titles {
+    pub(super) rules: super::title_rules::RuleControls,
     pub(super) frame: Option<TitleFrame>,
+    pub(super) displayed_revision: Rc<Cell<u64>>,
     search: Entity<InputState>,
     pub(super) pending: Option<(TitleQuery, Task<()>)>,
-    saving_policy: bool,
+    pub(super) saving_policy: bool,
     policy_error: bool,
     scroll: UniformListScrollHandle,
     filtered: Option<(String, Rc<Vec<usize>>)>,
@@ -105,6 +108,8 @@ impl Titles {
         let search = cx.new(|cx| InputState::new(win, cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self {
+            rules: super::title_rules::RuleControls::new(cx),
+            displayed_revision: Rc::new(Cell::new(frame.as_ref().map_or(0, |f| f.query.revision))),
             frame,
             search,
             pending: None,
@@ -118,8 +123,37 @@ impl Titles {
     pub(super) fn report(&self) -> Option<&TitleReport> {
         self.frame.as_ref().map(|f| &f.report)
     }
+    pub(super) fn update_app_capture(&mut self, app: &str, enabled: bool) {
+        if let Some(state) = self
+            .frame
+            .as_mut()
+            .and_then(|f| f.report.capture.get_mut(app))
+        {
+            *state = enabled;
+        }
+    }
     pub(super) fn selection(&self) -> Option<range_picker::RangeSelection> {
         self.frame.as_ref().map(|f| f.query.selection)
+    }
+    pub(super) fn can_display(&self, locale: Locale, revision: u64) -> bool {
+        self.displayed_revision.get() == revision
+            && self
+                .frame
+                .as_ref()
+                .is_some_and(|f| f.query.locale == locale)
+    }
+    pub(super) fn remove_blocked_title(&mut self, app: &str, title: &str) {
+        if let Some(frame) = &mut self.frame
+            && let Some(index) = frame
+                .report
+                .rows
+                .iter()
+                .position(|r| r.app == app && r.title == title)
+        {
+            frame.report.rows.remove(index);
+            frame.search_keys.remove(index);
+            self.filtered = None;
+        }
     }
     fn set_report(&mut self, query: TitleQuery, report: TitleReport) {
         let search_keys = report
@@ -127,6 +161,7 @@ impl Titles {
             .iter()
             .map(|r| (r.title.to_lowercase(), r.name.to_lowercase()))
             .collect();
+        self.displayed_revision.set(query.revision);
         self.frame = Some(TitleFrame {
             query,
             report,
@@ -391,42 +426,12 @@ impl DataPage {
             .items_center()
             .justify_center()
             .child(icon.test_support());
-        let report = self.titles.report().expect("displayed title report");
-        let enabled = report.capture.get(key).copied().unwrap_or(true);
-        let global = report.titles_enabled;
-        let disabled = !global || self.titles.saving_policy;
-        let hint = text(
-            self.client.locale.get(),
-            if !global {
-                "mapping.globalTitleDisabled"
-            } else if enabled {
-                "native.tray.disableTitle"
-            } else {
-                "native.tray.enableTitle"
-            },
-        );
-        let popup_id = SharedString::from(format!("usage-app-{key}"));
-        let app = key.to_owned();
-        let view = cx.weak_entity();
+        let toggle = self.title_capture_button(key, &name, None, c, cx);
+        let popup_id = SharedString::from(format!("usage-source-{key}"));
         gpui_kit::base::HoverCard::new(popup_id)
             .anchor(Anchor::BottomCenter)
             .trigger(trigger)
             .content(move |_, _, _| {
-                let toggle = quietpro::IconControl::new(
-                    "usage-title-policy",
-                    format!("{name} · {hint}"),
-                    if enabled {
-                        quietpro::Icon::Captions
-                    } else {
-                        quietpro::Icon::CaptionsOff
-                    },
-                )
-                .with_tooltip_text(hint.clone())
-                .disabled(disabled)
-                .toggle(c, enabled, move |next, _, _, cx| {
-                    let _ =
-                        view.update(cx, |this, cx| this.set_title_capture(app.clone(), next, cx));
-                });
                 div()
                     .id("usage-app-card")
                     .role(Role::Group)
@@ -446,6 +451,51 @@ impl DataPage {
             })
     }
 
+    pub(super) fn title_capture_button(
+        &self,
+        key: &str,
+        name: &str,
+        focus: Option<&FocusHandle>,
+        c: quietpro::Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let report = self.titles.report().expect("displayed title report");
+        let enabled = report.capture.get(key).copied().unwrap_or(true);
+        let global = report.titles_enabled;
+        let disabled = !global || self.titles.saving_policy;
+        let hint = text(
+            self.client.locale.get(),
+            if !global {
+                "mapping.globalTitleDisabled"
+            } else if enabled {
+                "native.tray.disableTitle"
+            } else {
+                "native.tray.enableTitle"
+            },
+        );
+        let app = key.to_owned();
+        let view = cx.weak_entity();
+        let control = quietpro::IconControl::new(
+            "usage-title-policy",
+            format!("{name} · {hint}"),
+            if enabled {
+                quietpro::Icon::Captions
+            } else {
+                quietpro::Icon::CaptionsOff
+            },
+        )
+        .with_tooltip_text(hint.clone())
+        .disabled(disabled);
+        let control = if let Some(focus) = focus {
+            control.track_focus(focus)
+        } else {
+            control
+        };
+        control.toggle(c, enabled, move |next, _, _, cx| {
+            let _ = view.update(cx, |this, cx| this.set_title_capture(app.clone(), next, cx));
+        })
+    }
+
     fn set_title_capture(&mut self, app: String, enabled: bool, cx: &mut Context<Self>) {
         if self.titles.saving_policy
             || !self
@@ -457,34 +507,23 @@ impl DataPage {
         }
         self.titles.saving_policy = true;
         self.titles.policy_error = false;
-        let previous_revision = self.client.activity_revision.get();
-        let save = self
-            .client
-            .edit_app(app.clone(), AppEdit::CaptureTitles(enabled));
-        if let Some(frame) = &mut self.titles.frame
-            && frame.query.revision == previous_revision
-        {
-            // Enabling or disabling future capture preserves every historical interval.
-            frame.query.revision = self.client.activity_revision.get();
-        }
+        let save = self.client.set_title_capture(
+            app.clone(),
+            enabled,
+            self.titles.displayed_revision.clone(),
+        );
         self.titles.pending = None;
         cx.spawn(async move |view, cx| {
             let result = save.await;
             let _ = view.update(cx, |this, cx| {
                 this.titles.saving_policy = false;
                 this.titles.policy_error = result.is_err();
-                if result.is_ok()
-                    && let Some(state) = this
-                        .titles
-                        .frame
-                        .as_mut()
-                        .and_then(|f| f.report.capture.get_mut(&app))
-                {
-                    *state = enabled;
+                if result.is_ok() {
+                    this.titles.update_app_capture(&app, enabled);
                 }
                 if this.client.navigation.get().data_view == DataView::Titles {
                     this.titles.pending = None;
-                    this.load_titles(true, cx);
+                    this.load_panel(true, cx);
                 }
                 cx.notify();
             });
@@ -495,7 +534,7 @@ impl DataPage {
 
     fn title_query(&self) -> TitleQuery {
         let day = Local::now().date_naive();
-        let selection = self.ranges[RangeTarget::Destination as usize].selection;
+        let selection = self.selected_range(DataView::Titles);
         let dates = selection.bounds(day);
         TitleQuery {
             selection,
@@ -511,9 +550,7 @@ impl DataPage {
         if self.titles.frame.as_ref().is_some_and(|f| f.query != stamp) {
             self.titles.detail = None;
         }
-        if let Some(frame) = &self.titles.frame
-            && (frame.query.locale != stamp.locale || frame.query.revision != stamp.revision)
-        {
+        if self.titles.frame.is_some() && !self.titles.can_display(stamp.locale, stamp.revision) {
             self.titles.frame = None;
             self.titles.filtered = None;
             self.titles.detail = None;
@@ -641,29 +678,39 @@ impl DataPage {
                     .gap(px(12.))
                     .child(heading(tr("data.titleUsage")).flex_none().test_support())
                     .child(
-                        div().w(px(200.)).min_w_0().mr_auto().child(
-                            quietpro::search_input(
-                                "title-search",
-                                search,
-                                tr("mapping.clearSearch"),
-                                c,
-                                win,
-                                cx,
-                            )
-                            .h(px(28.))
-                            .test_support(),
-                        ),
+                        quietpro::search_input(
+                            "title-search",
+                            search,
+                            tr("mapping.clearSearch"),
+                            c,
+                            win,
+                            cx,
+                        )
+                        .w(px(200.))
+                        .min_w_0()
+                        .h(quietpro::ControlSize::Medium.height())
+                        .pr(px(4.))
+                        .mr_auto()
+                        .child(self.title_manager_button(c, cx))
+                        .test_support(),
                     )
-                    .child(self.range_control(RangeTarget::Destination, c, cx)),
+                    .child(self.range_control(DataView::Titles, c, cx)),
             );
         let panel = panel.when(self.titles.policy_error, |s| {
             s.child(label(tr("mapping.quickSaveFailed")).test_support())
         });
+        let panel = panel.when(self.titles.rules.block_failed(), |s| {
+            s.child(
+                label(tr("data.titleRuleSaveFailed"))
+                    .id("title-block-error")
+                    .test_support()
+                    .text_color(c.danger),
+            )
+        });
         if self.presented != Some(DataView::Titles)
-            || self.titles.frame.as_ref().is_none_or(|frame| {
-                frame.query.revision != self.client.activity_revision.get()
-                    || frame.query.locale != locale
-            })
+            || !self
+                .titles
+                .can_display(locale, self.client.activity_revision.get())
         {
             return panel;
         }
@@ -737,13 +784,7 @@ impl DataPage {
                         };
                         wrap.child(
                             title_columns(
-                                this.title_app_icon(
-                                    ("usage-app-icon", idx).into(),
-                                    &row.app,
-                                    &row.name,
-                                    c,
-                                    cx,
-                                ),
+                                this.title_app_actions(idx, row, c, win, cx),
                                 single_line_label(row.title.clone().into(), c)
                                     .id(("usage-title-caption", idx))
                                     .test_support()
@@ -776,8 +817,8 @@ impl DataPage {
         )
         .track_scroll(&self.titles.scroll)
         .flex_1()
-        .min_h_0()
-        .w_full();
+        .min_w_0()
+        .min_h_0();
         panel.child(
             div()
                 .flex()
@@ -785,7 +826,15 @@ impl DataPage {
                 .flex_1()
                 .min_h_0()
                 .child(header)
-                .child(list),
+                .child(crate::features::page_controls::scrollable_rows(
+                    "title-rows-scrollbar",
+                    list,
+                    &self.titles.scroll.0.borrow().base_handle,
+                    px(ROW_HEIGHT),
+                    tr("data.titleUsage"),
+                    locale,
+                    c,
+                )),
         )
     }
 }

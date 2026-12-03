@@ -1,5 +1,5 @@
 use super::{
-    Client, DataPage, RangeTarget, heatmap::heatmap_range, icons::IconCache, noon,
+    Client, DataPage, DataView, heatmap::heatmap_range, icons::IconCache, noon,
     range_picker::RangeSelection,
 };
 use chrono::{Local, NaiveDate};
@@ -196,31 +196,40 @@ impl DataPage {
     }
 
     fn panel_request(&self, today: NaiveDate) -> Option<PanelRequest> {
-        let detailed = self.client.navigation.get().data_view == super::DataView::Detail;
-        let (target, kind, year) = if detailed {
-            (
-                RangeTarget::Destination,
-                self.detail_kind()?,
-                self.trend_heat_year,
-            )
+        let view = self.client.navigation.get().data_view;
+        let detailed = view == DataView::Detail;
+        let (kind, year) = if detailed {
+            (self.detail_kind()?, self.trend_heat_year)
         } else {
-            (RangeTarget::Overview, SeriesKind::App, self.overview_year)
+            (SeriesKind::App, self.overview_year)
         };
-        let selection = self.ranges[target as usize].selection;
+        let selection = self.selected_range(view);
         Some(PanelRequest::new(detailed, selection, year, kind, today))
     }
 
     pub(super) fn load_panel(&mut self, mut refresh: bool, cx: &mut Context<Self>) {
         let stamp = version(&self.client);
         if self.cache.version != Some(stamp) {
+            let keep_title_icons = self.presented == Some(DataView::Titles)
+                && self.client.navigation.get().data_view == DataView::Titles
+                && self.titles.can_display(stamp.1, stamp.2)
+                && self
+                    .cache
+                    .version
+                    .is_some_and(|(day, locale, _)| (day, locale) == (stamp.0, stamp.1));
             self.cache = DataCache {
                 version: Some(stamp),
+                icons: if keep_title_icons {
+                    mem::take(&mut self.cache.icons)
+                } else {
+                    Default::default()
+                },
                 ..Default::default()
             };
             self.read = None;
             self.titles.pending = None;
         }
-        if self.client.navigation.get().data_view == super::DataView::Titles {
+        if self.client.navigation.get().data_view == DataView::Titles {
             self.read = None;
             self.load_titles(refresh, cx);
             return;
@@ -414,7 +423,8 @@ impl DataPage {
             self.titles
                 .report()
                 .into_iter()
-                .flat_map(|r| r.capture.keys().map(String::as_str)),
+                .flat_map(|r| r.capture.keys().map(String::as_str))
+                .chain(self.titles.rules.listed_apps()),
         );
     }
 }

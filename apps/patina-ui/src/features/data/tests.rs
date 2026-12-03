@@ -1,10 +1,16 @@
 use crate::test_support::click_and_settle;
 use crate::{client::Client, windows::main::MainWindow};
 use chrono::{Days, Local};
-use gpui_kit::{AppContext, SharedString, TestAppContext, px, test::TestWindowExt};
+use gpui_kit::{
+    AppContext, Context, Entity, IntoElement, Render, SharedString, TestAppContext, Window, div,
+    prelude::*, px, test::TestWindowExt,
+};
 use patina_activity_model::{Series, SeriesKind, Trends};
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::sync::mpsc::Receiver;
+
+pub(super) const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
 
 pub(super) fn reads(client: &Client, requests: &Receiver<FromWindow>) -> Vec<u64> {
     let mut reads = Vec::new();
@@ -41,7 +47,18 @@ pub(super) fn trends(name: &str) -> Reply {
 }
 
 mod first_visit;
+mod popover_scroll;
+mod scrollbars;
+mod title_rules;
 mod title_usage;
+
+struct PageWindow(Entity<super::DataPage>);
+
+impl Render for PageWindow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().child(self.0.clone())
+    }
+}
 
 #[gpui_kit::test]
 fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppContext) {
@@ -299,7 +316,10 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
                 first.size.width > px(3.) && first.size.height > px(3.),
                 "{first:?}"
             );
-            assert!((first.size.width - first.size.height).abs() < px(1.));
+            assert!(
+                (first.size.width - first.size.height).abs() < px(1.),
+                "{width} at {scale}x: {first:?}"
+            );
             assert!(
                 last.origin.x - first.origin.x > px(300.),
                 "{first:?} {last:?}"
