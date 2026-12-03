@@ -1,4 +1,4 @@
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{cell::Cell, rc::Rc, sync::atomic::Ordering, time::Instant};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -102,6 +102,25 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        // A pending wheel gesture belongs to the original client surface.
+        if matches!(
+            msg,
+            WM_ACTIVATE
+                | WM_SIZE
+                | WM_SHOWWINDOW
+                | WM_MOUSELEAVE
+                | WM_NCMOUSELEAVE
+                | WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_MOUSEHWHEEL
+                | WM_SETTINGCHANGE
+                | WM_ENTERSIZEMOVE
+                | WM_ENTERMENULOOP
+        ) {
+            self.state.wheel_motion.borrow_mut().clear();
+        }
         let handled = match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
@@ -420,6 +439,11 @@ impl WindowsWindowInner {
         if pressed_button.is_none() && new_position == self.state.mouse_position.get() {
             return Some(1);
         }
+        // A small pointer wobble during a notch should not shorten the scroll.
+        let drift = new_position - self.state.wheel_origin.get();
+        if drift.x.abs().max(drift.y.abs()) > px(4.) {
+            self.dispatch_wheel_tail(true);
+        }
         self.state.mouse_position.set(new_position);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
@@ -468,6 +492,7 @@ impl WindowsWindowInner {
     // It's a known bug that you can't trigger `ctrl-shift-0`. See:
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
     pub(crate) fn handle_keydown_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        self.state.wheel_motion.borrow_mut().clear();
         let Some(input) = handle_key_event(
             wparam,
             lparam,
@@ -601,9 +626,6 @@ impl WindowsWindowInner {
     ) -> Option<isize> {
         let modifiers = current_modifiers();
 
-        let Some(mut func) = self.state.callbacks.input.take() else {
-            return Some(1);
-        };
         let scale_factor = self.state.scale_factor.get();
         let wheel_scroll_amount = match modifiers.shift {
             true => self
@@ -625,26 +647,81 @@ impl WindowsWindowInner {
             y: lparam.signed_hiword().into(),
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+        let position = logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor);
+        // Windows uses UINT_MAX for page-at-a-time scrolling. Keep discrete commands,
+        // modified gestures and reduced-motion input on their original path.
+        let smooth = !modifiers.modified()
+            && self.system_settings().animations_enabled.get()
+            && wheel_scroll_amount != u32::MAX;
+        if self.state.wheel_origin.get() != position {
+            self.dispatch_wheel_tail(true);
+        }
+        let Some(mut func) = self.state.callbacks.input.take() else {
+            return Some(1);
+        };
+        self.state.wheel_origin.set(position);
+        self.state.mouse_position.set(position);
+        let first =
+            self.state
+                .wheel_motion
+                .borrow_mut()
+                .begin(wheel_distance, smooth, Instant::now());
         let input = PlatformInput::Scroll(ScrollEvent {
-            position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-            delta: ScrollDelta::Lines(match modifiers.shift {
-                true => Point {
-                    x: wheel_distance,
-                    y: 0.0,
-                },
-                false => Point {
-                    y: wheel_distance,
-                    x: 0.0,
-                },
+            position,
+            delta: ScrollDelta::Lines(if modifiers.shift {
+                point(first, 0.)
+            } else {
+                point(0., first)
             }),
             modifiers,
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
         });
-        let handled = !func(input).propagate;
+        let result = func(input);
         self.state.callbacks.input.set(Some(func));
+        if result.default_prevented {
+            self.state.wheel_motion.borrow_mut().clear();
+        }
 
-        if handled { Some(0) } else { Some(1) }
+        if result.propagate { Some(1) } else { Some(0) }
+    }
+
+    fn dispatch_wheel_tail(&self, finish: bool) {
+        if !self.state.wheel_motion.borrow().is_active() {
+            return;
+        }
+        let Some(mut input) = self.state.callbacks.input.take() else {
+            return;
+        };
+        let lines = if finish {
+            self.state.wheel_motion.borrow_mut().finish()
+        } else {
+            self.state.wheel_motion.borrow_mut().advance(Instant::now())
+        };
+        if lines != 0. {
+            let origin = self.state.wheel_origin.get();
+            let result = input(PlatformInput::Scroll(ScrollEvent {
+                position: origin,
+                delta: ScrollDelta::Lines(point(0., lines)),
+                touch_phase: TouchPhase::Moved,
+                source: ScrollSource::Pointer,
+                modifiers: Modifiers::default(),
+            }));
+            if result.default_prevented {
+                self.state.wheel_motion.borrow_mut().clear();
+            }
+            // GPUI hit-tests a Scroll at its supplied position. Restore the hover
+            // location if the pointer drifted while this gesture kept its target.
+            let position = self.state.mouse_position.get();
+            if position != origin {
+                input(PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: current_modifiers(),
+                }));
+            }
+        }
+        self.state.callbacks.input.set(Some(input));
     }
 
     fn handle_mouse_horizontal_wheel_msg(
@@ -1415,6 +1492,7 @@ impl WindowsWindowInner {
 
         let events = self.state.direct_manipulation.drain_events();
         if !events.is_empty() {
+            self.state.wheel_motion.borrow_mut().clear();
             if let Some(mut func) = self.state.callbacks.input.take() {
                 for event in events {
                     func(event);
@@ -1423,6 +1501,7 @@ impl WindowsWindowInner {
             }
         }
 
+        self.dispatch_wheel_tail(false);
         let force_render = force_render || self.state.force_render_pending.take();
         if force_render {
             // Re-enable drawing after a device loss recovery. The forced render

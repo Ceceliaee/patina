@@ -5,8 +5,9 @@ use std::{
 
 use gpui_util::ResultExt;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_ACTION,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SPI_SETCLIENTAREAANIMATION, SPI_SETWHEELSCROLLCHARS, SPI_SETWHEELSCROLLLINES,
+    SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 
 /// Windows settings pulled from SystemParametersInfo
@@ -14,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[derive(Default, Debug, Clone)]
 pub(crate) struct WindowsSystemSettings {
     pub(crate) mouse_wheel_settings: MouseWheelSettings,
+    pub(crate) animations_enabled: Cell<bool>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -33,13 +35,32 @@ impl WindowsSystemSettings {
 
     fn init(&mut self) {
         self.mouse_wheel_settings.update();
+        self.update_animations();
     }
 
     pub(crate) fn update(&self, wparam: usize) {
         match SYSTEM_PARAMETERS_INFO_ACTION(wparam as u32) {
-            SPI_GETWHEELSCROLLLINES | SPI_GETWHEELSCROLLCHARS => self.update_mouse_wheel_settings(),
+            SPI_SETWHEELSCROLLLINES
+            | SPI_SETWHEELSCROLLCHARS
+            | SPI_GETWHEELSCROLLLINES
+            | SPI_GETWHEELSCROLLCHARS => self.update_mouse_wheel_settings(),
+            SPI_SETCLIENTAREAANIMATION => self.update_animations(),
             _ => {}
         }
+    }
+
+    fn update_animations(&self) {
+        let mut enabled = windows::core::BOOL::from(true);
+        unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&raw mut enabled).cast()),
+                Default::default(),
+            )
+        }
+        .log_err();
+        self.animations_enabled.set(enabled.as_bool());
     }
 
     fn update_mouse_wheel_settings(&self) {

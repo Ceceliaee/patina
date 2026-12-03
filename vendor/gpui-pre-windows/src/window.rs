@@ -29,6 +29,7 @@ use windows::{
 };
 
 use crate::direct_manipulation::DirectManipulationHandler;
+use crate::smooth_scroll::SmoothScroll;
 use crate::*;
 use gpui::*;
 
@@ -64,6 +65,8 @@ pub struct WindowsWindowState {
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
     pub direct_manipulation: DirectManipulationHandler,
+    pub(crate) wheel_motion: RefCell<SmoothScroll>,
+    pub(crate) wheel_origin: Cell<Point<Pixels>>,
 
     pub renderer: RefCell<DirectXRenderer>,
     /// Set when the next `draw_window` call must be treated as a forced
@@ -193,6 +196,8 @@ impl WindowsWindowState {
             invalidate_devices,
             draw_coordinator,
             direct_manipulation,
+            wheel_motion: RefCell::default(),
+            wheel_origin: Cell::default(),
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
         })
