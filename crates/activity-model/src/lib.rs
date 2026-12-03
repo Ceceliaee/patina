@@ -35,7 +35,9 @@ pub use tool_notifications::{
 };
 pub use views::{
     analysis::{Series, SeriesKind, Trends},
-    classification::{AppLinkEdit, AppRule, CategoryEdit, ClassificationRules},
+    classification::{
+        AppLinkEdit, AppRule, CategoryEdit, ClassificationAppUsage, ClassificationRules,
+    },
     deletion::Impact as DeletionImpact,
     history::{HistoryDay, HistoryRecord},
     preferences::{AppPreferences, Theme},

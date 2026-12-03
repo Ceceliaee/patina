@@ -1,6 +1,7 @@
 pub(crate) mod analysis;
 pub(crate) mod classification;
 pub(crate) mod classification_rules;
+mod classification_usage;
 pub(crate) mod desktop;
 pub(crate) mod error;
 pub(crate) mod history;

@@ -262,7 +262,8 @@ async fn write_main_navigation(
 ) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO settings(key,value) VALUES('__ui_main_section',?),('__ui_data_detailed',?),
-            ('__ui_data_kind',?),('__ui_sidebar_labels',?),('hourly_activity_chart_mode',?)
+            ('__ui_data_kind',?),('__ui_sidebar_labels',?),('hourly_activity_chart_mode',?),
+            ('__ui_classification_app_sort',?)
          ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
     )
     .bind(serde_json::to_string(&navigation.section).map_err(|e| e.to_string())?)
@@ -278,6 +279,7 @@ async fn write_main_navigation(
     } else {
         "total"
     })
+    .bind(serde_json::to_string(&navigation.classification_app_sort).map_err(|e| e.to_string())?)
     .execute(conn)
     .await
     .map_err(|e| e.to_string())?;
@@ -363,18 +365,20 @@ impl Preferences {
             .await
             .map_err(|e| e.to_string())?;
         }
-        let (saved, data_view, data_kind, sidebar_labels, hourly_by_category): (
+        let (saved, data_view, data_kind, sidebar_labels, hourly_by_category, app_sort): (
             Option<String>,
             Option<String>,
             Option<String>,
             bool,
             bool,
+            Option<String>,
         ) = sqlx::query_as(
             "SELECT (SELECT value FROM settings WHERE key='__ui_main_section'),
                     (SELECT value FROM settings WHERE key='__ui_data_detailed'),
                     (SELECT value FROM settings WHERE key='__ui_data_kind'),
                     EXISTS(SELECT 1 FROM settings WHERE key='__ui_sidebar_labels' AND value='1'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='hourly_activity_chart_mode' AND value='category')",
+                    EXISTS(SELECT 1 FROM settings WHERE key='hourly_activity_chart_mode' AND value='category'),
+                    (SELECT value FROM settings WHERE key='__ui_classification_app_sort')",
         )
         .fetch_one(&mut *tx)
         .await
@@ -393,6 +397,9 @@ impl Preferences {
                 .unwrap_or_default(),
             sidebar_labels,
             hourly_by_category,
+            classification_app_sort: app_sort
+                .and_then(|value| serde_json::from_str(&value).ok())
+                .unwrap_or_default(),
         };
         if let Some(section) = handoff.and_then(|page| {
             serde_json::from_value::<MainSection>(serde_json::Value::String(page)).ok()
