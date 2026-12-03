@@ -12,7 +12,8 @@ use crate::domain::{
     window_titles::{GroupTitles, TitleInterval, TitleNames, TitleReport, TitleRun, TitleUsage},
 };
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+pub(super) mod rules;
 
 pub(super) fn samples_by_session(rows: Vec<TitleSampleRow>) -> HashMap<i64, Vec<TitleSampleRow>> {
     let mut samples = HashMap::<_, Vec<_>>::new();
@@ -27,8 +28,24 @@ pub(super) fn names(
     row: &HistorySessionRow,
     local: &BTreeMap<String, Vec<String>>,
 ) -> TitleNames {
-    let key = canonical_exe(&row.exe_name);
-    let aliases = if row.origin == "native" {
+    source_names(
+        mapping,
+        &row.exe_name,
+        &row.app_name,
+        row.origin == "native",
+        local,
+    )
+}
+
+fn source_names(
+    mapping: &ClassificationSnapshot,
+    exe: &str,
+    name: &str,
+    native: bool,
+    local: &BTreeMap<String, Vec<String>>,
+) -> TitleNames {
+    let key = canonical_exe(exe);
+    let aliases = if native {
         local
             .get(&key.to_lowercase())
             .map(Vec::as_slice)
@@ -36,12 +53,7 @@ pub(super) fn names(
     } else {
         &[]
     };
-    TitleNames::with_aliases(
-        &row.exe_name,
-        &row.app_name,
-        mapping.app_appearance(&key).0,
-        aliases,
-    )
+    TitleNames::with_aliases(exe, name, mapping.app_appearance(&key).0, aliases)
 }
 
 pub(super) fn visit_titles(
@@ -198,6 +210,17 @@ async fn isolated_native_intervals(
     let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
     let (from, to) = bounds(&mut tx, range, now).await?;
     let snapshot = load_classification_snapshot(&mut *tx).await?;
+    let blocked: BTreeSet<String> =
+        sqlx::query_scalar("SELECT title FROM blocked_window_titles WHERE app=?")
+            .bind(app)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .collect();
+    if blocked.contains(title) {
+        return Ok(Some(Vec::new()));
+    }
     let mut rows =
         title_candidate_sessions(&mut tx, title, from, to, live, MAX_CANDIDATES as i64 + 1)
             .await
@@ -227,7 +250,15 @@ async fn isolated_native_intervals(
         .await
         .map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
-    let local = queries.local_title_names(!samples.is_empty()).await;
+    let local = if samples.is_empty() {
+        None
+    } else {
+        queries.checked_title_aliases().await.ok()
+    };
+    if local.is_none() && rules::matches(&blocked, title, true).next().is_some() {
+        return Ok(Some(Vec::new()));
+    }
+    let local = local.unwrap_or_default();
     let samples = samples_by_session(samples);
     let mut visits = BTreeMap::new();
     for row in &rows {
@@ -291,6 +322,7 @@ async fn visit_runs(
     let mut tx = queries.pool.begin().await.map_err(|e| e.to_string())?;
     let (from, to) = bounds(&mut tx, range, now).await?;
     let snapshot = load_classification_snapshot(&mut *tx).await?;
+    let blocked = rules::load_keys(&mut tx).await?;
     let titles_enabled =
         crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
             .await
@@ -317,7 +349,13 @@ async fn visit_runs(
     }
     tx.commit().await.map_err(|e| e.to_string())?;
     let samples = samples_by_session(facts.title_samples);
-    let local = queries.local_title_names(!samples.is_empty()).await;
+    let local = if samples.is_empty() {
+        None
+    } else {
+        queries.checked_title_aliases().await.ok()
+    };
+    let missing_aliases = local.is_none();
+    let local = local.unwrap_or_default();
     let mut sources = HashMap::new();
     let mut sessions = SessionGroups::default();
     let mut day = (from, from);
@@ -354,7 +392,13 @@ async fn visit_runs(
             });
             group.titles.record_activity(start, end);
             visit_titles(row, &samples, aliases, start, end, |a, b, title| {
-                group.titles.record_title(a, b, title, None);
+                if !blocked.get(&app.key).is_some_and(|keys| {
+                    rules::matches(keys, title, missing_aliases && row.origin == "native")
+                        .next()
+                        .is_some()
+                }) {
+                    group.titles.record_title(a, b, title, None);
+                }
             });
             start = end;
         }

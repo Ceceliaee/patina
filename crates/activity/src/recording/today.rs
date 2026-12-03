@@ -10,7 +10,7 @@ use crate::data::{
 };
 use crate::domain::{
     activity_read_model::ANONYMOUS_ACTIVITY_KEY,
-    classification::{ResolvedCategory, APP_OVERRIDE_KEY_PREFIX},
+    classification::{ClassificationSnapshot, ResolvedCategory, APP_OVERRIDE_KEY_PREFIX},
 };
 use crate::platform::clock::local_day_range_at;
 use base64::Engine;
@@ -180,16 +180,27 @@ pub use patina_activity_model::views::today::AppEdit;
 pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let snapshot = load_classification_snapshot(&mut *tx).await?;
+    if matches!(edit, AppEdit::CaptureTitles(_))
+        && !crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+    {
+        return Err("global title recording is disabled".into());
+    }
+    edit_app_in_tx(&mut tx, &snapshot, exe, edit).await?;
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+pub(super) async fn edit_app_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    snapshot: &ClassificationSnapshot,
+    exe: String,
+    edit: AppEdit,
+) -> Result<(), String> {
     if exe.is_empty() || exe == ANONYMOUS_ACTIVITY_KEY {
         return Err("application or category is unavailable".into());
     }
     let exe = if matches!(edit, AppEdit::CaptureTitles(_)) {
-        if !crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            return Err("global title recording is disabled".into());
-        }
         crate::domain::tracking::resolve_app_override_executable(&exe)
             .ok_or("invalid application")?
     } else {
@@ -201,7 +212,7 @@ pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Re
     let key = format!("{APP_OVERRIDE_KEY_PREFIX}{exe}");
     let previous: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
         .bind(&key)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(|e| e.to_string())?;
     let mut value: serde_json::Map<String, serde_json::Value> =
@@ -234,7 +245,7 @@ pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Re
             } else {
                 value.insert("captureTitle".into(), false.into());
                 crate::data::repositories::sessions::disable_active_title_for_exe_tx(
-                    &mut tx,
+                    tx,
                     &exe,
                     crate::platform::clock::unix_timestamp_millis_i64(),
                 )
@@ -256,10 +267,9 @@ pub(super) async fn edit_app(pool: SqlitePool, exe: String, edit: AppEdit) -> Re
         Some(serde_json::Value::Object(value).to_string())
     };
     apply_classification_setting_mutations_in_tx(
-        &mut tx,
+        tx,
         &[ClassificationSettingMutation { key, value }],
     )
     .await
-    .map_err(|e| e.to_string())?;
-    tx.commit().await.map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())
 }

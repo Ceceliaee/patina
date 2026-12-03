@@ -173,6 +173,22 @@ impl<'runtime> Recorder<'runtime> {
 }
 
 impl RecordingControl {
+    pub async fn edit_title_rule(
+        &self,
+        queries: &super::queries::ActivityQueries,
+        app: &str,
+        title: &str,
+        edit: crate::domain::window_titles::TitleRuleEdit,
+    ) -> Result<(), String> {
+        let aliases = queries.title_rule_aliases(edit).await?;
+        let _guard = self.host.projection().transition.lock().await;
+        let pending_names = self.data.pending_session_names();
+        super::titles::rules::edit(queries, app, title, edit, &aliases, &pending_names).await?;
+        self.host.titles().invalidate_app_overrides();
+        self.host.projection().note_tracking_policy_change();
+        self.host.notify();
+        Ok(())
+    }
     pub fn last_successful_sample_ms(&self) -> Option<i64> {
         self.health.snapshot().last_successful_sample_ms
     }

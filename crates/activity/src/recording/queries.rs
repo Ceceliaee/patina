@@ -1,54 +1,54 @@
 use super::{analysis, history, recent, today};
+use crate::platform::title_aliases::{AliasMap, AliasProvider, LocalTitleAliases};
 use crate::{platform::clock::unix_timestamp_millis_i64, Locale};
 use sqlx::SqlitePool;
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-
-type AliasMap = BTreeMap<String, Vec<String>>;
-type AliasProvider = fn() -> Result<AliasMap, String>;
+use std::sync::Arc;
 
 pub struct ActivityQueries {
     pub(super) pool: SqlitePool,
-    provider: Option<AliasProvider>,
-    aliases: tokio::sync::Mutex<(Instant, Arc<AliasMap>)>,
+    aliases: Arc<LocalTitleAliases>,
 }
 
 impl ActivityQueries {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
-            provider: None,
-            aliases: tokio::sync::Mutex::new((Instant::now(), Arc::default())),
+            aliases: Arc::default(),
         }
     }
 
     pub fn with_title_aliases(mut self, provider: AliasProvider) -> Self {
-        self.provider = Some(provider);
+        self.aliases = Arc::new(LocalTitleAliases::new(provider));
+        self
+    }
+
+    pub fn with_recording_aliases(mut self, signals: &super::desktop::RecordingSignals) -> Self {
+        use super::desktop::TrackingHost;
+        self.aliases = signals.titles().aliases.clone();
         self
     }
 
     pub(super) async fn local_title_names(&self, needed: bool) -> Arc<AliasMap> {
-        let Some(provider) = self.provider.filter(|_| needed) else {
-            return Arc::default();
-        };
-        let mut cache = self.aliases.lock().await;
-        if Instant::now() >= cache.0 {
-            let ttl = match tokio::task::spawn_blocking(provider).await {
-                Ok(Ok(names)) => {
-                    cache.1 = Arc::new(names);
-                    Duration::from_secs(600)
-                }
-                _ => {
-                    cache.1 = Arc::default();
-                    Duration::from_secs(10)
-                }
-            };
-            cache.0 = Instant::now() + ttl;
+        if needed {
+            self.checked_title_aliases().await.unwrap_or_default()
+        } else {
+            Arc::default()
         }
-        cache.1.clone()
+    }
+
+    pub(super) async fn checked_title_aliases(&self) -> Result<Arc<AliasMap>, String> {
+        self.aliases.read().await
+    }
+
+    pub(super) async fn title_rule_aliases(
+        &self,
+        edit: crate::domain::window_titles::TitleRuleEdit,
+    ) -> Result<Arc<AliasMap>, String> {
+        if matches!(edit, crate::domain::window_titles::TitleRuleEdit::Unblock) {
+            Ok(Arc::default())
+        } else {
+            self.checked_title_aliases().await
+        }
     }
 
     pub async fn load_today_summary(&self, locale: Locale) -> Result<crate::DaySummary, String> {
@@ -66,6 +66,17 @@ impl ActivityQueries {
 
     pub async fn icons(&self, keys: Vec<String>) -> Result<Vec<(String, Vec<u8>)>, String> {
         today::icons(self.pool.clone(), keys).await
+    }
+
+    pub async fn classification_app_usage(
+        &self,
+        last_sample: Option<i64>,
+    ) -> Result<
+        std::collections::BTreeMap<String, patina_activity_model::ClassificationAppUsage>,
+        String,
+    > {
+        super::classification_usage::load(&self.pool, unix_timestamp_millis_i64(), last_sample)
+            .await
     }
 
     pub async fn trends(
@@ -95,6 +106,23 @@ impl ActivityQueries {
         last: Option<i64>,
     ) -> Result<Vec<crate::domain::window_titles::TitleInterval>, String> {
         super::titles::intervals(self, range, app, title, locale, last).await
+    }
+
+    pub async fn blocked_titles(
+        &self,
+        locale: Locale,
+    ) -> Result<Vec<crate::domain::window_titles::BlockedTitle>, String> {
+        super::titles::rules::list(self, locale).await
+    }
+
+    pub async fn edit_title_rule(
+        &self,
+        app: &str,
+        title: &str,
+        edit: crate::domain::window_titles::TitleRuleEdit,
+    ) -> Result<(), String> {
+        let aliases = self.title_rule_aliases(edit).await?;
+        super::titles::rules::edit(self, app, title, edit, &aliases, &Default::default()).await
     }
 
     pub async fn history_source(

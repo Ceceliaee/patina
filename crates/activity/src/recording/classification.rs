@@ -22,7 +22,10 @@ impl Classification {
     }
 
     pub async fn edit_app(&self, exe: String, edit: crate::AppEdit) -> Result<(), ActivityError> {
-        let capture = matches!(edit, crate::AppEdit::CaptureTitles(_));
+        let capture = matches!(
+            edit,
+            crate::AppEdit::CaptureTitles(_) | crate::AppEdit::Name(_)
+        );
         let _guard = match &self.signals {
             Some(host) if capture => Some(host.projection().transition.lock().await),
             _ => None,

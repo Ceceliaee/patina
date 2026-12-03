@@ -4,6 +4,8 @@ use patina_activity::{open_database, ActivityQueries, Locale};
 use sqlx::SqlitePool;
 
 const MIN: i64 = 60_000;
+#[path = "title_usage/blocked.rs"]
+mod blocked;
 
 #[tokio::test]
 async fn persisted_continuity_groups_do_not_count_the_intervening_application() -> Result<(), Error>
