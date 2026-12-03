@@ -153,6 +153,7 @@ async fn impact(tx: &mut Tx<'_>, target: &Target) -> Result<Impact, crate::Activ
 async fn delete_apps(tx: &mut Tx<'_>, plan: &Impact) -> Result<(), sqlx::Error> {
     let keys = serde_json::json!(plan.members).to_string();
     for query in [
+        "DELETE FROM blocked_window_titles WHERE app IN (SELECT value FROM json_each(?))",
         "DELETE FROM session_title_samples WHERE session_id IN (SELECT id FROM sessions WHERE exe_name IN (SELECT value FROM json_each(?)))",
         "DELETE FROM sessions WHERE exe_name IN (SELECT value FROM json_each(?))",
         "DELETE FROM import_exact_sessions WHERE exe_name IN (SELECT value FROM json_each(?))",
@@ -325,6 +326,9 @@ mod tests {
             totals
         }
         let queries = crate::ActivityQueries::new(pool.clone());
+        pool.execute("INSERT INTO blocked_window_titles(app,title) VALUES ('editor.exe','Notes'),('viewer.exe','Notes')")
+            .await
+            .unwrap();
         assert_eq!(
             totals(&queries).await,
             [("editor.exe".into(), 120000), ("viewer.exe".into(), 60000)]
@@ -340,6 +344,11 @@ mod tests {
             .unwrap();
         let expected = [("viewer.exe".into(), 60000)];
         assert_eq!(totals(&queries).await, expected);
+        let rule_owners: Vec<String> = sqlx::query_scalar("SELECT app FROM blocked_window_titles")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rule_owners, ["viewer.exe"]);
         pool.close().await;
         let reopened = crate::open_database(&db).await.unwrap();
         assert_eq!(
@@ -381,9 +390,9 @@ mod tests {
                 .await
                 .unwrap();
             if upgrade {
-                // Recreate the preceding supported schema, whose only missing objects belong to v29.
+                // Reopen the v28 schema through the normal migration path.
                 pool.execute("DROP TRIGGER trg_named_start_closes_anonymous; DROP TABLE anonymous_activity_live_segments;
-                    DELETE FROM _sqlx_migrations WHERE version=29").await.unwrap();
+                    DROP TABLE blocked_window_titles; DELETE FROM _sqlx_migrations WHERE version >= 29").await.unwrap();
             }
             for reopen in [false, true] {
                 if reopen {

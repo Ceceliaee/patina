@@ -135,6 +135,17 @@ pub async fn has_anonymous_activity_schema(pool: &Pool<Sqlite>) -> Result<bool, 
         && trigger_count == 3)
 }
 
+pub async fn has_blocked_window_titles(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar(
+        "SELECT count(*) = 2 AND count(*) FILTER (WHERE type = 'TEXT' AND [notnull] = 1
+            AND ((name = 'app' AND pk = 1) OR (name = 'title' AND pk = 2))) = 2
+         FROM pragma_table_info('blocked_window_titles')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())
+}
+
 pub async fn has_anonymous_live_segments(pool: &Pool<Sqlite>) -> Result<bool, String> {
     sqlx::query_scalar("SELECT
         (SELECT count(*) = 1 AND sum(name = 'id' AND pk = 1 AND \"notnull\" = 1) = 1
@@ -476,10 +487,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::FOCUS_HISTORY_VERSION as usize
                 && has_recorded_process_extensions(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::RECORDED_PROCESS_EXTENSIONS_VERSION as usize
                 && has_anonymous_live_segments(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::ANONYMOUS_LIVE_SEGMENTS_VERSION as usize
+                && has_blocked_window_titles(pool).await?,
         ))
 }
 

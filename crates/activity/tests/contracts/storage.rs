@@ -111,7 +111,9 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     );
     assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
     assert!(request(R::ResumeAfterUpdate(Some("unexpected".into()))).is_err());
-    use patina_activity_model::views::preferences::{MainNavigation, MainSection};
+    use patina_activity_model::views::preferences::{
+        ClassificationAppSort, MainNavigation, MainSection,
+    };
     let navigation = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
     rt.block_on(
         sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes','[2,1,1]')")
@@ -140,9 +142,11 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         data_kind: patina_activity_model::SeriesKind::Web,
         sidebar_labels: true,
         hourly_by_category: true,
+        classification_app_sort: ClassificationAppSort::TotalUsage,
     };
     let titles = MainNavigation {
         data_view: patina_activity_model::views::preferences::DataView::Titles,
+        classification_app_sort: ClassificationAppSort::RecentlyUsed,
         ..history
     };
     rt.block_on(navigation.save_main_navigation(titles))?;
@@ -163,7 +167,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     );
     assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
     rt.block_on(
-        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_sidebar_labels')")
+        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_sidebar_labels','__ui_classification_app_sort')")
             .execute(&pool),
     )?;
     assert_eq!(

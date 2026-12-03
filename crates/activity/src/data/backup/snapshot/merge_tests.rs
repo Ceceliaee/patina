@@ -178,6 +178,8 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
     let outcome = AssertUnwindSafe(async {
     source.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(1,'Source','source.exe',1000,2000,1000);
         INSERT INTO session_title_samples(session_id,title,start_time,end_time) VALUES(1,'Source title',1000,2000);
+        INSERT INTO session_title_samples(session_id,title,start_time,end_time) VALUES(1,'',1500,2000);
+        INSERT INTO blocked_window_titles(app,title) VALUES('source.exe','Blocked title');
         INSERT INTO settings(key,value) VALUES('language','en-US');
         INSERT INTO icon_cache(exe_name,icon_base64,last_updated) VALUES('source.exe','icon',1);
         INSERT INTO import_batches(id,imported_at,source_name,source_kind,source_fingerprint,exact_session_count,hour_bucket_count) VALUES('batch',1,'file.csv','patina-csv','fingerprint',1,0);
@@ -228,6 +230,7 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         .unwrap();
     source.close().await;
     target.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration) VALUES(1,'Target','target.exe',10,20,10);
+        INSERT INTO blocked_window_titles(app,title) VALUES('target.exe','Blocked title');
         INSERT INTO settings(key,value) VALUES('language','zh-CN');
         CREATE TRIGGER reject_anonymous BEFORE INSERT ON anonymous_activity BEGIN SELECT RAISE(ABORT,'late merge failure'); END;").await.unwrap();
     let prepared = prepare_snapshot_backup(&archive, RestoreStrategy::Merge)
@@ -238,6 +241,11 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         .await
         .unwrap_err()
         .contains("late merge failure"));
+    let retained_rules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM blocked_window_titles")
+        .fetch_one(&target)
+        .await
+        .unwrap();
+    assert_eq!(retained_rules, 1);
     for table in [
         "session_title_samples",
         "tool_reminders",
@@ -263,6 +271,31 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
             .unwrap();
     }
     assert_eq!(count_table(&target, "sessions").await.unwrap(), 2);
+    let blocked: Vec<(String, String)> =
+        sqlx::query_as("SELECT app, title FROM blocked_window_titles ORDER BY app")
+            .fetch_all(&target)
+            .await
+            .unwrap();
+    assert_eq!(blocked, [
+        ("source.exe".into(), "Blocked title".into()),
+        ("target.exe".into(), "Blocked title".into()),
+    ]);
+    let samples = || {
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT start_time, title FROM session_title_samples ORDER BY start_time",
+        )
+        .fetch_all(&target)
+    };
+    assert_eq!(samples().await.unwrap(), [(1000, "Source title".into()), (1500, String::new())]);
+    target
+        .execute("UPDATE session_title_samples SET title='' WHERE start_time=1000")
+        .await
+        .unwrap();
+    let candidate = open_snapshot_pool(&prepared.db_path, false).await.unwrap();
+    restore::merge_snapshot_backup(candidate, &target)
+        .await
+        .unwrap();
+    assert_eq!(samples().await.unwrap(), [(1000, String::new()), (1500, String::new())]);
     let recurrence: String = sqlx::query_scalar("SELECT recurrence FROM tool_reminders JOIN tool_reminder_recurrences ON reminder_id=id WHERE label='Check'")
         .fetch_one(&target).await.unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&recurrence).unwrap(), serde_json::json!({"kind":"interval","minutes":30}));
@@ -270,7 +303,6 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
         .fetch_one(&target).await.unwrap();
     assert_eq!(anchor, 2000);
     for table in [
-        "session_title_samples",
         "tool_reminders",
         "tool_pomodoro_runs",
         "tool_daily_stats",

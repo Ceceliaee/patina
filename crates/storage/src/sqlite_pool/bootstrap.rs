@@ -105,6 +105,43 @@ mod tests {
     use sqlx::Executor;
 
     #[tokio::test]
+    async fn title_rule_upgrade_keeps_history_and_rules_are_exact_per_application() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let old = schema::tracker_migrations()
+            .into_iter()
+            .filter(|m| m.version < schema::BLOCKED_WINDOW_TITLES_VERSION)
+            .collect();
+        Migrator::new(InlineMigrationList(old))
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        pool.execute(
+            "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+            VALUES('Editor','editor.exe','Notes',0,20,20)",
+        )
+        .await
+        .unwrap();
+        super::super::prepare_pool_schema(&pool, Path::new(":memory:"))
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM blocked_window_titles")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        let rules = "INSERT OR IGNORE INTO blocked_window_titles(app,title) VALUES
+            ('editor.exe','Notes'),('editor.exe','notes'),('other.exe','Notes'),('editor.exe','Notes')";
+        pool.execute(rules).await.unwrap();
+        super::super::prepare_pool_schema(&pool, Path::new(":memory:"))
+            .await
+            .unwrap();
+        let result:(String,i64,i64) = sqlx::query_as("SELECT window_title,duration,(SELECT count(*) FROM blocked_window_titles) FROM sessions").fetch_one(&pool).await.unwrap();
+        assert_eq!(result, ("Notes".into(), 20, 3));
+    }
+
+    #[tokio::test]
     async fn migration_29_never_assigns_live_ownership_to_existing_anonymous_facts() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         let prefix = schema::tracker_migrations()

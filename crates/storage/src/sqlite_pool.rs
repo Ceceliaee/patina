@@ -11,7 +11,7 @@ pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_p
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::ANONYMOUS_LIVE_SEGMENTS_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::BLOCKED_WINDOW_TITLES_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
@@ -620,6 +620,7 @@ pub async fn has_web_favicon_cache_schema(pool: &Pool<Sqlite>) -> Result<bool, S
 
 async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let checks = [
+        schema_contracts::has_blocked_window_titles(pool).await?,
         schema_contracts::has_anonymous_live_segments(pool).await?,
         schema_contracts::has_recorded_process_extensions(pool).await?,
         schema_contracts::has_pomodoro_tasks_schema(pool).await?,

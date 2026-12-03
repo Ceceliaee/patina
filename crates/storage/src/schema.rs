@@ -48,6 +48,12 @@ pub const REMINDER_IDENTITY_MIGRATION_VERSION: i64 = 26;
 pub const FOCUS_HISTORY_VERSION: i64 = 27;
 pub const RECORDED_PROCESS_EXTENSIONS_VERSION: i64 = 28;
 pub const ANONYMOUS_LIVE_SEGMENTS_VERSION: i64 = 29;
+pub const BLOCKED_WINDOW_TITLES_VERSION: i64 = 30;
+pub const BLOCKED_WINDOW_TITLES_SQL: &str = "CREATE TABLE IF NOT EXISTS blocked_window_titles (
+    app TEXT NOT NULL CHECK(app <> ''),
+    title TEXT NOT NULL CHECK(title <> ''),
+    PRIMARY KEY(app, title)
+) WITHOUT ROWID;";
 pub const RECORDED_PROCESS_EXTENSIONS_SQL: &str = include_str!("recorded_process_extensions.sql");
 pub const REMINDER_IDENTITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS tool_reminder_identities (
@@ -1346,6 +1352,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: ANONYMOUS_LIVE_SEGMENTS_VERSION,
             description: "track anonymous segments pending a native boundary",
             sql: ANONYMOUS_LIVE_SEGMENTS_SQL,
+        },
+        Migration {
+            version: BLOCKED_WINDOW_TITLES_VERSION,
+            description: "store blocked window titles",
+            sql: BLOCKED_WINDOW_TITLES_SQL,
         },
     ]
 }

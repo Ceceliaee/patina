@@ -113,6 +113,10 @@ pub(crate) async fn merge_snapshot_backup(
     )
     .await;
     let history_result = repositories::tools::focus_history::for_backup(&candidate_pool).await;
+    let blocked_titles =
+        sqlx::query_as::<_, (String, String)>("SELECT app, title FROM blocked_window_titles")
+            .fetch_all(&candidate_pool)
+            .await;
     candidate_pool.close().await;
 
     let mut history = history_result?;
@@ -129,6 +133,16 @@ pub(crate) async fn merge_snapshot_backup(
         .map_err(|error| format!("failed to start snapshot merge transaction: {error}"))?;
     repositories::tools::focus_history::detach_existing_tasks(&mut tx, &mut history).await?;
     merge_backup_records_in_tx(&mut tx, &records).await?;
+    for (app, title) in blocked_titles.map_err(|e| format!("read blocked titles: {e}"))? {
+        sqlx::query(
+            "INSERT INTO blocked_window_titles(app, title) VALUES (?, ?) ON CONFLICT(app, title) DO NOTHING",
+        )
+        .bind(app)
+        .bind(title)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("restore blocked titles: {e}"))?;
+    }
     repositories::tools::focus_history::restore(&mut tx, &history).await?;
     crate::data::repositories::tools::merge_activity_reminder_rules(&mut tx, &activity_rules)
         .await?;
