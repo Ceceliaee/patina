@@ -41,6 +41,7 @@ pub struct Dropdown<T: Copy + Eq + 'static> {
     colors: Palette,
     disabled: bool,
     icon: Option<(Icon, bool)>,
+    tooltip: bool,
     trigger_size: Option<ControlSize>,
     value_font_size: Pixels,
     value_font_weight: FontWeight,
@@ -87,6 +88,7 @@ impl<T: Copy + Eq> Dropdown<T> {
             colors,
             disabled: false,
             icon: None,
+            tooltip: false,
             trigger_size: None,
             value_font_size: px(12.),
             value_font_weight: FontWeight::BOLD,
@@ -110,6 +112,11 @@ impl<T: Copy + Eq> Dropdown<T> {
 
     pub fn trigger_size(mut self, size: ControlSize) -> Self {
         self.trigger_size = Some(size);
+        self
+    }
+
+    pub fn with_tooltip(mut self) -> Self {
+        self.tooltip = true;
         self
     }
 
@@ -394,6 +401,9 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             .aria_label(self.label.clone())
             .aria_value(value)
             .aria_expanded(open)
+            .when(self.tooltip && !open, |d| {
+                crate::with_text_tooltip(d, self.label.clone(), c)
+            })
             .track_focus(&focus.tab_stop(true))
             .on_a11y_action(AccessibleAction::Expand, {
                 let toggle = toggle.clone();

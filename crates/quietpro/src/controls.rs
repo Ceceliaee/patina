@@ -15,6 +15,7 @@ pub(super) mod hourly_chart;
 pub(super) mod icon_control;
 pub(super) mod metric_group;
 pub(super) mod navigation_item;
+pub(super) mod scrollbar;
 pub(super) mod search_input;
 pub(super) mod segmented;
 pub(super) mod slide_switch;

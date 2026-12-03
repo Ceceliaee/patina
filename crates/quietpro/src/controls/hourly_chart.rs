@@ -1,6 +1,6 @@
 use crate::{
     HOURLY_AXIS_GAP, HOURLY_BAR_TOP_RADIUS, HOURLY_BAR_WIDTH, Palette, dot_pattern,
-    layout::{CHART_TOOLTIP_WIDTH, chart_axis_labels},
+    layout::{CHART_TOOLTIP_WIDTH, chart_axis_labels, popover_scroll_body},
     tooltip_surface,
 };
 use gpui_kit::base::TestSupportExt;
@@ -112,8 +112,8 @@ impl ChartState {
             key @ ("up" | "down") if self.hovered.or(self.focused) == Some(hour) => {
                 let offset = self.scroll.offset();
                 let delta = if key == "up" { 32. } else { -32. };
-                self.scroll
-                    .set_offset(point(offset.x, offset.y + px(delta)));
+                let next = (offset.y + px(delta)).clamp(-self.scroll.max_offset().y, px(0.));
+                self.scroll.set_offset(point(offset.x, next));
             }
             _ => return,
         }
@@ -144,6 +144,21 @@ impl RenderOnce for HourlyChart {
             }
             if bar.fraction > 0. && active == Some(hour) {
                 let hover = state.clone();
+                let details = popover_scroll_body("hour-tooltip-scroll")
+                    .gap(px(4.))
+                    .track_scroll(&state.read(cx).scroll)
+                    .child(bar.label)
+                    .children(bar.segments.iter().rev().enumerate().map(|(index, s)| {
+                        div()
+                            .id(("hour-tooltip-row", index))
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(div().flex_none().size(px(6.)).rounded_full().bg(s.color))
+                            .child(div().flex_1().min_w_0().child(s.label.clone()))
+                            .child(s.value.clone())
+                    }));
                 let surface = tooltip_surface(c)
                     .id(self.tooltip_id)
                     .test_support()
@@ -153,20 +168,9 @@ impl RenderOnce for HourlyChart {
                     .w_full()
                     .min_h_0()
                     .max_h(px(180.))
-                    .overflow_y_scroll()
-                    .track_scroll(&state.read(cx).scroll)
+                    .occlude()
                     .on_hover(move |over, _, cx| hover.update(cx, |s, cx| s.hover(hour, *over, cx)))
-                    .child(bar.label)
-                    .children(bar.segments.iter().rev().map(|s| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .mt(px(4.))
-                            .child(div().flex_none().size(px(6.)).rounded_full().bg(s.color))
-                            .child(div().flex_1().min_w_0().child(s.label.clone()))
-                            .child(s.value.clone())
-                    }));
+                    .child(details);
                 tooltip = Some(
                     div()
                         .absolute()

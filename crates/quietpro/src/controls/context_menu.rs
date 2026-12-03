@@ -1,5 +1,5 @@
 use crate::Palette;
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{base::TestSupportExt, prelude::*, *};
 
 pub const MENU_FRAME_INSET: f32 = 5.;
 const FRAME_RADIUS: f32 = 16.;
@@ -90,7 +90,11 @@ pub fn menu_surface(
         .text_size(px(12.))
         .gap_0()
         .occlude()
-        .child(surface(FRAME_RADIUS, 0., colors.border))
+        .child(
+            surface(FRAME_RADIUS, 0., colors.border)
+                .id("menu-frame")
+                .test_support(),
+        )
         .child(surface(FRAME_RADIUS, 1., colors.panel))
         .on_any_mouse_down(|_, win, cx| {
             win.prevent_default();

@@ -1,7 +1,7 @@
 use crate::{Palette, continuous_corner_layer};
 use gpui_kit::{base::TestSupportExt, prelude::*, *};
 
-const ROW_HEIGHT: f32 = 48.;
+pub const DISTRIBUTION_ROW_HEIGHT: f32 = 48.;
 const ROW_RADIUS: f32 = 12.;
 
 pub struct DistributionValue {
@@ -55,7 +55,7 @@ pub fn distribution_row(
         .flex_none()
         .w_full()
         .min_w_0()
-        .h(px(ROW_HEIGHT))
+        .h(px(DISTRIBUTION_ROW_HEIGHT))
         .px(px(8.))
         .pt(px(8.))
         .text_color(transparent_black())

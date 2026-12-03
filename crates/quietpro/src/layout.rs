@@ -113,6 +113,17 @@ pub fn content_card(border: Rgba, fill: Rgba) -> Div {
         .flex_col()
         .p(px(CONTENT_INSET) + px(1.))
 }
+
+pub fn popover_scroll_body(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+}
+
 pub fn page_title_row(name: String, icon: crate::Icon, c: crate::Palette) -> Div {
     continuous_frame(px(16.), c.border, c.panel)
         .flex_row()

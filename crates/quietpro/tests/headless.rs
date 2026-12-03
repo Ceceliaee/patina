@@ -7,6 +7,11 @@ use gpui_kit::{
 };
 use quietpro::{Icon, IconControl, Palette, text_button};
 
+#[path = "headless/hourly_tooltip.rs"]
+mod hourly_tooltip;
+#[path = "headless/ranking_scrollbar.rs"]
+mod ranking_scrollbar;
+
 struct SecretField(gpui_kit::Entity<gpui_kit::base::input::InputState>);
 
 impl Render for SecretField {
