@@ -18,6 +18,25 @@ fn version(text: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn split_last_part(title: &str) -> Option<(&str, &str)> {
+    let (i, sep) = title.char_indices().rev().find(|&(i, c)| match c {
+        '|' | '｜' | '—' | '–' => true,
+        '-' => {
+            title[..i].ends_with(char::is_whitespace)
+                && title[i + 1..].starts_with(char::is_whitespace)
+        }
+        _ => false,
+    })?;
+    Some((title[..i].trim_end(), title[i + sep.len_utf8()..].trim()))
+}
+
+/// Only these complete prefixes can be produced by removing trailing application names.
+pub fn title_prefixes(raw: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(raw.trim()), |title| {
+        split_last_part(title).map(|(head, _)| head)
+    })
+}
+
 impl TitleNames {
     pub fn new(exe: &str, recorded: &str, custom: Option<&str>) -> Self {
         Self::with_aliases(exe, recorded, custom, &[])
@@ -54,20 +73,13 @@ impl TitleNames {
             if self.identifies(title) {
                 return None;
             }
-            let Some((i, sep)) = title.char_indices().rev().find(|&(i, c)| match c {
-                '|' | '｜' | '—' | '–' => true,
-                '-' => {
-                    title[..i].ends_with(char::is_whitespace)
-                        && title[i + 1..].starts_with(char::is_whitespace)
-                }
-                _ => false,
-            }) else {
+            let Some((head, tail)) = split_last_part(title) else {
                 break;
             };
-            if !self.identifies(title[i + sep.len_utf8()..].trim()) {
+            if !self.identifies(tail) {
                 break;
             }
-            title = title[..i].trim_end();
+            title = head;
         }
         (!title.is_empty()).then_some(title)
     }
@@ -136,6 +148,23 @@ pub struct TitleInterval {
     pub source: String,
     pub duration: i64,
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedTitle {
+    pub app: String,
+    pub name: String,
+    pub title: String,
+    pub has_records: bool,
+    pub captures_titles: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TitleRuleEdit {
+    Block { clear_history: bool },
+    Unblock,
+    ClearHistory,
+    ClearHistoryAndDisableAppTitles,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TitleUsage {
     pub app: String,

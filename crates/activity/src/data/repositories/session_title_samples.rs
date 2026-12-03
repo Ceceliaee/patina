@@ -30,31 +30,26 @@ pub async fn insert_missing_for_restore(
 ) -> Result<(), String> {
     for sample in title_samples {
         let title = sample.title.trim();
-        if title.is_empty() {
-            continue;
-        }
         let Some(restored_session_id) = session_id_map.get(&sample.session_id).copied() else {
             continue;
         };
 
+        // A cleared sample still ends the preceding title. Keep the target's
+        // observation when a cleared and a named sample share that boundary.
         sqlx::query(
             "INSERT INTO session_title_samples (session_id, title, start_time, end_time)
-             SELECT ?, ?, ?, ?
+             SELECT ?1, ?2, ?3, ?4
              WHERE NOT EXISTS (
                  SELECT 1
                  FROM session_title_samples
-                 WHERE session_id = ?
-                   AND title = ?
-                   AND start_time = ?
+                 WHERE session_id = ?1 AND start_time = ?3
+                   AND (title = ?2 OR title = '' OR ?2 = '')
                )",
         )
         .bind(restored_session_id)
         .bind(title)
         .bind(sample.start_time)
         .bind(sample.end_time)
-        .bind(restored_session_id)
-        .bind(title)
-        .bind(sample.start_time)
         .execute(&mut **tx)
         .await
         .map_err(|error| format!("failed to merge restore title samples: {error}"))?;

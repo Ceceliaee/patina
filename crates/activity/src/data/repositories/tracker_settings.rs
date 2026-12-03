@@ -72,6 +72,48 @@ pub async fn load_capture_window_title_setting_for_app(
         .unwrap_or(true))
 }
 
+pub(crate) async fn app_title_policy(
+    pool: &Pool<Sqlite>,
+    exe_name: &str,
+) -> Result<crate::engine::tracking::title_policy::AppTitlePolicy, String> {
+    use crate::engine::tracking::title_policy::{AppTitlePolicy, BlockedTitles};
+    let capture = load_capture_window_title_setting_for_app(pool, exe_name)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut policy = AppTitlePolicy {
+        capture,
+        blocked: None,
+    };
+    if !capture {
+        return Ok(policy);
+    }
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let any: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM blocked_window_titles)")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if any {
+        let mapping =
+            super::classification_settings::load_classification_snapshot(&mut *tx).await?;
+        let owner = mapping.app_owner(exe_name);
+        let titles: Vec<String> =
+            sqlx::query_scalar("SELECT title FROM blocked_window_titles WHERE app=?")
+                .bind(owner)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        if !titles.is_empty() {
+            let exe = crate::domain::classification::canonical_exe(exe_name);
+            policy.blocked = Some(BlockedTitles {
+                titles: titles.into_iter().collect(),
+                custom_name: mapping.app_appearance(&exe).0.map(str::to_owned),
+            });
+        }
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(policy)
+}
+
 pub async fn load_tracking_enabled_setting_for_app(
     pool: &Pool<Sqlite>,
     exe_name: &str,

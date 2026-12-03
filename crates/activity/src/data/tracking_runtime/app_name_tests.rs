@@ -65,24 +65,51 @@ async fn pending_name_cannot_cross_restore_even_with_identical_row_identity() {
         .unwrap()
         .unwrap();
     let new_pool = pool().await;
+    assert_eq!(store.pending_session_names(), BTreeSet::from([1]));
     *current.lock().unwrap() = new_pool.clone();
     old_pool.close().await;
+    assert!(store.pending_session_names().is_empty());
     let new_name = store
         .start_session("a.exe", "", 100, 100)
         .await
         .unwrap()
         .unwrap();
     assert!(!old_name("Old database".into()).await.unwrap());
+    assert_eq!(store.pending_session_names(), BTreeSet::from([1]));
     assert!(!store.take_session_name_changed());
     assert_eq!(
         store.load_active_session().await.unwrap().unwrap().app_name,
         ""
     );
     assert!(new_name("New database".into()).await.unwrap());
+    assert!(store.pending_session_names().is_empty());
     assert!(store.take_session_name_changed());
     assert_eq!(
         store.load_active_session().await.unwrap().unwrap().app_name,
         "New database"
     );
     new_pool.close().await;
+}
+
+#[tokio::test]
+async fn dropping_a_name_lookup_leaves_its_session_name_known_to_be_empty() {
+    let pool = pool().await;
+    let store = TrackingRuntimeDataStore::new(pool.clone());
+    let name = store
+        .start_session("a.exe", "", 100, 100)
+        .await
+        .unwrap()
+        .unwrap();
+    let active = store.load_active_session().await.unwrap().unwrap();
+    assert!(store.pending_session_names().contains(&active.id));
+    drop(name);
+    assert!(store.pending_session_names().is_empty());
+    assert!(store
+        .load_active_session()
+        .await
+        .unwrap()
+        .unwrap()
+        .app_name
+        .is_empty());
+    pool.close().await;
 }

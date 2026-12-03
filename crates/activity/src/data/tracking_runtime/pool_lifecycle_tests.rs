@@ -130,10 +130,13 @@ async fn tracking_runtime_store_and_watchdog_clone_follow_registered_pool_replac
         .load_tracking_enabled_setting_for_app("editor.exe")
         .await
         .unwrap());
-    assert!(!tracker
-        .load_capture_window_title_setting_for_app("editor.exe")
-        .await
-        .unwrap());
+    assert!(
+        !tracker
+            .load_app_title_policy("editor.exe")
+            .await
+            .unwrap()
+            .capture
+    );
     assert_eq!(
         tracker_settings::load_tracker_timestamp(&replacement, TRACKER_LAST_HEARTBEAT_KEY)
             .await

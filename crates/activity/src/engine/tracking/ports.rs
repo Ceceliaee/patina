@@ -58,10 +58,10 @@ pub trait TrackingDataStore: Send + Sync {
     ) -> TrackingDataFuture<'_, bool>;
     fn load_timeline_merge_gap_secs(&self, default_value: u64) -> TrackingDataFuture<'_, u64>;
     fn load_idle_timeout_secs(&self, default_value: u64) -> TrackingDataFuture<'_, u64>;
-    fn load_capture_window_title_setting_for_app<'a>(
+    fn load_app_title_policy<'a>(
         &'a self,
         exe_name: &'a str,
-    ) -> TrackingDataFuture<'a, bool>;
+    ) -> TrackingDataFuture<'a, super::title_policy::AppTitlePolicy>;
     fn load_tracking_enabled_setting_for_app<'a>(
         &'a self,
         exe_name: &'a str,
@@ -90,5 +90,6 @@ pub trait TrackingDataStore: Send + Sync {
         continuity_group_start_time: i64,
     ) -> TrackingDataFuture<'a, Option<SessionNameWrite>>;
     fn take_session_name_changed(&self) -> bool;
+    fn pending_session_names(&self) -> std::collections::BTreeSet<i64>;
     fn read_icon_cache<'a>(&'a self, exe_name: &'a str) -> TrackingDataFuture<'a, IconCacheRead>;
 }

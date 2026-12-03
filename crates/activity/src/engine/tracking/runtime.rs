@@ -113,6 +113,8 @@ pub async fn run<H: TrackingHost>(
         }
         let window_info = poll_outcome.window.clone();
         let now_ms = now_ms();
+        // A name confirmed after this snapshot is either published below or still pending for this tick.
+        let pending_names = data.pending_session_names();
         snapshot_projection::publish_resolved_names(&app, data.as_ref(), now_ms).await;
         if let Some(clock_reversed) =
             loop_state::seal_stale_sample(&app, data.as_ref(), &health_state, now_ms).await?
@@ -136,11 +138,26 @@ pub async fn run<H: TrackingHost>(
         )
         .await;
         health_state.progress.enter(watchdog::TrackingStage::Policy);
+        let active_session = snapshot_state
+            .snapshot()
+            .and_then(|s| s.active_session)
+            .filter(|s| s.exe_name.eq_ignore_ascii_case(&window_info.exe_name));
+        let session_name = match &active_session {
+            Some(s) if !s.app_name.is_empty() || !pending_names.contains(&s.id) => {
+                Some(s.app_name.as_str())
+            }
+            None if window_info.process_path.is_empty()
+                && window_info.app_user_model_id.is_empty() =>
+            {
+                Some("")
+            }
+            _ => None,
+        };
         let (tracking_state, next_sustained_participation_state) = load_tracking_loop_state(
             data.as_ref(),
             pause_state,
             title_state,
-            &window_info,
+            (&window_info, session_name),
             now_ms,
             &sustained_participation_state,
             &mut settings_cache,

@@ -6,8 +6,9 @@ use crate::engine::tracking::ports::{
 };
 use futures_util::future::BoxFuture;
 use sqlx::{Pool, Sqlite};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 pub type TrackingRuntimeDataError = sqlx::Error;
 
@@ -32,6 +33,12 @@ pub struct TrackingRuntimeDataStore {
     source: TrackingPoolSource,
     icon_changed: Arc<dyn Fn(&str) + Send + Sync>,
     session_name_changed: Arc<AtomicBool>,
+    pending_names: Arc<Mutex<Vec<Weak<PendingSessionName>>>>,
+}
+
+struct PendingSessionName {
+    pool: Pool<Sqlite>,
+    session_id: i64,
 }
 
 impl TrackingRuntimeDataStore {
@@ -39,6 +46,7 @@ impl TrackingRuntimeDataStore {
     pub fn new(pool: Pool<Sqlite>) -> Self {
         Self {
             session_name_changed: Arc::new(AtomicBool::new(false)),
+            pending_names: Arc::default(),
             icon_changed: Arc::new(|_| {}),
             source: Arc::new(move || {
                 let pool = pool.clone();
@@ -85,14 +93,6 @@ impl TrackingRuntimeDataStore {
         default_idle_timeout_secs: u64,
     ) -> Result<u64, TrackingRuntimeDataError> {
         tracker_settings::load_idle_timeout_secs(&self.pool().await?, default_idle_timeout_secs)
-            .await
-    }
-
-    pub async fn load_capture_window_title_setting_for_app(
-        &self,
-        exe_name: &str,
-    ) -> Result<bool, TrackingRuntimeDataError> {
-        tracker_settings::load_capture_window_title_setting_for_app(&self.pool().await?, exe_name)
             .await
     }
 
@@ -192,6 +192,7 @@ pub(crate) async fn shared_from_provider(
     source().await?;
     Ok(Arc::new(TrackingRuntimeDataStore {
         session_name_changed: Arc::new(AtomicBool::new(false)),
+        pending_names: Arc::default(),
         source,
         icon_changed,
     }))
@@ -313,12 +314,13 @@ impl TrackingDataStore for TrackingRuntimeDataStore {
         })
     }
 
-    fn load_capture_window_title_setting_for_app<'a>(
+    fn load_app_title_policy<'a>(
         &'a self,
         exe_name: &'a str,
-    ) -> TrackingDataFuture<'a, bool> {
+    ) -> TrackingDataFuture<'a, crate::engine::tracking::title_policy::AppTitlePolicy> {
         Box::pin(async move {
-            TrackingRuntimeDataStore::load_capture_window_title_setting_for_app(self, exe_name)
+            let pool = self.pool().await.map_err(tracking_data_error)?;
+            tracker_settings::app_title_policy(&pool, exe_name)
                 .await
                 .map_err(tracking_data_error)
         })
@@ -421,12 +423,22 @@ impl TrackingDataStore for TrackingRuntimeDataStore {
             };
             let exe_name = exe_name.to_owned();
             let changed = self.session_name_changed.clone();
+            let pending = Arc::new(PendingSessionName { pool, session_id });
+            {
+                let mut names = self.pending_names.lock().unwrap_or_else(|e| e.into_inner());
+                names.retain(|name| name.strong_count() > 0);
+                names.push(Arc::downgrade(&pending));
+            }
             // Capture the insertion pool, not the replaceable pool source. Late
             // metadata from before restore must never write into the new database.
             let confirm: SessionNameWrite = Box::new(move |name| {
                 Box::pin(async move {
                     let updated = sessions::fill_session_name(
-                        &pool, session_id, &exe_name, start_time, &name,
+                        &pending.pool,
+                        pending.session_id,
+                        &exe_name,
+                        start_time,
+                        &name,
                     )
                     .await
                     .map_err(tracking_data_error)?;
@@ -442,6 +454,17 @@ impl TrackingDataStore for TrackingRuntimeDataStore {
 
     fn take_session_name_changed(&self) -> bool {
         self.session_name_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn pending_session_names(&self) -> BTreeSet<i64> {
+        self.pending_names
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|name| !name.pool.is_closed())
+            .map(|name| name.session_id)
+            .collect()
     }
 
     fn read_icon_cache<'a>(&'a self, exe_name: &'a str) -> TrackingDataFuture<'a, IconCacheRead> {

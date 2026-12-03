@@ -4,8 +4,8 @@ use crate::platform::windows::foreground::WindowInfo;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{Mutex, MutexGuard};
 
-#[derive(Debug)]
 pub struct TitleRecordingRuntimeState {
+    pub(crate) aliases: std::sync::Arc<crate::platform::title_aliases::LocalTitleAliases>,
     enabled: AtomicBool,
     override_generation: AtomicU64,
     update_lock: Mutex<()>,
@@ -16,6 +16,9 @@ pub struct TitleRecordingRuntimeState {
 impl Default for TitleRecordingRuntimeState {
     fn default() -> Self {
         Self {
+            aliases: std::sync::Arc::new(crate::platform::title_aliases::LocalTitleAliases::new(
+                crate::platform::windows::native_probe::title_aliases,
+            )),
             enabled: AtomicBool::new(true),
             override_generation: AtomicU64::new(0),
             update_lock: Mutex::new(()),

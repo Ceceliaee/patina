@@ -99,11 +99,11 @@ struct CachedTrackingSettings {
     sustained_participation_secs: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct CachedCaptureWindowTitleSetting {
     loaded_at_ms: i64,
     last_accessed_at_ms: i64,
-    capture_window_title: bool,
+    policy: super::super::title_policy::AppTitlePolicy,
 }
 
 pub(super) async fn persist_tracker_runtime_timestamps(
@@ -156,7 +156,7 @@ pub(super) async fn load_tracking_loop_state(
     data: &dyn TrackingDataStore,
     pause_state: &TrackingPauseRuntimeState,
     title_state: &TitleRecordingRuntimeState,
-    window_info: &tracker::WindowInfo,
+    (window_info, recorded_name): (&tracker::WindowInfo, Option<&str>),
     now_ms: i64,
     previous_state: &SustainedParticipationRuntimeState,
     settings_cache: &mut TrackingSettingsCache,
@@ -179,6 +179,14 @@ pub(super) async fn load_tracking_loop_state(
                 &window_info.exe_name,
                 now_ms,
                 title_state.override_generation(),
+                |policy| {
+                    policy.permits(
+                        &window_info.exe_name,
+                        &window_info.title,
+                        recorded_name,
+                        &title_state.aliases,
+                    )
+                },
             )
             .await;
 
@@ -360,20 +368,18 @@ impl TrackingSettingsCache {
         exe_name: &str,
         now_ms: i64,
         override_generation: u64,
+        permits: impl FnOnce(&super::super::title_policy::AppTitlePolicy) -> bool,
     ) -> bool {
         self.sync_policy_generation(override_generation);
         let exe_key = exe_name.trim().to_ascii_lowercase();
         if let Some(cached) = self.capture_window_title_by_exe.get_mut(&exe_key) {
             if setting_is_fresh(cached.loaded_at_ms, now_ms) {
                 cached.last_accessed_at_ms = now_ms;
-                return cached.capture_window_title;
+                return permits(&cached.policy);
             }
         }
 
-        let capture_window_title = match data
-            .load_capture_window_title_setting_for_app(exe_name)
-            .await
-        {
+        let policy = match data.load_app_title_policy(exe_name).await {
             Ok(value) => value,
             Err(error) => {
                 log_tracker_error(format!(
@@ -384,12 +390,13 @@ impl TrackingSettingsCache {
             }
         };
 
+        let capture_window_title = permits(&policy);
         self.capture_window_title_by_exe.insert(
             exe_key,
             CachedCaptureWindowTitleSetting {
                 loaded_at_ms: now_ms,
                 last_accessed_at_ms: now_ms,
-                capture_window_title,
+                policy,
             },
         );
         self.cleanup_capture_window_title_cache(now_ms);
@@ -606,7 +613,98 @@ mod tests {
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use sqlx::Executor;
 
-    use crate::data::baseline_test_pool as setup_test_db;
+    async fn setup_test_db() -> sqlx::SqlitePool {
+        crate::data::test_pool(&[
+            db_schema::CURRENT_BASELINE_SCHEMA_SQL,
+            db_schema::BLOCKED_WINDOW_TITLES_SQL,
+        ])
+        .await
+    }
+
+    #[tokio::test]
+    async fn blocking_one_title_keeps_native_time_and_other_title_runs() {
+        use crate::engine::tracking::{
+            active_session::start_session_for_transition, test_fixtures::make_window,
+            transition::apply_window_transition_with_title_policy,
+        };
+        use crate::platform::title_aliases::LocalTitleAliases;
+        let pool = setup_test_db().await;
+        pool.execute(
+            "INSERT INTO settings(key,value) VALUES('__app_link::helper.exe','editor.exe');
+                      INSERT INTO blocked_window_titles(app,title) VALUES('editor.exe','Private');",
+        )
+        .await
+        .unwrap();
+        let data = TrackingRuntimeDataStore::new(pool.clone());
+        let pause = TrackingPauseRuntimeState::default();
+        let mut titles = TitleRecordingRuntimeState::default();
+        titles.aliases = std::sync::Arc::new(LocalTitleAliases::new(|| {
+            Ok([("helper.exe".into(), vec!["Local Editor".into()])]
+                .into_iter()
+                .collect())
+        }));
+        titles.aliases.read().await.unwrap();
+        let mut cache = TrackingSettingsCache::default();
+        let mut previous = None;
+        for (time, exe, raw, expected) in [
+            (1000, "helper.exe", "Notes", true),
+            (2000, "helper.exe", "Private - Local Editor 2.1", false),
+            (3000, "helper.exe", "Private - Workspace", true),
+            (4000, "helper.exe", "Private", false),
+            (5000, "other.exe", "Private", true),
+        ] {
+            let window = make_window(&[("exe_name", exe), ("title", raw), ("process_path", "")]);
+            let (state, _) = load_tracking_loop_state(
+                &data,
+                &pause,
+                &titles,
+                (&window, Some("")),
+                time,
+                &SustainedParticipationRuntimeState::default(),
+                &mut cache,
+            )
+            .await;
+            assert_eq!(state.capture_window_title, expected, "{exe}: {raw}");
+            apply_window_transition_with_title_policy(
+                &data,
+                previous.as_ref(),
+                &window,
+                time,
+                time,
+                state.capture_window_title,
+                start_session_for_transition,
+            )
+            .await
+            .unwrap();
+            let tail: String =
+                sqlx::query_scalar("SELECT window_title FROM sessions WHERE end_time IS NULL")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(tail, if expected { raw } else { "" });
+            previous = Some(window);
+        }
+        data.end_active_sessions(6000).await.unwrap();
+        let samples: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT title,start_time,end_time FROM session_title_samples ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            samples,
+            vec![
+                ("Notes".into(), 1000, 2000),
+                ("Private - Workspace".into(), 3000, 4000),
+                ("Private".into(), 5000, 6000)
+            ]
+        );
+        let total: i64 = sqlx::query_scalar("SELECT SUM(duration) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(total, 5000);
+    }
 
     #[tokio::test]
     async fn restored_pause_read_failure_is_safe_and_retries_without_waiting() {
@@ -711,7 +809,7 @@ mod tests {
             &data,
             &TrackingPauseRuntimeState::default(),
             &TitleRecordingRuntimeState::default(),
-            &window,
+            (&window, None),
             1_000_000,
             &previous,
             &mut TrackingSettingsCache::default(),
@@ -793,7 +891,8 @@ mod tests {
         );
         assert!(
             cache
-                .load_capture_window_title_setting(&data, "Code.exe", 90_000, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 90_000, 0, |policy| policy
+                    .capture)
                 .await
         );
         tracker_settings::save_setting_value(&pool, "idle_timeout_secs", "240")
@@ -811,7 +910,9 @@ mod tests {
             .await
             .sustained_participation_secs;
         let titles = cache
-            .load_capture_window_title_setting(&data, "Code.exe", 40_000, 0)
+            .load_capture_window_title_setting(&data, "Code.exe", 40_000, 0, |policy| {
+                policy.capture
+            })
             .await;
         pool.close().await;
         assert_eq!((idle, titles), (240, false));
@@ -832,7 +933,8 @@ mod tests {
             .unwrap();
             assert_eq!(
                 cache
-                    .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0)
+                    .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0, |policy| policy
+                        .capture)
                     .await,
                 allowed
             );
@@ -840,13 +942,17 @@ mod tests {
                 .await
                 .unwrap();
             let during = cache
-                .load_capture_window_title_setting(&data, "Code.exe", 7_000, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 7_000, 0, |policy| {
+                    policy.capture
+                })
                 .await;
             pool.execute("ALTER TABLE inaccessible_settings RENAME TO settings")
                 .await
                 .unwrap();
             let recovered = cache
-                .load_capture_window_title_setting(&data, "Code.exe", 7_001, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 7_001, 0, |policy| {
+                    policy.capture
+                })
                 .await;
             assert_eq!((during, recovered), (false, allowed));
         }
@@ -861,14 +967,16 @@ mod tests {
 
         assert!(
             cache
-                .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0, |policy| policy
+                    .capture)
                 .await
         );
         assert_eq!(cache.capture_window_title_by_exe.len(), 1);
 
         assert!(
             cache
-                .load_capture_window_title_setting(&data, "Code.exe", 7_000, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 7_000, 0, |policy| policy
+                    .capture)
                 .await
         );
 
@@ -895,6 +1003,7 @@ mod tests {
                     &format!("App{index}.exe"),
                     1_000 + index as i64,
                     0,
+                    |policy| policy.capture,
                 )
                 .await;
         }
@@ -913,7 +1022,8 @@ mod tests {
         let mut cache = TrackingSettingsCache::default();
         assert!(
             cache
-                .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0)
+                .load_capture_window_title_setting(&data, "Code.exe", 1_000, 0, |policy| policy
+                    .capture)
                 .await
         );
 
@@ -927,7 +1037,8 @@ mod tests {
 
         assert!(
             !cache
-                .load_capture_window_title_setting(&data, "Code.exe", 1_001, 1)
+                .load_capture_window_title_setting(&data, "Code.exe", 1_001, 1, |policy| policy
+                    .capture)
                 .await
         );
     }
@@ -1204,7 +1315,7 @@ mod tests {
                 &data,
                 &pause,
                 &titles,
-                &window,
+                (&window, None),
                 1000 + step,
                 &SustainedParticipationRuntimeState::default(),
                 &mut cache,
@@ -1287,7 +1398,7 @@ mod tests {
             &data,
             &pause_state,
             &title_state,
-            &window,
+            (&window, None),
             1_000,
             &SustainedParticipationRuntimeState::default(),
             &mut cache,
@@ -1331,7 +1442,7 @@ mod tests {
             &data,
             &pause_state,
             &title_state,
-            &window,
+            (&window, None),
             1_000,
             &SustainedParticipationRuntimeState::default(),
             &mut cache,
@@ -1367,7 +1478,7 @@ mod tests {
             &data,
             &pause_state,
             &title_state,
-            &window,
+            (&window, None),
             1_000,
             &SustainedParticipationRuntimeState::default(),
             &mut cache,
