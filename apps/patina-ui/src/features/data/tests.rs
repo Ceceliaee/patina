@@ -316,10 +316,14 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
                 first.size.width > px(3.) && first.size.height > px(3.),
                 "{first:?}"
             );
-            assert!(
-                (first.size.width - first.size.height).abs() < px(1.),
-                "{width} at {scale}x: {first:?}"
-            );
+            for cell in [first, neighbor, last] {
+                // GPUI snaps each edge of the square to the device pixel grid.
+                let physical = cell.size.to_device_pixels(scale);
+                assert!(
+                    physical.width.0.abs_diff(physical.height.0) <= 1,
+                    "{width} at {scale}x: {cell:?}"
+                );
+            }
             assert!(
                 last.origin.x - first.origin.x > px(300.),
                 "{first:?} {last:?}"
