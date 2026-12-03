@@ -302,11 +302,15 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             PostMessageW(Some(tray), WM_COMMAND, WPARAM(2), LPARAM(0))?;
         }
         wait_observed("installed host clean shutdown", || {
-            if process::executable_path(pid).is_none() {
-                Ok(())
-            } else {
-                Err("active".into())
+            if process::executable_path(pid).is_some() {
+                return Err("host is still active".into());
             }
+            fs::OpenOptions::new()
+                .write(true)
+                .share_mode(0)
+                .open(&application)
+                .map(drop)
+                .map_err(|e| format!("installed executable is still in use: {e}"))
         })?;
         assert_eq!(sample(&database)?, upgraded_sample);
         Ok(())

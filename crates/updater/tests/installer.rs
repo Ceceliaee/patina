@@ -11,11 +11,15 @@ use std::{
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 type Error = Box<dyn std::error::Error>;
 
+#[track_caller]
 fn run(command: &mut Command) -> Result<Output, Error> {
     let output = command.creation_flags(0x08000000).output()?;
     assert!(
         output.status.success(),
-        "{}\n{}",
+        "{:?} {:?} exited with {}\n{}\n{}",
+        command.get_program(),
+        command.get_args().collect::<Vec<_>>(),
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
