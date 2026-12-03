@@ -219,13 +219,21 @@ fn reveal_control(hwnd: HWND, el: &IUIAutomationElement, bottom_inset: i32) -> R
                 LPARAM((y as isize) << 16 | x as isize),
             )?;
         }
-        desktop::wait_observed("scroll moves target control", || {
+        let mut last_bounds = r;
+        let mut last_motion = std::time::Instant::now();
+        desktop::wait_observed("scroll settles on target control", || {
             let next = unsafe { el.CurrentBoundingRectangle() }.map_err(|e| e.to_string())?;
-            if next.top != r.top || next.bottom != r.bottom {
-                Ok(())
-            } else {
-                Err(format!("control={next:?}, window={window:?}"))
+            if next.top != last_bounds.top || next.bottom != last_bounds.bottom {
+                last_bounds = next;
+                last_motion = std::time::Instant::now();
             }
+            // Wheel motion can continue for 120 ms after the first visible movement.
+            if (next.top != r.top || next.bottom != r.bottom)
+                && last_motion.elapsed() >= std::time::Duration::from_millis(150)
+            {
+                return Ok(());
+            }
+            Err(format!("control={next:?}, window={window:?}"))
         })?;
     }
     Ok(())
