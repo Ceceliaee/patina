@@ -7,6 +7,7 @@ use quietpro::{CalendarDayState, Icon, IconControl, Palette};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PickerMode {
     Custom,
+    Day,
     Week,
     Month,
     Year,
@@ -16,22 +17,37 @@ impl PickerMode {
     fn key(self) -> &'static str {
         match self {
             Self::Custom => "data.pickerModes.custom",
+            Self::Day => "data.pickerModes.day",
             Self::Week => "data.pickerModes.week",
             Self::Month => "data.pickerModes.month",
             Self::Year => "data.pickerModes.year",
         }
     }
-    fn adjacent(self, next: bool) -> Option<Self> {
-        let modes = [Self::Custom, Self::Week, Self::Month, Self::Year];
-        let index =
-            modes.iter().position(|m| *m == self).unwrap() as isize + if next { 1 } else { -1 };
-        modes.get(usize::try_from(index).ok()?).copied()
+    fn adjacent(self, next: bool, view: DataView) -> Option<Self> {
+        let modes: &[Self] = if view == DataView::Titles {
+            &[Self::Custom, Self::Day, Self::Week, Self::Month, Self::Year]
+        } else {
+            &[Self::Custom, Self::Week, Self::Month, Self::Year]
+        };
+        neighbor(modes, self, next)
     }
+}
+
+fn neighbor<T: Copy + PartialEq>(options: &[T], current: T, next: bool) -> Option<T> {
+    let index = options.iter().position(|item| *item == current)?;
+    let index = if next {
+        index + 1
+    } else {
+        index.checked_sub(1)?
+    };
+    options.get(index).copied()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RangeSelection {
     All,
+    Yesterday,
+    Today,
     Rolling(u64),
     Custom(NaiveDate, NaiveDate),
     Period(PickerMode, NaiveDate),
@@ -52,6 +68,11 @@ impl RangeSelection {
     pub(super) fn bounds(self, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
         let (a, b) = match self {
             Self::All => return None,
+            Self::Today => (today, today),
+            Self::Yesterday => {
+                let day = today.pred_opt()?;
+                (day, day)
+            }
             Self::Rolling(365) => (today.with_day(1).unwrap() - Months::new(11), today),
             Self::Rolling(n) => (today - Days::new(n - 1), today),
             Self::Custom(a, b) => (a.min(b), a.max(b)),
@@ -70,7 +91,7 @@ impl RangeSelection {
                         NaiveDate::from_ymd_opt(anchor.year(), 1, 1).unwrap(),
                         NaiveDate::from_ymd_opt(anchor.year(), 12, 31).unwrap(),
                     ),
-                    PickerMode::Custom => (anchor, anchor),
+                    PickerMode::Day | PickerMode::Custom => (anchor, anchor),
                 }
             }
         };
@@ -79,9 +100,26 @@ impl RangeSelection {
     fn special(self) -> bool {
         matches!(self, Self::Custom(..) | Self::Period(..))
     }
+    fn for_controls(self, view: DataView, today: NaiveDate) -> Self {
+        // Tabs share the selected interval, even when their shortcuts differ.
+        let as_dates = match self {
+            Self::Today | Self::Yesterday | Self::Period(PickerMode::Day, _) => {
+                view != DataView::Titles
+            }
+            Self::Rolling(365) => view == DataView::Titles,
+            _ => false,
+        };
+        if as_dates && let Some((a, b)) = self.bounds(today) {
+            Self::Custom(a, b)
+        } else {
+            self
+        }
+    }
     fn label(self, locale: Locale, today: NaiveDate) -> String {
         match self {
             Self::All => text(locale, "data.allTime"),
+            Self::Today => text(locale, "date.today"),
+            Self::Yesterday => text(locale, "date.yesterday"),
             Self::Rolling(n) => text(
                 locale,
                 match n {
@@ -98,6 +136,7 @@ impl RangeSelection {
                     &[("days", ((b - a).num_days() + 1).to_string())],
                 )
             }
+            Self::Period(PickerMode::Day, anchor) => anchor.to_string(),
             Self::Period(PickerMode::Week, anchor) => format_text(
                 locale,
                 "data.weekLabel",
@@ -115,19 +154,30 @@ impl RangeSelection {
             ),
         }
     }
-    fn adjacent(self, next: bool, today: NaiveDate) -> Option<Self> {
-        match self {
-            Self::All => next.then_some(Self::Rolling(7)),
-            Self::Rolling(n) => match (n, next) {
-                (7, false) => Some(Self::All),
-                (7, true) => Some(Self::Rolling(30)),
-                (30, false) => Some(Self::Rolling(7)),
-                (30, true) => Some(Self::Rolling(365)),
-                (365, false) => Some(Self::Rolling(30)),
-                _ => None,
-            },
+    fn adjacent(self, next: bool, today: NaiveDate, view: DataView) -> Option<Self> {
+        let current = self.for_controls(view, today);
+        match current {
+            Self::All | Self::Today | Self::Yesterday | Self::Rolling(_) => {
+                let presets: &[Self] = if view == DataView::Titles {
+                    &[
+                        Self::All,
+                        Self::Yesterday,
+                        Self::Today,
+                        Self::Rolling(7),
+                        Self::Rolling(30),
+                    ]
+                } else {
+                    &[
+                        Self::All,
+                        Self::Rolling(7),
+                        Self::Rolling(30),
+                        Self::Rolling(365),
+                    ]
+                };
+                neighbor(presets, current, next)
+            }
             Self::Custom(..) => {
-                let (a, b) = self.bounds(today)?;
+                let (a, b) = current.bounds(today)?;
                 let span = Days::new(((b - a).num_days() + 1) as u64);
                 let (a, b) = if next {
                     (a + span, b + span)
@@ -139,6 +189,8 @@ impl RangeSelection {
             Self::Period(mode, _) => {
                 let (start, _) = self.bounds(today)?;
                 let anchor = match (mode, next) {
+                    (PickerMode::Day, true) => start.succ_opt()?,
+                    (PickerMode::Day, false) => start.pred_opt()?,
                     (PickerMode::Week, true) => start + Days::new(7),
                     (PickerMode::Week, false) => start - Days::new(7),
                     (PickerMode::Month, true) => start + Months::new(1),
@@ -152,14 +204,8 @@ impl RangeSelection {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RangeTarget {
-    Overview,
-    Destination,
-}
-
 pub(super) struct RangeControl {
-    pub(super) selection: RangeSelection,
+    pub(super) chosen: Option<RangeSelection>,
     focus: FocusHandle,
     bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     controls_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -167,7 +213,7 @@ pub(super) struct RangeControl {
 impl RangeControl {
     pub(super) fn new(cx: &mut Context<DataPage>) -> Self {
         Self {
-            selection: RangeSelection::INITIAL,
+            chosen: None,
             focus: cx.focus_handle(),
             bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
             controls_bounds: Rc::new(std::cell::Cell::new(Bounds::default())),
@@ -176,7 +222,7 @@ impl RangeControl {
 }
 
 pub(super) struct RangePicker {
-    target: RangeTarget,
+    target: DataView,
     month: NaiveDate,
     active: NaiveDate,
     mode: PickerMode,
@@ -221,6 +267,13 @@ impl RangePicker {
 }
 
 impl DataPage {
+    pub(super) fn selected_range(&self, view: DataView) -> RangeSelection {
+        self.ranges[view as usize].chosen.unwrap_or(match view {
+            DataView::Titles => RangeSelection::Today,
+            DataView::Overview | DataView::Detail => RangeSelection::INITIAL,
+        })
+    }
+
     pub(super) fn close_range(&mut self, restore: bool, win: &mut Window, cx: &mut Context<Self>) {
         if let Some(picker) = self.range_picker.take()
             && restore
@@ -231,37 +284,58 @@ impl DataPage {
     }
     fn commit_range(
         &mut self,
-        target: RangeTarget,
-        selection: RangeSelection,
+        target: DataView,
+        selection: Option<RangeSelection>,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ranges[target as usize].selection = selection;
+        self.ranges[target as usize].chosen = selection;
         self.close_range(false, win, cx);
         win.focus(&self.ranges[target as usize].focus, cx);
-        if self.displayed_view() == super::DataView::Titles {
+        if target == DataView::Titles {
             self.select_titles(cx);
         } else {
-            self.select_view(target == RangeTarget::Destination, cx);
+            self.select_view(target == DataView::Detail, cx);
         }
         cx.notify();
     }
 
+    fn choose_range_date(&mut self, date: NaiveDate, win: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.range_picker.as_mut() else {
+            return;
+        };
+        if picker.mode == PickerMode::Day {
+            let target = picker.target;
+            self.commit_range(
+                target,
+                Some(RangeSelection::Period(PickerMode::Day, date)),
+                win,
+                cx,
+            );
+        } else {
+            picker.choose(date);
+            win.focus(&picker.focus, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn range_control(
         &self,
-        target: RangeTarget,
+        view: DataView,
         c: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let control = &self.ranges[target as usize];
-        let picker = self.range_picker.as_ref().filter(|p| p.target == target);
+        let control = &self.ranges[view as usize];
+        let selection = self.selected_range(view);
+        let picker = self.range_picker.as_ref().filter(|p| p.target == view);
         let locale = self.client.locale.get();
         let today = Local::now().date_naive();
         let shown = match self.presented {
-            Some(super::DataView::Titles) => self.titles.selection().unwrap_or(control.selection),
+            Some(DataView::Titles) => self.titles.selection().unwrap_or(selection),
             Some(_) => self.frame.as_ref().unwrap().request.selection,
-            None => control.selection,
-        };
+            None => selection,
+        }
+        .for_controls(view, today);
         let caption = picker.map_or_else(
             || shown.label(locale, today),
             |p| {
@@ -272,13 +346,14 @@ impl DataPage {
         let bounds = control.bounds.clone();
         let control_bounds = control.controls_bounds.clone();
         let mut controls = quietpro::calendar_controls()
-            .id(("trend-range-control", target as usize))
+            .id(("trend-range-control", view as usize))
             .role(Role::Group)
             .aria_label(text(
                 locale,
-                match target {
-                    RangeTarget::Overview => "accessibility.data.trendRange",
-                    RangeTarget::Destination => match self.data_kind {
+                match view {
+                    DataView::Titles => "data.rangePickerTitle",
+                    DataView::Overview => "accessibility.data.trendRange",
+                    DataView::Detail => match self.data_kind {
                         SeriesKind::App => "accessibility.data.appTrendRange",
                         SeriesKind::Category => "accessibility.data.categoryTrendRange",
                         SeriesKind::Web => "accessibility.data.webTrendRange",
@@ -295,14 +370,19 @@ impl DataPage {
             controls = controls.child(
                 IconControl::new(
                     "reset-range",
-                    text(locale, "accessibility.data.resetTrendRange"),
+                    text(
+                        locale,
+                        if view == DataView::Titles {
+                            "accessibility.data.resetTitleRange"
+                        } else {
+                            "accessibility.data.resetTrendRange"
+                        },
+                    ),
                     Icon::RotateCcw,
                 )
                 .action(
                     c,
-                    cx.listener(move |this, _, win, cx| {
-                        this.commit_range(target, RangeSelection::Rolling(7), win, cx)
-                    }),
+                    cx.listener(move |this, _, win, cx| this.commit_range(view, None, win, cx)),
                 ),
             );
         }
@@ -340,11 +420,7 @@ impl DataPage {
                             .inset_0(),
                         )
                         .on_click(cx.listener(move |this, _, win, cx| {
-                            if this
-                                .range_picker
-                                .as_ref()
-                                .is_some_and(|p| p.target == target)
-                            {
+                            if this.range_picker.as_ref().is_some_and(|p| p.target == view) {
                                 this.close_range(true, win, cx);
                                 return;
                             }
@@ -352,7 +428,7 @@ impl DataPage {
                             let focus = cx.focus_handle();
                             win.focus(&focus, cx);
                             this.range_picker = Some(RangePicker {
-                                target,
+                                target: view,
                                 month: today.with_day(1).unwrap(),
                                 active: today,
                                 mode: PickerMode::Custom,
@@ -365,8 +441,8 @@ impl DataPage {
                 );
             }
             let enabled = picker.map_or_else(
-                || control.selection.adjacent(next, today).is_some(),
-                |p| p.mode.adjacent(next).is_some(),
+                || selection.adjacent(next, today, view).is_some(),
+                |p| p.mode.adjacent(next, view).is_some(),
             );
             let key = if picker.is_some() {
                 if next {
@@ -374,11 +450,17 @@ impl DataPage {
                 } else {
                     "accessibility.data.previousPickerMode"
                 }
-            } else if control.selection.special() {
+            } else if selection.for_controls(view, today).special() {
                 if next {
                     "accessibility.data.newerRange"
                 } else {
                     "accessibility.data.earlierRange"
+                }
+            } else if view == DataView::Titles {
+                if next {
+                    "export.nextRange"
+                } else {
+                    "export.previousRange"
                 }
             } else if next {
                 "accessibility.data.longerTrendRange"
@@ -399,19 +481,20 @@ impl DataPage {
                 .action(
                     c,
                     cx.listener(move |this, _, win, cx| {
-                        if let Some(p) = this.range_picker.as_mut().filter(|p| p.target == target) {
-                            if let Some(mode) = p.mode.adjacent(next) {
+                        if let Some(p) = this.range_picker.as_mut().filter(|p| p.target == view) {
+                            if let Some(mode) = p.mode.adjacent(next, view) {
                                 p.mode = mode;
                                 p.first = None;
                                 p.draft = None;
                                 win.focus(&p.focus, cx);
                                 cx.notify();
                             }
-                        } else if let Some(selection) = this.ranges[target as usize]
-                            .selection
-                            .adjacent(next, Local::now().date_naive())
-                        {
-                            this.commit_range(target, selection, win, cx);
+                        } else if let Some(selection) = this.selected_range(view).adjacent(
+                            next,
+                            Local::now().date_naive(),
+                            view,
+                        ) {
+                            this.commit_range(view, Some(selection), win, cx);
                         }
                     }),
                 ),
@@ -434,12 +517,11 @@ impl DataPage {
         let month = picker.month;
         let preview = picker.preview();
         let keyboard = picker.focus.is_focused(win) && win.last_input_was_keyboard();
-        let mut popup = quietpro::calendar_surface(c)
+        let popup = quietpro::calendar_surface(c)
             .id("data-range-picker")
             .role(Role::Group)
             .aria_label(text(locale, "data.rangePickerTitle"))
             .max_h(win.viewport_size().height - px(16.))
-            .overflow_y_scroll()
             .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, win, cx| {
                 if !this.ranges[target as usize]
                     .controls_bounds
@@ -454,12 +536,12 @@ impl DataPage {
                     this.close_range(true, win, cx);
                     cx.stop_propagation();
                 }
-            }))
-            .child(
-                label(picker.summary(locale))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM),
-            );
+            }));
+        let mut body = quietpro::popover_scroll_body("data-range-scroll").child(
+            label(picker.summary(locale))
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM),
+        );
         let arrow = |next| {
             IconControl::new(
                 if next {
@@ -517,7 +599,9 @@ impl DataPage {
             .role(Role::Grid)
             .aria_label(text(
                 locale,
-                if picker.first.is_some() && picker.draft.is_none() {
+                if picker.mode == PickerMode::Day {
+                    "data.pickDate"
+                } else if picker.first.is_some() && picker.draft.is_none() {
                     "data.pickEndDate"
                 } else {
                     "data.pickStartDate"
@@ -549,8 +633,8 @@ impl DataPage {
                     "pageup" => p.active - Months::new(1),
                     "pagedown" => p.active + Months::new(1),
                     "enter" | "space" => {
-                        p.choose(p.active);
-                        cx.notify();
+                        let date = p.active;
+                        this.choose_range_date(date, win, cx);
                         cx.stop_propagation();
                         return;
                     }
@@ -589,11 +673,7 @@ impl DataPage {
                 .when(enabled, |d| {
                     d.on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
                         .on_click(cx.listener(move |this, _, win, cx| {
-                            if let Some(p) = &mut this.range_picker {
-                                p.choose(date);
-                                win.focus(&p.focus, cx);
-                                cx.notify();
-                            }
+                            this.choose_range_date(date, win, cx);
                             cx.stop_propagation();
                         }))
                 });
@@ -608,7 +688,7 @@ impl DataPage {
             grid = grid.child(row);
         }
 
-        popup = popup.child(header).child(
+        body = body.child(header).child(
             div()
                 .flex()
                 .flex_col()
@@ -616,14 +696,7 @@ impl DataPage {
                 .child(weekdays)
                 .child(grid),
         );
-        if picker.mode == PickerMode::Custom
-            && picker
-                .draft
-                .is_some_and(|s| s.bounds(today).is_some_and(|(a, b)| (b - a).num_days() < 6))
-        {
-            popup = popup.child(quietpro::caption(text(locale, "data.shortRangeHint"), c));
-        }
-        popup = popup.child(
+        body = body.child(
             div()
                 .flex()
                 .justify_end()
@@ -633,23 +706,25 @@ impl DataPage {
                     quietpro::text_button("cancel-range", text(locale, "common.cancel"), c, true)
                         .on_click(cx.listener(|this, _, win, cx| this.close_range(true, win, cx))),
                 )
-                .child(
-                    quietpro::text_button(
-                        "apply-dates",
-                        text(locale, "data.applyRange"),
-                        c,
-                        picker.draft.is_some(),
+                .when(picker.mode != PickerMode::Day, |footer| {
+                    footer.child(
+                        quietpro::text_button(
+                            "apply-dates",
+                            text(locale, "data.applyRange"),
+                            c,
+                            picker.draft.is_some(),
+                        )
+                        .on_click(cx.listener(|this, _, win, cx| {
+                            if let Some((target, s)) = this
+                                .range_picker
+                                .as_ref()
+                                .and_then(|p| p.draft.map(|s| (p.target, s)))
+                            {
+                                this.commit_range(target, Some(s), win, cx);
+                            }
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, win, cx| {
-                        if let Some((target, s)) = this
-                            .range_picker
-                            .as_ref()
-                            .and_then(|p| p.draft.map(|s| (p.target, s)))
-                        {
-                            this.commit_range(target, s, win, cx);
-                        }
-                    })),
-                ),
+                }),
         );
         deferred(
             Positioner::side(self.ranges[target as usize].bounds.get())
@@ -658,7 +733,7 @@ impl DataPage {
                 .offset(px(4.))
                 .margin(px(8.))
                 .occlude()
-                .child(popup),
+                .child(popup.child(body.test_support()).test_support()),
         )
         .with_priority(POPUP_PRIORITY)
     }
@@ -666,7 +741,7 @@ impl DataPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{PickerMode, RangeSelection};
+    use super::{DataView, PickerMode, RangeSelection};
     use chrono::{Datelike, Days, NaiveDate};
     #[test]
     fn year_granularity_does_not_change_with_available_days() {
@@ -681,15 +756,19 @@ mod tests {
     #[test]
     fn range_navigation_matches_legacy_control() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let view = DataView::Overview;
         assert_eq!(
-            RangeSelection::Rolling(7).adjacent(false, today),
+            RangeSelection::Rolling(7).adjacent(false, today, view),
             Some(RangeSelection::All)
         );
         assert_eq!(
-            RangeSelection::All.adjacent(true, today),
+            RangeSelection::All.adjacent(true, today, view),
             Some(RangeSelection::Rolling(7))
         );
-        assert_eq!(RangeSelection::Rolling(365).adjacent(true, today), None);
+        assert_eq!(
+            RangeSelection::Rolling(365).adjacent(true, today, view),
+            None
+        );
         assert_eq!(
             RangeSelection::Rolling(365).bounds(today),
             Some((NaiveDate::from_ymd_opt(2025, 12, 1).unwrap(), today))
@@ -697,21 +776,51 @@ mod tests {
         let custom = RangeSelection::Custom(today, today - Days::new(2));
         assert_eq!(custom.bounds(today), Some((today - Days::new(2), today)));
         assert_eq!(
-            custom.adjacent(false, today),
+            custom.adjacent(false, today, view),
             Some(RangeSelection::Custom(
                 today - Days::new(5),
                 today - Days::new(3)
             ))
         );
-        assert_eq!(custom.adjacent(true, today), None);
+        assert_eq!(custom.adjacent(true, today, view), None);
         let current = RangeSelection::Period(PickerMode::Month, today);
         assert_eq!(
             current.bounds(today),
             Some((today.with_day(1).unwrap(), today))
         );
-        assert_eq!(current.adjacent(true, today), None);
-        assert_eq!(PickerMode::Custom.adjacent(false), None);
-        assert_eq!(PickerMode::Year.adjacent(true), None);
+        assert_eq!(current.adjacent(true, today, view), None);
+        assert_eq!(PickerMode::Custom.adjacent(false, view), None);
+        assert_eq!(
+            PickerMode::Custom.adjacent(true, view),
+            Some(PickerMode::Week)
+        );
+        assert_eq!(PickerMode::Year.adjacent(true, view), None);
+    }
+
+    #[test]
+    fn shared_dates_keep_their_bounds_across_view_specific_controls() {
+        let first = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let last = first.pred_opt().unwrap();
+        let yesterday = RangeSelection::Yesterday;
+        assert_eq!(yesterday.bounds(first), Some((last, last)));
+        assert_eq!(
+            yesterday.bounds(first.succ_opt().unwrap()),
+            Some((first, first))
+        );
+        let fixed = RangeSelection::Period(PickerMode::Day, last);
+        assert_eq!(fixed.bounds(first), fixed.bounds(first.succ_opt().unwrap()));
+        for view in [DataView::Overview, DataView::Detail] {
+            for range in [yesterday, fixed] {
+                assert_eq!(
+                    range.for_controls(view, first),
+                    RangeSelection::Custom(last, last)
+                );
+            }
+        }
+        let year = RangeSelection::Rolling(365);
+        let inherited = year.for_controls(DataView::Titles, first);
+        assert!(inherited.special());
+        assert_eq!(inherited.bounds(first), year.bounds(first));
     }
 
     #[test]

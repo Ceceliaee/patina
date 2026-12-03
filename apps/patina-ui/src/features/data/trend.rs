@@ -5,6 +5,9 @@ use quietpro::{Icon, Palette};
 
 use super::heatmap::HeatmapView;
 
+pub(super) const TREND_ROW_HEIGHT: f32 = 44.;
+const TREND_ROW_GAP: f32 = 4.;
+
 impl DataPage {
     fn trend_chart(
         &self,
@@ -86,14 +89,7 @@ impl DataPage {
 
     fn trend_heat_header(&self, c: Palette, cx: &mut Context<Self>) -> Div {
         let locale = self.client.locale.get();
-        let title = text(
-            locale,
-            match self.data_kind {
-                SeriesKind::App => "data.appHeatmap",
-                SeriesKind::Category => "data.categoryHeatmap",
-                SeriesKind::Web => "data.webHeatmap",
-            },
-        );
+        let title = text(locale, "data.detailHeatmap");
         let current_year = Local::now().year();
         let frame = self.frame.as_ref().unwrap();
         let earliest_year = frame
@@ -160,7 +156,14 @@ impl DataPage {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(heading(title.clone()).flex_1().min_w_0().truncate())
+            .child(
+                heading(title.clone())
+                    .id("destination-heat-heading")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
             .child({
                 let view = cx.weak_entity();
                 quietpro::segmented_with_medium_labels(
@@ -455,13 +458,6 @@ impl DataPage {
             .unwrap_or_else(|| Local::now().timestamp_millis());
         let category = self.data_kind == SeriesKind::Category;
         let web = self.data_kind == SeriesKind::Web;
-        let title = tr(if category {
-            "data.categoryTrend"
-        } else if web {
-            "data.webTrend"
-        } else {
-            "data.appTrend"
-        });
         let search_name = tr(if category {
             "data.categorySearchPlaceholder"
         } else if web {
@@ -499,7 +495,6 @@ impl DataPage {
             .role(Role::Group)
             .flex_1()
             .min_h_0()
-            .overflow_hidden()
             .flex()
             .flex_col()
             .gap(px(4.));
@@ -524,37 +519,63 @@ impl DataPage {
             .collect();
         if !matches.is_empty() {
             let count = matches.len();
-            list = list.child(
-                uniform_list(
-                    "trend-visible-rows",
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
-                        range
-                            .map(|row| {
-                                crate::features::page_controls::keyboard_row(
-                                    this.rank_scroll.clone(),
-                                    row,
-                                    count,
-                                    cx,
-                                )
-                                .h(px(44.))
-                                .pb(px(4.))
-                                .child(this.trend_row(
-                                    matches[row],
-                                    detail_date,
-                                    c,
-                                    win,
-                                    cx,
-                                ))
-                            })
-                            .collect()
-                    }),
-                )
-                .track_scroll(&self.rank_scroll)
+            let rows = uniform_list(
+                "trend-visible-rows",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
+                    range
+                        .map(|row| {
+                            crate::features::page_controls::keyboard_row(
+                                this.rank_scroll.clone(),
+                                row,
+                                count,
+                                cx,
+                            )
+                            .h(px(TREND_ROW_HEIGHT))
+                            .pb(px(TREND_ROW_GAP))
+                            .child(this.trend_row(
+                                matches[row],
+                                detail_date,
+                                c,
+                                win,
+                                cx,
+                            ))
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.rank_scroll)
+            .flex_1()
+            .min_h_0()
+            .mb(-px(TREND_ROW_GAP));
+            let scroll = self.rank_scroll.0.borrow().base_handle.clone();
+            let wheel_scroll = scroll.clone();
+            let viewport = div()
+                .flex()
+                .flex_col()
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
-                .w_full(),
-            );
+                .overflow_hidden()
+                .on_scroll(move |_, _, cx| {
+                    if wheel_scroll.max_offset().y > px(0.) {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(rows);
+            list = list.child(crate::features::page_controls::scrollable_rows(
+                "trend-rows-scrollbar",
+                viewport,
+                &scroll,
+                px(TREND_ROW_HEIGHT),
+                tr(match self.data_kind {
+                    SeriesKind::App => "data.appTrend",
+                    SeriesKind::Category => "data.categoryTrend",
+                    SeriesKind::Web => "data.webTrend",
+                }),
+                locale,
+                c,
+            ));
         } else {
             let key = match (category, web, query.is_empty()) {
                 (true, _, true) => "data.categoryTrendEmpty",
@@ -663,11 +684,15 @@ impl DataPage {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .child(heading(title).id("destination-heading").test_support())
+                    .child(
+                        heading(tr("data.detailTrend"))
+                            .id("destination-heading")
+                            .test_support(),
+                    )
                     .child(modes)
                     .child(status)
                     .child(div().ml_auto().flex().flex_none().child(self.range_control(
-                        RangeTarget::Destination,
+                        DataView::Detail,
                         c,
                         cx,
                     ))),

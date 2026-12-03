@@ -4,7 +4,7 @@ use gpui_kit::InputEvent as _;
 
 const LONG_TITLE: &str = "Document 0000 — reviewing the project proposal, implementation schedule, and release checklist with the team";
 
-fn title_report(count: usize) -> Reply {
+pub(super) fn title_report(count: usize) -> Reply {
     use patina_activity_model::window_titles::{TitleReport, TitleUsage};
     Reply::TitleUsage(TitleReport {
         last_sample: None,
@@ -32,23 +32,230 @@ fn title_report(count: usize) -> Reply {
     })
 }
 
-fn next_title_read(requests: &Receiver<FromWindow>) -> u64 {
-    let ids: Vec<_> = requests
-        .try_iter()
-        .filter_map(|msg| match msg {
-            FromWindow::Request(id, query) if matches!(*query, WindowRequest::TitleUsage(..)) => {
-                Some(id)
-            }
+fn title_request(requests: &Receiver<FromWindow>) -> (u64, Option<(i64, i64)>) {
+    let mut reads = requests.try_iter().filter_map(|message| match message {
+        FromWindow::Request(id, request) => match *request {
+            WindowRequest::TitleUsage(range) => Some((id, range)),
             _ => None,
+        },
+        _ => None,
+    });
+    let request = reads.next().expect("one title report for the new range");
+    assert!(reads.next().is_none());
+    request
+}
+
+pub(super) fn next_title_read(requests: &Receiver<FromWindow>) -> u64 {
+    title_request(requests).0
+}
+
+/// Inspect the rendered row identities. Filtering may preserve row indices or compact them.
+pub(super) fn assert_title_page_rows(
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+    expected: &[usize],
+    phase: &str,
+) {
+    window.render_frame(cx);
+    for id in [
+        "title-search",
+        "blocked-titles",
+        "open-range",
+        "usage-title-headings",
+    ] {
+        assert!(
+            window.try_find(id).is_some(),
+            "{phase}: missing title page control {id}"
+        );
+    }
+    let Reply::TitleUsage(seed) = title_report(4) else {
+        unreachable!()
+    };
+    let actual: Vec<_> = (0..4usize)
+        .filter_map(|i| {
+            window.try_find(("usage-title", i))?;
+            let row = window.within(("usage-title", i));
+            Some((
+                row.find("icon").label().unwrap().to_owned(),
+                row.find(("usage-title-caption", i))
+                    .value()
+                    .unwrap()
+                    .to_owned(),
+            ))
         })
         .collect();
-    assert_eq!(ids.len(), 1);
-    ids[0]
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|i| {
+            let row = &seed.rows[*i];
+            (row.name.clone(), row.title.clone())
+        })
+        .collect();
+    assert_eq!(actual, expected, "{phase}: unexpected visible title rows");
+}
+
+#[gpui_kit::test]
+fn title_ranges_offer_relative_shortcuts_and_pick_or_step_one_day(cx: &mut TestAppContext) {
+    use super::super::{DataPage, DataView, MainNavigation, noon};
+    use chrono::NaiveDate;
+
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.locale.set(patina_activity_model::Locale::ZhCn);
+    client.navigation.set(MainNavigation {
+        data_view: DataView::Titles,
+        ..Default::default()
+    });
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let check_read = |cx: &mut TestAppContext, dates: Option<(NaiveDate, NaiveDate)>| {
+        let (id, range) = title_request(&requests);
+        assert_eq!(
+            range,
+            dates.map(|(a, b)| (noon(a).unwrap(), noon(b).unwrap()))
+        );
+        client.test_answer(id, title_report(0));
+        cx.run_until_parked();
+    };
+    let click = |id: &'static str, cx: &mut TestAppContext| click_and_settle(cx, handle, id);
+    let caption = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("open-range").value().unwrap().to_owned()
+        })
+        .unwrap()
+    };
+    let today = Local::now().date_naive();
+    let yesterday = today - Days::new(1);
+    let seven = Some((today - Days::new(6), today));
+    check_read(cx, Some((today, today)));
+    assert_eq!(caption(cx), "今天");
+    for (button, label, dates) in [
+        ("range-prev", "昨天", Some((yesterday, yesterday))),
+        ("range-prev", "累计", None),
+        ("range-next", "昨天", Some((yesterday, yesterday))),
+        ("range-next", "今天", Some((today, today))),
+        ("range-next", "近 7 天", seven),
+        (
+            "range-next",
+            "近 30 天",
+            Some((today - Days::new(29), today)),
+        ),
+    ] {
+        click(button, cx);
+        check_read(cx, dates);
+        assert_eq!(caption(cx), label);
+    }
+    cx.update_window(handle, |_, win, _| {
+        assert_eq!(win.find("range-next").disabled(), Some(true));
+    })
+    .unwrap();
+
+    click("open-range", cx);
+    assert_eq!(caption(cx), "自定义");
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let footer = win.find("apply-dates").bounds();
+        for key in ["enter", "left", "left", "enter"] {
+            win.press(key, cx);
+        }
+        win.render_frame(cx);
+        assert_eq!(win.find("apply-dates").bounds(), footer);
+    })
+    .unwrap();
+    click("apply-dates", cx);
+    check_read(cx, Some((today - Days::new(2), today)));
+    click("open-range", cx);
+    for mode in ["日", "周", "月", "年"] {
+        click("range-next", cx);
+        assert_eq!(caption(cx), mode);
+    }
+    for mode in ["月", "周", "日"] {
+        click("range-prev", cx);
+        assert_eq!(caption(cx), mode);
+    }
+    click_and_settle(cx, handle, SharedString::from(format!("range-{today}")));
+    check_read(cx, Some((today, today)));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("data-range-picker").is_none());
+        assert_eq!(win.find("range-next").disabled(), Some(true));
+    })
+    .unwrap();
+    click("range-prev", cx);
+    check_read(cx, Some((yesterday, yesterday)));
+    click("range-next", cx);
+    check_read(cx, Some((today, today)));
+
+    click("reset-range", cx);
+    check_read(cx, Some((today, today)));
+    assert_eq!(caption(cx), "今天");
+    click("open-range", cx);
+    click("range-next", cx);
+    cx.update_window(handle, |_, win, cx| {
+        win.press("left", cx);
+        win.press("enter", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("data-range-picker").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    check_read(cx, Some((yesterday, yesterday)));
+}
+
+#[gpui_kit::test]
+fn titles_default_to_today_after_opening_overview_or_detail(cx: &mut TestAppContext) {
+    use super::super::{DataPage, DataView, MainNavigation, noon};
+    use patina_activity_model::Locale;
+    cx.update(gpui_kit::init);
+    for start in [DataView::Overview, DataView::Detail] {
+        let (client, requests) = Client::test_connection();
+        client.locale.set(Locale::ZhCn);
+        client.navigation.set(MainNavigation {
+            data_view: start,
+            ..Default::default()
+        });
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |win, cx| {
+                cx.new(|cx| DataPage::new(client.clone(), Default::default(), win, cx))
+            })
+            .unwrap()
+        });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            for id in reads(&client, &requests) {
+                client.test_answer(id, trends("Editor"));
+            }
+        }
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find("open-range").value(), Some("近 7 天"));
+            win.within("data-view").click(("segment", 2usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let timestamp = noon(Local::now().date_naive()).unwrap();
+        let (id, range) = title_request(&requests);
+        assert_eq!(range, Some((timestamp, timestamp)));
+        client.test_answer(id, title_report(0));
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find("open-range").value(), Some("今天"));
+            win.remove_window();
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]
 fn finished_title_ranges_refresh_only_after_changes(cx: &mut TestAppContext) {
-    use super::super::{DataPage, DataView, RangeTarget, range_picker::RangeSelection};
+    use super::super::{DataPage, DataView, range_picker::RangeSelection};
     use patina_activity_model::{
         AppLinkEdit, AppRule, Locale, StorageRequest, views::storage::StorageReply,
     };
@@ -71,8 +278,8 @@ fn finished_title_ranges_refresh_only_after_changes(cx: &mut TestAppContext) {
     let live = next_title_read(&requests);
     cx.update(|cx| {
         page.update(cx, |p, cx| {
-            p.ranges[RangeTarget::Destination as usize].selection =
-                RangeSelection::Custom(yesterday, yesterday);
+            p.ranges[DataView::Titles as usize].chosen =
+                Some(RangeSelection::Custom(yesterday, yesterday));
             p.load_panel(false, cx);
         })
     });
@@ -148,7 +355,7 @@ fn finished_title_ranges_refresh_only_after_changes(cx: &mut TestAppContext) {
     }
     cx.update(|cx| {
         page.update(cx, |p, cx| {
-            p.ranges[RangeTarget::Destination as usize].selection = RangeSelection::Rolling(7);
+            p.ranges[DataView::Titles as usize].chosen = Some(RangeSelection::Rolling(7));
             p.load_panel(false, cx);
         })
     });
@@ -400,8 +607,15 @@ fn app_icon_names_and_capture_policy_follow_the_app(cx: &mut TestAppContext) {
             })
             .unwrap()
     };
+    let assert_page = |phase: &str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            assert_title_page_rows(win, cx, &[0, 1, 2, 3], phase)
+        })
+        .unwrap();
+    };
     click(0usize, cx);
     let first = edit(false);
+    assert_page("capture write pending", cx);
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
         assert_eq!(win.find("usage-title-policy").disabled(), Some(true));
@@ -413,6 +627,7 @@ fn app_icon_names_and_capture_policy_follow_the_app(cx: &mut TestAppContext) {
     .unwrap();
     client.test_reject(first, RequestError::Busy);
     cx.run_until_parked();
+    assert_page("capture write rejected, report pending", cx);
     client.test_answer(next_title_read(&requests), title_report(4));
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
@@ -426,15 +641,24 @@ fn app_icon_names_and_capture_policy_follow_the_app(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+    let previous = client.activity_revision.get();
     click(2usize, cx);
-    client.test_answer(edit(false), Reply::Done);
+    let sent = client.activity_revision.get();
+    assert_ne!(previous, sent);
+    let id = edit(false);
+    assert_page("capture retry pending", cx);
+    client.test_answer(id, Reply::Done);
+    assert_ne!(sent, client.activity_revision.get());
     cx.run_until_parked();
+    let refresh = next_title_read(&requests);
+    assert_page("capture write committed, report pending", cx);
     let Reply::TitleUsage(mut report) = title_report(4) else {
         unreachable!()
     };
     report.capture.insert("app0.exe".into(), false);
-    client.test_answer(next_title_read(&requests), Reply::TitleUsage(report));
+    client.test_answer(refresh, Reply::TitleUsage(report));
     cx.run_until_parked();
+    assert_page("capture report loaded", cx);
     click(0, cx);
     client.test_answer(edit(true), Reply::Done);
     cx.run_until_parked();
@@ -688,11 +912,11 @@ fn title_page_search_expansion_and_stale_replies(cx: &mut TestAppContext) {
         use super::super::range_picker::RangeSelection;
         assert_eq!(
             page.read(cx).titles.selection(),
-            Some(RangeSelection::Rolling(7))
+            Some(RangeSelection::Today)
         );
         assert_eq!(
-            page.read(cx).ranges[super::super::RangeTarget::Destination as usize].selection,
-            RangeSelection::All
+            page.read(cx).selected_range(super::super::DataView::Titles),
+            RangeSelection::Yesterday
         );
     });
     cx.update_window(handle, |_, win, cx| {

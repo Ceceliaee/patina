@@ -307,14 +307,25 @@ fn a_failed_cold_heatmap_keeps_a_retry_until_a_complete_frame_arrives(cx: &mut T
 #[gpui_kit::test]
 fn analysis_titles_keep_the_same_left_inset_in_both_views(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
+    use patina_activity_model::{Locale, SeriesKind, text};
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
-    let (handle, _) = cx.update(|cx| {
+    let locale = Locale::Es;
+    client.locale.set(locale);
+    let (handle, page) = cx.update(|cx| {
         gpui_kit::open_window(Default::default(), cx, |win, cx| {
             cx.new(|cx| DataPage::new(client.clone(), Default::default(), win, cx))
         })
         .unwrap()
     });
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            for id in reads(&client, &requests) {
+                client.test_answer(id, trends("Editor"));
+            }
+        }
+    };
     for (width, height) in [(680., 480.), (830., 580.), (1280., 760.)] {
         cx.simulate_window_resize(handle, size(px(width), px(height)));
         let mut insets = Vec::new();
@@ -324,12 +335,7 @@ fn analysis_titles_keep_the_same_left_inset_in_both_views(cx: &mut TestAppContex
                 win.within("data-view").click(("segment", mode), cx);
             })
             .unwrap();
-            for _ in 0..3 {
-                cx.run_until_parked();
-                for id in reads(&client, &requests) {
-                    client.test_answer(id, trends("Editor"));
-                }
-            }
+            settle(cx);
             cx.update_window(handle, |_, win, cx| {
                 win.render_frame(cx);
                 let (card, titles): (&str, &[&str]) = if mode == 0 {
@@ -353,5 +359,39 @@ fn analysis_titles_keep_the_same_left_inset_in_both_views(cx: &mut TestAppContex
                 .all(|inset| (*inset - insets[0]).abs() <= px(1.)),
             "{insets:?}"
         );
+    }
+
+    let detail_geometry = |cx: &mut TestAppContext, kind| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(page.read(cx).data_kind, kind);
+            let trend = win.find("destination-heading");
+            let heatmap = win.find("destination-heat-heading");
+            assert_eq!(
+                trend.label(),
+                Some(text(locale, "data.detailTrend").as_str())
+            );
+            assert_eq!(
+                heatmap.label(),
+                Some(text(locale, "data.detailHeatmap").as_str())
+            );
+            let selector = win.within("destination-mode").find(("segment", 0usize));
+            (
+                trend.bounds().size,
+                heatmap.bounds().size,
+                selector.bounds(),
+            )
+        })
+        .unwrap()
+    };
+    let app_geometry = detail_geometry(cx, SeriesKind::App);
+    for kind in [SeriesKind::Category, SeriesKind::Web] {
+        cx.update_window(handle, |_, win, cx| {
+            win.within("destination-mode")
+                .click(("segment", kind as usize), cx);
+        })
+        .unwrap();
+        settle(cx);
+        assert_eq!(detail_geometry(cx, kind), app_geometry);
     }
 }
