@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "19";
+pub const WIRE_VERSION: &str = "21";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -56,6 +56,7 @@ pub enum WindowRequest {
     HistoryZoom(Option<f32>),
     HistoryModes(Option<[u8; 2]>),
     Rules,
+    ClassificationAppUsage,
     ClassificationMode(bool),
     DeleteApplication(String, Option<patina_activity_model::DeletionImpact>),
     DeleteWebsite(String, Option<patina_activity_model::DeletionImpact>),
@@ -90,6 +91,12 @@ pub enum WindowRequest {
     Recent,
     Icons(Vec<String>),
     Edit(String, AppEdit),
+    BlockedTitles,
+    EditTitleRule {
+        app: String,
+        title: String,
+        edit: model::window_titles::TitleRuleEdit,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -133,9 +140,11 @@ pub enum Reply {
     Zoom(f32),
     HistoryModes(([u8; 2], bool)),
     Rules(model::ClassificationRules),
+    ClassificationAppUsage(std::collections::BTreeMap<String, model::ClassificationAppUsage>),
     Deletion(model::DeletionImpact),
     Preferences(model::AppPreferences),
     TitleUsage(model::window_titles::TitleReport),
+    BlockedTitles(Vec<model::window_titles::BlockedTitle>),
     TitleIntervals(Vec<model::window_titles::TitleInterval>),
     Trends(model::Trends),
     History(model::HistoryDay),
@@ -205,9 +214,11 @@ macro_rules! reply_types {
     }
 }
 reply_types! {
+    BlockedTitles(Vec<model::window_titles::BlockedTitle>),
     TitleUsage(model::window_titles::TitleReport), TitleIntervals(Vec<model::window_titles::TitleInterval>), Login(LoginStatus),
     Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes(([u8;2],bool)),
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),
+    ClassificationAppUsage(std::collections::BTreeMap<String, model::ClassificationAppUsage>),
     Trends(model::Trends), History(model::HistoryDay), Today(model::DaySummary), Recent(model::Recent),
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),

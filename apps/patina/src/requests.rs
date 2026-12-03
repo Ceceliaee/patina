@@ -21,7 +21,7 @@ impl BackgroundQueries {
         }
     }
 
-    async fn read<T, F>(
+    async fn run<T, F>(
         &self,
         query: impl FnOnce(std::sync::Arc<ActivityQueries>) -> F,
     ) -> Result<T, RequestError>
@@ -83,6 +83,7 @@ impl Dispatch {
             | WindowRequest::Tools(_)
             | WindowRequest::HistoryMinimum(..)
             | WindowRequest::Rules
+            | WindowRequest::ClassificationAppUsage
             | WindowRequest::ClassificationMode(_)
             | WindowRequest::DeleteApplication(..)
             | WindowRequest::DeleteWebsite(..)
@@ -91,6 +92,8 @@ impl Dispatch {
             | WindowRequest::LoginStatus
             | WindowRequest::Trends(..)
             | WindowRequest::TitleUsage(..)
+            | WindowRequest::BlockedTitles
+            | WindowRequest::EditTitleRule { .. }
             | WindowRequest::TitleIntervals { .. }
             | WindowRequest::History { .. }
             | WindowRequest::Today
@@ -197,6 +200,14 @@ impl DesktopRequests {
                     .await
                     .map_err(activity_error)?,
             ),
+            WindowRequest::ClassificationAppUsage => {
+                let last = self.recording.last_successful_sample_ms();
+                Reply::ClassificationAppUsage(
+                    self.queries
+                        .run(|q| async move { q.classification_app_usage(last).await })
+                        .await?,
+                )
+            }
             WindowRequest::ClassificationMode(web) => {
                 self.classification
                     .remember_classification_mode(web)
@@ -279,9 +290,21 @@ impl DesktopRequests {
                 let last = self.recording.last_successful_sample_ms();
                 Reply::TitleUsage(
                     self.queries
-                        .read(|q| async move { q.title_usage(range, locale, last).await })
+                        .run(|q| async move { q.title_usage(range, locale, last).await })
                         .await?,
                 )
+            }
+            WindowRequest::BlockedTitles => Reply::BlockedTitles(
+                self.queries
+                    .run(|q| async move { q.blocked_titles(locale).await })
+                    .await?,
+            ),
+            WindowRequest::EditTitleRule { app, title, edit } => {
+                let recording = self.recording.clone();
+                self.queries
+                    .run(|q| async move { recording.edit_title_rule(&q, &app, &title, edit).await })
+                    .await?;
+                Reply::Done
             }
             WindowRequest::TitleIntervals {
                 range,
@@ -296,7 +319,7 @@ impl DesktopRequests {
                     .map(|(current, shown)| current.min(shown));
                 Reply::TitleIntervals(
                     self.queries
-                        .read(|q| async move {
+                        .run(|q| async move {
                             q.title_intervals(range, &app, &title, locale, last).await
                         })
                         .await?,
@@ -304,7 +327,7 @@ impl DesktopRequests {
             }
             WindowRequest::Trends(range, kind) => Reply::Trends(
                 self.queries
-                    .read(|queries| async move { queries.trends(range, kind, locale).await })
+                    .run(|queries| async move { queries.trends(range, kind, locale).await })
                     .await?,
             ),
             WindowRequest::History {
@@ -316,7 +339,7 @@ impl DesktopRequests {
                 let last_sample = self.recording.last_successful_sample_ms();
                 Reply::History(
                     self.queries
-                        .read(|queries| async move {
+                        .run(|queries| async move {
                             queries
                                 .history_source(day, app, titles, web, locale, last_sample)
                                 .await
@@ -326,20 +349,20 @@ impl DesktopRequests {
             }
             WindowRequest::Today => Reply::Today(
                 self.queries
-                    .read(|queries| async move { queries.load_today_summary(locale).await })
+                    .run(|queries| async move { queries.load_today_summary(locale).await })
                     .await?,
             ),
             WindowRequest::Recent => {
                 let last_sample = self.recording.last_successful_sample_ms();
                 Reply::Recent(
                     self.queries
-                        .read(|queries| async move { queries.recent(locale, last_sample).await })
+                        .run(|queries| async move { queries.recent(locale, last_sample).await })
                         .await?,
                 )
             }
             WindowRequest::Icons(keys) => Reply::Icons(
                 self.queries
-                    .read(|queries| async move {
+                    .run(|queries| async move {
                         Ok(queries
                             .icons(keys)
                             .await?
@@ -406,7 +429,7 @@ mod tests {
             BackgroundQueries::new(runtime.handle().clone(), ActivityQueries::new(pool.clone()));
         let caller = std::thread::current().id();
         let (worker, total) = runtime
-            .block_on(queries.read(|queries| async move {
+            .block_on(queries.run(|queries| async move {
                 let summary = queries
                     .load_today_summary(patina_activity::Locale::EnUs)
                     .await?;

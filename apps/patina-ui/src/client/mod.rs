@@ -6,7 +6,7 @@ use patina_desktop_protocol::{
 
 use crate::windows::AppWindows;
 use gpui_kit::{QuitMode, WindowingRequest};
-use patina_activity_model::{CurrentActivity, Locale};
+use patina_activity_model::{CurrentActivity, Locale, views::preferences::ClassificationAppSort};
 use patina_desktop_protocol::{FromReply, MAX_PENDING, RequestError};
 use std::{
     cell::{Cell, RefCell},
@@ -20,6 +20,7 @@ type Reply = Result<patina_desktop_protocol::Reply, RequestError>;
 struct PendingReply {
     sender: async_channel::Sender<Reply>,
     changes_activity: bool,
+    retained_revision: Option<Rc<Cell<u64>>>,
 }
 type Pending = RefCell<HashMap<u64, PendingReply>>;
 
@@ -91,11 +92,22 @@ impl Client {
         self.pending.borrow_mut().clear();
     }
 
+    fn advance_activity_revision(&self, retained: Option<&Cell<u64>>) {
+        let previous = self.activity_revision.get();
+        let next = previous.wrapping_add(1);
+        self.activity_revision.set(next);
+        // A displayed report can span its own write, provided no other edit invalidated it.
+        if let Some(revision) = retained
+            && revision.get() == previous
+        {
+            revision.set(next);
+        }
+    }
+
     fn receive_answer(&self, id: u64, result: Reply) {
         if let Some(waiter) = self.pending.borrow_mut().remove(&id) {
             if waiter.changes_activity && result.is_ok() {
-                self.activity_revision
-                    .set(self.activity_revision.get().wrapping_add(1));
+                self.advance_activity_revision(waiter.retained_revision.as_deref());
             }
             let _ = waiter.sender.try_send(result);
         }
@@ -269,6 +281,12 @@ impl Client {
             ..self.navigation.get()
         });
     }
+    pub(crate) fn set_classification_app_sort(&self, sort: ClassificationAppSort) {
+        self.remember_navigation(MainNavigation {
+            classification_app_sort: sort,
+            ..self.navigation.get()
+        });
+    }
     pub(crate) fn close_main(&self, window: &mut gpui_kit::Window) {
         let _ = self.tx.send(FromWindow::MainClosed);
         window.remove_window();
@@ -277,10 +295,19 @@ impl Client {
         &self,
         request: WindowRequest,
     ) -> impl Future<Output = Result<T, RequestError>> + 'static + use<T> {
+        self.request_with_retained_revision(request, None)
+    }
+
+    fn request_with_retained_revision<T: FromReply>(
+        &self,
+        request: WindowRequest,
+        retained_revision: Option<Rc<Cell<u64>>>,
+    ) -> impl Future<Output = Result<T, RequestError>> + 'static + use<T> {
         use patina_activity_model::StorageRequest;
         let changes_activity = matches!(
             &request,
             WindowRequest::Edit(..)
+                | WindowRequest::EditTitleRule { .. }
                 | WindowRequest::SavePreferences(..)
                 | WindowRequest::SaveRules(..)
                 | WindowRequest::DeleteApplication(_, Some(_))
@@ -303,14 +330,14 @@ impl Client {
                 .send(FromWindow::Request(id, Box::new(request)))
                 .map(|()| {
                     if changes_activity {
-                        self.activity_revision
-                            .set(self.activity_revision.get().wrapping_add(1));
+                        self.advance_activity_revision(retained_revision.as_deref());
                     }
                     self.pending.borrow_mut().insert(
                         id,
                         PendingReply {
                             sender: tx,
                             changes_activity,
+                            retained_revision,
                         },
                     );
                     PendingRequest {
@@ -594,6 +621,37 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_retained_title_frame_advances_only_for_its_own_edits() {
+        use patina_activity_model::AppEdit;
+        use patina_desktop_protocol::Reply;
+
+        let (client, requests) = Client::test_connection();
+        let revision = Rc::new(Cell::new(client.activity_revision.get()));
+        let submit = || {
+            client.request_with_retained_revision::<()>(
+                WindowRequest::Edit("reader.exe".into(), AppEdit::CaptureTitles(false)),
+                Some(revision.clone()),
+            )
+        };
+        let next_id = || match requests.try_recv().unwrap() {
+            FromWindow::Request(id, _) => id,
+            _ => panic!("expected an edit"),
+        };
+
+        let _first = submit();
+        assert_eq!((revision.get(), client.activity_revision.get()), (1, 1));
+        client.test_answer(next_id(), Reply::Done);
+        assert_eq!((revision.get(), client.activity_revision.get()), (2, 2));
+
+        let _second = submit();
+        let second_id = next_id();
+        let _other = client.edit_app("other.exe".into(), AppEdit::CaptureTitles(true));
+        client.test_answer(next_id(), Reply::Done);
+        client.test_answer(second_id, Reply::Done);
+        assert_eq!((revision.get(), client.activity_revision.get()), (3, 6));
+    }
+
     #[test]
     fn an_abandoned_edit_still_invalidates_the_snapshot_at_commit() {
         let (client, requests) = Client::test_connection();

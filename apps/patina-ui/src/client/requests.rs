@@ -2,6 +2,7 @@ use super::Client;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use patina_activity_model::{self as model, AppEdit, DaySummary, Recent};
 use patina_desktop_protocol::{FromReply, RequestError, WindowRequest, tools::ToolCall};
+use std::{cell::Cell, rc::Rc};
 
 impl Client {
     pub(crate) fn tool<T: FromReply>(
@@ -44,6 +45,36 @@ impl Client {
             title,
             last_sample,
         })
+    }
+    pub(crate) fn blocked_titles(
+        &self,
+    ) -> impl Future<Output = Result<Vec<model::window_titles::BlockedTitle>, RequestError>>
+    + 'static
+    + use<> {
+        self.request(WindowRequest::BlockedTitles)
+    }
+    pub(crate) fn edit_title_rule(
+        &self,
+        app: String,
+        title: String,
+        edit: model::window_titles::TitleRuleEdit,
+        displayed_revision: Rc<Cell<u64>>,
+    ) -> impl Future<Output = Result<(), RequestError>> + 'static + use<> {
+        self.request_with_retained_revision(
+            WindowRequest::EditTitleRule { app, title, edit },
+            Some(displayed_revision),
+        )
+    }
+    pub(crate) fn set_title_capture(
+        &self,
+        app: String,
+        enabled: bool,
+        displayed_revision: Rc<Cell<u64>>,
+    ) -> impl Future<Output = Result<(), RequestError>> + 'static + use<> {
+        self.request_with_retained_revision(
+            WindowRequest::Edit(app, AppEdit::CaptureTitles(enabled)),
+            Some(displayed_revision),
+        )
     }
     pub(crate) fn history(
         &self,
@@ -114,6 +145,16 @@ impl Client {
         &self,
     ) -> impl Future<Output = Result<model::ClassificationRules, RequestError>> + 'static {
         self.request(WindowRequest::Rules)
+    }
+    pub(crate) fn classification_app_usage(
+        &self,
+    ) -> impl Future<
+        Output = Result<
+            std::collections::BTreeMap<String, model::ClassificationAppUsage>,
+            RequestError,
+        >,
+    > + 'static {
+        self.request(WindowRequest::ClassificationAppUsage)
     }
     pub(crate) fn save_classification_rules(
         &self,
