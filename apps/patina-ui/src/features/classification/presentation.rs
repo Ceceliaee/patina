@@ -224,6 +224,9 @@ impl Classification {
         let Some(rules) = self.cache.rules.clone() else {
             return;
         };
+        if !self.cache.web && !self.prepare_app_sort(cx) {
+            return;
+        }
         let renderer = cx.svg_renderer();
         let executor = cx.background_executor().clone();
         let query = self.search.read(cx).value().to_lowercase();
@@ -283,10 +286,10 @@ impl Classification {
                 .filter(|app| !rules.app_links.contains_key(&app.exe))
                 .collect();
             let locale = self.client.locale.get();
-            ordered.sort_by(|a, b| {
-                super::category_manager::compare_names(locale, &a.name, &b.name)
-                    .then(a.exe.cmp(&b.exe))
-            });
+            {
+                let compare = self.sorting.comparator(locale, &rules.app_links);
+                ordered.sort_by(|a, b| compare((&a.name, &a.exe), (&b.name, &b.exe)));
+            }
             let first_screen = ordered
                 .into_iter()
                 .filter(|app| {

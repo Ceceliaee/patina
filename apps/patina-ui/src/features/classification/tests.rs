@@ -9,6 +9,8 @@ use patina_activity_model::{AppRule, WebsiteRuleDraft};
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::{sync::mpsc::Receiver, time::Duration};
 
+#[path = "tests/app_sort.rs"]
+mod app_sort;
 #[path = "tests/category_names.rs"]
 mod category_names;
 #[cfg(feature = "native-tests")]
@@ -758,6 +760,10 @@ fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
             cx.update_window(window, |_, win, cx| {
                 win.render_frame(cx);
                 let list = win.find("rule-grid").bounds();
+                let gutter = win.find("classification-scrollbar").bounds();
+                assert_eq!((gutter.top(), gutter.bottom()), (list.top(), list.bottom()));
+                assert_eq!(gutter.left(), list.right());
+                assert!(win.try_find("scrollbar-thumb").is_none());
                 let half = (list.size.width - px(quietpro::APP_CARD_GAP)) / 2.;
                 for (i, key) in keys.iter().enumerate() {
                     let card = win.find(SharedString::from(key.clone())).bounds();
@@ -915,6 +921,11 @@ fn large_catalog_only_builds_visible_cards_and_keeps_a_rename(cx: &mut TestAppCo
             Some("app:editor-000.exe")
         );
         assert_eq!(view.read(cx).name.read(cx).value().as_ref(), "Uncommitted");
+        let toolbar = win.find("manage-categories").bounds();
+        let list = win.find("rule-grid").bounds();
+        win.click("classification-scrollbar", cx);
+        assert_eq!(view.read(cx).list_scroll.offset().y, -list.size.height);
+        assert_eq!(win.find("manage-categories").bounds(), toolbar);
     })
     .unwrap();
 }

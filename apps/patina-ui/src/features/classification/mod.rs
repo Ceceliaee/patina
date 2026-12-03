@@ -3,9 +3,11 @@ mod card;
 mod category_manager;
 use card::Card;
 mod color_picker;
+mod filter_menu;
 mod layout;
 mod links;
 mod presentation;
+mod sorting;
 use presentation::CardIcons;
 pub(crate) use presentation::{ClassificationCache, PressedClassification};
 mod web;
@@ -13,7 +15,7 @@ mod web;
 use crate::features::source_icon::cache::SourceIcon;
 use crate::{
     client::Client,
-    features::page_controls::{label, save_status},
+    features::page_controls::{label, save_status, scrollable_rows},
 };
 use gpui_kit::{
     base::TestSupportExt,
@@ -28,6 +30,7 @@ pub(crate) struct Classification {
     focus: FocusHandle,
     client: Rc<Client>,
     rules: Option<Rc<ClassificationRules>>,
+    sorting: sorting::AppSorting,
     cache: ClassificationCache,
     read: Option<Task<()>>,
     preparing: Option<Task<()>>,
@@ -158,6 +161,7 @@ impl Classification {
             focus: cx.focus_handle(),
             client,
             rules: None,
+            sorting: Default::default(),
             read: None,
             cache,
             preparing: None,
@@ -472,11 +476,18 @@ impl Render for Classification {
         let mut body = page(c)
             .child(pointer_events)
             .child(page_title_row(tr("mapping.title"), Icon::Sparkles, c).child(actions));
-        if self.error {
-            body = body.child(
-                text_button("retry", tr("common.retry"), c, true)
-                    .on_click(cx.listener(|t, _, _, cx| t.reload(cx))),
-            );
+        if self.error || (!self.web && self.sorting.failed) {
+            body = body.child(text_button("retry", tr("common.retry"), c, true).on_click(
+                cx.listener(|t, _, _, cx| {
+                    t.sorting.failed = false;
+                    if t.error {
+                        t.reload(cx);
+                    } else {
+                        t.prepare_panel(cx);
+                    }
+                    cx.notify();
+                }),
+            ));
         }
         if self.search_web != Some(self.web) {
             self.search_web = Some(self.web);
@@ -553,35 +564,7 @@ impl Render for Classification {
             },
         );
         let category_ids: Rc<[_]> = categories.iter().map(|(id, _)| id.clone()).collect();
-        let filter_ids = category_ids.clone();
-        let selected_category = category_ids
-            .iter()
-            .position(|id| self.category_filter.as_ref() == Some(id))
-            .map_or(0, |i| i + 1);
-        let options = std::iter::once((0, SharedString::from(tr("mapping.filters.all")))).chain(
-            categories
-                .iter()
-                .enumerate()
-                .map(|(i, (_, name))| (i + 1, SharedString::from(name.clone()))),
-        );
-        let view = cx.weak_entity();
-        let category_dropdown = quietpro::Dropdown::new(
-            "category-filter",
-            tr("mapping.categoryFilter"),
-            options,
-            selected_category,
-            c,
-            move |index, _, cx| {
-                let _ = view.update(cx, |t, cx| {
-                    t.category_filter = index
-                        .checked_sub(1)
-                        .and_then(|i| filter_ids.get(i))
-                        .cloned();
-                    cx.notify();
-                });
-            },
-        )
-        .icon(Icon::Funnel, selected_category != 0);
+        let search_actions = self.search_actions(&categories, category_ids.clone(), c, cx);
         let mut tools = div()
             .flex()
             .flex_wrap()
@@ -597,10 +580,10 @@ impl Render for Classification {
                 win,
                 cx,
             )
-            .w(px(200.))
+            .w(px(if self.web { 200. } else { 224. }))
             .h(ControlSize::Medium.height())
             .pr(px(4.))
-            .child(category_dropdown),
+            .child(search_actions),
         );
         tools = tools.child(div().flex_1());
         if rules.web_enabled {
@@ -669,6 +652,7 @@ impl Render for Classification {
         let mut grid = div()
             .id("rule-grid")
             .min_h_0()
+            .min_w_0()
             .flex_1()
             .overflow_hidden()
             .flex()
@@ -677,10 +661,15 @@ impl Render for Classification {
             .into_iter()
             .filter(|a| self.matches_card(a, &query) && self.accepts_category(a.track, &a.category))
             .collect();
-        visible.sort_by(|a, b| {
-            category_manager::compare_names(locale, &a.name, &b.name)
-                .then(a.identity.cmp(&b.identity))
-        });
+        if self.web {
+            visible.sort_by(|a, b| {
+                category_manager::compare_names(locale, &a.name, &b.name)
+                    .then_with(|| a.identity.cmp(&b.identity))
+            });
+        } else {
+            let compare = self.sorting.comparator(locale, &app_links);
+            visible.sort_by(|a, b| compare((&a.name, &a.identity), (&b.name, &b.identity)));
+        }
         if visible.is_empty() {
             grid = grid.child(label(tr(if self.web {
                 "mapping.webEmptyState"
@@ -692,10 +681,11 @@ impl Render for Classification {
             visible.iter().map(|a| a.key.clone()).collect(),
             self.web_group.as_deref(),
             format!(
-                "{}:{}:{:?}:{}:{:?}",
+                "{}:{}:{:?}:{:?}:{}:{:?}",
                 self.web,
                 self.filter,
                 self.category_filter,
+                self.client.navigation.get().classification_app_sort,
                 query,
                 win.viewport_size()
             ),
@@ -719,7 +709,7 @@ impl Render for Classification {
             .collect();
         let rows: Vec<_> = slots.into_iter().map(|key| by_key.remove(&key)).collect();
         let count = rows.len().div_ceil(2);
-        if count > 0 {
+        let grid = if count > 0 {
             let scroll = self.virtual_scroll.clone();
             let render = cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
                 range
@@ -759,7 +749,7 @@ impl Render for Classification {
             });
             // Each virtual row includes a trailing gap. Extend the list below the clip by
             // one gap so the final card reaches the same inset as the panel's sides.
-            grid = grid.child(
+            let grid = grid.child(
                 uniform_list("classification-rows", count, render)
                     .track_scroll(&scroll)
                     .w_full()
@@ -767,14 +757,22 @@ impl Render for Classification {
                     .min_h_0()
                     .mb(-px(APP_CARD_GAP)),
             );
-        }
+            scrollable_rows(
+                "classification-scrollbar",
+                grid.test_support(),
+                &self.list_scroll,
+                px(92. + APP_CARD_GAP),
+                tr("mapping.title"),
+                locale,
+                c,
+            )
+            .into_any_element()
+        } else {
+            grid.test_support().into_any_element()
+        };
         body = body
             .child(content_card(c.border, c.panel).flex_none().child(tools))
-            .child(
-                content_card(c.border, c.panel)
-                    .flex_1()
-                    .child(grid.test_support()),
-            );
+            .child(content_card(c.border, c.panel).flex_1().child(grid));
         if let Some(target) = &self.deleting {
             let delete_label = if target.is_web() {
                 "mapping.deleteWebRecords"
