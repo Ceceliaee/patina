@@ -1,5 +1,6 @@
 {
   "update.appUpdate": "Обновления прил.",
+  "update.automatic": "Автоматические обновления",
   "update.checkAgain": "Проверить снова",
   "update.checkErrorDetail": "Не удалось получить манифест обновления. Возможно, GitHub недоступен в текущей сети. Повторите позже или скачайте обновление вручную.",
   "update.checkFailed": "Не удалось проверить обновления",
@@ -45,6 +46,7 @@
   "update.releaseNotes": "Описание выпуска",
   "update.restartInstall": "Перезапустить для установки",
   "update.sidebarEntry": "Обновить",
+  "update.status": "Статус обновления",
   "update.support": "Поддержать",
   "update.targetVersion": {"$type":"message","body":{"$op":"concat","parts":["Новая версия: ",{"$op":"arg","name":"version"},""]}},
   "update.unknownVersion": "неизвестная версия",

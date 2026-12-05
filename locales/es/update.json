@@ -1,5 +1,6 @@
 {
   "update.appUpdate": "Actualizaciones de la app",
+  "update.automatic": "Actualizaciones automáticas",
   "update.checkAgain": "Comprobar de nuevo",
   "update.checkErrorDetail": "No se pudo acceder al manifiesto de actualización. Puede que tu red no permita acceder a GitHub. Inténtalo más tarde o descarga manualmente.",
   "update.checkFailed": "No se pudieron comprobar las actualizaciones",
@@ -45,6 +46,7 @@
   "update.releaseNotes": "Notas de la versión",
   "update.restartInstall": "Reiniciar para instalar",
   "update.sidebarEntry": "Actualizar",
+  "update.status": "Estado de la actualización",
   "update.support": "Apoyar",
   "update.targetVersion": {"$type":"message","body":{"$op":"concat","parts":["Nueva versión: ",{"$op":"arg","name":"version"},""]}},
   "update.unknownVersion": "versión desconocida",

@@ -1,5 +1,6 @@
 {
   "update.appUpdate": "应用更新",
+  "update.automatic": "自动更新",
   "update.checkAgain": "重新检查",
   "update.checkErrorDetail": "无法访问更新清单。当前网络可能无法连接 GitHub，可稍后重试或手动下载。",
   "update.checkFailed": "无法检查更新",
@@ -45,6 +46,7 @@
   "update.releaseNotes": "更新说明",
   "update.restartInstall": "重启安装",
   "update.sidebarEntry": "更新",
+  "update.status": "更新状态",
   "update.support": "赞助项目",
   "update.targetVersion": {"$type":"message","body":{"$op":"concat","parts":["新版本：",{"$op":"arg","name":"version"},""]}},
   "update.unknownVersion": "未知版本",

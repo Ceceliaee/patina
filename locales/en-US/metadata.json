@@ -566,6 +566,9 @@
     "settings.importRecordCount": "961adf2c190bc029",
     "settings.dataImport.dialogTitle": "8f752e7530589bca",
     "settings.dataImport.csvTitle": "7210b0a51094aa55",
+    "settings.dataImport.csvChanged": "e95eb7ed748603ab",
+    "settings.dataImport.csvColumns": "1057d81d9b7ac24e",
+    "settings.dataImport.csvEncoding": "81b0a4d18b7d6e09",
     "settings.dataImport.csvHint": "71743dccea198ff3",
     "settings.dataImport.destructureTitle": "00135d22ad1990aa",
     "settings.dataImport.destructureSuccess": "b0a58eb3ba8a30e5",
@@ -1020,6 +1023,8 @@
     "mapping.sortDisplayName": "c790e74affa4bf8f",
     "mapping.sortRecentlyUsed": "b204fb5b9fcc3bb9",
     "mapping.sortTotalUsage": "1e5df748a3ce39b9",
-    "mapping.sortProgramName": "1929e694bfa3bde2"
+    "mapping.sortProgramName": "1929e694bfa3bde2",
+    "update.automatic": "a6ed1127a774b05e",
+    "update.status": "29caaf8b82be6f3a"
   }
 }

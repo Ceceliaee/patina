@@ -1,5 +1,6 @@
 {
   "update.appUpdate": "App updates",
+  "update.automatic": "Automatic updates",
   "update.checkAgain": "Check again",
   "update.checkErrorDetail": "Could not access the update manifest. Your current network may not be able to reach GitHub. Try again later or download manually.",
   "update.checkFailed": "Could not check updates",
@@ -45,6 +46,7 @@
   "update.releaseNotes": "Release notes",
   "update.restartInstall": "Restart to install",
   "update.sidebarEntry": "Update",
+  "update.status": "Update status",
   "update.support": "Sponsor",
   "update.targetVersion": {"$type":"message","body":{"$op":"concat","parts":["New version: ",{"$op":"arg","name":"version"},""]}},
   "update.unknownVersion": "unknown version",

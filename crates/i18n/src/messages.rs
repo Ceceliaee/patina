@@ -532,10 +532,14 @@ pub fn settings_data_import_batches_title(locale: Locale) -> String { super::for
 pub fn settings_data_import_categorized_apps_label(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.categorizedAppsLabel", &[]) }
 pub fn settings_data_import_category_conflict_note(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.categoryConflictNote", &[]) }
 pub fn settings_data_import_conflicted_apps_label(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.conflictedAppsLabel", &[]) }
+pub fn settings_data_import_csv_changed(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvChanged", &[]) }
+pub fn settings_data_import_csv_columns(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvColumns", &[]) }
+pub fn settings_data_import_csv_encoding(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvEncoding", &[]) }
 pub fn settings_data_import_csv_title(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvTitle", &[]) }
 pub fn settings_data_import_delete_success(locale: Locale, count: i64) -> String { super::format_text(locale, "settings.dataImport.deleteSuccess", &[("count", count.to_string())]) }
 pub fn settings_data_import_destructure_success(locale: Locale, count: i64, path: &str) -> String { super::format_text(locale, "settings.dataImport.destructureSuccess", &[("count", count.to_string()), ("path", path.to_owned())]) }
 pub fn settings_data_import_destructure_title(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.destructureTitle", &[]) }
+pub fn settings_data_import_detail_separator(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.detailSeparator", &[]) }
 pub fn settings_data_import_dialog_title(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.dialogTitle", &[]) }
 pub fn settings_data_import_duplicate_label(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.duplicateLabel", &[]) }
 pub fn settings_data_import_error_label(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.errorLabel", &[]) }
@@ -701,6 +705,7 @@ pub fn tools_title(locale: Locale) -> String { super::format_text(locale, "tools
 pub fn tools_uninstall(locale: Locale) -> String { super::format_text(locale, "tools.uninstall", &[]) }
 pub fn tools_uninstall_deletes_data(locale: Locale) -> String { super::format_text(locale, "tools.uninstallDeletesData", &[]) }
 pub fn update_app_update(locale: Locale) -> String { super::format_text(locale, "update.appUpdate", &[]) }
+pub fn update_automatic(locale: Locale) -> String { super::format_text(locale, "update.automatic", &[]) }
 pub fn update_check_again(locale: Locale) -> String { super::format_text(locale, "update.checkAgain", &[]) }
 pub fn update_check_error_detail(locale: Locale) -> String { super::format_text(locale, "update.checkErrorDetail", &[]) }
 pub fn update_check_failed(locale: Locale) -> String { super::format_text(locale, "update.checkFailed", &[]) }
@@ -714,6 +719,8 @@ pub fn update_dialog_downloaded(locale: Locale) -> String { super::format_text(l
 pub fn update_dialog_downloaded_detail(locale: Locale) -> String { super::format_text(locale, "update.dialogDownloadedDetail", &[]) }
 pub fn update_dialog_downloading(locale: Locale) -> String { super::format_text(locale, "update.dialogDownloading", &[]) }
 pub fn update_dialog_downloading_detail(locale: Locale) -> String { super::format_text(locale, "update.dialogDownloadingDetail", &[]) }
+pub fn update_dialog_installing(locale: Locale) -> String { super::format_text(locale, "update.dialogInstalling", &[]) }
+pub fn update_dialog_installing_detail(locale: Locale) -> String { super::format_text(locale, "update.dialogInstallingDetail", &[]) }
 pub fn update_download_error_detail(locale: Locale) -> String { super::format_text(locale, "update.downloadErrorDetail", &[]) }
 pub fn update_download_failed(locale: Locale) -> String { super::format_text(locale, "update.downloadFailed", &[]) }
 pub fn update_download_failed_dialog(locale: Locale) -> String { super::format_text(locale, "update.downloadFailedDialog", &[]) }
@@ -733,5 +740,7 @@ pub fn update_not_checked(locale: Locale) -> String { super::format_text(locale,
 pub fn update_progress_pending(locale: Locale) -> String { super::format_text(locale, "update.progressPending", &[]) }
 pub fn update_release_notes(locale: Locale) -> String { super::format_text(locale, "update.releaseNotes", &[]) }
 pub fn update_restart_install(locale: Locale) -> String { super::format_text(locale, "update.restartInstall", &[]) }
+pub fn update_sidebar_entry(locale: Locale) -> String { super::format_text(locale, "update.sidebarEntry", &[]) }
+pub fn update_status(locale: Locale) -> String { super::format_text(locale, "update.status", &[]) }
 pub fn update_support(locale: Locale) -> String { super::format_text(locale, "update.support", &[]) }
 pub fn update_up_to_date(locale: Locale) -> String { super::format_text(locale, "update.upToDate", &[]) }
