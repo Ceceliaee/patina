@@ -41,6 +41,7 @@ enum DialogKind {
 }
 pub(crate) struct About {
     client: Rc<Client>,
+    titlebar: bool,
     dialog: Option<DialogKind>,
     focus: FocusHandle,
     content_focus: FocusHandle,
@@ -48,6 +49,7 @@ pub(crate) struct About {
     image: Option<Arc<Image>>,
     status: Option<Snapshot>,
     update_task: Option<Task<()>>,
+    saving_automatic: bool,
     confirm_install: bool,
     install_error: bool,
     opening: bool,
@@ -55,6 +57,11 @@ pub(crate) struct About {
     badge: Option<Arc<Image>>,
 }
 impl EventEmitter<crate::windows::main::Feedback> for About {}
+pub(crate) enum TitlebarAction {
+    Dismiss,
+    Install,
+}
+impl EventEmitter<TitlebarAction> for About {}
 
 impl About {
     pub(crate) fn new(
@@ -66,6 +73,7 @@ impl About {
     ) -> Self {
         let mut view = Self {
             client,
+            titlebar: false,
             dialog: None,
             focus: cx.focus_handle(),
             content_focus: cx.focus_handle(),
@@ -73,6 +81,7 @@ impl About {
             image: None,
             status,
             update_task: None,
+            saving_automatic: false,
             confirm_install: false,
             install_error: false,
             opening: false,
@@ -83,8 +92,41 @@ impl About {
         view.watch_update(Request::Status, read, win, cx);
         view
     }
+    pub(crate) fn open_update(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_none() && !self.confirm_install {
+            self.show(DialogKind::Update, win, cx);
+            if self.update_task.is_none() {
+                let read = Box::pin(self.client.update(Request::Status));
+                self.watch_update(Request::Status, read, win, cx);
+            }
+        }
+    }
+    pub(crate) fn from_titlebar(
+        client: Rc<Client>,
+        snapshot: Snapshot,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(client, Some(snapshot), None, win, cx);
+        view.titlebar = true;
+        view.show(DialogKind::Update, win, cx);
+        view
+    }
+    pub(crate) fn background_status(
+        &mut self,
+        snapshot: &Snapshot,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.update_task.is_none() && !self.install_error {
+            self.apply_update(Request::Status, Ok(snapshot.clone()), win, cx);
+        }
+    }
     pub(crate) fn ready_to_present(&self) -> bool {
         self.status.is_some()
+    }
+    pub(crate) fn status(&self) -> Option<&Snapshot> {
+        self.status.as_ref()
     }
     pub(crate) fn settled_status(&self) -> Option<&Snapshot> {
         self.status.as_ref().filter(|snapshot| {
@@ -157,11 +199,17 @@ impl About {
         if let Some(f) = self.return_focus.take() {
             win.focus(&f, cx);
         }
+        if self.titlebar {
+            cx.emit(TitlebarAction::Dismiss);
+        }
         cx.notify();
     }
     fn update_request(&mut self, request: Request, win: &mut Window, cx: &mut Context<Self>) {
         self.install_error = false;
-        if matches!(request, Request::Check) && matches!(self.dialog, Some(DialogKind::Update)) {
+        if !self.titlebar
+            && matches!(request, Request::Check)
+            && matches!(self.dialog, Some(DialogKind::Update))
+        {
             self.dismiss(win, cx);
         }
         if let Some(status) = &mut self.status {
@@ -180,6 +228,31 @@ impl About {
         }
         let read = Box::pin(self.client.update(request));
         self.watch_update(request, read, win, cx);
+    }
+    fn set_automatic(&mut self, enabled: bool, win: &mut Window, cx: &mut Context<Self>) {
+        if self.saving_automatic {
+            return;
+        }
+        self.saving_automatic = true;
+        self.link_error = None;
+        let write = self.client.set_automatic_updates(enabled);
+        cx.spawn_in(win, async move |view, cx| {
+            let result = write.await;
+            let _ = view.update(cx, |about, cx| {
+                about.saving_automatic = false;
+                match result {
+                    Ok(saved) => {
+                        if let Some(status) = &mut about.status {
+                            status.automatic = saved.automatic;
+                        }
+                    }
+                    Err(_) => about.link_error = Some("settings.saveFailed"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
     fn watch_update(
         &mut self,
@@ -212,7 +285,13 @@ impl About {
                     }
                 };
                 if !view
-                    .update_in(cx, |t, win, cx| t.apply_update(request, result, win, cx))
+                    .update_in(cx, |t, win, cx| {
+                        let busy = t.apply_update(request, result, win, cx);
+                        if !busy {
+                            t.update_task = None;
+                        }
+                        busy
+                    })
                     .unwrap_or(false)
                 {
                     break;
@@ -253,6 +332,14 @@ impl About {
         {
             self.show(DialogKind::Update, win, cx);
         }
+        if matches!(self.dialog, Some(DialogKind::Update))
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.phase == Phase::Current)
+        {
+            self.dismiss(win, cx);
+        }
         cx.notify();
         busy
     }
@@ -290,7 +377,14 @@ impl About {
         }
         cx.notify();
     }
-    fn install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    fn request_install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.titlebar {
+            cx.emit(TitlebarAction::Install);
+        } else {
+            self.install(win, cx);
+        }
+    }
+    pub(crate) fn install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let Some(status) = &mut self.status else {
             return;
         };
@@ -299,13 +393,18 @@ impl About {
         }
         status.phase = Phase::Installing;
         status.error = None;
-        self.dialog = None;
         self.install_error = false;
-        self.cancel_install(win, cx);
+        if self.titlebar {
+            win.focus(&self.content_focus, cx);
+        } else {
+            self.dialog = None;
+            self.cancel_install(win, cx);
+        }
         let client = self.client.clone();
+        let section = client.navigation.get().section;
         self.update_task = Some(cx.spawn(async move |view, cx| {
             let result = async {
-                client.save_resume_page("About".into()).await?;
+                client.save_resume_page(format!("{section:?}")).await?;
                 client.install_update().await
             }
             .await;
@@ -317,6 +416,7 @@ impl About {
                         status.error = Some(error.to_string());
                     }
                     t.install_error = true;
+                    t.update_task = None;
                     cx.notify();
                 });
             }
@@ -326,6 +426,13 @@ impl About {
 impl Render for About {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.client.palette(win);
+        if self.titlebar {
+            return div().absolute().children(
+                self.status
+                    .as_ref()
+                    .map(|snapshot| self.detail_dialog(DialogKind::Update, snapshot, win, cx)),
+            );
+        }
         let Some(snapshot) = &self.status else {
             return page(c);
         };
@@ -440,6 +547,24 @@ impl Render for About {
             snapshot.phase,
             Phase::Checking | Phase::Downloading | Phase::Installing
         );
+        let view = cx.weak_entity();
+        // Each row is 64 screen pixels at 125% scale.
+        let update_row = || div().flex().w_full().h(px(51.2)).flex_none().items_center();
+        let automatic = update_row()
+            .justify_between()
+            .border_t_1()
+            .border_color(c.border)
+            .child(heading(tr("update.automatic")))
+            .child(quietpro::switch_control(
+                "automatic-updates",
+                tr("update.automatic"),
+                snapshot.automatic,
+                !self.saving_automatic && snapshot.phase != Phase::Installing,
+                c,
+                move |enabled, _, win, cx| {
+                    let _ = view.update(cx, |about, cx| about.set_automatic(enabled, win, cx));
+                },
+            ));
         let card = content_card(c.border, c.panel)
             .flex_1()
             .items_center()
@@ -449,10 +574,10 @@ impl Render for About {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(8.))
                     .child(logo(px(48.), win, cx))
                     .child(
                         div()
+                            .mt(px(8.))
                             .flex()
                             .items_center()
                             .gap(px(8.))
@@ -462,10 +587,10 @@ impl Render for About {
                                 FontWeight::MEDIUM,
                             )),
                     )
-                    .child(secondary_label(
-                        tr("about.description"),
-                        quietpro::REGULAR_TEXT_WEIGHT,
-                    )),
+                    .child(
+                        secondary_label(tr("about.description"), quietpro::REGULAR_TEXT_WEIGHT)
+                            .mt(px(4.)),
+                    ),
             )
             .child(links)
             .child(
@@ -475,65 +600,83 @@ impl Render for About {
                     .aria_label(tr("update.appUpdate"))
                     .accessibility_id("about-update-card")
                     .w_full()
-                    .min_h(px(64.))
-                    .py(px(8.))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.))
+                    .flex_none()
+                    .py_0()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
+                        update_row()
+                            .gap(px(12.))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(heading(tr("update.appUpdate")).flex_none())
-                                    .child(label(status).min_w_0().truncate().test_support()),
-                            )
-                            .when(
-                                snapshot.phase == Phase::Downloading
-                                    && !matches!(self.dialog, Some(DialogKind::Update)),
-                                |d| d.child(self.progress(snapshot, c)),
-                            ),
-                    )
-                    .child(
-                        update_button("check-updates", tr("update.checkUpdates"), c, !busy)
-                            .on_click(cx.listener(|t, _, w, cx| {
-                                t.update_request(Request::Check, w, cx);
-                            })),
-                    )
-                    .when(
-                        !busy && snapshot.release.is_some() && snapshot.phase != Phase::Ready,
-                        |s| {
-                            s.child(
-                                update_button("download-update", tr("update.downloadNow"), c, true)
-                                    .on_click(
-                                        cx.listener(|t, _, w, cx| {
-                                            t.show(DialogKind::Update, w, cx)
-                                        }),
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(heading(tr("update.status")).flex_none())
+                                            .child(
+                                                label(status).min_w_0().truncate().test_support(),
+                                            ),
+                                    )
+                                    .when(
+                                        snapshot.phase == Phase::Downloading
+                                            && !matches!(self.dialog, Some(DialogKind::Update)),
+                                        |d| d.child(self.progress(snapshot, c)),
                                     ),
                             )
-                        },
+                            .child(
+                                update_button("check-updates", tr("update.checkUpdates"), c, !busy)
+                                    .on_click(cx.listener(|t, _, w, cx| {
+                                        t.update_request(Request::Check, w, cx);
+                                    })),
+                            )
+                            .when(
+                                !busy
+                                    && snapshot.release.is_some()
+                                    && snapshot.phase != Phase::Ready,
+                                |s| {
+                                    s.child(
+                                        update_button(
+                                            "download-update",
+                                            tr("update.downloadNow"),
+                                            c,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|t, _, w, cx| {
+                                                t.show(DialogKind::Update, w, cx)
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
+                            .when(snapshot.phase == Phase::Ready, |s| {
+                                s.child(
+                                    update_button(
+                                        "install-update",
+                                        tr("update.restartInstall"),
+                                        c,
+                                        true,
+                                    )
+                                    .on_click(cx.listener(
+                                        |t, _, w, cx| {
+                                            if t.install_error {
+                                                t.show(DialogKind::Update, w, cx);
+                                            } else {
+                                                t.ask_install(w, cx);
+                                            }
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(snapshot.phase == Phase::Failed || self.install_error, |s| {
+                                s.child(self.manual_download_button("downloads", snapshot, c, cx))
+                            }),
                     )
-                    .when(snapshot.phase == Phase::Ready, |s| {
-                        s.child(
-                            update_button("install-update", tr("update.restartInstall"), c, true)
-                                .on_click(cx.listener(|t, _, w, cx| {
-                                    if t.install_error {
-                                        t.show(DialogKind::Update, w, cx);
-                                    } else {
-                                        t.ask_install(w, cx);
-                                    }
-                                })),
-                        )
-                    })
-                    .when(snapshot.phase == Phase::Failed || self.install_error, |s| {
-                        s.child(self.manual_download_button("downloads", snapshot, c, cx))
-                    })
+                    .child(automatic)
                     .test_support(),
             );
         let mut shell = page(c)

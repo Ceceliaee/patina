@@ -135,6 +135,12 @@ impl Client {
     ) -> impl Future<Output = Result<(), RequestError>> + 'static {
         self.request(WindowRequest::InstallUpdate)
     }
+    pub(crate) fn set_automatic_updates(
+        &self,
+        enabled: bool,
+    ) -> impl Future<Output = Result<patina_updater::Snapshot, RequestError>> + 'static {
+        self.request(WindowRequest::SetAutomaticUpdates(enabled))
+    }
     pub(crate) fn open_external(
         &self,
         url: String,

@@ -467,7 +467,9 @@ fn run(
                                         });
                                     }
                                 }
-                                Target::Mini { .. } | Target::RestoreMini { .. } => {
+                                Target::Mini { .. }
+                                | Target::RestoreMini { .. }
+                                | Target::BackgroundMini { .. } => {
                                     windows
                                         .open_mini(
                                             || match target {
@@ -478,6 +480,10 @@ fn run(
                                                 }
                                                 _ => matches!(target, Target::Mini { focus: true }),
                                             },
+                                            !matches!(
+                                                target,
+                                                Target::BackgroundMini { expanded: false }
+                                            ),
                                             mini.map(|p| *p).unwrap_or_default(),
                                             &client,
                                             cx,
@@ -489,6 +495,20 @@ fn run(
                             if cx.update(|cx| cx.windows().is_empty()) {
                                 client.idle();
                             }
+                        }
+                        ToWindow::InspectBackgroundWindows => {
+                            if client.pending.borrow().is_empty()
+                                && let Some(state) =
+                                    cx.update(|cx| windows.background_update_state(cx))
+                            {
+                                let _ = client.tx.send(FromWindow::BackgroundWindows(
+                                    client.serial.get(),
+                                    state,
+                                ));
+                            }
+                        }
+                        ToWindow::UpdateChanged(snapshot) => {
+                            cx.update(|cx| windows.update_changed(*snapshot, cx));
                         }
                         ToWindow::ToolChanged { background } => {
                             cx.update(|cx| {

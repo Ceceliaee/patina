@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "21";
+pub const WIRE_VERSION: &str = "23";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -22,6 +22,7 @@ pub enum Target {
     Notice { dialog: bool },
     Mini { focus: bool },
     RestoreMini { foreground_input: Option<u32> },
+    BackgroundMini { expanded: bool },
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -46,6 +47,7 @@ pub struct PreviewPlacement {
 #[derive(Serialize, Deserialize)]
 pub enum WindowRequest {
     Update(patina_updater::Request),
+    SetAutomaticUpdates(bool),
     InstallUpdate,
     OpenExternal(String),
     Storage(patina_activity_model::StorageRequest),
@@ -110,6 +112,8 @@ pub enum LoginStatus {
 
 #[derive(Serialize, Deserialize)]
 pub enum ToWindow {
+    InspectBackgroundWindows,
+    UpdateChanged(Box<patina_updater::Snapshot>),
     ToolChanged {
         background: bool,
     },
@@ -242,6 +246,7 @@ impl FromReply for Option<String> {
 }
 #[derive(Serialize, Deserialize)]
 pub enum FromWindow {
+    BackgroundWindows(u64, patina_updater::BackgroundWindows),
     Open(Target),
     Navigation(MainNavigation),
     WindowScale(u16),

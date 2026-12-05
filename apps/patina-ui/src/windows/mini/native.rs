@@ -122,18 +122,20 @@ pub fn display_for(panel: Rect) -> DisplayId {
     DisplayId::new(unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) }.0 as u64)
 }
 
-pub fn show(window: &Window, panel: Rect, focus: bool) -> Result<(), String> {
+pub fn show(window: &Window, panel: Option<Rect>, focus: bool) -> Result<(), String> {
     let handle = hwnd(window)?;
-    let scale = unsafe { GetDpiForWindow(handle) } as f32 / 96.;
-    clip_client(
-        handle,
-        RECT {
-            right: panel.width as i32,
-            bottom: panel.height as i32,
-            ..Default::default()
-        },
-        scale,
-    )?;
+    if let Some(panel) = panel {
+        let scale = unsafe { GetDpiForWindow(handle) } as f32 / 96.;
+        clip_client(
+            handle,
+            RECT {
+                right: panel.width as i32,
+                bottom: panel.height as i32,
+                ..Default::default()
+            },
+            scale,
+        )?;
+    }
     unsafe {
         SetWindowPos(
             handle,

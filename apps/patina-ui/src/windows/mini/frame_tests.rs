@@ -13,7 +13,8 @@ fn expanded_frame_composites_all_four_arcs() -> Result<(), Box<dyn std::error::E
         .run(move |cx| {
             gpui_kit::init(cx);
             let (client, _requests) = crate::client::Client::test_connection();
-            let (handle, _) = Mini::open(cx, client, false, MiniPreferences::default()).unwrap();
+            let (handle, _) =
+                Mini::open(cx, client, false, true, MiniPreferences::default()).unwrap();
             handle
                 .update(cx, |_, window, _| {
                     tx.send((window.scale_factor(), window.render_to_image()))

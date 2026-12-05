@@ -56,6 +56,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Ceceliaee"
 
 Var UpdatePid
 Var UpdateGate
+Var UpdateResume
 Var ProfileParent
 Var ProcessHandle
 Var TauriUpdate
@@ -160,6 +161,7 @@ Function .onInit
     ${EndIf}
     !insertmacro ReadSetupOption "/UPDATEPID=" $UpdatePid
     !insertmacro ReadSetupOption "/UPDATEGATE=" $UpdateGate
+    !insertmacro ReadSetupOption "/RESUME=" $UpdateResume
     !insertmacro ReadSetupOption "/PROFILEPARENT=" $ProfileParent
   ${EndWhile}
   ReadRegStr $3 HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
@@ -511,8 +513,18 @@ finished:
 SectionEnd
 
 Function .onInstSuccess
+  StrCpy $2 "--main"
+  ${If} $UpdatePid != ""
+    ${If} $UpdateResume == "tray"
+      StrCpy $2 "--resume-tray"
+    ${ElseIf} $UpdateResume == "mini"
+      StrCpy $2 "--resume-mini"
+    ${ElseIf} $UpdateResume == "mini-collapsed"
+      StrCpy $2 "--resume-mini-collapsed"
+    ${EndIf}
+  ${EndIf}
   ${If} $ProfileParent == ""
-    Exec '"$INSTDIR\patina.exe" --main'
+    Exec '"$INSTDIR\patina.exe" $2'
   ${Else}
     ; Each trailing backslash must survive the closing quote in the restarted host's argv.
     StrCpy $0 $ProfileParent
@@ -524,7 +536,7 @@ Function .onInstSuccess
       StrCpy $0 $0 -1
       StrCpy $ProfileParent "$ProfileParent\"
     ${Loop}
-    Exec '"$INSTDIR\patina.exe" --main --profile-parent "$ProfileParent"'
+    Exec '"$INSTDIR\patina.exe" $2 --profile-parent "$ProfileParent"'
   ${EndIf}
 FunctionEnd
 

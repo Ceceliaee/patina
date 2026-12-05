@@ -64,15 +64,21 @@ pub struct Mini {
 }
 
 impl Mini {
+    pub(super) fn background_update_state(&self, window: &Window) -> Option<bool> {
+        (self.drag.is_none() && self.saved == self.preferences && !window.is_window_active())
+            .then_some(self.interaction.expanded)
+    }
     pub fn open(
         cx: &mut App,
         client: Rc<crate::client::Client>,
         focus: bool,
+        expanded: bool,
         preferences: MiniPreferences,
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         let monitor = native::restore_monitor(preferences.placement.monitor.as_ref())
             .map_err(std::io::Error::other)?;
         let panel = monitor.layout(&preferences.placement).panel;
+        let expanded = expanded || preferences.held || preferences.placement.edge.is_none();
         let options = WindowOptions {
             display_id: Some(native::display_for(panel)),
             window_bounds: Some(WindowBounds::Windowed(initial_bounds(panel, monitor.scale))),
@@ -104,7 +110,7 @@ impl Mini {
                     tone: StatusTone::for_activity(&client.current_activity()),
                     focus: cx.focus_handle(),
                     interaction: Interaction {
-                        expanded: true,
+                        expanded,
                         ..Default::default()
                     },
                     saved: preferences.clone(),
@@ -114,12 +120,12 @@ impl Mini {
                     drag: None,
                     leave: None,
                     pointer_inside: None,
-                    awaiting_entry: true,
+                    awaiting_entry: expanded,
                     recent: None,
                     read: None,
                     client,
                     motion: None,
-                    progress: 1.,
+                    progress: if expanded { 1. } else { 0. },
                     clipped: None,
                 };
                 mini.read_recent(cx);
@@ -135,7 +141,7 @@ impl Mini {
                     .update(cx, |mini, cx| mini.place_on(monitor, win, cx))
                     .and_then(|()| {
                         win.draw(cx).clear(cx);
-                        native::show(win, panel, focus)
+                        native::show(win, expanded.then_some(panel), focus)
                     });
                 if placed.is_err() {
                     win.remove_window();

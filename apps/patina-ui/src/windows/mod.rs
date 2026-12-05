@@ -24,6 +24,28 @@ pub(crate) struct AppWindows {
 }
 
 impl AppWindows {
+    pub(crate) fn background_update_state(
+        &self,
+        cx: &mut App,
+    ) -> Option<patina_updater::BackgroundWindows> {
+        use patina_updater::BackgroundWindows;
+        let open = cx.windows();
+        if open.is_empty() {
+            return Some(BackgroundWindows::Tray);
+        }
+        let (handle, mini) = self.mini.as_ref()?;
+        if open.as_slice() != [*handle] {
+            return None;
+        }
+        handle
+            .update(cx, |_, win, cx| {
+                mini.upgrade()?.read(cx).background_update_state(win)
+            })
+            .ok()
+            .flatten()
+            .map(|expanded| BackgroundWindows::Mini { expanded })
+    }
+
     #[cfg(debug_assertions)]
     pub(crate) fn save_preview(&self, cx: &mut App) {
         if std::env::var_os("PATINA_DEV_SESSION").is_none() {
@@ -53,6 +75,13 @@ impl AppWindows {
     pub(crate) fn refresh_tools(&self, cx: &mut App) {
         if let Some((_, view)) = &self.main {
             let _ = view.update(cx, |w, cx| w.refresh_tools(cx));
+        }
+    }
+    pub(crate) fn update_changed(&self, snapshot: patina_updater::Snapshot, cx: &mut App) {
+        if let Some((window, view)) = &self.main {
+            let _ = window.update(cx, |_, win, cx| {
+                view.update(cx, |w, cx| w.update_changed(snapshot, win, cx))
+            });
         }
     }
     pub(crate) async fn show_dialog(
@@ -109,6 +138,7 @@ impl AppWindows {
     pub(crate) async fn open_mini(
         &mut self,
         focus: impl Fn() -> bool,
+        expanded: bool,
         preferences: patina_activity_model::views::mini::MiniPreferences,
         client: &Rc<crate::client::Client>,
         cx: &AsyncApp,
@@ -133,7 +163,7 @@ impl AppWindows {
             return;
         }
         cx.update(|cx| {
-            self.mini = match Mini::open(cx, client.clone(), focus(), preferences) {
+            self.mini = match Mini::open(cx, client.clone(), focus(), expanded, preferences) {
                 Ok(window) => Some(window),
                 Err(error) => {
                     eprintln!("open Mini: {error:#}");

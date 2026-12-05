@@ -17,7 +17,7 @@ fn window_close_buttons_match_reference_colors_and_bounds() -> Result<(), Box<dy
             let (client, _requests) = crate::client::Client::test_connection();
             client.theme.set(patina_activity_model::Theme::Light);
             let (main, _) = MainWindow::open(cx, client.clone()).unwrap();
-            let (mini, _) = Mini::open(cx, client, false, Default::default()).unwrap();
+            let (mini, _) = Mini::open(cx, client, false, true, Default::default()).unwrap();
             for (handle, is_main) in [(main, true), (mini, false)] {
                 handle
                     .update(cx, |_, window, cx| {

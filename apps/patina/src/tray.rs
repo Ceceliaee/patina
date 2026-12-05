@@ -9,8 +9,11 @@ use windows::Win32::System::RemoteDesktop::{
 };
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
+        System::Power::{
+            HPOWERNOTIFY, RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification,
+        },
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{Error, Result, w},
@@ -23,9 +26,12 @@ pub enum Action {
     Main,
     RestorePreview(patina_desktop_protocol::PreviewPlacement),
     RestoreMini { foreground_input: Option<u32> },
+    BackgroundMini { expanded: bool },
     Today,
     SetPaused(bool),
     Refresh,
+    CheckUpdates,
+    UpdateChanged,
     ToolNotice { dialog: bool },
     ToolChanged { background: bool },
     WakeTools,
@@ -105,6 +111,7 @@ pub struct Tray {
     pub(super) behavior: Cell<patina_activity::DesktopBehaviorSettings>,
     silent_start: Cell<bool>,
     hwnd: HWND,
+    power_notification: Option<HPOWERNOTIFY>,
     icon: Rc<TrayIcon>,
     instance: HINSTANCE,
 }
@@ -285,6 +292,12 @@ impl Tray {
                 behavior: Cell::new(behavior),
                 silent_start: Cell::new(silent),
                 hwnd,
+                power_notification: RegisterSuspendResumeNotification(
+                    HANDLE(hwnd.0),
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+                .inspect_err(|error| eprintln!("register suspend/resume notifications: {error}"))
+                .ok(),
                 icon: icon.clone(),
                 instance,
             };
@@ -334,6 +347,9 @@ impl Drop for Tray {
         STATE.with(|state| state.borrow_mut().take());
         self.registration.cancel_retry(self.hwnd);
         unsafe {
+            if let Some(notification) = self.power_notification.take() {
+                let _ = UnregisterSuspendResumeNotification(notification);
+            }
             let _ = WTSUnRegisterSessionNotification(self.hwnd);
             let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(self.hwnd, self.icon.handle()));
             let _ = DestroyWindow(self.hwnd);
@@ -401,11 +417,13 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             recorder.power(event);
             if matches!(event, "resume" | "unlock") {
                 let _ = tx.try_send(Action::WakeTools);
+                let _ = tx.try_send(Action::CheckUpdates);
             }
             return LRESULT(1);
         }
         if msg == WM_TIMECHANGE {
             let _ = tx.try_send(Action::WakeTools);
+            let _ = tx.try_send(Action::CheckUpdates);
         }
         if (matches!(
             msg,

@@ -72,6 +72,7 @@ impl Dispatch {
                 Self::ReplaceDatabase
             }
             WindowRequest::Update(_)
+            | WindowRequest::SetAutomaticUpdates(_)
             | WindowRequest::DetailZoom(_)
             | WindowRequest::SaveMini(_)
             | WindowRequest::HistoryZoom(_)
@@ -121,8 +122,12 @@ pub(super) struct WindowCaller {
 
 impl WindowCaller {
     pub fn authorize(&self, request: &WindowRequest) -> Result<(), RequestError> {
-        if matches!(request, WindowRequest::InstallUpdate) && self.main_hwnd.is_none() {
-            return Err("Open the main window to install an update".into());
+        if matches!(
+            request,
+            WindowRequest::InstallUpdate | WindowRequest::SetAutomaticUpdates(_)
+        ) && self.main_hwnd.is_none()
+        {
+            return Err("Open the main window to manage update installation".into());
         }
         if let WindowRequest::Storage(StorageRequest::DavReveal(hwnd)) = request {
             use windows::Win32::{
@@ -160,6 +165,11 @@ impl DesktopRequests {
                 Reply::Done
             }
             WindowRequest::Update(command) => Reply::Update(self.updater.request(command)?),
+            WindowRequest::SetAutomaticUpdates(enabled) => {
+                prefs.set_automatic_updates(enabled).await?;
+                self.updater.set_automatic(enabled);
+                Reply::Update(self.updater.snapshot())
+            }
             WindowRequest::InstallUpdate if cfg!(feature = "local-fix") => {
                 return Err("The local fix cannot install a production update".into());
             }

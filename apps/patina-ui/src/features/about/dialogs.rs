@@ -135,6 +135,8 @@ impl About {
                 Phase::Failed if status.release.is_some() => "update.downloadFailedDialog",
                 Phase::Failed => "update.checkFailedDialog",
                 Phase::Ready => "update.dialogDownloaded",
+                Phase::Installing => "update.dialogInstalling",
+                Phase::Checking => "update.checkingUpdates",
                 Phase::Downloading => "update.dialogDownloading",
                 _ => "update.dialogAvailable",
             },
@@ -182,6 +184,8 @@ impl About {
             let detail = match status.phase {
                 _ if self.install_error => "update.installErrorDetail",
                 Phase::Ready => "update.dialogDownloadedDetail",
+                Phase::Installing => "update.dialogInstallingDetail",
+                Phase::Checking => "update.checkingUpdates",
                 Phase::Downloading => "update.dialogDownloadingDetail",
                 Phase::Failed if status.release.is_some() => "update.downloadErrorDetail",
                 Phase::Failed => "update.checkErrorDetail",
@@ -268,7 +272,7 @@ impl About {
                         c,
                         true,
                     )
-                    .on_click(cx.listener(|s, _, w, cx| s.install(w, cx))),
+                    .on_click(cx.listener(|s, _, w, cx| s.request_install(w, cx))),
                 );
             } else if status.release.is_some() && !busy {
                 actions = actions.child(

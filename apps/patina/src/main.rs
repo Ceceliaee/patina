@@ -16,6 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mut parent = None;
     let mut autostart = false;
+    let mut resume = None;
     while let Some(arg) = args.next() {
         if arg == "--handoff-tauri-login" {
             let [parent, previous] = args
@@ -42,6 +43,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             autostart = true;
             continue;
         }
+        use patina_updater::BackgroundWindows;
+        if let Some(windows) = match arg.to_str() {
+            Some("--resume-tray") => Some(BackgroundWindows::Tray),
+            Some("--resume-mini") => Some(BackgroundWindows::Mini { expanded: true }),
+            Some("--resume-mini-collapsed") => Some(BackgroundWindows::Mini { expanded: false }),
+            _ => None,
+        } {
+            resume = Some(windows);
+            continue;
+        }
         if arg == "--profile-parent" || arg == "-a" {
             autostart |= arg == "-a";
             parent = Some(args.next().ok_or("missing profile parent")?.into());
@@ -58,5 +69,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         send.try_send(action)?;
     }
-    patina::launch(send, actions, parent, true, autostart)
+    patina::launch(send, actions, parent, true, autostart, resume)
 }

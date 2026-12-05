@@ -96,7 +96,7 @@ fn select_list_option(option: &IUIAutomationElement) -> Result<(), Error> {
 fn assert_control_height(
     hwnd: HWND,
     el: &IUIAutomationElement,
-    expected: i32,
+    expected: impl Into<f64>,
 ) -> Result<(), Error> {
     let bounds = unsafe { el.CurrentBoundingRectangle()? };
     let scale = if unsafe { IsZoomed(hwnd).as_bool() } {
@@ -107,7 +107,8 @@ fn assert_control_height(
         f64::from(client.right - client.left) / 1080.
     };
     let height = bounds.bottom - bounds.top;
-    let expected_height = f64::from(expected) * scale;
+    let expected = expected.into();
+    let expected_height = expected * scale;
     assert!(
         (f64::from(height) - expected_height).abs() <= 1.,
         "{}: expected {expected} logical px at scale {scale}, got {height} physical px",
@@ -1910,10 +1911,10 @@ fn about_navigation() -> Result<(), Error> {
                 .is_ok_and(|id| id == "about-update-card")
         })
     })?;
-    assert_control_height(hwnd, &update_card, 64)?;
+    assert_control_height(hwnd, &update_card, 102.4)?;
     let update_heading = wait("update heading", || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentName().is_ok_and(|name| name == "App updates")
+            el.CurrentName().is_ok_and(|name| name == "Update status")
                 && el
                     .CurrentAutomationId()
                     .is_ok_and(|id| id != "about-update-card")

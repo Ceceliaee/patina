@@ -206,7 +206,7 @@ pub fn run(
     send: async_channel::Sender<Action>,
     actions: async_channel::Receiver<Action>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    launch(send, actions, None, false, false)
+    launch(send, actions, None, false, false, None)
 }
 
 fn profile_digest(root: &Path) -> String {
@@ -227,6 +227,7 @@ pub fn launch(
     parent: Option<PathBuf>,
     forward: bool,
     autostart: bool,
+    resume: Option<patina_updater::BackgroundWindows>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let parent = if cfg!(feature = "local-fix") {
         let executable = env::current_exe()?;
@@ -254,7 +255,7 @@ pub fn launch(
     }
     let _profile_lock = match lock_profile(&root) {
         Err(e) if forward && e.raw_os_error() == Some(32) => {
-            if !autostart {
+            if !autostart && resume.is_none() {
                 tray::reopen(&profile_id, &previous_ids, &actions)?;
             }
             return Ok(());
@@ -337,7 +338,11 @@ pub fn launch(
     );
     let classification = Classification::with_recording(pool.clone(), signals);
     let behavior = initial.desktop;
-    let silent = restored_tray_only || (actions.is_empty() && behavior.start_minimized);
+    let silent =
+        resume.is_some() || restored_tray_only || (actions.is_empty() && behavior.start_minimized);
+    if let Some(patina_updater::BackgroundWindows::Mini { expanded }) = resume {
+        send.try_send(Action::BackgroundMini { expanded })?;
+    }
     if actions.is_empty() && !silent {
         send.try_send(Action::Main)?;
     }
@@ -349,8 +354,21 @@ pub fn launch(
         &profile_id,
         silent,
     )?;
-    let updater = make_updater(&root).map_err(io::Error::other)?;
+    let update_events = send.clone();
+    let updater = make_updater(&root)
+        .map_err(io::Error::other)?
+        .on_change(move || {
+            let _ = update_events.try_send(Action::UpdateChanged);
+        });
     let update_shutdown = updater.clone();
+    updater.set_automatic(
+        runtime
+            .block_on(preferences.automatic_updates())
+            .unwrap_or_else(|error| {
+                eprintln!("read automatic update setting: {error}");
+                false
+            }),
+    );
     let (tools, worker) = tool_service::ToolService::start(
         root.join("tools"),
         NativeToolData::new(pool.clone(), runtime.handle().clone()),
@@ -379,6 +397,7 @@ pub fn launch(
             },
         )))
     };
+    update_shutdown.stop();
     let tools_stopped = worker.stop();
     let maintenance_stopped = maintenance.shutdown();
     let sealed = recorder.shutdown();

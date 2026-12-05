@@ -1,5 +1,5 @@
 use crate::features::{
-    about::{About, StatusRead},
+    about::{About, StatusRead, TitlebarAction},
     classification::{Classification, ClassificationCache, PressedClassification},
     data::{DataCache, DataPage, OpenHistoryDay},
     history::{History, HistoryCache, PressedHistory},
@@ -124,6 +124,7 @@ mod taskbar;
 enum LeaveTarget {
     Page(Section),
     Close,
+    InstallUpdate,
 }
 struct PendingNavigation {
     target: LeaveTarget,
@@ -142,7 +143,8 @@ pub(crate) struct MainWindow {
     feedback_subscription: Option<Subscription>,
     had_unsaved_changes: bool,
     page: Page,
-    about_status: Option<patina_updater::Snapshot>,
+    update_status: Option<patina_updater::Snapshot>,
+    update_dialog: Option<Entity<About>>,
     today_snapshot: Option<TodaySnapshot>,
     history_cache: HistoryCache,
     data_cache: DataCache,
@@ -153,6 +155,64 @@ pub(crate) struct MainWindow {
 }
 
 impl MainWindow {
+    pub(crate) fn update_changed(
+        &mut self,
+        snapshot: patina_updater::Snapshot,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Page::About(view) = &self.page {
+            view.update(cx, |about, cx| about.background_status(&snapshot, win, cx));
+        }
+        if let Some(view) = &self.update_dialog {
+            view.update(cx, |about, cx| about.background_status(&snapshot, win, cx));
+        }
+        self.update_status = Some(snapshot);
+        cx.notify();
+    }
+
+    fn cached_about_status(&self) -> Option<&patina_updater::Snapshot> {
+        use patina_updater::Phase;
+        self.update_status.as_ref().filter(|s| {
+            matches!(
+                s.phase,
+                Phase::Idle | Phase::Current | Phase::Available | Phase::Ready
+            )
+        })
+    }
+
+    fn open_update(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.pending.is_some()
+            || self.update_dialog.is_some()
+            || matches!(self.page, Page::Opening(_))
+        {
+            return;
+        }
+        self.cancel_opening_page(cx);
+        self.pressed = None;
+        if let Page::About(view) = &self.page {
+            view.update(cx, |about, cx| about.open_update(win, cx));
+            return;
+        }
+        let Some(status) = self.update_status.clone().filter(|s| s.release.is_some()) else {
+            return;
+        };
+        let dialog = cx.new(|cx| About::from_titlebar(self.client.clone(), status, win, cx));
+        cx.subscribe_in(
+            &dialog,
+            win,
+            |this, _, action: &TitlebarAction, win, cx| match action {
+                TitlebarAction::Dismiss => {
+                    this.update_dialog = None;
+                    cx.notify();
+                }
+                TitlebarAction::Install => this.request_leave(LeaveTarget::InstallUpdate, win, cx),
+            },
+        )
+        .detach();
+        self.update_dialog = Some(dialog);
+        cx.notify();
+    }
     pub fn refresh_tools(&self, cx: &mut App) {
         match (&self.opening_page, &self.page) {
             (Some((Page::Tools(tools), _)), _) | (_, Page::Tools(tools)) => {
@@ -240,9 +300,11 @@ impl MainWindow {
             Section::Settings => Some(PressedNavigation::Settings(Box::pin(
                 self.client.preferences(),
             ))),
-            Section::About if self.about_status.is_none() => Some(PressedNavigation::About(
-                Box::pin(self.client.update(patina_updater::Request::Status)),
-            )),
+            Section::About if self.cached_about_status().is_none() => {
+                Some(PressedNavigation::About(Box::pin(
+                    self.client.update(patina_updater::Request::Status),
+                )))
+            }
             _ => None,
         };
     }
@@ -298,6 +360,12 @@ impl MainWindow {
         match target {
             LeaveTarget::Page(section) => self.switch(section, win, cx),
             LeaveTarget::Close => self.client.close_main(win),
+            LeaveTarget::InstallUpdate => {
+                if let Some(view) = &self.update_dialog {
+                    view.update(cx, |about, cx| about.install(win, cx));
+                }
+                cx.notify();
+            }
         }
     }
     fn saving(&self, cx: &App) -> bool {
@@ -357,7 +425,7 @@ impl MainWindow {
         self.feedback_subscription = None;
         self.update_edit_toast(false, cx);
         if let Page::About(view) = &self.page {
-            self.about_status = view.read(cx).settled_status().cloned();
+            self.update_status = view.read(cx).status().cloned();
         }
         if let Page::Today(view) = &self.page {
             self.today_snapshot = view.update(cx, |today, _| today.snapshot.take());
@@ -518,7 +586,13 @@ impl MainWindow {
                     _ => None,
                 };
                 let view = cx.new(|cx| {
-                    About::new(self.client.clone(), self.about_status.take(), read, win, cx)
+                    About::new(
+                        self.client.clone(),
+                        self.cached_about_status().cloned(),
+                        read,
+                        win,
+                        cx,
+                    )
                 });
                 self.open_when_ready(view, About::ready_to_present, Page::About, win, cx);
             }
@@ -669,7 +743,8 @@ impl MainWindow {
             let view = cx.new(|_| Self {
                 preview,
                 page: Page::Opening(section),
-                about_status: None,
+                update_status: None,
+                update_dialog: None,
                 today_snapshot: None,
                 history_cache: HistoryCache::default(),
                 data_cache,
@@ -739,7 +814,6 @@ impl Render for MainWindow {
             .child(
                 div()
                     .h_full()
-                    .flex_1()
                     .flex()
                     .items_center()
                     .window_control_area(WindowControlArea::Drag)
@@ -747,6 +821,41 @@ impl Render for MainWindow {
                     .font_weight(FontWeight::BOLD)
                     .child(logo(px(18.), window, cx))
                     .child("Patina"),
+            )
+            .when(
+                self.update_status
+                    .as_ref()
+                    .is_some_and(|s| s.release.is_some()),
+                |bar| {
+                    let caption = label("update.sidebarEntry");
+                    bar.child(
+                        gpui_kit::base::Button::new("titlebar-update")
+                            .accessibility_label(caption.clone())
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .h(px(24.))
+                            .px(px(8.))
+                            .rounded(px(5.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.accent)
+                            .bg(colors.accent.opacity(0.10))
+                            .hover(move |b| b.bg(colors.accent.opacity(0.17)))
+                            .active(move |b| b.bg(colors.accent.opacity(0.22)))
+                            .focus_visible(move |b| b.border_1().border_color(colors.secondary))
+                            .child(quietpro::glyph(Icon::CircleArrowUp, colors.accent))
+                            .child(caption)
+                            .on_click(cx.listener(|this, _, win, cx| this.open_update(win, cx))),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .h_full()
+                    .flex_1()
+                    .window_control_area(WindowControlArea::Drag),
             )
             .child(
                 quietpro::icon_actions()
@@ -967,6 +1076,7 @@ impl Render for MainWindow {
         }
         shell
             .children(self.render_save_toast(colors, cx))
+            .children(self.update_dialog.clone())
             .children(self.notice.clone())
     }
 }

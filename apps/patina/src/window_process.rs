@@ -27,6 +27,7 @@ use patina_desktop_protocol::{
 
 enum Event {
     Action(Action),
+    InspectInstall,
     Message(u64, FromWindow),
     Disconnected(u64),
 }
@@ -177,6 +178,22 @@ pub(super) async fn serve(
     let tools = &requests.tools;
     let mut exit = ExitAction::Quit;
     let (events, inbox) = async_channel::unbounded();
+    let schedule = |delay, event| {
+        let events = events.clone();
+        executor.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = events.send(event).await;
+        })
+    };
+    let next_check = |delay| schedule(delay, Event::Action(Action::CheckUpdates));
+    let mut _update_timer = next_check(Duration::from_millis(3500));
+    let mut install_timer = None;
+    let installed_exe = std::env::current_exe().ok().filter(|exe| {
+        !cfg!(feature = "local-fix")
+            && patina_updater::Service::installation_directory(exe).is_some()
+    });
+    let mut awaiting_install = false;
+    let mut inspected = None;
     let tray_events = events.clone();
     executor
         .spawn(async move {
@@ -201,8 +218,38 @@ pub(super) async fn serve(
         let mut generation = 0;
         let mut active: Vec<async_executor::Task<()>> = Vec::new();
         while let Ok(event) = inbox.recv().await {
+            let mut background = None;
             let target = match event {
                 Event::Action(Action::Exit) => break,
+                Event::InspectInstall => {
+                    install_timer = None;
+                    if awaiting_install {
+                        if let Some(w) = &worker {
+                            if w.main_hwnd.is_none()
+                                && w.tx.send(ToWindow::InspectBackgroundWindows).is_ok()
+                            {
+                                inspected = Some((w.generation, w.serial));
+                            }
+                        } else {
+                            background = Some(patina_updater::BackgroundWindows::Tray);
+                        }
+                    }
+                    None
+                }
+                Event::Action(Action::CheckUpdates) => {
+                    _update_timer = next_check(requests.updater.check_when_due());
+                    None
+                }
+                Event::Action(Action::UpdateChanged) => {
+                    let snapshot = requests.updater.snapshot();
+                    awaiting_install = installed_exe.is_some()
+                        && snapshot.automatic
+                        && snapshot.phase == patina_updater::Phase::Ready;
+                    if let Some(w) = &worker {
+                        let _ = w.tx.send(ToWindow::UpdateChanged(Box::new(snapshot)));
+                    }
+                    None
+                }
                 Event::Action(Action::ReconcileLogin) => {
                     if let Err(error) = requests
                         .login
@@ -229,6 +276,9 @@ pub(super) async fn serve(
                     None
                 }
                 Event::Action(Action::Mini { focus }) => Some(Target::Mini { focus }),
+                Event::Action(Action::BackgroundMini { expanded }) => {
+                    Some(Target::BackgroundMini { expanded })
+                }
                 Event::Action(Action::RestoreMini { foreground_input }) => {
                     Some(Target::RestoreMini { foreground_input })
                 }
@@ -253,6 +303,15 @@ pub(super) async fn serve(
                 Event::Message(id, msg) if worker.as_ref().is_some_and(|w| w.generation == id) => {
                     let current = worker.as_mut().unwrap();
                     match msg {
+                        FromWindow::BackgroundWindows(serial, state) => {
+                            if inspected.take() == Some((id, serial))
+                                && current.serial == serial
+                                && current.main_hwnd.is_none()
+                            {
+                                background = Some(state);
+                            }
+                            None
+                        }
                         FromWindow::Open(target) => Some(target),
                         FromWindow::WindowScale(percent) => {
                             if let Err(error) =
@@ -274,6 +333,9 @@ pub(super) async fn serve(
                         }
                         FromWindow::MainOpened(hwnd) => {
                             current.main_hwnd = hwnd;
+                            let _ = current.tx.send(ToWindow::UpdateChanged(Box::new(
+                                requests.updater.snapshot(),
+                            )));
                             if let Err(e) = tray.main_opened() {
                                 eprintln!("apply tray visibility: {e}");
                             }
@@ -346,8 +408,54 @@ pub(super) async fn serve(
                 }
                 Event::Message(_, _) => None,
             };
+            if let Some(state) = background
+                && awaiting_install
+                && inbox.is_empty()
+                && active.iter().all(|task| task.is_finished())
+                && let Some(exe) = installed_exe.clone()
+            {
+                // A scheduled inspection is not a user action and must not veto a long signature check.
+                install_timer = None;
+                let updater = requests.updater.clone();
+                let queued = inbox.clone();
+                let ui_pid = worker.as_ref().map(|w| w.child.id());
+                match blocking::unblock(move || {
+                    updater.begin_background_install(&exe, state, || {
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            GetForegroundWindow, GetWindowThreadProcessId,
+                        };
+                        let mut foreground = 0;
+                        unsafe {
+                            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground))
+                        };
+                        queued.is_empty() && Some(foreground) != ui_pid
+                    })
+                })
+                .await
+                {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(error) => {
+                        awaiting_install = false;
+                        eprintln!("start automatic update: {error}");
+                    }
+                }
+            }
+            if awaiting_install && worker.as_ref().is_none_or(|w| w.main_hwnd.is_none()) {
+                if install_timer.is_none() {
+                    install_timer = Some(schedule(Duration::from_secs(2), Event::InspectInstall));
+                }
+            } else {
+                install_timer = None;
+                inspected = None;
+            }
             if let Some(target) = target {
-                let mini = if matches!(target, Target::Mini { .. } | Target::RestoreMini { .. }) {
+                let mini = if matches!(
+                    target,
+                    Target::Mini { .. }
+                        | Target::RestoreMini { .. }
+                        | Target::BackgroundMini { .. }
+                ) {
                     match requests.preferences.mini().await {
                         Ok(prefs) => Some(prefs),
                         Err(error) => {
