@@ -360,6 +360,7 @@ mod tests {
         crate::data::test_pool(&[
             CURRENT_BASELINE_SCHEMA_SQL,
             crate::data::schema::WEB_ACTIVITY_SCHEMA_SQL,
+            crate::data::schema::WEB_FAVICON_CACHE_SCHEMA_SQL,
             crate::data::schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
             IMPORT_DATA_SCHEMA_SQL,
             IMPORT_DATA_ISOLATION_SCHEMA_SQL,
