@@ -251,11 +251,9 @@ impl Lane {
             Err(error) => {
                 self.failures = self.failures.saturating_add(1);
                 self.retry_after = Some(Instant::now() + retry_delay(self.failures));
-                if let Some(process) = self.process.as_mut().filter(|_| !self.retired) {
+                if let Some(process) = self.process.as_mut().filter(|p| !p.is_stopping()) {
                     if process.stop(CLEANUP_BUDGET) {
                         self.process = None;
-                    } else {
-                        self.retired = true;
                     }
                 }
                 Err(error)
@@ -274,12 +272,7 @@ impl Lane {
         // generation before sending the new request; never retry an in-flight
         // request whose native side effects are unknown.
         if let Some(process) = self.process.as_mut() {
-            if process.idle_closing || process.observe_exit()? {
-                let closed = process.idle_closing && process.finish(Duration::from_millis(250));
-                if !closed && !process.stop(CLEANUP_BUDGET) {
-                    self.retired = true;
-                    return Err("probe termination unconfirmed".into());
-                }
+            if process.reap_before_request()? {
                 self.process = None;
             }
         }

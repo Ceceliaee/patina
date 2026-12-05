@@ -30,6 +30,7 @@ pub(super) struct ProbeProcess {
     job: OwnedHandle,
     io_thread: Option<JoinHandle<()>>,
     startup_error: Option<&'static str>,
+    stop_started: Option<Instant>,
     pub(super) idle_closing: bool,
 }
 
@@ -66,6 +67,7 @@ impl ProbeProcess {
             job,
             io_thread: None,
             startup_error: None,
+            stop_started: None,
             idle_closing: false,
         };
         Ok(process)
@@ -148,6 +150,24 @@ impl ProbeProcess {
         self.observer.observe()
     }
 
+    pub(super) fn is_stopping(&self) -> bool {
+        self.stop_started.is_some()
+    }
+
+    pub(super) fn reap_before_request(&mut self) -> Result<bool, String> {
+        let reaped = if self.is_stopping() {
+            self.stop(Duration::ZERO)
+        } else if self.idle_closing || self.observe_exit()? {
+            (self.idle_closing && self.finish(Duration::from_millis(250)))
+                || self.stop(super::CLEANUP_BUDGET)
+        } else {
+            return Ok(false);
+        };
+        reaped
+            .then_some(true)
+            .ok_or_else(|| "probe termination unconfirmed".into())
+    }
+
     pub(super) fn finish(&mut self, budget: Duration) -> bool {
         let started = Instant::now();
         self.observer.close_requests();
@@ -170,8 +190,8 @@ impl ProbeProcess {
     }
 
     pub(super) fn stop(&mut self, budget: Duration) -> bool {
-        let started = Instant::now();
-        let deadline = started + budget;
+        let deadline = Instant::now() + budget;
+        let started = *self.stop_started.get_or_insert_with(Instant::now);
         let already_exited = matches!(self.observe_exit(), Ok(true));
         if !already_exited {
             self.observer.request_termination();
@@ -249,6 +269,60 @@ fn pause_observation_for_test() {
             resume.recv_timeout(Duration::from_secs(10)).unwrap();
         }
     });
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn verify_delayed_cleanup(executable: &Path) -> Result<(), String> {
+    use super::{Lane, CALL_BUDGET, CLEANUP_BUDGET};
+    use protocol::{RequestBody, TestAction};
+    let kind = ProbeKind::Foreground;
+    let mut lane = Lane::default();
+    let echo = |lane: &mut Lane, value| {
+        lane.call::<u64>(
+            executable,
+            kind,
+            RequestBody::Test(TestAction::Echo(value)),
+            CALL_BUDGET,
+        )
+    };
+    assert_eq!(echo(&mut lane, 1)?, 1);
+    let process = lane.process.as_mut().unwrap();
+    let old_pid = process.id();
+    let io = process.io_thread.take().unwrap();
+    let (release, hold) = mpsc::channel();
+    process.io_thread = Some(std::thread::spawn(move || {
+        io.join().unwrap();
+        let _ = hold.recv();
+    }));
+
+    let failed: Result<u64, _> = lane.call(
+        executable,
+        kind,
+        RequestBody::Test(TestAction::Busy),
+        Duration::from_millis(50),
+    );
+    assert_eq!(failed.unwrap_err(), "probe deadline exceeded");
+    lane.retry_after = None;
+    assert_eq!(
+        echo(&mut lane, 2).unwrap_err(),
+        "probe termination unconfirmed"
+    );
+    let stopping = lane.process.as_ref().unwrap();
+    assert_eq!(stopping.id(), old_pid);
+    let io = stopping.io_thread.as_ref().unwrap();
+    release.send(()).unwrap();
+    let deadline = Instant::now() + CLEANUP_BUDGET;
+    while !io.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "probe IO did not exit after release"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    lane.retry_after = None;
+    assert_eq!(echo(&mut lane, 3)?, 3);
+    assert!(lane.process.as_mut().unwrap().stop(CLEANUP_BUDGET));
+    Ok(())
 }
 
 #[cfg(debug_assertions)]

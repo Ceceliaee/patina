@@ -51,6 +51,7 @@ pub fn verify(executable: &std::path::Path) -> Result<(), String> {
         );
         assert!(peer.stop(CLEANUP_BUDGET));
     }
+    process::verify_delayed_cleanup(executable)?;
     verify_diagnostic_admission(executable)?;
     verify_exception_context(executable)?;
     verify_shell_lifetime(executable)?;
