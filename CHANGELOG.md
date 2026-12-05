@@ -28,13 +28,13 @@ App note en: TBD.
 
 ## [2.1.2] - 2026-12-05
 
-Release: 解锁或从睡眠中唤醒后，Patina 会恢复计时。换电脑时可用 CSV 迁移应用、网页和匿名用时。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
-App note: 解锁或从睡眠中唤醒后，Patina 会恢复计时。换电脑时可用 CSV 迁移应用、网页和匿名用时。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
-App note en: Patina resumes tracking when you unlock your PC or wake it from sleep. You can transfer app, web, and anonymous usage records to another PC with a CSV file. Visits to the same window title are grouped when you switch away briefly and return. You can also turn on automatic updates in About.
+Release: 解锁或从睡眠中唤醒后，Patina 会恢复计时。CSV 导入与导出均支持应用用时、网页用时和匿名记录。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
+App note: 解锁或从睡眠中唤醒后，Patina 会恢复计时。CSV 导入与导出均支持应用用时、网页用时和匿名记录。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
+App note en: Patina resumes tracking when you unlock your PC or wake it from sleep. CSV import and export both support app and web usage, including anonymous records. Visits to the same window title are grouped when you switch away briefly and return. You can also turn on automatic updates in About.
 
 ### Added
 
-- 换电脑时，可在「设置 → 存储 → 导入 CSV」迁移 Patina 导出的应用和网页用时，包括匿名记录。重复导入会跳过已有记录，删除批次只会移除本次新增的记录。新导出的 CSV 保留毫秒和时区，旧文件中不带时区的时间按导入电脑的本地时区读取。
+- 在「设置 → 存储」中，可将应用和网页用时（含匿名记录）导出为 CSV，也可导入 Patina 导出的 CSV 文件。重复导入会跳过已有记录，删除导入批次只会移除该批次新增的记录。新导出的 CSV 保留毫秒和时区，旧文件中不带时区的时间按导入电脑的本地时区读取。
 - Patina 启动或跨天运行时会在后台检查更新。发现新版本后，点击主窗口标题栏的「更新」即可在当前页查看详情。选择「稍后」后，仍可从标题栏继续下载或重启安装。
 - 「关于」页新增默认关闭的「自动更新」。开启后，新版本会在后台下载。主窗口关闭后，Patina 可在托盘或迷你窗模式下安装，重启后恢复原来的显示状态。
 
