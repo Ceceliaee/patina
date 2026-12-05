@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 ring = "0.17"
-extism = { version = "=1.41.0", default-features = false }
+extism = { git = "https://github.com/extism/extism", rev = "d5da29759bba88645f886d9e12d3f4e4376df7b3", default-features = false }
 patina-plugin-sdk = { path = "../plugin-sdk" }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
@@ -16,7 +16,7 @@ sha2 = "0.10"
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
-wasmtime = { version = "49", default-features = false, features = ["cranelift"] }
+wasmtime = { version = "48.0.11", default-features = false, features = ["cranelift"] }
 
 [dev-dependencies]
 wat = "1"
