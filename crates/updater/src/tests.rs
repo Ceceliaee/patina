@@ -23,16 +23,23 @@ fn parse(value: &Value, config: &Config, current: &str, target: Target) -> Resul
 
 #[test]
 fn desktop_progress_snapshot_keeps_its_wire_fields() {
-    let existing = json!({
+    let mut wire = json!({
         "installed_version": "1.10.0",
         "phase": "Downloading",
         "release": null,
         "received": 4096,
         "error": null,
     });
-    let snapshot: Snapshot = serde_json::from_value(existing.clone()).unwrap();
-    assert_eq!(snapshot.received_bytes, 4096);
-    assert_eq!(serde_json::to_value(snapshot).unwrap(), existing);
+    let legacy: Snapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert!(!legacy.automatic);
+    assert_eq!(legacy.received_bytes, 4096);
+    wire["automatic"] = json!(false);
+    assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
+
+    wire["automatic"] = json!(true);
+    let automatic: Snapshot = serde_json::from_value(wire.clone()).unwrap();
+    assert!(automatic.automatic);
+    assert_eq!(serde_json::to_value(automatic).unwrap(), wire);
 }
 
 #[test]
