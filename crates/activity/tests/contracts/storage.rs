@@ -118,6 +118,12 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
         ClassificationAppSort, MainNavigation, MainSection,
     };
     let navigation = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
+    assert!(!rt.block_on(navigation.automatic_updates())?);
+    rt.block_on(navigation.set_automatic_updates(true))?;
+    let reopened = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
+    assert!(rt.block_on(reopened.automatic_updates())?);
+    rt.block_on(reopened.set_automatic_updates(false))?;
+    assert!(!rt.block_on(navigation.automatic_updates())?);
     rt.block_on(
         sqlx::query("INSERT INTO settings(key,value) VALUES('__ui_history_modes','[2,1,1]')")
             .execute(&pool),

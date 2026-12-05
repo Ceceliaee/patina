@@ -6,7 +6,7 @@ publish = false
 
 [features]
 default = ["native-runtime"]
-native-runtime = ["dep:windows", "dep:tempfile"]
+native-runtime = ["dep:windows", "dep:tempfile", "dep:chrono"]
 native-tests = ["native-runtime"]
 
 [[test]]
@@ -22,6 +22,7 @@ serde_json = "1"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
+chrono = { version = "0.4", features = ["serde"], optional = true }
 tempfile = { version = "3", optional = true }
 windows = { version = "0.62.2", optional = true, features = ["Win32_Networking_WinHttp"] }
 

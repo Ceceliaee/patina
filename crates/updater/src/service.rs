@@ -8,7 +8,8 @@ use std::{
 };
 use tempfile::TempDir;
 
-use crate::{Phase, Request, Snapshot};
+use crate::{BackgroundWindows, Phase, Request, Snapshot};
+mod daily;
 
 struct VerifiedDownload {
     staging_lock: File,
@@ -17,6 +18,9 @@ struct VerifiedDownload {
 }
 struct Inner {
     snapshot: Snapshot,
+    history: daily::History,
+    manual_check: bool,
+    shutting_down: bool,
     ready: Option<VerifiedDownload>,
     shutdown_receipt: Option<PathBuf>,
     staging_lock: Option<File>,
@@ -29,9 +33,16 @@ pub struct Service {
     transport: Arc<dyn Transport>,
     target: Target,
     root: PathBuf,
+    changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Service {
+    pub fn installation_directory(executable: &Path) -> Option<&Path> {
+        executable.parent().filter(|dir| {
+            dir.join("patina-installation").is_file()
+                || dir.join("patina-gpui-installation").is_file()
+        })
+    }
     pub fn bundled(current: &str, root: PathBuf) -> Result<Self> {
         Self::new(
             current,
@@ -97,9 +108,14 @@ impl Service {
                 }
             }
         }
+        let mut snapshot = Snapshot::idle(current);
+        let history = daily::History::load(&root, &config, target, &mut snapshot);
         Ok(Self {
             inner: Arc::new(Mutex::new(Inner {
-                snapshot: Snapshot::idle(current),
+                snapshot,
+                history,
+                manual_check: false,
+                shutting_down: false,
                 ready: None,
                 shutdown_receipt: None,
                 staging_lock: None,
@@ -108,10 +124,45 @@ impl Service {
             transport,
             target,
             root,
+            changed: None,
         })
+    }
+    pub fn on_change(mut self, changed: impl Fn() + Send + Sync + 'static) -> Self {
+        self.changed = Some(Arc::new(changed));
+        self
+    }
+
+    fn notify(&self) {
+        if let Some(changed) = &self.changed {
+            changed();
+        }
     }
     pub fn snapshot(&self) -> Snapshot {
         self.inner.lock().unwrap().snapshot.clone()
+    }
+    pub fn set_automatic(&self, enabled: bool) {
+        self.inner.lock().unwrap().snapshot.automatic = enabled;
+        self.download_if_automatic();
+        self.notify();
+    }
+
+    fn download_if_automatic(&self) {
+        let mut state = self.inner.lock().unwrap();
+        if state.shutting_down
+            || !state.snapshot.automatic
+            || state.snapshot.phase != Phase::Available
+        {
+            return;
+        }
+        state.snapshot.phase = Phase::Downloading;
+        state.snapshot.received_bytes = 0;
+        state.snapshot.error = None;
+        drop(state);
+        self.start_worker(Request::Download, None);
+    }
+    /// Discard outstanding check results before the host releases the profile lock.
+    pub fn stop(&self) {
+        self.inner.lock().unwrap().shutting_down = true;
     }
     pub fn request(&self, request: Request) -> Result<Snapshot> {
         if matches!(request, Request::Status) {
@@ -119,6 +170,12 @@ impl Service {
         }
         {
             let mut state = self.inner.lock().unwrap();
+            if state.shutting_down {
+                return Err("Update service is stopping".into());
+            }
+            if matches!(request, Request::Check) && state.snapshot.phase == Phase::Checking {
+                state.manual_check = true;
+            }
             if matches!(
                 state.snapshot.phase,
                 Phase::Checking | Phase::Downloading | Phase::Installing
@@ -127,6 +184,7 @@ impl Service {
             }
             match request {
                 Request::Check => {
+                    state.manual_check = true;
                     state.snapshot.release = None;
                     state.ready = None;
                     state.snapshot.phase = Phase::Checking;
@@ -143,6 +201,12 @@ impl Service {
             state.snapshot.received_bytes = 0;
             state.snapshot.error = None;
         }
+        self.start_worker(request, None);
+        Ok(self.snapshot())
+    }
+
+    fn start_worker(&self, request: Request, previous: Option<Phase>) {
+        self.notify();
         let worker = self.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("patina-update".into())
@@ -153,16 +217,30 @@ impl Service {
                     Request::Status => unreachable!(),
                 };
                 if let Err(error) = result {
-                    worker.fail(error);
+                    worker.fail(error, previous);
+                } else if matches!(request, Request::Check) {
+                    worker.download_if_automatic();
                 }
+                worker.notify();
             })
         {
-            self.fail(error.to_string());
+            self.fail(error.to_string(), previous);
+            self.notify();
         }
-        Ok(self.snapshot())
     }
-    fn fail(&self, error: String) {
+    fn fail(&self, error: String, previous: Option<Phase>) {
         let mut state = self.inner.lock().unwrap();
+        if state.shutting_down {
+            return;
+        }
+        if let Some(previous) = previous {
+            state.history.failed(&self.root);
+            if !state.manual_check {
+                state.snapshot.phase = previous;
+                return;
+            }
+            state.snapshot.release = None;
+        }
         state.snapshot.phase = Phase::Failed;
         state.snapshot.error = Some(error);
     }
@@ -180,11 +258,23 @@ impl Service {
                 let mut bytes = Vec::new();
                 self.transport
                     .get(endpoint, manifest::MAX_MANIFEST, &mut bytes, &mut |_| {})?;
-                manifest::parse(&bytes, &self.config, &installed_version, self.target)
+                let source = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+                let release = manifest::parse(
+                    source.as_bytes(),
+                    &self.config,
+                    &installed_version,
+                    self.target,
+                )?;
+                Ok::<_, String>((release, source))
             })();
             match result {
-                Ok(release) => {
+                Ok((release, source)) => {
                     let mut state = self.inner.lock().unwrap();
+                    if state.shutting_down {
+                        return Ok(());
+                    }
+                    state.history.success(source);
+                    state.history.save(&self.root);
                     state.snapshot.phase = if release.is_some() {
                         Phase::Available
                     } else {
@@ -236,18 +326,36 @@ impl Service {
 
     /// NSIS waits for this host to exit and for its clean-shutdown receipt before replacing files.
     pub fn begin_install(&self, executable: &Path) -> Result<()> {
-        self.begin_install_with(executable, |command| {
-            command.spawn().map(|_| ()).map_err(|e| e.to_string())
+        self.begin_install_with(executable, None, |command| {
+            command.spawn().map(|_| true).map_err(|e| e.to_string())
+        })
+        .map(|_| ())
+    }
+    pub fn begin_background_install(
+        &self,
+        executable: &Path,
+        windows: BackgroundWindows,
+        still_idle: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        self.begin_install_with(executable, Some(windows), |command| {
+            if !still_idle() {
+                return Ok(false);
+            }
+            command.spawn().map(|_| true).map_err(|e| e.to_string())
         })
     }
     fn begin_install_with(
         &self,
         executable: &Path,
-        launch: impl FnOnce(&mut Command) -> Result<()>,
-    ) -> Result<()> {
+        background: Option<BackgroundWindows>,
+        launch: impl FnOnce(&mut Command) -> Result<bool>,
+    ) -> Result<bool> {
         let mut state = self.inner.lock().unwrap();
         if state.snapshot.phase != Phase::Ready {
             return Err("A verified installer is required".into());
+        }
+        if background.is_some() && (!state.snapshot.automatic || state.shutting_down) {
+            return Err("Automatic installation is disabled".into());
         }
         let release = state.snapshot.release.as_ref().ok_or("Missing release")?;
         let ready = state.ready.as_ref().ok_or("Missing downloaded installer")?;
@@ -259,6 +367,13 @@ impl Service {
         verify(&mut file, release, &self.config)?;
         let shutdown_receipt = ready.directory.path().join("shutdown-complete");
         let mut command = Command::new(&ready.installer);
+        if let Some(windows) = background {
+            command.arg("/S").arg(match windows {
+                BackgroundWindows::Tray => "/RESUME=tray",
+                BackgroundWindows::Mini { expanded: true } => "/RESUME=mini",
+                BackgroundWindows::Mini { expanded: false } => "/RESUME=mini-collapsed",
+            });
+        }
         command
             .arg(format!("/UPDATEPID={}", std::process::id()))
             .arg(format!("/UPDATEGATE={}", shutdown_receipt.display()));
@@ -268,19 +383,20 @@ impl Service {
             command.arg(format!("/PROFILEPARENT={}", parent.display()));
         }
         // Installed builds have a marker; development/portable builds use the installer's default destination.
-        if let Some(dir) = executable.parent().filter(|dir| {
-            dir.join("patina-installation").is_file()
-                || dir.join("patina-gpui-installation").is_file()
-        }) {
+        if let Some(dir) = Self::installation_directory(executable) {
             command.raw_arg(format!("/D={}", dir.display()));
+        } else if background.is_some() {
+            return Err("Could not identify the current installation directory".into());
         }
-        launch(&mut command)?;
+        if !launch(&mut command)? {
+            return Ok(false);
+        }
         let ready = state.ready.take().unwrap();
         let _ = ready.directory.keep();
         state.staging_lock = Some(ready.staging_lock);
         state.shutdown_receipt = Some(shutdown_receipt);
         state.snapshot.phase = Phase::Installing;
-        Ok(())
+        Ok(true)
     }
     pub fn write_shutdown_receipt(&self) -> Result<()> {
         if let Some(shutdown_receipt) = &self.inner.lock().unwrap().shutdown_receipt {
@@ -296,18 +412,59 @@ mod tests {
     use crate::tests::ready_service;
 
     #[test]
+    fn automatic_install_needs_opt_in_and_a_quiet_window_handoff() {
+        for (windows, argument) in [
+            (BackgroundWindows::Tray, "/RESUME=tray"),
+            (BackgroundWindows::Mini { expanded: true }, "/RESUME=mini"),
+            (
+                BackgroundWindows::Mini { expanded: false },
+                "/RESUME=mini-collapsed",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let service = ready_service(root.path());
+            fs::write(root.path().join("patina-installation"), b"patina-desktop").unwrap();
+            let executable = root.path().join("patina.exe");
+            let exe = executable.as_path();
+            assert!(!service.snapshot().automatic);
+            assert!(
+                service
+                    .begin_install_with(exe, Some(windows), |_| panic!("opt-in required"))
+                    .is_err()
+            );
+            service.set_automatic(true);
+            assert!(
+                !service
+                    .begin_background_install(exe, windows, || false)
+                    .unwrap()
+            );
+            assert_eq!(service.snapshot().phase, Phase::Ready);
+            assert!(
+                service
+                    .begin_install_with(exe, Some(windows), |cmd| {
+                        assert!(cmd.get_args().any(|a| a == "/S"));
+                        assert!(cmd.get_args().any(|a| a == argument));
+                        Ok(true)
+                    })
+                    .unwrap()
+            );
+            assert_eq!(service.snapshot().phase, Phase::Installing);
+        }
+    }
+
+    #[test]
     fn installer_launch_failure_keeps_ready_and_gate_requires_clean_shutdown() {
         let root = tempfile::tempdir().unwrap();
         let service = ready_service(root.path());
         assert!(
             service
-                .begin_install_with(Path::new("test.exe"), |_| Err("spawn failed".into()))
+                .begin_install_with(Path::new("test.exe"), None, |_| Err("spawn failed".into()))
                 .is_err()
         );
         assert_eq!(service.snapshot().phase, Phase::Ready);
         let mut shutdown_receipt = PathBuf::new();
         service
-            .begin_install_with(Path::new("test.exe"), |command| {
+            .begin_install_with(Path::new("test.exe"), None, |command| {
                 let args: Vec<_> = command
                     .get_args()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -322,7 +479,7 @@ mod tests {
                         .to_string_lossy()
                         .ends_with("Patina-setup.exe")
                 );
-                Ok(())
+                Ok(true)
             })
             .unwrap();
         assert_eq!(service.snapshot().phase, Phase::Installing);
@@ -331,7 +488,9 @@ mod tests {
         assert_eq!(fs::read(&shutdown_receipt).unwrap(), b"clean");
         assert!(
             service
-                .begin_install_with(Path::new("test.exe"), |_| panic!("duplicate installation"))
+                .begin_install_with(Path::new("test.exe"), None, |_| panic!(
+                    "duplicate installation"
+                ))
                 .is_err()
         );
     }
@@ -352,7 +511,9 @@ mod tests {
         fs::write(path, b"tampered").unwrap();
         assert!(
             service
-                .begin_install_with(Path::new("test.exe"), |_| panic!("unverified execution"))
+                .begin_install_with(Path::new("test.exe"), None, |_| panic!(
+                    "unverified execution"
+                ))
                 .is_err()
         );
     }

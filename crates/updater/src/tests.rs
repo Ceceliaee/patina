@@ -146,7 +146,7 @@ impl Transport for FixtureTransport {
         Ok(())
     }
 }
-fn settled(service: &Service) -> Snapshot {
+pub(super) fn settled(service: &Service) -> Snapshot {
     let start = Instant::now();
     loop {
         let snapshot = service.snapshot();
@@ -302,7 +302,101 @@ fn invalid_download_never_becomes_installable_and_cleans_staging() {
             .begin_install(std::path::Path::new("test.exe"))
             .is_err()
     );
-    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    assert!(std::fs::read_dir(root.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("pending-")
+    }));
+}
+
+#[test]
+fn a_successful_check_survives_restart_and_manual_check_bypasses_the_day_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, manifest, payload) = fixture();
+    let transport = Arc::new(FixtureTransport {
+        manifest: serde_json::to_vec(&manifest).unwrap(),
+        payload,
+        calls: AtomicUsize::new(0),
+    });
+    let service = |current| {
+        Service::new(
+            current,
+            Target::X64,
+            config.clone(),
+            root.path().into(),
+            transport.clone(),
+        )
+        .unwrap()
+    };
+    let first = service("0.1.0");
+    first.check_when_due();
+    first.check_when_due();
+    assert_eq!(settled(&first).phase, Phase::Available);
+    drop(first);
+    let reopened = service("0.1.0");
+    assert_eq!(reopened.snapshot().release.unwrap().version, "0.2.0");
+    reopened.check_when_due();
+    assert_eq!(reopened.snapshot().phase, Phase::Available);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
+    reopened.request(Request::Check).unwrap();
+    assert_eq!(settled(&reopened).phase, Phase::Available);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+    drop(reopened);
+    let upgraded = service("0.2.0");
+    upgraded.check_when_due();
+    assert_eq!(upgraded.snapshot().phase, Phase::Current);
+    assert!(upgraded.snapshot().release.is_none());
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn enabling_automatic_updates_downloads_one_verified_package_for_new_and_cached_offers() {
+    for cached in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (config, manifest, payload) = fixture();
+        let transport = Arc::new(FixtureTransport {
+            manifest: serde_json::to_vec(&manifest).unwrap(),
+            payload,
+            calls: AtomicUsize::new(0),
+        });
+        let open = || {
+            Service::new(
+                "0.1.0",
+                Target::X64,
+                config.clone(),
+                root.path().into(),
+                transport.clone(),
+            )
+            .unwrap()
+        };
+        if cached {
+            let service = open();
+            service.check_when_due();
+            assert_eq!(settled(&service).phase, Phase::Available);
+        }
+        let service = open();
+        service.set_automatic(true);
+        service.check_when_due();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while service.snapshot().phase != Phase::Ready {
+            assert!(Instant::now() < deadline, "{:?}", service.snapshot());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        service.set_automatic(false);
+        assert!(
+            service
+                .begin_background_install(
+                    std::path::Path::new("test.exe"),
+                    BackgroundWindows::Tray,
+                    || true
+                )
+                .is_err()
+        );
+        assert_eq!(service.snapshot().phase, Phase::Ready);
+        assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+    }
 }
 
 pub(super) fn ready_service(root: &std::path::Path) -> Service {

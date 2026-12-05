@@ -18,9 +18,17 @@ pub enum Request {
     Check,
     Download,
 }
+/// The windows to reopen after an unattended installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackgroundWindows {
+    Tray,
+    Mini { expanded: bool },
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub installed_version: String,
+    #[serde(default)]
+    pub automatic: bool,
     pub phase: Phase,
     pub release: Option<Release>,
     #[serde(rename = "received")]
@@ -32,6 +40,7 @@ impl Snapshot {
     pub fn idle(installed_version: &str) -> Self {
         Self {
             installed_version: installed_version.to_owned(),
+            automatic: false,
             phase: Phase::Idle,
             release: None,
             received_bytes: 0,

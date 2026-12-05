@@ -2,7 +2,7 @@
 pub mod fixture;
 mod manifest;
 mod state;
-pub use state::{Phase, Request, Snapshot};
+pub use state::{BackgroundWindows, Phase, Request, Snapshot};
 #[cfg(all(windows, feature = "native-runtime"))]
 mod service;
 #[cfg(all(test, windows, feature = "native-runtime"))]

@@ -339,6 +339,23 @@ impl Preferences {
     pub async fn preferences(&self) -> Result<AppPreferences, crate::ActivityError> {
         Ok(load_preferences(self.pool.clone()).await?)
     }
+    pub async fn automatic_updates(&self) -> Result<bool, String> {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM settings WHERE key='automatic_updates' AND value='1')",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    pub async fn set_automatic_updates(&self, enabled: bool) -> Result<(), String> {
+        sqlx::query("INSERT INTO settings(key,value) VALUES('automatic_updates',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .bind(if enabled { "1" } else { "0" })
+            .execute(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
     pub async fn main_navigation(&self) -> Result<MainNavigation, String> {
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
         let handoff: Option<String> = sqlx::query_scalar(
