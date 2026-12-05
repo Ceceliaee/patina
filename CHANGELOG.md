@@ -28,18 +28,18 @@ App note en: TBD.
 
 ## [2.1.2] - 2026-12-05
 
-Release: CSV 导入与导出均支持应用用时、网页用时和匿名记录。解锁或唤醒电脑后，Patina 会恢复计时。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
-App note: CSV 导入与导出均支持应用用时、网页用时和匿名记录。解锁或唤醒电脑后，Patina 会恢复计时。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
-App note en: CSV import and export both support app and web usage, including anonymous records. Tracking resumes when you unlock or wake your PC. Visits to the same window title are grouped when you briefly switch away and return. This release also adds optional automatic updates and fixes security issues in the plugin runtime.
+Release: 解锁或唤醒电脑后，Patina 会恢复计时。现在可以导入和导出应用与网页的用时记录，包括匿名记录。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
+App note: 解锁或唤醒电脑后，Patina 会恢复计时。现在可以导入和导出应用与网页的用时记录，包括匿名记录。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
+App note en: Tracking resumes when you unlock or wake your PC. You can import and export app and web usage records, including anonymous ones. Visits to the same window title are grouped when you briefly switch away and return. This release also adds optional automatic updates and fixes security issues in the plugin runtime.
 
 ### Added
 
-- 在「设置 → 存储」可导入 Patina 导出的 CSV，重复导入会跳过已有记录。删除导入批次只会移除该批次新增的记录。「存储」弹窗用浮动提示显示操作结果，CSV 预览失败时会说明原因，可直接重选文件。
+- 在「设置 → 存储」可导入 Patina 导出的 CSV 文件。重复导入会跳过已有记录，删除批次只会移除该批次新增的记录。「存储」弹窗用浮动提示显示操作结果，预览失败时会说明原因，可直接重选文件。
 - Patina 启动或跨天运行时会在后台检查更新。可从主窗口标题栏查看新版本，点选「稍后」后仍可从这里继续下载或重启安装。「关于」页的「自动更新」默认关闭。开启后，新版本会在后台下载，主窗口关闭后可在托盘或迷你窗模式下安装，重启后恢复原来的显示状态。
 
 ### Changed
 
-- 从 Patina CSV 导入的应用用时，再导出为 Markdown、Parquet 或 SQLite 时也会保留。新导出的 CSV 时间精确到毫秒并保留时区，旧 CSV 中缺少时区的时间按本机时区读取。
+- 重新导入 Patina 的用时记录后，再导出为 Markdown、Parquet 或 SQLite 时也会保留应用用时。新导出的 CSV 时间精确到毫秒并保留时区，旧文件中缺少时区的时间按本机时区读取。
 - 「数据 → 标题」中，短暂切换窗口或标题后，在「活动保持时间」内返回，同一标题的记录显示为一段，用时只累计该标题实际在前台的时间。展开标题后，明细加载完成即显示，有新记录时自动刷新并保留阅读位置。
 
 ### Fixed
