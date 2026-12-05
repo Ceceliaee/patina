@@ -28,29 +28,29 @@ App note en: TBD.
 
 ## [2.1.2] - 2026-12-05
 
-Release: 解锁或唤醒电脑后，Patina 会恢复计时。现在可以导入和导出应用与网页的用时记录，包括匿名记录。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
-App note: 解锁或唤醒电脑后，Patina 会恢复计时。现在可以导入和导出应用与网页的用时记录，包括匿名记录。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
-App note en: Tracking resumes when you unlock or wake your PC. You can import and export app and web usage records, including anonymous ones. Visits to the same window title are grouped when you briefly switch away and return. This release also adds optional automatic updates and fixes security issues in the plugin runtime.
+Release: 解锁或唤醒电脑后，Patina 会恢复计时。导出的应用、网页和匿名用时记录现在可以重新导入。短暂切换窗口后返回同一标题时，可在明细中合并查看用时。此版还新增可选的自动更新，并修复了插件运行库的已知安全问题。
+App note: 解锁或唤醒电脑后，Patina 会恢复计时。导出的应用、网页和匿名用时记录现在可以重新导入。短暂切换窗口后返回同一标题时，可在明细中合并查看用时。此版还新增可选的自动更新，并修复了插件运行库的已知安全问题。
+App note en: Tracking resumes when you unlock or wake your PC. You can now reimport app, web, and anonymous usage records exported from Patina. If you briefly switch away and return to the same window title, its details show both visits together. This release also adds optional automatic updates and fixes known security issues in the plugin runtime.
 
 ### Added
 
-- 在「设置 → 存储」可导入 Patina 导出的 CSV 文件。重复导入会跳过已有记录，删除批次只会移除该批次新增的记录。「存储」弹窗用浮动提示显示操作结果，预览失败时会说明原因，可直接重选文件。
-- Patina 启动或跨天运行时会在后台检查更新。可从主窗口标题栏查看新版本，点选「稍后」后仍可从这里继续下载或重启安装。「关于」页的「自动更新」默认关闭。开启后，新版本会在后台下载，主窗口关闭后可在托盘或迷你窗模式下安装，重启后恢复原来的显示状态。
+- 在「设置 → 存储」按默认字段导出 CSV 后，可以从同一文件导入应用、网页和匿名用时。重复导入会跳过已有记录，删除导入批次只移除该次新增的记录。
+- Patina 每天在后台检查更新。主窗口标题栏会提示新版本，选择「稍后」后仍可从这里继续下载或重启安装。「关于」页的「自动更新」默认关闭。开启后，新版本会在后台下载。主窗口关闭且只剩托盘图标或未激活的迷你窗时，安装版可自动安装更新，重启后恢复原来的显示状态。
 
 ### Changed
 
-- 重新导入 Patina 的用时记录后，再导出为 Markdown、Parquet 或 SQLite 时也会保留应用用时。新导出的 CSV 时间精确到毫秒并保留时区，旧文件中缺少时区的时间按本机时区读取。
-- 「数据 → 标题」中，短暂切换窗口或标题后，在「活动保持时间」内返回，同一标题的记录显示为一段，用时只累计该标题实际在前台的时间。展开标题后，明细加载完成即显示，有新记录时自动刷新并保留阅读位置。
+- 重新导入 Patina 的记录后，再导出为 Markdown、Parquet 或 SQLite 也会保留应用用时。新导出的 CSV 时间精确到毫秒并带有时区。旧文件中的时间如果没有时区，导入时按本机时区读取。
+- 「数据 → 标题」中，同一天内短暂切换窗口或标题后，在「活动保持时间」内回到同一程序的同一标题，两次记录会显示为一段，用时只累计该标题实际在前台的时间。展开后，明细加载完成即显示，后续刷新保留阅读位置。
+- 「存储」弹窗改用浮动提示显示操作结果。导入预览失败时，提示会说明原因，可以直接重新选择文件。
 
 ### Fixed
 
-- 修复解锁、从睡眠中唤醒或短暂无法识别前台窗口后，应用用时可能一直停记的问题。恢复后从当前活动重新计时。
-- 修复定时导出 SQLite 时，文件含有匿名用时记录就会校验失败的问题。
-- 工具插件改用已修补的 WebAssembly 运行库。此前使用的 Wasmtime 版本涉及 14 项已知安全公告。
+- 修复电脑解锁、从睡眠中唤醒或前台窗口短暂无法识别后，应用用时可能不再累计的问题。Patina 重新识别到前台窗口后，会从当前活动开始计时。
+- 定时导出 SQLite 时，文件校验现在会计入匿名记录，含匿名用时的导出可以正常完成。
 
 ### Internal
 
-- 插件宿主从 Wasmtime 49.0.7 切换到安全修补版 48.0.11。Extism 固定到与其兼容的上游 v1.40.0 标签对应的提交。
+- 原插件运行库 Wasmtime 49.0.7 涉及 14 项 RustSec 安全公告。插件宿主已切换到修补版 Wasmtime 48.0.11，并固定使用与之兼容的 Extism v1.40.0 源码。
 
 ## [2.1.1] - 2026-12-03
 
