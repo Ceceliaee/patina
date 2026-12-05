@@ -84,6 +84,14 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     let hwnd = wait("main", || {
         children::find(child.0.id(), |p| window(p, w!("Patina")))
     })?;
+    click(hwnd, "Update")?;
+    wait("title bar opens update details on Today", || {
+        button(hwnd, "Release notes")
+    })?;
+    click(hwnd, "Later")?;
+    wait("dismissing details retains the update entry", || {
+        button(hwnd, "Update").filter(|_| button(hwnd, "Later").is_none())
+    })?;
     click(hwnd, "About")?;
     click(hwnd, "Check updates")?;
     wait("available update", || button(hwnd, "Download now"))?;
@@ -135,5 +143,87 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     click(hwnd, "Check updates")?;
     wait("check failure", || named(hwnd, "Could not check updates"))?;
     assert!(button(hwnd, "Restart to install").is_none());
+    key(hwnd, 0x1b)?;
+    let toggle = wait("automatic update switch", || {
+        controls(hwnd).ok()?.into_iter().find_map(|el| unsafe {
+            if el.CurrentName().ok()? != "Automatic updates" {
+                return None;
+            }
+            el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                .ok()
+        })
+    })?;
+    unsafe {
+        assert_eq!(toggle.CurrentToggleState()?, ToggleState_Off);
+        toggle.Toggle()?;
+        wait("automatic updates enabled", || {
+            (toggle.CurrentToggleState().ok()? == ToggleState_On).then_some(())
+        })?;
+    }
+    fs::copy(source.join("manifest.json"), fixture.join("manifest.json"))?;
+    click(hwnd, "Check updates")?;
+    wait("automatic download complete", || {
+        button(hwnd, "Restart to install")
+    })?;
+    assert!(child.0.try_wait()?.is_none());
+    verify_background_relaunch(&fixture)?;
+    Ok(())
+}
+
+fn verify_background_relaunch(fixture: &std::path::Path) -> Result<(), Error> {
+    for mode in ["--resume-tray", "--resume-mini", "--resume-mini-collapsed"] {
+        let root = tempfile::tempdir()?;
+        let profile = root.path().join(patina::PROFILE_DIRECTORY);
+        fs::create_dir(&profile)?;
+        seed(&profile.join("patina.db"))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let pool = patina_activity::open_database(&profile.join("patina.db")).await?;
+            sqlx::query("UPDATE settings SET value='0' WHERE key='start_minimized'")
+                .execute(&pool)
+                .await?;
+            pool.close().await;
+            Ok::<_, Error>(())
+        })?;
+        let child = TestChild(
+            Command::new(env!("CARGO_BIN_EXE_patina"))
+                .arg(mode)
+                .arg("--profile-parent")
+                .arg(root.path())
+                .env("PATINA_PROFILE_PARENT", root.path())
+                .env("PATINA_UPDATE_FIXTURE", fixture)
+                .spawn()?,
+        );
+        wait("resident update check started after relaunch", || {
+            profile
+                .join("updates/daily-check.json")
+                .is_file()
+                .then_some(())
+        })?;
+        let find = |title| children::find(child.0.id(), |pid| window(pid, title));
+        assert!(find(w!("Patina")).is_none());
+        if mode == "--resume-tray" {
+            assert!(find(w!("Patina Mini")).is_none());
+        } else {
+            let mini = wait("restored Mini", || find(w!("Patina Mini")))?;
+            let tid = unsafe { GetWindowThreadProcessId(mini, None) };
+            let mut info = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as _,
+                ..Default::default()
+            };
+            unsafe { GetGUIThreadInfo(tid, &mut info)? };
+            assert_ne!(info.hwndActive, mini);
+            if mode == "--resume-mini-collapsed" {
+                wait("restored folded Mini", || {
+                    controls(mini).ok()?.into_iter().find(|el| unsafe {
+                        el.CurrentName()
+                            .is_ok_and(|name| name.to_string().starts_with("Open mini window"))
+                    })
+                })?;
+            }
+        }
+    }
     Ok(())
 }

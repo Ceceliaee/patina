@@ -237,10 +237,10 @@ fn main() {
     let staging = profile_parent.join("update staging");
     fs::create_dir_all(&staging)?;
     let gate = staging.join("shutdown-complete");
-    let exited_host = Some("/UPDATEPID=4294967295");
+    let exited_host = "/UPDATEPID=4294967295";
     for (host_arg, receipt) in [
-        (exited_host, None),
-        (exited_host, Some("incomplete")),
+        (Some(exited_host), None),
+        (Some(exited_host), Some("incomplete")),
         (None, Some("clean")),
     ] {
         if let Some(contents) = receipt {
@@ -293,6 +293,25 @@ fn main() {
         started.lines().skip(1).collect::<Vec<_>>(),
         ["--main", "--profile-parent", restart_profile.as_str()]
     );
+    for (mode, expected) in [
+        ("tray", "--resume-tray"),
+        ("mini", "--resume-mini"),
+        ("mini-collapsed", "--resume-mini-collapsed"),
+    ] {
+        fs::remove_file(destination.join("started.txt"))?;
+        run(Command::new(&setup)
+            .args(["/S", exited_host])
+            .arg(format!("/RESUME={mode}"))
+            .arg(format!("/UPDATEGATE={}", gate.display()))
+            .arg(format!("/PROFILEPARENT={restart_profile}"))
+            .raw_arg(format!("/D={}", destination.display())))?;
+        wait_file(&destination.join("started.txt"));
+        let started = fs::read_to_string(destination.join("started.txt"))?;
+        assert_eq!(
+            started.lines().skip(1).collect::<Vec<_>>(),
+            [expected, "--profile-parent", restart_profile.as_str()]
+        );
+    }
     assert!(!destination.join(".patina-previous").exists());
     let data = destination.join("user-data.db");
     fs::write(&data, "preserve")?;
