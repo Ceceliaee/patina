@@ -268,6 +268,76 @@ async fn recording(db: &mut SqliteConnection) -> sqlx::Result<Option<(i64, i64)>
     .fetch_optional(db).await
 }
 
+fn write_foreground_fixture(root: &Path) -> Result<(), Error> {
+    let exe = r"C:\fixture\fixture.exe";
+    fs::write(
+        root.join("native-probe-fixture.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "foreground": { "hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,
+                "window_class":"Fixture","title":"Fixture","exe_name":"fixture.exe","process_path":exe,
+                "is_afk":false,"idle_time_ms":0 }, "names":{(exe):"Fixture"}
+        }))?,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "isolated Win32 desktop"]
+fn recording_resumes_after_suspend_and_display_change() -> Result<(), Error> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, WM_DISPLAYCHANGE, WM_POWERBROADCAST,
+    };
+    if !patina_test_support::run_case()? {
+        return Ok(());
+    }
+    let root = tempfile::tempdir()?;
+    write_foreground_fixture(root.path())?;
+    let mut host = launch(root.path())?;
+    let tray = wait("resident recorder", || {
+        window(host.0.id(), w!("Patina Tray"))
+    })?;
+    let post =
+        |message, value| unsafe { PostMessageW(Some(tray), message, WPARAM(value), LPARAM(0)) };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let path = root
+        .path()
+        .join(patina::PROFILE_DIRECTORY)
+        .join("patina.db");
+    let mut db = rt.block_on(SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(path),
+    ))?;
+    let (session, sample) = wait("first foreground sample", || {
+        rt.block_on(recording(&mut db)).ok().flatten()
+    })?;
+    post(WM_DISPLAYCHANGE, 32)?;
+    wait("display change preserves active recording", || {
+        let (id, next) = rt.block_on(recording(&mut db)).ok().flatten()?;
+        (id == session && next > sample).then_some(())
+    })?;
+    post(WM_POWERBROADCAST, PBT_APMSUSPEND as usize)?;
+    let ended = wait("session closed at suspend", || {
+        rt.block_on(
+            sqlx::query_scalar::<_, Option<i64>>("SELECT end_time FROM sessions WHERE id=?")
+                .bind(session)
+                .fetch_one(&mut db),
+        )
+        .ok()
+        .flatten()
+    })?;
+    let resumed = chrono::Utc::now().timestamp_millis();
+    post(WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC as usize)?;
+    let start = wait("new session from the resumed foreground", || {
+        rt.block_on(sqlx::query_scalar::<_, i64>("SELECT start_time FROM sessions WHERE exe_name='fixture.exe' AND id<>? AND end_time IS NULL")
+            .bind(session).fetch_optional(&mut db)).ok().flatten()
+    })?;
+    assert!(ended <= resumed && start >= resumed);
+    post(WM_COMMAND, 2)?;
+    assert!(wait("recorder exited", || host.0.try_wait().ok().flatten())?.success());
+    Ok(())
+}
+
 #[test]
 #[ignore = "isolated Win32 desktop without an Explorer tray"]
 fn login_keeps_recording_when_explorer_is_unavailable() -> Result<(), Error> {
@@ -309,13 +379,7 @@ fn login_keeps_recording_when_explorer_is_unavailable() -> Result<(), Error> {
             pool.close().await;
             Ok::<_, Error>(())
         })?;
-        let exe = r"C:\fixture\fixture.exe";
-        fs::write(
-            root.path().join("native-probe-fixture.json"),
-            serde_json::to_vec(&serde_json::json!({
-                "foreground":{"hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,"window_class":"Fixture","title":"Fixture","exe_name":"fixture.exe","process_path":exe,"is_afk":false,"idle_time_ms":0},"names":{(exe):"Fixture"}
-            }))?,
-        )?;
+        write_foreground_fixture(root.path())?;
         let entry = login::TestLoginEntry::for_profile(&profile)?;
         let binary = env!("CARGO_BIN_EXE_patina");
         let command = if silent {
@@ -493,15 +557,7 @@ fn concurrent_launch_and_renderer_crash_reopen_the_committed_snapshot() -> Resul
         pool.close().await;
         Ok::<_, Error>(())
     })?;
-    let exe = r"C:\fixture\fixture.exe";
-    fs::write(
-        root.path().join("native-probe-fixture.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "foreground": { "hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,
-                "window_class":"Fixture","title":"Fixture","exe_name":"fixture.exe","process_path":exe,
-                "is_afk":false,"idle_time_ms":0 }, "names":{(exe):"Fixture"}
-        }))?,
-    )?;
+    write_foreground_fixture(root.path())?;
     let mut first = launch(root.path())?;
     let mut second = launch(root.path())?;
     let (owner, tray) = wait("resident owner for both launches", || {

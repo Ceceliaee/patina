@@ -14,6 +14,7 @@ use crate::domain::tracking::TrackingStatusSnapshot;
 use crate::domain::tracking::TRACKING_REASON_TRACKING_PAUSED_SEALED;
 use crate::engine::tracking::host::TrackingHost;
 use crate::platform::windows::foreground as tracker;
+use std::future::Future;
 use std::sync::Arc;
 use tokio::time::{sleep, Duration};
 
@@ -53,6 +54,15 @@ pub async fn run<H: TrackingHost>(
     health_state: Arc<watchdog::RuntimeHealthState>,
     data: SharedTrackingDataStore,
 ) -> Result<(), String> {
+    run_with_poll(app, health_state, data, poll_active_window_with_timeout).await
+}
+
+async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::WindowPollOutcome>>(
+    app: H,
+    health_state: Arc<watchdog::RuntimeHealthState>,
+    data: SharedTrackingDataStore,
+    mut poll_window: impl FnMut() -> F,
+) -> Result<(), String> {
     let progress = &health_state.progress;
     let pause_state = app.pause();
     let title_state = app.titles();
@@ -68,7 +78,7 @@ pub async fn run<H: TrackingHost>(
     loop {
         let generation = snapshot_state.lifecycle_generation();
         progress.enter(watchdog::TrackingStage::Foreground);
-        let poll_outcome = poll_active_window_with_timeout().await;
+        let poll_outcome = poll_window().await;
         if poll_outcome.is_successful_sample() {
             health_state.progress.observed();
         }
@@ -116,9 +126,17 @@ pub async fn run<H: TrackingHost>(
         // A name confirmed after this snapshot is either published below or still pending for this tick.
         let pending_names = data.pending_session_names();
         snapshot_projection::publish_resolved_names(&app, data.as_ref(), now_ms).await;
-        if let Some(clock_reversed) =
-            loop_state::seal_stale_sample(&app, data.as_ref(), &health_state, now_ms).await?
-        {
+        let stale =
+            match loop_state::seal_stale_sample(&app, data.as_ref(), &health_state, now_ms).await {
+                Ok(stale) => stale,
+                Err(error) => {
+                    log_tracker_error(format!("failed to seal stale sample: {error}"));
+                    drop(transition_guard);
+                    sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+        if let Some(clock_reversed) = stale {
             last_window = None;
             pending_continuity = None;
             sustained_participation_state = SustainedParticipationRuntimeState::default();
@@ -368,6 +386,83 @@ mod tests {
     use crate::data::schema as db_schema;
     use serde_json::json;
     use sqlx::{Executor, SqlitePool};
+
+    #[tokio::test]
+    async fn stale_session_write_failure_retries_before_recording_a_fresh_window() {
+        let pool = setup_test_db().await;
+        let last_sample = now_ms() - 3_600_000;
+        sessions::start_session(
+            &pool,
+            "Before",
+            "before.exe",
+            "",
+            last_sample - 5_000,
+            last_sample - 5_000,
+        )
+        .await
+        .unwrap();
+        pool.execute("CREATE TRIGGER reject_end BEFORE UPDATE OF end_time ON sessions BEGIN SELECT RAISE(ABORT,'temporary write failure'); END")
+            .await.unwrap();
+        let health = Arc::new(watchdog::RuntimeHealthState::default());
+        health.note_successful_sample(last_sample);
+        let host = crate::RecordingSignals::new(|| {});
+        let data = data_store(&pool);
+        let (polls, mut next_poll) = tokio::sync::mpsc::unbounded_channel();
+        let run = tokio::spawn(run_with_poll(
+            host,
+            health.clone(),
+            data.clone_store(),
+            move || {
+                let (reply, sample) = tokio::sync::oneshot::channel();
+                polls.send(reply).unwrap();
+                async { sample.await.unwrap() }
+            },
+        ));
+        let send_sample = |exe| window_polling::WindowPollOutcome {
+            window: make_window(&[("exe_name", exe), ("process_path", "")]),
+            probe_status: super::super::runtime_snapshot::TrackingRuntimeProbeStatus::Ok,
+            degraded_reason: None,
+            probe_diagnostics: Default::default(),
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            next_poll
+                .recv()
+                .await
+                .unwrap()
+                .send(send_sample("discarded.exe"))
+                .unwrap();
+            let retry = next_poll
+                .recv()
+                .await
+                .expect("sampling stopped after a transient write failure");
+            assert_eq!(
+                health.snapshot().last_successful_sample_ms,
+                Some(last_sample)
+            );
+            assert_eq!(
+                data.load_active_session().await.unwrap().unwrap().exe_name,
+                "before.exe"
+            );
+            pool.execute("DROP TRIGGER reject_end").await.unwrap();
+            let resumed_at = now_ms();
+            retry.send(send_sample("after.exe")).unwrap();
+            let _next = next_poll.recv().await.unwrap();
+            let active = data.load_active_session().await.unwrap().unwrap();
+            assert_eq!(active.exe_name, "after.exe");
+            assert!(active.start_time >= resumed_at);
+            let closed: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT exe_name, end_time FROM sessions WHERE end_time IS NOT NULL",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(closed, vec![("before.exe".into(), last_sample)]);
+            run.abort();
+            assert!(run.await.unwrap_err().is_cancelled());
+        })
+        .await
+        .expect("timed out waiting for the next foreground poll");
+    }
 
     #[test]
     fn afk_transition_backdates_end_without_starting_new_session() {

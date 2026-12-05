@@ -32,11 +32,11 @@ pub(super) async fn seal_stale_sample<H: TrackingHost>(
     if now_ms >= last_sample && now_ms.saturating_sub(last_sample) <= 8_000 {
         return Ok(None);
     }
+    super::snapshot_projection::clear_active_session_snapshot(app);
     let ended = data
         .end_active_sessions(last_sample)
         .await
         .map_err(|error| error.to_string())?;
-    super::snapshot_projection::clear_active_session_snapshot(app);
     if ended {
         let _ = super::emit_tracking_data_changed(
             app,
