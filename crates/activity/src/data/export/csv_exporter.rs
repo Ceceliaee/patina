@@ -1,5 +1,5 @@
 use super::common::{
-    current_time_ms, load_csv_sessions, load_export_classification, load_web_activity,
+    current_time_ms, load_export_classification, load_sessions, load_web_activity,
     ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week, ms_to_local_weekday,
     replace_output_file, resolve_export_fields, sanitize_csv_text_for_excel, unique_temp_path,
     ExportClassification, ExportTimeFilter, SessionRow, WebRow,
@@ -22,7 +22,7 @@ pub async fn export_to_csv(
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_csv_sessions(pool, filter).await?;
+    let sessions = load_sessions(pool, filter).await?;
     let web = load_web_activity(pool, filter).await?;
     let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
     let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;

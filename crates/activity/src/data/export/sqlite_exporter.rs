@@ -1,23 +1,12 @@
 use super::common::{
-    build_overlap_where_clause, current_time_ms, load_export_classification, ms_to_datetime_str,
-    ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week, ms_to_local_weekday,
-    replace_output_file, resolve_export_fields, unique_temp_path, ExportClassification,
-    ExportTimeFilter,
+    build_overlap_where_clause, current_time_ms, load_export_classification, load_sessions,
+    ms_to_datetime_str, ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week,
+    ms_to_local_weekday, replace_output_file, resolve_export_fields, unique_temp_path,
+    ExportClassification, ExportTimeFilter,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{Pool, Row, SqlSafeStr, Sqlite};
 use std::path::Path;
-
-const SESSION_SOURCE_COLUMNS: &[&str] = &[
-    "id",
-    "app_name",
-    "exe_name",
-    "window_title",
-    "start_time",
-    "end_time",
-    "duration",
-    "COALESCE(continuity_group_start_time, start_time) AS continuity_group_start_time",
-];
 
 const WEB_SOURCE_COLUMNS: &[&str] = &[
     "id",
@@ -397,8 +386,7 @@ async fn copy_sessions(
         return Ok(0);
     }
 
-    let (query, params) = build_select_query("sessions", SESSION_SOURCE_COLUMNS, filter);
-    let rows = fetch_rows(src, sqlx::AssertSqlSafe(query), params).await?;
+    let rows = load_sessions(src, filter).await?;
     let insert_sql = build_insert_query("sessions", &resolved.session_cols);
 
     for row in &rows {
@@ -407,77 +395,31 @@ async fn copy_sessions(
             query = match column.output_name {
                 "record_type" => query.bind("session"),
                 "category" => {
-                    let exe_name: String = row.get("exe_name");
-                    query.bind(classification.resolve_session_category(&exe_name).label)
+                    query.bind(classification.resolve_session_category(&row.exe_name).label)
                 }
                 "category_id" => {
-                    let exe_name: String = row.get("exe_name");
-                    query.bind(classification.resolve_session_category(&exe_name).id)
+                    query.bind(classification.resolve_session_category(&row.exe_name).id)
                 }
                 "category_color" => {
-                    let exe_name: String = row.get("exe_name");
-                    query.bind(classification.resolve_session_category(&exe_name).color)
+                    query.bind(classification.resolve_session_category(&row.exe_name).color)
                 }
-                "app_name" | "exe_name" => {
-                    let value: String = row.get(column.output_name);
-                    query.bind(value)
-                }
-                "window_title" => {
-                    let value: Option<String> = row.get("window_title");
-                    query.bind(value)
-                }
-                "session_id" => {
-                    let value: i64 = row.get("id");
-                    query.bind(value)
-                }
-                "start_time" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_datetime_str(value))
-                }
-                "end_time" => {
-                    let value: Option<i64> = row.get("end_time");
-                    query.bind(value.map(ms_to_datetime_str))
-                }
+                "app_name" | "source_name" => query.bind(&row.app_name),
+                "exe_name" => query.bind(&row.exe_name),
+                "window_title" => query.bind(row.window_title.as_deref()),
+                "session_id" => query.bind(row.id),
+                "start_time" => query.bind(ms_to_datetime_str(row.start_time)),
+                "end_time" => query.bind(row.end_time.map(ms_to_datetime_str)),
                 "continuity_group_start_time" => {
-                    let value: i64 = row.get("continuity_group_start_time");
-                    query.bind(ms_to_datetime_str(value))
+                    query.bind(ms_to_datetime_str(row.continuity_group_start_time))
                 }
-                "duration_ms" => {
-                    let value: Option<i64> = row.get("duration");
-                    query.bind(value)
-                }
-                "duration_minutes" => {
-                    let value: Option<i64> = row.get("duration");
-                    query.bind(value.map(|duration| duration as f64 / 60_000.0))
-                }
-                "local_date" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_date(value))
-                }
-                "local_week" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_week(value))
-                }
-                "local_month" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_month(value))
-                }
-                "weekday" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_weekday(value))
-                }
-                "start_hour" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_hour(value))
-                }
-                "source_key" => {
-                    let value: String = row.get("exe_name");
-                    query.bind(value.to_ascii_lowercase())
-                }
-                "source_name" => {
-                    let value: String = row.get("app_name");
-                    query.bind(value)
-                }
+                "duration_ms" => query.bind(row.duration),
+                "duration_minutes" => query.bind(row.duration.map(|ms| ms as f64 / 60_000.0)),
+                "local_date" => query.bind(ms_to_local_date(row.start_time)),
+                "local_week" => query.bind(ms_to_local_week(row.start_time)),
+                "local_month" => query.bind(ms_to_local_month(row.start_time)),
+                "weekday" => query.bind(ms_to_local_weekday(row.start_time)),
+                "start_hour" => query.bind(ms_to_local_hour(row.start_time)),
+                "source_key" => query.bind(row.exe_name.to_ascii_lowercase()),
                 _ => unreachable!("session export column should be known"),
             };
         }

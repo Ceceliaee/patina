@@ -713,17 +713,24 @@ async fn validate_sqlite(
             .map_err(|_| "format_validation_failed".to_string())?;
     validate_sqlite_table_columns(&mut connection, "sessions", &session_fields).await?;
     validate_sqlite_table_columns(&mut connection, "web_activity_segments", &web_fields).await?;
-    let session_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+    // A staged export from an older version can predate the anonymous activity table.
+    let has_anonymous: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'anonymous_activity')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .map_err(|_| "format_validation_failed".to_string())?;
+    let count = if has_anonymous {
+        "SELECT (SELECT COUNT(*) FROM sessions) + (SELECT COUNT(*) FROM web_activity_segments)
+              + (SELECT COUNT(*) FROM anonymous_activity)"
+    } else {
+        "SELECT (SELECT COUNT(*) FROM sessions) + (SELECT COUNT(*) FROM web_activity_segments)"
+    };
+    let rows: i64 = sqlx::query_scalar(count)
         .fetch_one(&mut connection)
         .await
         .map_err(|_| "format_validation_failed".to_string())?;
-    let web_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM web_activity_segments")
-        .fetch_one(&mut connection)
-        .await
-        .map_err(|_| "format_validation_failed".to_string())?;
-    let rows = u64::try_from(session_count.saturating_add(web_count))
-        .map_err(|_| "format_validation_failed".to_string())?;
-    (rows == expected_rows)
+    (u64::try_from(rows) == Ok(expected_rows))
         .then_some(())
         .ok_or_else(|| "format_validation_failed".to_string())
 }
@@ -1185,12 +1192,22 @@ mod tests {
         let mut connection = SqliteConnection::connect(&path.to_string_lossy())
             .await
             .unwrap();
+        sqlx::query("CREATE TABLE anonymous_activity (id INTEGER PRIMARY KEY, record_type TEXT, app_name TEXT)")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO anonymous_activity (record_type) VALUES ('anonymous')")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        assert!(validate_sqlite(&path, &fields, 1).await.is_ok());
+        assert!(validate_sqlite(&path, &fields, 0).await.is_err());
         sqlx::query("ALTER TABLE sessions RENAME COLUMN app_name TO wrong_name")
             .execute(&mut connection)
             .await
             .unwrap();
         connection.close().await.unwrap();
-        assert!(validate_sqlite(&path, &fields, 0).await.is_err());
+        assert!(validate_sqlite(&path, &fields, 1).await.is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

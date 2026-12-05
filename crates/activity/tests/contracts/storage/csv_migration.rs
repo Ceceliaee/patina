@@ -139,6 +139,17 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
         Ok(())
     };
     check(target).await?;
+    let expected = [
+        ("anonymous", 765),
+        ("anonymous", 889),
+        ("anonymous_web", 3333),
+        ("session", 376),
+        ("web", 1329),
+    ];
+    check_exported_formats(from, root.path(), None, &expected).await?;
+    check_exported_formats(to, root.path(), None, &expected).await?;
+    check_exported_formats(to, root.path(), Some((100200, 100300)), &[("session", 376)]).await?;
+    check_exported_formats(to, root.path(), Some((100499, 102222)), &[]).await?;
     let again = profile("again.csv").to_string_lossy().into_owned();
     assert_eq!(response!(to.request(export(&again)).await?, ExportCount), 5);
     let reread = response!(from.request(R::PreviewCsv(again.clone())).await?, Csv);
@@ -200,6 +211,7 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
             1
         );
     }
+    check_exported_formats(to, root.path(), None, &[("anonymous", 765)]).await?;
     let full = profile("all-fields.csv").to_string_lossy().into_owned();
     let R::Export(mut all_fields) = export(&full) else {
         unreachable!()
@@ -235,5 +247,75 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
             103551
         )
     );
+    Ok(())
+}
+
+async fn check_exported_formats(
+    storage: &patina_activity::StorageOperations,
+    directory: &std::path::Path,
+    range: Option<(i64, i64)>,
+    expected: &[(&str, i64)],
+) -> Result<(), Error> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::RowAccessor;
+
+    for format in ["markdown", "parquet", "sqlite"] {
+        let path = directory.join(format!("check.{format}"));
+        let request = R::Export(ExportDataRequest {
+            format: format.into(),
+            output_path: path.to_string_lossy().into_owned(),
+            start_time: range.map(|r| r.0),
+            end_time: range.map(|r| r.1),
+            selected_fields: Some(vec!["record_type".into(), "duration_ms".into()]),
+        });
+        assert_eq!(
+            response!(storage.request(request).await?, ExportCount),
+            expected.len() as u64,
+            "{format} {range:?}"
+        );
+        let mut records: Vec<(String, i64)> = Vec::new();
+        match format {
+            "markdown" => {
+                for line in fs::read_to_string(path)?.lines() {
+                    if let Some((kind, duration)) = line
+                        .strip_prefix("| ")
+                        .and_then(|s| s.strip_suffix(" |"))
+                        .and_then(|s| s.split_once(" | "))
+                    {
+                        if let Ok(ms) = duration.parse() {
+                            records.push((kind.replace("\\_", "_"), ms));
+                        }
+                    }
+                }
+            }
+            "parquet" => {
+                for row in SerializedFileReader::new(fs::File::open(path)?)?.get_row_iter(None)? {
+                    let row = row?;
+                    records.push((row.get_string(0)?.clone(), row.get_long(1)?));
+                }
+            }
+            "sqlite" => {
+                let mut db = SqliteConnection::connect_with(
+                    &SqliteConnectOptions::new().filename(path).read_only(true),
+                )
+                .await?;
+                records = sqlx::query_as(
+                    "SELECT record_type, duration_ms FROM sessions
+                    UNION ALL SELECT record_type, duration_ms FROM web_activity_segments
+                    UNION ALL SELECT record_type, duration_ms FROM anonymous_activity",
+                )
+                .fetch_all(&mut db)
+                .await?;
+                db.close().await?;
+            }
+            _ => unreachable!(),
+        }
+        records.sort();
+        let actual: Vec<_> = records
+            .iter()
+            .map(|(kind, ms)| (kind.as_str(), *ms))
+            .collect();
+        assert_eq!(actual, expected, "{format} {range:?}");
+    }
     Ok(())
 }
