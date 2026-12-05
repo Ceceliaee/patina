@@ -44,6 +44,9 @@ pub struct ImportRowError {
 #[derive(Clone, Debug, Default)]
 pub struct ParsedCanonicalCsv {
     pub records: Vec<CanonicalImportRecord>,
+    pub(crate) desktop_export: bool,
+    pub(crate) legacy_app_lines: std::collections::HashSet<usize>,
+    pub(crate) activity: Vec<super::desktop_csv::CsvActivity>,
     pub errors: Vec<ImportRowError>,
 }
 

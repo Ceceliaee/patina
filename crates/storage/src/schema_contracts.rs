@@ -135,6 +135,16 @@ pub async fn has_anonymous_activity_schema(pool: &Pool<Sqlite>) -> Result<bool, 
         && trigger_count == 3)
 }
 
+pub async fn has_csv_activity(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT
+        (SELECT count(*) = 4 FROM pragma_table_info('import_csv_activity') WHERE name IN ('fingerprint','batch_id','web_id','anonymous_id'))
+        AND EXISTS (SELECT 1 FROM pragma_index_list('import_csv_activity') WHERE name='idx_import_csv_activity_batch')
+        AND (SELECT count(*) = 3 FROM pragma_foreign_key_list('import_csv_activity') WHERE on_delete='CASCADE'
+            AND ([from],[table],[to]) IN (('batch_id','import_batches','id'),('web_id','web_activity_segments','id'),('anonymous_id','anonymous_activity','id')))
+        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='trg_delete_csv_batch' AND tbl_name='import_batches')")
+        .fetch_one(pool).await.map_err(|e| e.to_string())
+}
+
 pub async fn has_blocked_window_titles(pool: &Pool<Sqlite>) -> Result<bool, String> {
     sqlx::query_scalar(
         "SELECT count(*) = 2 AND count(*) FILTER (WHERE type = 'TEXT' AND [notnull] = 1
@@ -492,10 +502,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::RECORDED_PROCESS_EXTENSIONS_VERSION as usize
                 && has_anonymous_live_segments(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::ANONYMOUS_LIVE_SEGMENTS_VERSION as usize
                 && has_blocked_window_titles(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::BLOCKED_WINDOW_TITLES_VERSION as usize
+                && has_csv_activity(pool).await?,
         ))
 }
 

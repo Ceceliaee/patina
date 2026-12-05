@@ -60,6 +60,8 @@ pub struct ImportBatchDto {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportDeleteReportDto {
+    #[serde(default)]
+    pub deleted_activity_records: i64,
     pub deleted_exact_sessions: i64,
     pub deleted_hour_buckets: i64,
 }

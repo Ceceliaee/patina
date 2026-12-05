@@ -291,11 +291,28 @@ pub(super) async fn load_sessions(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
 ) -> Result<Vec<SessionRow>, String> {
+    read_session_rows(pool, filter, "sessions").await
+}
+
+pub(super) async fn load_csv_sessions(
+    pool: &Pool<Sqlite>,
+    filter: ExportTimeFilter,
+) -> Result<Vec<SessionRow>, String> {
+    read_session_rows(pool,filter,"(SELECT id,app_name,exe_name,window_title,start_time,end_time,duration,continuity_group_start_time FROM sessions
+        UNION ALL SELECT -e.id,e.app_name,e.exe_name,e.window_title,e.start_time,e.end_time,e.duration,e.start_time
+        FROM import_exact_sessions e JOIN import_batches b ON b.id=e.batch_id WHERE b.source_kind='patina-export')").await
+}
+
+async fn read_session_rows(
+    pool: &Pool<Sqlite>,
+    filter: ExportTimeFilter,
+    source: &'static str,
+) -> Result<Vec<SessionRow>, String> {
     let (clause, params) = build_overlap_where_clause(filter);
     let sql = format!(
         "SELECT id, app_name, exe_name, window_title, start_time, end_time, duration,
                 COALESCE(continuity_group_start_time, start_time) AS continuity_group_start_time
-         FROM sessions {} ORDER BY id ASC",
+         FROM {source} {} ORDER BY id ASC",
         clause
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));

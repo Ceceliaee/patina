@@ -41,6 +41,12 @@ pub fn parse_canonical_csv(bytes: &[u8]) -> Result<ParsedCanonicalCsv, String> {
         .headers()
         .map_err(|error| format!("failed to read Patina CSV header: {error}"))?
         .clone();
+    if headers
+        .iter()
+        .all(|field| patina_activity_model::views::storage::ALL_EXPORT_FIELDS.contains(&field))
+    {
+        return super::desktop_csv::parse(reader, &headers);
+    }
     validate_headers(&headers)?;
 
     let mut parsed = ParsedCanonicalCsv::default();

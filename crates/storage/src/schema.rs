@@ -49,6 +49,22 @@ pub const FOCUS_HISTORY_VERSION: i64 = 27;
 pub const RECORDED_PROCESS_EXTENSIONS_VERSION: i64 = 28;
 pub const ANONYMOUS_LIVE_SEGMENTS_VERSION: i64 = 29;
 pub const BLOCKED_WINDOW_TITLES_VERSION: i64 = 30;
+pub const CSV_ACTIVITY_VERSION: i64 = 31;
+pub const CSV_ACTIVITY_SQL: &str = "
+CREATE TABLE IF NOT EXISTS import_csv_activity (
+    fingerprint TEXT PRIMARY KEY NOT NULL,
+    batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+    web_id INTEGER UNIQUE REFERENCES web_activity_segments(id) ON DELETE CASCADE,
+    anonymous_id TEXT UNIQUE REFERENCES anonymous_activity(id) ON DELETE CASCADE,
+    CHECK ((web_id IS NULL) <> (anonymous_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_import_csv_activity_batch ON import_csv_activity(batch_id);
+CREATE TRIGGER IF NOT EXISTS trg_delete_csv_batch BEFORE DELETE ON import_batches BEGIN
+    DELETE FROM web_activity_segments WHERE id IN
+        (SELECT web_id FROM import_csv_activity WHERE batch_id = OLD.id);
+    DELETE FROM anonymous_activity WHERE id IN
+        (SELECT anonymous_id FROM import_csv_activity WHERE batch_id = OLD.id);
+END;";
 pub const BLOCKED_WINDOW_TITLES_SQL: &str = "CREATE TABLE IF NOT EXISTS blocked_window_titles (
     app TEXT NOT NULL CHECK(app <> ''),
     title TEXT NOT NULL CHECK(title <> ''),
@@ -1357,6 +1373,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: BLOCKED_WINDOW_TITLES_VERSION,
             description: "store blocked window titles",
             sql: BLOCKED_WINDOW_TITLES_SQL,
+        },
+        Migration {
+            version: CSV_ACTIVITY_VERSION,
+            description: "track web and anonymous CSV import batches",
+            sql: CSV_ACTIVITY_SQL,
         },
     ]
 }

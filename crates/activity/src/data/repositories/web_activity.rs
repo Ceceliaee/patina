@@ -349,6 +349,7 @@ pub async fn fetch_all_for_backup(
                 normalized_domain, url, title, favicon_url, start_time, end_time,
                 duration, source, created_at, updated_at
          FROM web_activity_segments
+         WHERE id NOT IN (SELECT web_id FROM import_csv_activity WHERE web_id IS NOT NULL)
          ORDER BY id ASC",
     )
     .fetch_all(pool)
@@ -599,8 +600,8 @@ async fn upsert_favicon_cache_tx(
     Ok(())
 }
 
-async fn insert_missing_favicon_cache_tx(
-    tx: &mut Transaction<'_, Sqlite>,
+pub(super) async fn insert_missing_favicon_cache_tx(
+    db: &mut sqlx::SqliteConnection,
     normalized_domain: &str,
     favicon_url: Option<&str>,
     timestamp_ms: i64,
@@ -618,7 +619,7 @@ async fn insert_missing_favicon_cache_tx(
     .bind(domain)
     .bind(favicon)
     .bind(timestamp_ms)
-    .execute(&mut **tx)
+    .execute(db)
     .await?;
 
     Ok(())
@@ -650,6 +651,8 @@ mod tests {
             db_schema::CURRENT_BASELINE_SCHEMA_SQL,
             db_schema::WEB_ACTIVITY_SCHEMA_SQL,
             db_schema::WEB_ACTIVITY_SESSION_SCHEMA_SQL,
+            db_schema::IMPORT_DATA_SCHEMA_SQL,
+            db_schema::CSV_ACTIVITY_SQL,
         ])
         .await;
         super::super::sessions::start_session(&pool, "Chrome", "chrome.exe", "", 0, 0)

@@ -355,7 +355,8 @@ impl Storage {
                 let _lock = host.projection().transition.lock().await;
                 let candidates =
                     import::preview::collect_category_candidates(&parsed.parsed.records);
-                parsed.classification_mutations = import_categories(pool, candidates).await?;
+                parsed.classification_mutations =
+                    import_categories(pool, candidates, &parsed.parsed.activity).await?;
                 let report = import::prepared::commit_in_pool(pool, parsed).await?;
                 host.titles().invalidate_app_overrides();
                 host.projection().note_tracking_policy_change();
@@ -517,6 +518,7 @@ impl Storage {
 async fn import_categories(
     pool: &SqlitePool,
     candidates: Vec<import::model::ImportCategoryCandidateDto>,
+    activity: &[import::desktop_csv::CsvActivity],
 ) -> Result<
     Vec<crate::data::repositories::classification_settings::ClassificationSettingMutation>,
     String,
@@ -555,13 +557,33 @@ async fn import_categories(
     }
     let mut changes = vec![];
     let now = crate::platform::clock::unix_timestamp_millis_i64();
+    let mut by_key =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
     for entry in candidates {
         let owner = catalog.app_owner(&entry.exe_name);
         if owner.is_empty() {
             continue;
         }
+        by_key
+            .entry(format!("__app_override::{owner}"))
+            .or_default()
+            .extend(entry.categories);
+    }
+    for record in activity {
+        if let import::desktop_csv::ActivityKind::Web(web) = &record.kind {
+            if let Some(category) = &web.category {
+                let owner = catalog.web_owner(&web.normalized_domain);
+                let key = crate::domain::web_links::group_domain(&owner).map_or_else(
+                    || format!("__web_domain_override::{owner}"),
+                    |root| format!("__web_site::{root}"),
+                );
+                by_key.entry(key).or_default().insert(category.clone());
+            }
+        }
+    }
+    for (key, categories) in by_key {
         let mut ids = vec![];
-        for name in entry.categories {
+        for name in categories {
             let id = labels.entry(name.to_lowercase()).or_insert_with(|| {
                 let id = format!("custom:category_{}", uuid::Uuid::new_v4().simple());
                 changes.push(Change {
@@ -580,20 +602,30 @@ async fn import_categories(
             if id == "other" {
                 continue;
             }
-            let key = format!("__app_override::{owner}");
             let current: Option<String> =
                 sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
                     .bind(&key)
                     .fetch_optional(pool)
                     .await
                     .map_err(|e| e.to_string())?;
+            let grouped_site = key.starts_with("__web_site::");
             let mut value: Value = match current {
                 Some(raw) => serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+                None if grouped_site => Value::Null,
                 None => json!({}),
             };
-            if value.is_object() && value["category"].as_str().is_none_or(str::is_empty) {
-                value["category"] = json!(id);
-                value["updatedAt"] = json!(now);
+            if value["category"].as_str().is_none_or(str::is_empty)
+                && (value.is_object() || (grouped_site && value.is_null()))
+            {
+                if grouped_site {
+                    let mut next = value.clone();
+                    next["version"] = json!(2);
+                    next["category"] = json!(id);
+                    value = json!({"previous":value,"next":next});
+                } else {
+                    value["category"] = json!(id);
+                    value["updatedAt"] = json!(now);
+                }
                 changes.push(Change {
                     key,
                     value: Some(value.to_string()),

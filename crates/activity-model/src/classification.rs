@@ -275,6 +275,10 @@ impl ClassificationSnapshot {
             .unwrap_or_else(|| self.resolve_category("other".to_string()))
     }
 
+    pub fn web_owner(&self, domain: &str) -> String {
+        crate::web_links::resolve_owner(domain, &self.web_sites)
+    }
+
     pub fn resolve_tracked_web_category(
         &self,
         normalized_domain: &str,
@@ -283,7 +287,7 @@ impl ClassificationSnapshot {
         if !self.is_web_domain_enabled(&domain) {
             return None;
         }
-        let owner = crate::web_links::resolve_owner(&domain, &self.web_sites);
+        let owner = self.web_owner(&domain);
         let raw_category = if let Some(root) = crate::web_links::group_domain(&owner) {
             self.web_sites
                 .get(&root)

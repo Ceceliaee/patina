@@ -123,8 +123,10 @@ pub(crate) async fn merge_snapshot_backup(
     let records = records_result?;
     let activity_rules = activity_rules_result?;
     let import_backup = import_result?;
-    let anonymous =
+    let mut anonymous =
         anonymous_result.map_err(|error| format!("failed to read anonymous backup: {error}"))?;
+    let owned_anonymous = import_backup.owned_anonymous_ids();
+    anonymous.retain(|row| !owned_anonymous.contains(&row.id));
     let _icon_maintenance =
         crate::data::repositories::icon_cache::acquire_icon_cache_maintenance(pool).await;
     let mut tx = pool

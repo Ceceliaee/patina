@@ -1,3 +1,5 @@
+use crate::data::import::desktop_csv::{ActivityKind, CsvActivity};
+use crate::data::repositories::import_batches::csv_activity;
 use sha2::{Digest, Sha256};
 use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::{HashMap, HashSet};
@@ -9,6 +11,7 @@ pub(super) struct ExternalImportBackup {
 
 #[derive(Clone, Debug)]
 struct ExternalImportBatch {
+    activity: Vec<(String, CsvActivity)>,
     id: String,
     imported_at: i64,
     source_name: String,
@@ -105,10 +108,21 @@ pub(super) async fn load_external_import_backup_from_pool(
             });
     }
 
+    let mut activity_by_batch = HashMap::<String, Vec<(String, CsvActivity)>>::new();
+    for (batch, key, record) in csv_activity::for_backup(pool)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        activity_by_batch
+            .entry(batch)
+            .or_default()
+            .push((key, record));
+    }
     let mut batches = Vec::with_capacity(batch_rows.len());
     for row in batch_rows {
         let id: String = row.get("id");
         batches.push(ExternalImportBatch {
+            activity: activity_by_batch.remove(&id).unwrap_or_default(),
             exact_sessions: exact_by_batch.remove(&id).unwrap_or_default(),
             time_buckets: buckets_by_batch.remove(&id).unwrap_or_default(),
             id,
@@ -119,6 +133,17 @@ pub(super) async fn load_external_import_backup_from_pool(
         });
     }
     Ok(ExternalImportBackup { batches })
+}
+
+impl ExternalImportBackup {
+    pub(super) fn owned_anonymous_ids(&self) -> HashSet<String> {
+        self.batches
+            .iter()
+            .flat_map(|b| &b.activity)
+            .filter(|(_, row)| matches!(row.kind, ActivityKind::Anonymous { .. }))
+            .map(|(key, _)| format!("csv-{key}"))
+            .collect()
+    }
 }
 
 pub(super) async fn merge_external_import_backup_in_tx(
@@ -158,7 +183,24 @@ pub(super) async fn merge_external_import_backup_in_tx(
             .iter()
             .filter(|record| known_bucket_fingerprints.insert(record.fingerprint.clone()))
             .collect::<Vec<_>>();
-        if new_exact_sessions.is_empty() && new_time_buckets.is_empty() {
+        let mut new_activity = Vec::new();
+        for (fingerprint, record) in &batch.activity {
+            let already_owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM import_csv_activity WHERE fingerprint=?)",
+            )
+            .bind(fingerprint)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            if !already_owned
+                && !csv_activity::exists(tx, record)
+                    .await
+                    .map_err(|e| e.to_string())?
+            {
+                new_activity.push((fingerprint, record));
+            }
+        }
+        if new_exact_sessions.is_empty() && new_time_buckets.is_empty() && new_activity.is_empty() {
             continue;
         }
 
@@ -181,6 +223,11 @@ pub(super) async fn merge_external_import_backup_in_tx(
         .await
         .map_err(|error| format!("failed to restore external import batch: {error}"))?;
 
+        for (fingerprint, record) in new_activity {
+            csv_activity::insert(tx, &target_batch_id, record, fingerprint)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         for record in new_exact_sessions {
             sqlx::query(
                 "INSERT INTO import_exact_sessions (
@@ -271,6 +318,9 @@ mod tests {
             WEB_FAVICON_CACHE_SCHEMA_SQL,
             IMPORT_DATA_SCHEMA_SQL,
             IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+            crate::data::schema::ACTIVITY_READ_MODELS_SCHEMA_SQL,
+            crate::data::schema::ANONYMOUS_ACTIVITY_SCHEMA_SQL,
+            crate::data::schema::CSV_ACTIVITY_SQL,
         ])
         .await;
         for schema in [

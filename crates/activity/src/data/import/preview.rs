@@ -1,8 +1,7 @@
 use crate::data::import::canonical_csv::parse_canonical_csv;
 use crate::data::import::model::{
-    record_fingerprint, CanonicalImportRecord, ImportCategoryCandidateDto, ImportPreviewDto,
-    ImportPreviewErrorDto, ImportRecordType, ParsedCanonicalCsv, MAX_IMPORT_FILE_BYTES,
-    MAX_PREVIEW_ERRORS,
+    CanonicalImportRecord, ImportCategoryCandidateDto, ImportPreviewDto, ImportPreviewErrorDto,
+    ImportRecordType, ParsedCanonicalCsv, MAX_IMPORT_FILE_BYTES, MAX_PREVIEW_ERRORS,
 };
 use crate::data::repositories::import_batches;
 
@@ -17,13 +16,11 @@ pub async fn preview_in_pool(
     let path = validate_canonical_path(&file_path)?;
     let (bytes, file_fingerprint, parsed) = load_canonical_file(&path).await?;
     drop(bytes);
-    let mut known_fingerprints = import_batches::load_fingerprints(pool).await?;
-    let mut duplicate_records = 0usize;
-    for record in &parsed.records {
-        if !known_fingerprints.insert(record_fingerprint(record)) {
-            duplicate_records += 1;
-        }
-    }
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let (apps, activity) = import_batches::unique_records(&mut tx, &parsed).await?;
+    let duplicate_records =
+        parsed.records.len() + parsed.activity.len() - apps.len() - activity.len();
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(build_preview_dto(
         &path,
         file_fingerprint,
@@ -104,7 +101,7 @@ fn build_preview_dto(
             .unwrap_or("Patina CSV")
             .to_string(),
         file_fingerprint,
-        valid_records: parsed.records.len(),
+        valid_records: parsed.records.len() + parsed.activity.len(),
         duplicate_records,
         error_records: parsed.errors.len(),
         exact_sessions,

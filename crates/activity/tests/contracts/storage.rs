@@ -19,6 +19,9 @@ macro_rules! response {
     };
 }
 
+#[path = "storage/csv_migration.rs"]
+mod csv_migration;
+
 #[test]
 fn restore_tauri_1_10_snapshot_to_a_fresh_profile() -> Result<(), Error> {
     let root = tempfile::tempdir()?;

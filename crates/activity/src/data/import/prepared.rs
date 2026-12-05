@@ -49,12 +49,16 @@ pub async fn commit_in_pool(
     pool: &sqlx::SqlitePool,
     prepared: PreparedCanonicalImport,
 ) -> Result<ImportCommitReportDto, String> {
-    import_batches::commit_records(
+    import_batches::commit(
         pool,
         &prepared.source_name,
-        "patina-csv",
+        if prepared.parsed.desktop_export {
+            "patina-export"
+        } else {
+            "patina-csv"
+        },
         &prepared.fingerprint,
-        &prepared.parsed.records,
+        &prepared.parsed,
         prepared.parsed.errors.len(),
         &prepared.classification_mutations,
     )

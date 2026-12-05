@@ -1,4 +1,6 @@
-use crate::data::import::model::record_fingerprint;
+pub(crate) mod csv_activity;
+use crate::data::import::desktop_csv::CsvActivity;
+use crate::data::import::model::{record_fingerprint, ParsedCanonicalCsv};
 use crate::data::import::model::{
     CanonicalImportRecord, ImportBatchDto, ImportCommitReportDto, ImportDeleteReportDto,
     ImportRecordType,
@@ -16,7 +18,8 @@ pub async fn list(pool: &Pool<Sqlite>) -> Result<Vec<ImportBatchDto>, String> {
                 (SELECT COUNT(*) FROM import_exact_sessions e WHERE e.batch_id = b.id)
                     AS exact_session_count,
                 (SELECT COUNT(*) FROM import_time_buckets h WHERE h.batch_id = b.id)
-                    AS hour_bucket_count
+                    AS hour_bucket_count,
+                (SELECT COUNT(*) FROM import_csv_activity c WHERE c.batch_id = b.id) AS activity_count
          FROM import_batches b
          ORDER BY b.rowid ASC",
     )
@@ -36,7 +39,7 @@ pub async fn list(pool: &Pool<Sqlite>) -> Result<Vec<ImportBatchDto>, String> {
                 source_kind: row.get("source_kind"),
                 exact_sessions,
                 hour_buckets,
-                total_records: exact_sessions + hour_buckets,
+                total_records: exact_sessions + hour_buckets + row.get::<i64, _>("activity_count"),
             }
         })
         .collect())
@@ -56,7 +59,8 @@ pub async fn delete(pool: &Pool<Sqlite>, batch_id: &str) -> Result<ImportDeleteR
             (SELECT COUNT(*) FROM import_exact_sessions WHERE batch_id = b.id)
                 AS exact_session_count,
             (SELECT COUNT(*) FROM import_time_buckets WHERE batch_id = b.id)
-                AS hour_bucket_count
+                AS hour_bucket_count,
+            (SELECT COUNT(*) FROM import_csv_activity WHERE batch_id = b.id) AS activity_count
          FROM import_batches b
          WHERE b.id = ?",
     )
@@ -81,6 +85,14 @@ pub async fn delete(pool: &Pool<Sqlite>, batch_id: &str) -> Result<ImportDeleteR
     .await
     .map_err(|error| format!("failed to inspect imported applications: {error}"))?;
 
+    let domains: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT w.normalized_domain FROM import_csv_activity c
+        JOIN web_activity_segments w ON w.id=c.web_id WHERE c.batch_id=?",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|error| format!("failed to inspect imported websites: {error}"))?;
     let deleted = sqlx::query("DELETE FROM import_batches WHERE id = ?")
         .bind(batch_id)
         .execute(&mut *tx)
@@ -93,28 +105,21 @@ pub async fn delete(pool: &Pool<Sqlite>, batch_id: &str) -> Result<ImportDeleteR
     super::icon_retention::prune_apps(&mut tx, &affected_executables, &named)
         .await
         .map_err(|e| format!("clean imported app icons: {e}"))?;
+    super::icon_retention::prune_domains(&mut tx, &domains)
+        .await
+        .map_err(|e| format!("clean imported website icons: {e}"))?;
     tx.commit()
         .await
         .map_err(|error| format!("failed to commit import batch deletion: {error}"))?;
 
     Ok(ImportDeleteReportDto {
+        deleted_activity_records: row.get("activity_count"),
         deleted_exact_sessions,
         deleted_hour_buckets,
     })
 }
 
-pub async fn load_fingerprints(pool: &Pool<Sqlite>) -> Result<HashSet<String>, String> {
-    sqlx::query(
-        "SELECT fingerprint FROM import_exact_sessions
-         UNION ALL
-         SELECT fingerprint FROM import_time_buckets",
-    )
-    .fetch_all(pool)
-    .await
-    .map(|rows| rows.into_iter().map(|row| row.get("fingerprint")).collect())
-    .map_err(|error| format!("failed to load imported record identities: {error}"))
-}
-
+#[cfg(test)]
 pub async fn commit_records(
     pool: &Pool<Sqlite>,
     source_name: &str,
@@ -124,22 +129,39 @@ pub async fn commit_records(
     error_records: usize,
     classification_mutations: &[ClassificationSettingMutation],
 ) -> Result<ImportCommitReportDto, String> {
+    let parsed = ParsedCanonicalCsv {
+        records: records.to_vec(),
+        ..Default::default()
+    };
+    commit(
+        pool,
+        source_name,
+        source_kind,
+        source_fingerprint,
+        &parsed,
+        error_records,
+        classification_mutations,
+    )
+    .await
+}
+
+pub async fn commit(
+    pool: &Pool<Sqlite>,
+    source_name: &str,
+    source_kind: &str,
+    source_fingerprint: &str,
+    parsed: &ParsedCanonicalCsv,
+    error_records: usize,
+    classification_mutations: &[ClassificationSettingMutation],
+) -> Result<ImportCommitReportDto, String> {
     let mut tx = pool
-        .begin()
+        .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(|error| format!("failed to begin canonical import: {error}"))?;
-    let mut known_fingerprints = load_fingerprints_in_tx(&mut tx).await?;
-    let mut duplicate_records = 0usize;
-    let mut new_records = Vec::with_capacity(records.len());
-    for record in records {
-        if !known_fingerprints.insert(record_fingerprint(record)) {
-            duplicate_records += 1;
-        } else {
-            new_records.push(record);
-        }
-    }
-
-    if new_records.is_empty() {
+    let (new_records, activity) = unique_records(&mut tx, parsed).await?;
+    let imported_records = new_records.len() + activity.len();
+    let duplicate_records = parsed.records.len() + parsed.activity.len() - imported_records;
+    if imported_records == 0 {
         tx.rollback()
             .await
             .map_err(|error| format!("failed to close empty import transaction: {error}"))?;
@@ -185,6 +207,11 @@ pub async fn commit_records(
             ImportRecordType::HourBucket => insert_hour_bucket(&mut tx, &batch_id, record).await?,
         }
     }
+    for (record, fingerprint) in activity {
+        csv_activity::insert(&mut tx, &batch_id, record, &fingerprint)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
 
     apply_classification_setting_mutations_in_tx(&mut tx, classification_mutations)
         .await
@@ -195,7 +222,7 @@ pub async fn commit_records(
         .map_err(|error| format!("failed to commit canonical import: {error}"))?;
     Ok(ImportCommitReportDto {
         batch_id: Some(batch_id),
-        imported_records: exact_sessions + hour_buckets,
+        imported_records,
         duplicate_records,
         error_records,
         exact_sessions,
@@ -203,18 +230,51 @@ pub async fn commit_records(
     })
 }
 
-async fn load_fingerprints_in_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-) -> Result<HashSet<String>, String> {
-    sqlx::query(
+pub(crate) async fn unique_records<'a>(
+    db: &mut sqlx::SqliteConnection,
+    parsed: &'a ParsedCanonicalCsv,
+) -> Result<
+    (
+        Vec<&'a CanonicalImportRecord>,
+        Vec<(&'a CsvActivity, String)>,
+    ),
+    String,
+> {
+    let mut known: HashSet<String> = sqlx::query_scalar(
         "SELECT fingerprint FROM import_exact_sessions
          UNION ALL
-         SELECT fingerprint FROM import_time_buckets",
+         SELECT fingerprint FROM import_time_buckets UNION ALL SELECT fingerprint FROM import_csv_activity",
     )
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *db)
     .await
-    .map(|rows| rows.into_iter().map(|row| row.get("fingerprint")).collect())
-    .map_err(|error| format!("failed to load imported record identities: {error}"))
+    .map_err(|error| format!("failed to load imported record identities: {error}"))?.into_iter().collect();
+    let mut apps = Vec::new();
+    for record in &parsed.records {
+        if known.insert(record_fingerprint(record))
+            && !(parsed.desktop_export
+                && csv_activity::native_session_exists(
+                    db,
+                    record,
+                    parsed.legacy_app_lines.contains(&record.source_line),
+                )
+                .await
+                .map_err(|e| e.to_string())?)
+        {
+            apps.push(record);
+        }
+    }
+    let mut activity = Vec::new();
+    for record in &parsed.activity {
+        let fingerprint = record.fingerprint();
+        if known.insert(fingerprint.clone())
+            && !csv_activity::exists(db, record)
+                .await
+                .map_err(|e| e.to_string())?
+        {
+            activity.push((record, fingerprint));
+        }
+    }
+    Ok((apps, activity))
 }
 
 async fn insert_exact_record(
@@ -303,6 +363,9 @@ mod tests {
             crate::data::schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
             IMPORT_DATA_SCHEMA_SQL,
             IMPORT_DATA_ISOLATION_SCHEMA_SQL,
+            crate::data::schema::ACTIVITY_READ_MODELS_SCHEMA_SQL,
+            crate::data::schema::ANONYMOUS_ACTIVITY_SCHEMA_SQL,
+            crate::data::schema::CSV_ACTIVITY_SQL,
         ])
         .await
     }

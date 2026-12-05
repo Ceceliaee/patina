@@ -1,8 +1,8 @@
 use super::common::{
-    current_time_ms, load_export_classification, load_sessions, load_web_activity,
-    ms_to_datetime_str, ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week,
-    ms_to_local_weekday, replace_output_file, resolve_export_fields, sanitize_csv_text_for_excel,
-    unique_temp_path, ExportClassification, ExportTimeFilter, SessionRow, WebRow,
+    current_time_ms, load_csv_sessions, load_export_classification, load_web_activity,
+    ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week, ms_to_local_weekday,
+    replace_output_file, resolve_export_fields, sanitize_csv_text_for_excel, unique_temp_path,
+    ExportClassification, ExportTimeFilter, SessionRow, WebRow,
 };
 use sqlx::{Pool, Sqlite};
 use std::io::Write;
@@ -22,7 +22,7 @@ pub async fn export_to_csv(
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_sessions(pool, filter).await?;
+    let sessions = load_csv_sessions(pool, filter).await?;
     let web = load_web_activity(pool, filter).await?;
     let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
     let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;
@@ -51,9 +51,11 @@ pub async fn export_to_csv(
         }
 
         for row in &anonymous {
-            let values = fields.iter().map(|field| {
-                super::common::anonymous_field_value(field, row, &classification)
-                    .unwrap_or_default()
+            let values = fields.iter().map(|field| match *field {
+                "start_time" => csv_timestamp(row.start_time),
+                "end_time" => csv_timestamp(row.end_time.unwrap_or(row.observed_until)),
+                _ => super::common::anonymous_field_value(field, row, &classification)
+                    .unwrap_or_default(),
             });
             writer
                 .write_record(values)
@@ -75,7 +77,26 @@ pub async fn export_to_csv(
 }
 
 fn csv_text(value: &str) -> String {
-    sanitize_csv_text_for_excel(value)
+    let safe = sanitize_csv_text_for_excel(value);
+    if value.starts_with('\'')
+        && value
+            .trim_start_matches('\'')
+            .trim_start()
+            .starts_with(['=', '+', '-', '@'])
+    {
+        format!("'{value}")
+    } else {
+        safe
+    }
+}
+
+fn csv_timestamp(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, false)
+        })
+        .unwrap_or_default()
 }
 
 fn duration_minutes_text(duration: Option<i64>) -> String {
@@ -99,16 +120,16 @@ fn get_csv_value(
             "category" => csv_text(&category.label),
             "category_id" => csv_text(&category.id),
             "category_color" => csv_text(&category.color),
-            "session_id" => row.id.to_string(),
+            "session_id" if row.id > 0 => row.id.to_string(),
             "web_segment_id" => String::new(),
             "app_name" => csv_text(&row.app_name),
             "exe_name" => csv_text(&row.exe_name),
             "window_title" => csv_text(row.window_title.as_deref().unwrap_or_default()),
             "domain" | "normalized_domain" | "url" | "page_title" | "browser_client_id"
             | "browser_kind" | "browser_exe_name" | "favicon_url" | "web_source" => String::new(),
-            "start_time" => ms_to_datetime_str(row.start_time),
-            "end_time" => row.end_time.map(ms_to_datetime_str).unwrap_or_default(),
-            "continuity_group_start_time" => ms_to_datetime_str(row.continuity_group_start_time),
+            "start_time" => csv_timestamp(row.start_time),
+            "end_time" => row.end_time.map(csv_timestamp).unwrap_or_default(),
+            "continuity_group_start_time" => csv_timestamp(row.continuity_group_start_time),
             "created_at" | "updated_at" => String::new(),
             "duration_ms" => row
                 .duration
@@ -146,10 +167,10 @@ fn get_csv_value(
             "browser_exe_name" => csv_text(&row.browser_exe_name),
             "favicon_url" => csv_text(row.favicon_url.as_deref().unwrap_or_default()),
             "web_source" => csv_text(&row.source),
-            "start_time" => ms_to_datetime_str(row.start_time),
-            "end_time" => row.end_time.map(ms_to_datetime_str).unwrap_or_default(),
-            "created_at" => ms_to_datetime_str(row.created_at),
-            "updated_at" => ms_to_datetime_str(row.updated_at),
+            "start_time" => csv_timestamp(row.start_time),
+            "end_time" => row.end_time.map(csv_timestamp).unwrap_or_default(),
+            "created_at" => csv_timestamp(row.created_at),
+            "updated_at" => csv_timestamp(row.updated_at),
             "duration_ms" => row
                 .duration
                 .map(|duration| duration.to_string())

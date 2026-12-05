@@ -106,7 +106,8 @@ pub(crate) async fn refresh_import_batch_counts(
     .map_err(|error| SqliteOperationError::from_sqlx("refresh import batch counts", error))?;
     sqlx::query(
         "DELETE FROM import_batches
-         WHERE exact_session_count = 0 AND hour_bucket_count = 0",
+         WHERE exact_session_count = 0 AND hour_bucket_count = 0
+           AND NOT EXISTS (SELECT 1 FROM import_csv_activity c WHERE c.batch_id=import_batches.id)",
     )
     .execute(&mut **tx)
     .await
