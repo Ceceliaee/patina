@@ -312,7 +312,8 @@ fn storage_icon_tooltips_follow_the_action(cx: &mut TestAppContext) {
     }
 }
 #[gpui_kit::test]
-fn backup_result_uses_only_one_toast(cx: &mut TestAppContext) {
+fn storage_actions_report_each_result_in_one_toast(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (handle, view) = cx.update(|cx| {
@@ -361,6 +362,53 @@ fn backup_result_uses_only_one_toast(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert!(messages.borrow().is_empty(), "initial load stays silent");
+    for (request, view_after) in [
+        (
+            Request::PreviewCsv("fixture/old.csv".into()),
+            View::PreviewCsv,
+        ),
+        (Request::Convert("fixture/old.csv".into()), View::Import),
+        (Request::Batches, View::Batches),
+        (
+            Request::Import {
+                path: "fixture/old.csv".into(),
+                fingerprint: "preview".into(),
+            },
+            View::Home,
+        ),
+    ] {
+        let previous = messages.borrow().len();
+        cx.update_window(handle, |_, win, cx| {
+            view.update(cx, |s, cx| {
+                s.set_view(View::Import, win, cx);
+                s.fetch(request.clone(), view_after, win, cx);
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let reason = if matches!(request, Request::PreviewCsv(_)) {
+            "missing Patina export column: start_time"
+        } else {
+            "file unavailable"
+        };
+        client.test_reject(request_id(), RequestError::Rejected(reason.into()));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let card = view.read(cx);
+            assert!(card.view == View::Import);
+            let expected = if matches!(request, Request::PreviewCsv(_)) {
+                card.tr("settings.dataImport.csvColumns")
+            } else {
+                card.failed(&request, reason)
+            };
+            assert_eq!(&messages.borrow()[previous..], &[expected]);
+        });
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("storage-status").is_none());
+        })
+        .unwrap();
+    }
     for error in [
         None,
         Some("disk unavailable"),
@@ -402,7 +450,6 @@ fn backup_result_uses_only_one_toast(cx: &mut TestAppContext) {
                 assert!(expected.contains("1073741825") && expected.contains("1073741824"));
                 assert_eq!(expected, card.task_error(error.unwrap(), true));
             }
-            assert!(card.message.is_empty());
         });
     }
 }

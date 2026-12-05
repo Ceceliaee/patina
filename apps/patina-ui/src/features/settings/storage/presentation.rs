@@ -47,7 +47,9 @@ impl StorageCard {
                         w,
                         cx,
                     ),
-                    _ => s.message = s.tr("settings.storage.storageMigrationFailed"),
+                    _ => cx.emit(crate::windows::main::Feedback(
+                        s.tr("settings.storage.storageMigrationFailed"),
+                    )),
                 }
                 cx.notify();
             });
@@ -266,6 +268,7 @@ impl StorageCard {
     pub(super) fn poll_schedule(&mut self, backup: bool, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.schedule_poll = Some(cx.spawn(async move |view, cx| {
+            let mut reported_error = false;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(2))
@@ -283,8 +286,17 @@ impl StorageCard {
                             return;
                         }
                         match result {
-                            Ok(value) => s.result = value,
-                            Err(_) => s.message = s.tr("settings.loadFailed"),
+                            Ok(value) => {
+                                reported_error = false;
+                                s.result = value;
+                            }
+                            Err(_) if !reported_error => {
+                                reported_error = true;
+                                cx.emit(crate::windows::main::Feedback(
+                                    s.tr("settings.loadFailed"),
+                                ));
+                            }
+                            Err(_) => (),
                         }
                         cx.notify();
                     })
@@ -409,7 +421,10 @@ impl StorageCard {
                 "settings.dataImport.deleteSuccess",
                 &[(
                     "count",
-                    (report.deleted_exact_sessions + report.deleted_hour_buckets).to_string(),
+                    (report.deleted_exact_sessions
+                        + report.deleted_hour_buckets
+                        + report.deleted_activity_records)
+                        .to_string(),
                 )],
             ),
             (Request::Backup(path), _) => self.formatted(
@@ -424,10 +439,19 @@ impl StorageCard {
                 ],
             ),
             (Request::Restore { .. }, _) => self.tr("toast.backupRestoreSuccess"),
+            (Request::Move(_), _) => self.tr("settings.storageMovePending"),
             (Request::Cleanup(_), _) => self.tr("toast.cleanupSuccess"),
             (Request::DavSave { .. }, _) => self.tr("toast.webDavConfigSaved"),
             (Request::DavClear, _) => self.tr("toast.webDavConfigDeleted"),
             (Request::DavTest { .. }, _) => self.tr("toast.webDavTestSuccess"),
+            (Request::DavUpload { file, .. }, StorageReply::DavUpload(report))
+                if !report.index_updated =>
+            {
+                self.formatted(
+                    "toast.webDavUploadIndexWarning",
+                    &[("fileName", file.clone())],
+                )
+            }
             (Request::DavUpload { file, .. }, _) => {
                 self.formatted("toast.webDavUploadSuccess", &[("fileName", file.clone())])
             }
@@ -435,6 +459,33 @@ impl StorageCard {
         }
     }
     pub(super) fn failed(&self, request: &Request, error: &str) -> String {
+        let import_action = match request {
+            Request::PreviewCsv(_) => Some("settings.dataImport.previewTitle"),
+            Request::Import { .. } => Some("settings.dataImport.csvTitle"),
+            Request::Convert(_) => Some("settings.dataImport.destructureTitle"),
+            Request::Batches | Request::DeleteBatch(_) => Some("settings.dataImport.batchesTitle"),
+            _ => None,
+        };
+        if let Some(action) = import_action {
+            if error.starts_with("invalid Patina CSV columns")
+                || error.starts_with("missing Patina export column")
+                || error == "duplicate Patina export columns"
+            {
+                return self.tr("settings.dataImport.csvColumns");
+            }
+            if error == "Patina CSV must be UTF-8 encoded" {
+                return self.tr("settings.dataImport.csvEncoding");
+            }
+            if error == "canonical CSV changed after preview; preview it again" {
+                return self.tr("settings.dataImport.csvChanged");
+            }
+            return format!(
+                "{}{}{}",
+                self.tr(action),
+                self.tr("settings.dataImport.detailSeparator"),
+                error
+            );
+        }
         if let Some(message) = self.snapshot_size_error(error) {
             return message;
         }

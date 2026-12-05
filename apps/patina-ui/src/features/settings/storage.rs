@@ -114,7 +114,6 @@ pub(super) struct StorageCard {
     dav_config_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
     busy: bool,
-    message: String,
     paths: Option<StorageInfo>,
     result: StorageReply,
     dav: form::WebDavForm,
@@ -191,7 +190,6 @@ impl StorageCard {
             dav_config_focus: cx.focus_handle(),
             return_focus: None,
             busy: false,
-            message: String::new(),
             paths: None,
             result: StorageReply::Done,
             format: "csv",
@@ -288,7 +286,6 @@ impl StorageCard {
                 self.set_view(parent.view, win, cx);
                 self.result = parent.result;
                 win.focus(&parent.focus, cx);
-                self.message.clear();
                 cx.notify();
             } else {
                 self.open_view(View::Home, win, cx);
@@ -318,7 +315,6 @@ impl StorageCard {
         if view != View::Home && self.view != View::Home && view != self.view {
             self.remember_parent(win);
         }
-        self.message.clear();
         self.set_view(view, win, cx);
         if view == View::Range {
             win.focus(&self.calendar_focus, cx);
@@ -385,7 +381,7 @@ impl StorageCard {
                         s.dav.saved_password_preview = true;
                         s.dav.revealed = true;
                     }
-                    Err(e) => s.message = e.to_string(),
+                    Err(e) => c.emit(crate::windows::main::Feedback(e.to_string())),
                     _ => (),
                 }
                 c.notify();
@@ -424,14 +420,9 @@ impl StorageCard {
                 | Request::SaveBackupSchedule(_)
                 | Request::SaveExportSchedule(_)
         );
-        let moved = matches!(req, Request::Move(_));
         let converted = matches!(req, Request::Convert(_));
-        let upload = matches!(req, Request::DavUpload { .. });
         let testing = matches!(req, Request::DavTest { .. });
         self.busy = true;
-        if !info {
-            self.message.clear();
-        }
         cx.notify();
         let outcome = req.clone();
         let client = self.client.clone();
@@ -439,10 +430,7 @@ impl StorageCard {
         cx.spawn_in(win, async move |v, cx| {
             let response = request.await;
             let batches = if response.is_ok() && matches!(outcome, Request::DeleteBatch(_)) {
-                Some(
-                    client.storage(Request::Batches)
-                        .await,
-                )
+                Some(client.storage(Request::Batches).await)
             } else {
                 None
             };
@@ -457,15 +445,17 @@ impl StorageCard {
                 }
                 match response {
                     Err(e) => {
-                        if finished || converted {
-                            cx.emit(crate::windows::main::Feedback(s.failed(&outcome, &e.to_string())));
-                        } else if !feedback {
-                            s.message = s.failed(&outcome, &e.to_string());
+                        if !feedback {
+                            cx.emit(crate::windows::main::Feedback(
+                                s.failed(&outcome, &e.to_string()),
+                            ));
                         }
                     }
                     Ok(data) => {
                         if testing {
-                            cx.emit(crate::windows::main::Feedback(s.tr("toast.webDavTestSuccess")));
+                            cx.emit(crate::windows::main::Feedback(
+                                s.tr("toast.webDavTestSuccess"),
+                            ));
                             cx.notify();
                             return;
                         }
@@ -479,6 +469,14 @@ impl StorageCard {
                             s.hide_password(win, cx);
                             s.set(&s.dav.password, "settings.webDavPassword", "", win, cx);
                         }
+                        if matches!(
+                            outcome,
+                            Request::PreviewCsv(_)
+                                | Request::PreviewRestore(_)
+                                | Request::DavDownload(_)
+                        ) {
+                            s.remember_parent(win);
+                        }
                         s.set_view(next, win, cx);
                         if let StorageReply::Info(paths) = &data {
                             s.paths = Some(paths.clone());
@@ -487,20 +485,41 @@ impl StorageCard {
                             s.set(
                                 &s.dav.upload_name,
                                 "settings.webDavFileName",
-                                &format!("Patina-backup-{}.zip", Local::now().format("%Y%m%d-%H%M%S")),
+                                &format!(
+                                    "Patina-backup-{}.zip",
+                                    Local::now().format("%Y%m%d-%H%M%S")
+                                ),
                                 win,
                                 cx,
                             );
                         }
-                        if next == View::Dav && let StorageReply::DavConfig(account) = &data {
-                            let cfg=account.config.as_ref();
-                            for (field,key,value) in [
-                                (&s.dav.server,"settings.webDavServerUrl",cfg.map_or("", |cfg| cfg.url.as_str())),
-                                (&s.dav.username,"settings.webDavUsername",cfg.map_or("", |cfg| cfg.username.as_str())),
-                                (&s.dav.directory,"settings.webDavDirectory",cfg.map_or("/Patina", |cfg| cfg.remote_dir.as_str()))
-                            ] { s.set(field,key,value,win,cx); }
+                        if next == View::Dav
+                            && let StorageReply::DavConfig(account) = &data
+                        {
+                            let cfg = account.config.as_ref();
+                            for (field, key, value) in [
+                                (
+                                    &s.dav.server,
+                                    "settings.webDavServerUrl",
+                                    cfg.map_or("", |cfg| cfg.url.as_str()),
+                                ),
+                                (
+                                    &s.dav.username,
+                                    "settings.webDavUsername",
+                                    cfg.map_or("", |cfg| cfg.username.as_str()),
+                                ),
+                                (
+                                    &s.dav.directory,
+                                    "settings.webDavDirectory",
+                                    cfg.map_or("/Patina", |cfg| cfg.remote_dir.as_str()),
+                                ),
+                            ] {
+                                s.set(field, key, value, win, cx);
+                            }
                         }
-                        if let View::Schedule(b) = next && let Some(cfg) = form::schedule(&data) {
+                        if let View::Schedule(b) = next
+                            && let Some(cfg) = form::schedule(&data)
+                        {
                             s.schedule.enabled = cfg.enabled;
                             s.schedule.weekly = cfg.weekly;
                             s.schedule.remote = cfg.remote;
@@ -528,45 +547,43 @@ impl StorageCard {
                             );
                             s.poll_schedule(b, cx);
                         }
-                        if next == View::Export && let StorageReply::ExportPreferences(prefs) = &data {
+                        if next == View::Export
+                            && let StorageReply::ExportPreferences(prefs) = &data
+                        {
                             s.export_preferences = prefs.clone().unwrap_or_default();
                             s.range_from_calendar = false;
-                            s.range_mode = s.export_preferences.mode.clone().unwrap_or_else(|| "month".into());
-                            s.format = export::format_name(s.export_preferences.format.as_deref().unwrap_or("csv"));
+                            s.range_mode = s
+                                .export_preferences
+                                .mode
+                                .clone()
+                                .unwrap_or_else(|| "month".into());
+                            s.format = export::format_name(
+                                s.export_preferences.format.as_deref().unwrap_or("csv"),
+                            );
                             s.columns = s.saved_columns(s.format);
                             s.set_period(Local::now().date_naive(), win, cx);
                         }
-                        s.message = if upload && matches!(&data, StorageReply::DavUpload(report) if !report.index_updated) {
-                            let file = match &outcome {
-                                Request::DavUpload { file, .. } => file.clone(),
-                                _ => String::new(),
-                            };
-                            s.formatted("toast.webDavUploadIndexWarning", &[("fileName", file)])
-                        } else if moved {
-                            s.tr("settings.storageMovePending")
-                        } else if finished {
-                            s.completed(&outcome, &data)
-                        } else if info {
-                            s.message.clone()
-                        } else {
-                            String::new()
-                        };
-                        if finished && !moved {
-                            cx.emit(crate::windows::main::Feedback(std::mem::take(&mut s.message)));
-                        }
-                        s.result = data;
-                        if let Some(batches) = batches {
-                            match batches {
-                                Ok(batches) => s.result = batches,
-                                Err(_) => s
-                                    .message
-                                    .push_str(&format!("\n{}", s.tr("settings.loadFailed"))),
+                        if finished {
+                            let mut message = s.completed(&outcome, &data);
+                            if let Some(Err(e)) = &batches {
+                                message.push('\n');
+                                message.push_str(&s.failed(&Request::Batches, &e.to_string()));
                             }
+                            cx.emit(crate::windows::main::Feedback(message));
+                        }
+                        match batches {
+                            Some(Ok(batches)) => s.result = batches,
+                            Some(Err(_)) => {
+                                if let (StorageReply::Batches(rows), Request::DeleteBatch(id)) =
+                                    (&mut s.result, &outcome)
+                                {
+                                    rows.retain(|b| &b.id != id);
+                                }
+                            }
+                            None => s.result = data,
                         }
                         if next == View::Home && !info {
-                            let msg = s.message.clone();
                             s.fetch(Request::Info, View::Home, win, cx);
-                            s.message = msg;
                         }
                     }
                 }
@@ -595,7 +612,9 @@ impl StorageCard {
             ) {
                 (Some(a), Some(b)) if a < b => Some((a, b)),
                 _ => {
-                    self.message = self.tr("export.timeRangeInvalid");
+                    cx.emit(crate::windows::main::Feedback(
+                        self.tr("export.timeRangeInvalid"),
+                    ));
                     cx.notify();
                     return;
                 }
@@ -648,7 +667,7 @@ impl StorageCard {
                     Ok(Some(path)) => path,
                     Ok(None) => return,
                     Err(error) => {
-                        s.message = error;
+                        cx.emit(crate::windows::main::Feedback(error));
                         return;
                     }
                 };
@@ -658,9 +677,6 @@ impl StorageCard {
                     path
                 };
                 let p = path.to_string_lossy().into_owned();
-                if matches!(pick, Pick::Csv | Pick::Restore) {
-                    s.remember_parent(win);
-                }
                 match pick {
                     Pick::Move => s.prepare_move(Some(path), win, cx),
                     Pick::ScheduleDirectory => s.set(
@@ -753,7 +769,9 @@ impl StorageCard {
         let time = chrono::NaiveTime::parse_from_str(&self.val(&self.schedule.time, cx), "%H:%M");
         use chrono::Timelike;
         let Ok(time) = time else {
-            self.message = self.tr("settings.storageTime");
+            cx.emit(crate::windows::main::Feedback(
+                self.tr("settings.storageTime"),
+            ));
             cx.notify();
             return;
         };
@@ -781,7 +799,9 @@ impl StorageCard {
             })
         } else {
             let Ok(format) = export::ScheduledExportFormat::parse(self.format) else {
-                self.message = self.tr("settings.saveFailed");
+                cx.emit(crate::windows::main::Feedback(
+                    self.tr("settings.saveFailed"),
+                ));
                 cx.notify();
                 return;
             };
@@ -1357,7 +1377,10 @@ impl StorageCard {
                     .child(self.preview_details(p, c))
                     .child(label(p.file_name.clone()));
                 for (key, count) in [
-                    ("settings.dataImport.exactLabel", p.exact_sessions),
+                    (
+                        "settings.dataImport.exactLabel",
+                        p.valid_records - p.hour_buckets,
+                    ),
                     ("settings.dataImport.hourLabel", p.hour_buckets),
                     ("settings.dataImport.duplicateLabel", p.duplicate_records),
                     ("settings.dataImport.errorLabel", p.error_records),
@@ -1459,7 +1482,6 @@ impl StorageCard {
                                 .on_click(cx.listener(
                                     move |s, _, w, c| {
                                         if remote {
-                                            s.remember_parent(w);
                                             s.fetch(
                                                 Request::DavDownload(id.clone()),
                                                 PreviewBackup,
@@ -1933,14 +1955,6 @@ impl StorageCard {
                     .child(body.flex_none()),
             )
         };
-        if view == self.view && !self.busy && !self.message.is_empty() {
-            panel = panel.child(
-                label(self.message.clone())
-                    .id("storage-status")
-                    .role(Role::Status)
-                    .flex_none(),
-            );
-        }
         if !actions.is_empty() {
             panel = panel.child(
                 quietpro::dialog_actions()

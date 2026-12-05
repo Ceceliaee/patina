@@ -212,7 +212,7 @@ impl StorageCard {
         cx.spawn(async move |view, cx| {
             if req.await.is_err() {
                 let _ = view.update(cx, |s, cx| {
-                    s.message = s.tr("settings.saveFailed");
+                    cx.emit(crate::windows::main::Feedback(s.tr("settings.saveFailed")));
                     cx.notify();
                 });
             }
