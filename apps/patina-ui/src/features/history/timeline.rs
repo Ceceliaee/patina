@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::base::slider::{SliderEvent, SliderState, SliderValue};
+use patina_activity_model::views::history::merge_lane_fragments;
 use quietpro::heading;
 use quietpro::{Icon, IconControl, activity_display_color, value_slider};
 use std::collections::BTreeMap;
@@ -96,29 +97,18 @@ fn lanes(day: &HistoryDay, left: i64, right: i64, categories: bool) -> Vec<Lane>
 }
 
 pub(super) fn merged_lane_records(
-    mut fragments: Vec<&HistoryRecord>,
+    fragments: Vec<&HistoryRecord>,
     (left, right): (i64, i64),
     merge_gap_ms: i64,
 ) -> Vec<HistoryRecord> {
-    fragments.sort_by_key(|r| (r.start.max(left), r.end.min(right)));
-    let mut merged: Vec<HistoryRecord> = Vec::new();
-    for record in fragments {
-        let start = record.start.max(left);
-        let end = record.end.min(right);
-        if end <= start {
-            continue;
-        }
-        if let Some(previous) = merged.last_mut()
-            && start >= previous.end
-            && start - previous.end <= merge_gap_ms.max(0)
-        {
-            previous.end = end;
-            previous.group_duration += end - start;
-        } else {
-            merged.push(record.timeline_segment(start, end, end - start));
-        }
-    }
-    merged
+    merge_lane_fragments(
+        fragments,
+        |r| (r.start.max(left), r.end.min(right)),
+        merge_gap_ms,
+    )
+    .into_iter()
+    .map(|(record, span)| record.timeline_segment(span.start, span.end, span.duration))
+    .collect()
 }
 
 fn clock_label(time: i64, day_end: i64) -> String {

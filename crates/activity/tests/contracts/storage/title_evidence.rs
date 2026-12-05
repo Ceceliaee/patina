@@ -115,7 +115,7 @@ async fn assert_title_evidence(pool: &SqlitePool) -> Result<(), Error> {
         let intervals = queries
             .title_intervals(Some((START, START)), &row.app, &row.title, locale, None)
             .await?;
-        assert_eq!(intervals.len(), row.interval_count);
+        assert!(row.intervals_hash.is_some() && row.matches_intervals(&intervals));
         for interval in intervals {
             expanded.push((
                 row.title.as_str(),

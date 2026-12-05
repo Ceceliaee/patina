@@ -575,10 +575,6 @@ impl Render for DataPage {
                     let current = this.client.navigation.get();
                     if current.data_view != tab {
                         this.close_range(false, win, cx);
-                        if tab == DataView::Titles || current.data_view == DataView::Titles {
-                            this.ranges[tab as usize].chosen =
-                                this.ranges[current.data_view as usize].chosen;
-                        }
                         if tab == DataView::Titles {
                             this.select_titles(cx);
                         } else {

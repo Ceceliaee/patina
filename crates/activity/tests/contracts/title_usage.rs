@@ -238,7 +238,6 @@ async fn interval_lookup_matches_literal_cleaned_titles_and_adjacent_samples() -
         .title_intervals(range, "editor.exe", "文__ß | Draft", Locale::EnUs, None)
         .await?
         .is_empty());
-    // Two samples of the same title in one day can require the full visit-group rules.
     sample(
         &db,
         id,
@@ -252,10 +251,7 @@ async fn interval_lookup_matches_literal_cleaned_titles_and_adjacent_samples() -
         full.iter()
             .map(|r| (r.start, r.end, r.duration))
             .collect::<Vec<_>>(),
-        [
-            (start + 2 * MIN, start + 3 * MIN, MIN),
-            (start, start + MIN, MIN)
-        ]
+        [(start, start + 3 * MIN, 2 * MIN)]
     );
     sqlx::query("DELETE FROM session_title_samples WHERE session_id=?")
         .bind(id)
@@ -654,7 +650,7 @@ async fn original_and_custom_names_follow_the_source_through_linking() -> Result
         (&*r.rows[0].name, &*r.rows[0].title, r.rows[0].duration),
         ("Codex", "方案讨论", 2 * MIN)
     );
-    assert_eq!(r.rows[0].interval_count, 2);
+    assert_eq!(r.rows[0].interval_count, 1);
     assert_eq!(
         r.rows
             .iter()
@@ -776,7 +772,7 @@ async fn import_yields_to_native_and_anonymous_time_even_without_a_visible_title
 }
 
 #[tokio::test]
-async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Error> {
+async fn title_lanes_merge_independently_of_intervening_titles() -> Result<(), Error> {
     use patina_activity_model::window_titles::GroupTitles;
 
     let dir = tempfile::tempdir()?;
@@ -818,19 +814,24 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
     .execute(&db)
     .await?;
     let report = q.title_usage(day, Locale::EnUs, None).await?;
-    assert_eq!(report.rows[0].duration, 92_000);
+    assert_eq!(
+        (report.rows[0].duration, report.rows[0].interval_count),
+        (92_000, 2)
+    );
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .find(|r| r.title == "另一篇文章")
+            .unwrap()
+            .duration,
+        1000
+    );
     let actual = visits(
         q.title_intervals(day, "chrome.exe", title, Locale::EnUs, None)
             .await?,
     );
-    assert_eq!(
-        actual,
-        [
-            (162_000, 170_000, 8000),
-            (150_000, 160_000, 10_000),
-            (0, 79_000, 74_000)
-        ]
-    );
+    assert_eq!(actual, [(150_000, 170_000, 18_000), (0, 79_000, 74_000)]);
 
     let details = q
         .history_source(
@@ -850,14 +851,21 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
             group.record_title(a, b, &text, url.as_deref());
         }
     }
-    let mut expected = groups
+    let mut chronological = groups
         .into_values()
         .flat_map(GroupTitles::into_runs)
         .filter(|run| run.title == title)
         .map(|run| (run.start - start, run.end - start, run.duration))
         .collect::<Vec<_>>();
-    expected.sort_by_key(|run| std::cmp::Reverse(run.0));
-    assert_eq!(actual, expected);
+    chronological.sort_by_key(|run| std::cmp::Reverse(run.0));
+    assert_eq!(
+        chronological,
+        [
+            (162_000, 170_000, 8000),
+            (150_000, 160_000, 10_000),
+            (0, 79_000, 74_000)
+        ]
+    );
 
     sqlx::query("UPDATE settings SET value='180' WHERE key='timeline_merge_gap_secs'")
         .execute(&db)
@@ -867,7 +875,42 @@ async fn title_visits_follow_the_same_groups_as_app_details() -> Result<(), Erro
             q.title_intervals(day, "chrome.exe", title, Locale::EnUs, None)
                 .await?
         ),
-        [(162_000, 170_000, 8000), (0, 160_000, 84_000)]
+        [(0, 170_000, 92_000)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn title_lane_uses_sample_boundaries_inside_a_single_session() -> Result<(), Error> {
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("samples.db")).await?;
+    let start = time(11, 11, 20);
+    let title = "Account settings";
+    let spans = [
+        (0, 54_084),
+        (58_250, 208_799),
+        (388_800, 389_800),
+        (569_800, 570_800),
+    ];
+    let id = session(&db, "browser.exe", "Browser", start, start + 570_800, title).await?;
+    for (a, b) in spans {
+        sample(&db, id, start + a, start + b, title).await?;
+    }
+    let q = ActivityQueries::new(db);
+    let day = Some((start, start));
+    let report = q.title_usage(day, Locale::EnUs, None).await?;
+    let row = &report.rows[0];
+    assert_eq!((row.interval_count, row.duration), (2, 206_633));
+    let visits = q
+        .title_intervals(day, &row.app, title, Locale::EnUs, None)
+        .await?;
+    assert!(row.intervals_hash.is_some() && row.matches_intervals(&visits));
+    assert_eq!(
+        visits
+            .iter()
+            .map(|i| (i.start - start, i.end - start, i.duration))
+            .collect::<Vec<_>>(),
+        [(388_800, 570_800, 2000), (0, 208_799, 204_633)]
     );
     Ok(())
 }

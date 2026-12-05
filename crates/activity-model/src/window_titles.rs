@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Names known to belong to the original process, independent of its statistical owner.
 pub struct TitleNames(Vec<String>);
@@ -165,13 +166,42 @@ pub enum TitleRuleEdit {
     ClearHistoryAndDisableAppTitles,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TitleUsage {
     pub app: String,
     pub name: String,
     pub title: String,
     pub duration: i64,
     pub interval_count: usize,
+    #[serde(default)]
+    pub intervals_hash: Option<u64>,
+}
+
+fn interval_hash(source: &str, start: i64, end: i64, duration: i64) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (source, start, end, duration).hash(&mut hash);
+    hash.finish()
+}
+
+impl TitleUsage {
+    pub fn record_interval(&mut self, source: &str, start: i64, end: i64, duration: i64) {
+        self.duration += duration;
+        self.interval_count += 1;
+        // The ranking visits by day and source; the detail list arrives newest first.
+        let hash = self.intervals_hash.get_or_insert(0);
+        *hash = hash.wrapping_add(interval_hash(source, start, end, duration));
+    }
+
+    pub fn matches_intervals(&self, spans: &[TitleInterval]) -> bool {
+        spans.len() == self.interval_count
+            && spans.iter().map(|s| s.duration).sum::<i64>() == self.duration
+            && self.intervals_hash.is_none_or(|expected| {
+                expected
+                    == spans.iter().fold(0u64, |hash, s| {
+                        hash.wrapping_add(interval_hash(&s.source, s.start, s.end, s.duration))
+                    })
+            })
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TitleReport {

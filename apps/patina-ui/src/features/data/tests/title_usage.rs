@@ -4,6 +4,8 @@ use gpui_kit::InputEvent as _;
 
 const LONG_TITLE: &str = "Document 0000 — reviewing the project proposal, implementation schedule, and release checklist with the team";
 
+mod refresh;
+
 pub(super) fn title_report(count: usize) -> Reply {
     use patina_activity_model::window_titles::{TitleReport, TitleUsage};
     Reply::TitleUsage(TitleReport {
@@ -27,6 +29,7 @@ pub(super) fn title_report(count: usize) -> Reply {
                 },
                 duration: 30_000,
                 interval_count: 3,
+                intervals_hash: None,
             })
             .collect(),
     })
@@ -209,11 +212,14 @@ fn title_ranges_offer_relative_shortcuts_and_pick_or_step_one_day(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn titles_default_to_today_after_opening_overview_or_detail(cx: &mut TestAppContext) {
+fn title_ranges_stay_independent_of_overview_and_detail(cx: &mut TestAppContext) {
     use super::super::{DataPage, DataView, MainNavigation, noon};
     use patina_activity_model::Locale;
     cx.update(gpui_kit::init);
-    for start in [DataView::Overview, DataView::Detail] {
+    for (start, other) in [
+        (DataView::Overview, DataView::Detail),
+        (DataView::Detail, DataView::Overview),
+    ] {
         let (client, requests) = Client::test_connection();
         client.locale.set(Locale::ZhCn);
         client.navigation.set(MainNavigation {
@@ -226,30 +232,63 @@ fn titles_default_to_today_after_opening_overview_or_detail(cx: &mut TestAppCont
             })
             .unwrap()
         });
-        for _ in 0..3 {
-            cx.run_until_parked();
-            for id in reads(&client, &requests) {
-                client.test_answer(id, trends("Editor"));
+        let settle_trends = |cx: &mut TestAppContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                for id in reads(&client, &requests) {
+                    client.test_answer(id, trends("Editor"));
+                }
             }
-        }
-        cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
-            assert_eq!(win.find("open-range").value(), Some("近 7 天"));
-            win.within("data-view").click(("segment", 2usize), cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        let timestamp = noon(Local::now().date_naive()).unwrap();
-        let (id, range) = title_request(&requests);
-        assert_eq!(range, Some((timestamp, timestamp)));
-        client.test_answer(id, title_report(0));
-        cx.run_until_parked();
-        cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
-            assert_eq!(win.find("open-range").value(), Some("今天"));
-            win.remove_window();
-        })
-        .unwrap();
+            cx.run_until_parked();
+        };
+        let switch = |tab: DataView, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                win.within("data-view").click(("segment", tab as usize), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        let check = |label: &str, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                assert_eq!(win.find("open-range").value(), Some(label));
+            })
+            .unwrap();
+        };
+        let answer_day = |day, cx: &mut TestAppContext| {
+            let stamp = noon(day).unwrap();
+            let (id, range) = title_request(&requests);
+            assert_eq!(range, Some((stamp, stamp)));
+            client.test_answer(id, title_report(0));
+            cx.run_until_parked();
+        };
+        settle_trends(cx);
+        check("近 7 天", cx);
+        switch(DataView::Titles, cx);
+        let today = Local::now().date_naive();
+        answer_day(today, cx);
+        check("今天", cx);
+        click_and_settle(cx, window, "range-prev");
+        answer_day(today - Days::new(1), cx);
+        check("昨天", cx);
+
+        switch(start, cx);
+        settle_trends(cx);
+        check("近 7 天", cx);
+        click_and_settle(cx, window, "range-next");
+        settle_trends(cx);
+        check("近 30 天", cx);
+        switch(DataView::Titles, cx);
+        check("昨天", cx);
+        switch(other, cx);
+        settle_trends(cx);
+        check("近 7 天", cx);
+        switch(start, cx);
+        settle_trends(cx);
+        check("近 30 天", cx);
+        cx.update_window(window, |_, win, _| win.remove_window())
+            .unwrap();
     }
 }
 
@@ -440,9 +479,19 @@ fn changed_title_data_closes_the_old_details_and_reconciles_the_ranking(cx: &mut
     assert!(matches!(*query, WindowRequest::TitleIntervals { app, .. } if app == "app1.exe"));
     client.test_reject(late, RequestError::Busy);
     cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
-        assert!(win.try_find("usage-title-details").is_some());
+        assert!(win.try_find("usage-title-details").is_none());
+        let loading = patina_activity_model::text(client.locale.get(), "common.loading");
+        assert!(
+            win.find(("usage-title-toggle", 1usize))
+                .label()
+                .unwrap()
+                .contains(&loading)
+        );
         assert!(win.try_find("retry-title-intervals").is_none());
     })
     .unwrap();

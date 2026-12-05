@@ -25,10 +25,13 @@ pub(super) struct OpenTitle {
     app: String,
     title: String,
     intervals: Intervals,
-    _read: Task<()>,
+    scroll: UniformListScrollHandle,
+    loaded_hash: Option<u64>,
+    read: Option<Task<()>>,
 }
 
 enum Intervals {
+    Opening { _delay: Task<()> },
     Loading,
     Ready(Vec<TitleInterval>),
     Failed,
@@ -37,6 +40,33 @@ enum Intervals {
 impl OpenTitle {
     fn matches(&self, row: &TitleUsage) -> bool {
         self.app == row.app && self.title == row.title
+    }
+
+    fn replace_intervals(&mut self, spans: Vec<TitleInterval>) {
+        let scroll = self.scroll.0.borrow();
+        let offset = scroll.base_handle.offset();
+        if offset.y < px(0.)
+            && let Intervals::Ready(old) = &self.intervals
+            && !spans.is_empty()
+        {
+            let height = px(title_details::ROW_HEIGHT + title_details::ROW_GAP);
+            let index = (-offset.y / height).floor() as usize;
+            if let Some(anchor) = old.get(index) {
+                let next = spans
+                    .iter()
+                    .position(|s| s.start == anchor.start && s.source == anchor.source)
+                    .unwrap_or_else(|| {
+                        spans
+                            .partition_point(|s| s.start > anchor.start)
+                            .min(spans.len() - 1)
+                    });
+                scroll.base_handle.set_offset(point(
+                    offset.x,
+                    offset.y + height * (index as f32 - next as f32),
+                ));
+            }
+        }
+        self.intervals = Intervals::Ready(spans);
     }
 }
 pub(super) struct TitleFrame {
@@ -203,12 +233,11 @@ impl DataPage {
         let Some(row) = frame.report.rows.get(idx) else {
             return;
         };
-        let app = row.app.clone();
-        let title = row.title.clone();
+        let requested = row.clone();
         let request = self.client.title_intervals(
             query.range(),
-            app.clone(),
-            title.clone(),
+            row.app.clone(),
+            row.title.clone(),
             frame.report.last_sample,
         );
         let read = cx.spawn(async move |view, cx| {
@@ -217,24 +246,40 @@ impl DataPage {
                 if this.title_query() != query {
                     return;
                 }
-                let Some(detail) = &mut this.titles.detail else {
+                let Some(detail) = this
+                    .titles
+                    .detail
+                    .as_mut()
+                    .filter(|d| d.matches(&requested))
+                else {
                     return;
                 };
+                detail.read = None;
                 let current = this
                     .titles
                     .frame
                     .as_ref()
-                    .and_then(|frame| frame.report.rows.get(idx))
-                    .filter(|row| row.app == detail.app && row.title == detail.title);
+                    .and_then(|frame| frame.report.rows.iter().find(|row| detail.matches(row)));
                 match (current, result) {
-                    (Some(row), Ok(spans))
-                        if spans.len() == row.interval_count
-                            && spans.iter().map(|span| span.duration).sum::<i64>()
-                                == row.duration =>
-                    {
-                        detail.intervals = Intervals::Ready(spans);
+                    (Some(row), Ok(spans)) if row.matches_intervals(&spans) => {
+                        detail.loaded_hash = row.intervals_hash;
+                        detail.replace_intervals(spans);
                     }
-                    (_, Err(_)) => detail.intervals = Intervals::Failed,
+                    (Some(row), result) if row.intervals_hash != requested.intervals_hash => {
+                        if let Ok(spans) = result
+                            && requested.matches_intervals(&spans)
+                        {
+                            detail.loaded_hash = requested.intervals_hash;
+                            detail.replace_intervals(spans);
+                        }
+                        this.refresh_open_title(cx);
+                    }
+                    (Some(_), _) if matches!(detail.intervals, Intervals::Ready(_)) => {
+                        // Keep the visible intervals and retry against the next report.
+                    }
+                    (_, Err(_)) => {
+                        detail.intervals = Intervals::Failed;
+                    }
                     _ => {
                         this.titles.detail = None;
                         this.titles.frame = None;
@@ -246,13 +291,59 @@ impl DataPage {
                 cx.notify();
             });
         });
-        self.titles.detail = Some(OpenTitle {
-            app,
-            title,
-            intervals: Intervals::Loading,
-            _read: read,
-        });
+        if let Some(detail) = self.titles.detail.as_mut().filter(|d| d.matches(row)) {
+            if matches!(detail.intervals, Intervals::Failed) {
+                detail.intervals = Intervals::Loading;
+            }
+            detail.read = Some(read);
+        } else {
+            let delay = cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let _ = view.update(cx, |this, cx| {
+                    if let Some(detail) = &mut this.titles.detail
+                        && matches!(detail.intervals, Intervals::Opening { .. })
+                    {
+                        detail.intervals = Intervals::Loading;
+                        cx.notify();
+                    }
+                });
+            });
+            self.titles.detail = Some(OpenTitle {
+                app: row.app.clone(),
+                title: row.title.clone(),
+                intervals: Intervals::Opening { _delay: delay },
+                scroll: UniformListScrollHandle::new(),
+                loaded_hash: None,
+                read: Some(read),
+            });
+        }
         cx.notify();
+    }
+
+    fn refresh_open_title(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = &self.titles.detail else {
+            return;
+        };
+        let current = self.titles.report().and_then(|report| {
+            report
+                .rows
+                .iter()
+                .enumerate()
+                .find(|(_, row)| detail.matches(row))
+        });
+        match current {
+            None => self.titles.detail = None,
+            Some((idx, row))
+                if detail.read.is_none()
+                    && (detail.loaded_hash.is_none()
+                        || detail.loaded_hash != row.intervals_hash) =>
+            {
+                self.read_title_intervals(idx, cx);
+            }
+            _ => {}
+        }
     }
 
     fn title_intervals(
@@ -264,10 +355,16 @@ impl DataPage {
         cx: &mut Context<Self>,
     ) -> Popover {
         let locale = self.client.locale.get();
-        let count = row.interval_count;
         let detail = self.titles.detail.as_ref().filter(|d| d.matches(row));
         let open = detail.is_some();
-        let ready = detail.is_some_and(|d| matches!(d.intervals, Intervals::Ready(_)));
+        let loading = detail.is_some_and(|d| matches!(d.intervals, Intervals::Loading));
+        let ready = detail.and_then(|d| match &d.intervals {
+            Intervals::Ready(spans) => Some((spans.len(), d.scroll.clone())),
+            _ => None,
+        });
+        let count = ready
+            .as_ref()
+            .map_or(row.interval_count, |(count, _)| *count);
         let failed = detail.is_some_and(|d| matches!(d.intervals, Intervals::Failed));
         let name = SharedString::from(format!(
             "{} ･ {} ･ {}",
@@ -349,26 +446,35 @@ impl DataPage {
             .anchor(anchor)
             .offset(px(8.))
             .trigger_with(move |open, _, _| {
-                quietpro::IconControl::new(
-                    ("usage-title-toggle", idx),
-                    name,
-                    title_details::disclosure_icon(open, anchor),
-                )
-                .button(c)
-                .aria_expanded(open)
-                .child(
-                    canvas(
-                        move |rect, _, cx| bounds.update(cx, |current, _| *current = rect),
-                        |_, _, _, _| {},
+                let (icon, label) = if loading {
+                    (
+                        quietpro::Icon::Clock,
+                        SharedString::from(format!(
+                            "{} ･ {}",
+                            name,
+                            text(locale, "common.loading")
+                        )),
                     )
-                    .absolute()
-                    .inset_0(),
-                )
-                .into_any_element()
+                } else {
+                    (title_details::disclosure_icon(open, anchor), name)
+                };
+                quietpro::IconControl::new(("usage-title-toggle", idx), label, icon)
+                    .button(c)
+                    .aria_expanded(open)
+                    .child(
+                        canvas(
+                            move |rect, _, cx| bounds.update(cx, |current, _| *current = rect),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .into_any_element()
             })
             .content(move |_, win, _| {
-                let list = if ready {
+                let list = if let Some((_, scroll)) = &ready {
                     uniform_list("usage-title-intervals", count, render_intervals)
+                        .track_scroll(scroll)
                         .h(px(title_details::list_height(count)))
                         .min_h_0()
                         .into_any_element()
@@ -390,11 +496,12 @@ impl DataPage {
                         )
                         .into_any_element()
                 } else {
-                    label(text(locale, "common.loading")).into_any_element()
+                    return div().into_any_element();
                 };
                 title_details::surface(c, win.viewport_size(), locale, list)
                     .id("usage-title-details")
                     .test_support()
+                    .into_any_element()
             })
     }
 
@@ -614,13 +721,8 @@ impl DataPage {
                     }
                     match result {
                         Some(Ok(report)) => {
-                            let reload = this.titles.detail.take().and_then(|detail| {
-                                report.rows.iter().position(|row| detail.matches(row))
-                            });
                             this.titles.set_report(stamp, report);
-                            if let Some(idx) = reload {
-                                this.read_title_intervals(idx, cx);
-                            }
+                            this.refresh_open_title(cx);
                             this.retain_data_icons();
                             this.presented = Some(DataView::Titles);
                         }

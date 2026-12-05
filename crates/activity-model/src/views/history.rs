@@ -75,6 +75,44 @@ impl HistoryRecord {
     }
 }
 
+pub struct LaneInterval {
+    pub start: i64,
+    pub end: i64,
+    pub duration: i64,
+}
+
+/// Merge the clipped fragments of one lane, keeping the first source for display.
+pub fn merge_lane_fragments<T>(
+    mut fragments: Vec<T>,
+    bounds: impl Fn(&T) -> (i64, i64),
+    merge_gap_ms: i64,
+) -> Vec<(T, LaneInterval)> {
+    fragments.sort_by_key(&bounds);
+    let mut merged: Vec<(T, LaneInterval)> = Vec::new();
+    for fragment in fragments {
+        let (start, end) = bounds(&fragment);
+        if end <= start {
+            continue;
+        }
+        if let Some((_, previous)) = merged.last_mut() {
+            if start >= previous.end && start - previous.end <= merge_gap_ms.max(0) {
+                previous.end = end;
+                previous.duration += end - start;
+                continue;
+            }
+        }
+        merged.push((
+            fragment,
+            LaneInterval {
+                start,
+                end,
+                duration: end - start,
+            },
+        ));
+    }
+    merged
+}
+
 pub fn dominant_records(
     records: &[HistoryRecord],
     range: std::ops::Range<i64>,

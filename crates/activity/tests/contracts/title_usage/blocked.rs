@@ -132,7 +132,7 @@ async fn exact_rules_survive_restart_and_clear_only_the_owners_matching_text() -
         .iter()
         .any(|r| r.app == "editor.exe" && r.title == title));
     let a = report.rows.iter().find(|r| r.title == "A").unwrap();
-    assert_eq!((a.interval_count, a.duration), (2, 2 * MIN));
+    assert_eq!((a.interval_count, a.duration), (1, 2 * MIN));
     assert!(report
         .rows
         .iter()

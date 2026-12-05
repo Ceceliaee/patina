@@ -1,4 +1,4 @@
-use super::timeline::{merge_gap_ms, session_spans, SessionGroups, TimelineApp};
+use super::timeline::{merge_gap_ms, session_spans, TimelineApp};
 use crate::data::repositories::{
     classification_settings::load_classification_snapshot,
     sessions::read::{
@@ -9,7 +9,8 @@ use crate::data::repositories::{
 use crate::domain::{
     activity_read_model::ANONYMOUS_ACTIVITY_KEY,
     classification::{canonical_exe, ClassificationSnapshot},
-    window_titles::{GroupTitles, TitleInterval, TitleNames, TitleReport, TitleRun, TitleUsage},
+    views::history::{merge_lane_fragments, LaneInterval},
+    window_titles::{TitleInterval, TitleNames, TitleReport, TitleUsage},
 };
 use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -89,11 +90,10 @@ pub(super) fn visit_titles(
     }
 }
 
-struct SourceTitles<'a> {
+struct TitleSource<'a> {
     app: String,
     name: String,
     source: &'a str,
-    titles: GroupTitles,
 }
 
 pub(super) async fn load(
@@ -110,23 +110,23 @@ pub(super) async fn load(
         locale,
         last,
         None,
-        |group, run, snapshot| {
+        |group, title, run, snapshot| {
             for key in [&group.app, &canonical_exe(group.source)] {
                 capture
                     .entry(key.clone())
                     .or_insert_with(|| snapshot.captures_app_titles(key));
             }
             let usage = ranking
-                .entry((group.app.clone(), run.title.clone()))
+                .entry((group.app.clone(), title.to_owned()))
                 .or_insert_with(|| TitleUsage {
                     app: group.app.clone(),
                     name: group.name.clone(),
-                    title: run.title,
+                    title: title.to_owned(),
                     duration: 0,
                     interval_count: 0,
+                    intervals_hash: None,
                 });
-            usage.duration += run.duration;
-            usage.interval_count += 1;
+            usage.record_interval(group.source, run.start, run.end, run.duration);
         },
     )
     .await?;
@@ -152,16 +152,23 @@ pub(super) async fn intervals(
         return Ok(intervals);
     }
     let mut intervals = Vec::new();
-    visit_runs(queries, range, locale, last, Some(app), |group, run, _| {
-        if run.title == title {
-            intervals.push(TitleInterval {
-                start: run.start,
-                end: run.end,
-                source: group.source.to_owned(),
-                duration: run.duration,
-            });
-        }
-    })
+    visit_runs(
+        queries,
+        range,
+        locale,
+        last,
+        Some(app),
+        |group, text, run, _| {
+            if text == title {
+                intervals.push(TitleInterval {
+                    start: run.start,
+                    end: run.end,
+                    source: group.source.to_owned(),
+                    duration: run.duration,
+                });
+            }
+        },
+    )
     .await?;
     intervals.sort_by_key(|i| std::cmp::Reverse((i.start, i.end)));
     Ok(intervals)
@@ -315,7 +322,7 @@ async fn visit_runs(
     locale: crate::Locale,
     last: Option<i64>,
     owner: Option<&str>,
-    mut visit: impl FnMut(&SourceTitles<'_>, TitleRun, &ClassificationSnapshot),
+    mut visit: impl FnMut(&TitleSource<'_>, &str, LaneInterval, &ClassificationSnapshot),
 ) -> Result<bool, String> {
     let now = unix_timestamp_millis_i64();
     let live = last.unwrap_or(0).min(now);
@@ -357,7 +364,6 @@ async fn visit_runs(
     let missing_aliases = local.is_none();
     let local = local.unwrap_or_default();
     let mut sources = HashMap::new();
-    let mut sessions = SessionGroups::default();
     let mut day = (from, from);
     let mut groups = BTreeMap::new();
     for span in session_spans(&facts.sessions, from, to, live) {
@@ -377,35 +383,39 @@ async fn visit_runs(
         if owner.is_some_and(|key| key != app.key) {
             continue;
         }
-        let id = sessions.assign(row, span.start_ms, span.end_ms, merge_gap);
         let mut start = span.start_ms;
         while start < span.end_ms {
             if start < day.0 || start >= day.1 {
                 day = local_day_range_at(start)?;
             }
             let end = day.1.min(span.end_ms);
-            let group = groups.entry((day.0, id)).or_insert_with(|| SourceTitles {
-                app: app.key.clone(),
-                name: app.name.clone(),
-                source: &row.exe_name,
-                titles: GroupTitles::default(),
+            let (_, lanes) = groups.entry((day.0, &row.exe_name)).or_insert_with(|| {
+                (
+                    TitleSource {
+                        app: app.key.clone(),
+                        name: app.name.clone(),
+                        source: &row.exe_name,
+                    },
+                    BTreeMap::<String, Vec<(i64, i64)>>::new(),
+                )
             });
-            group.titles.record_activity(start, end);
             visit_titles(row, &samples, aliases, start, end, |a, b, title| {
                 if !blocked.get(&app.key).is_some_and(|keys| {
                     rules::matches(keys, title, missing_aliases && row.origin == "native")
                         .next()
                         .is_some()
                 }) {
-                    group.titles.record_title(a, b, title, None);
+                    lanes.entry(title.to_owned()).or_default().push((a, b));
                 }
             });
             start = end;
         }
     }
-    for mut group in groups.into_values() {
-        for run in std::mem::take(&mut group.titles).into_runs() {
-            visit(&group, run, &snapshot);
+    for (source, lanes) in groups.into_values() {
+        for (title, fragments) in lanes {
+            for (_, run) in merge_lane_fragments(fragments, |&span| span, merge_gap) {
+                visit(&source, &title, run, &snapshot);
+            }
         }
     }
     Ok(titles_enabled)

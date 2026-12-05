@@ -100,21 +100,6 @@ impl RangeSelection {
     fn special(self) -> bool {
         matches!(self, Self::Custom(..) | Self::Period(..))
     }
-    fn for_controls(self, view: DataView, today: NaiveDate) -> Self {
-        // Tabs share the selected interval, even when their shortcuts differ.
-        let as_dates = match self {
-            Self::Today | Self::Yesterday | Self::Period(PickerMode::Day, _) => {
-                view != DataView::Titles
-            }
-            Self::Rolling(365) => view == DataView::Titles,
-            _ => false,
-        };
-        if as_dates && let Some((a, b)) = self.bounds(today) {
-            Self::Custom(a, b)
-        } else {
-            self
-        }
-    }
     fn label(self, locale: Locale, today: NaiveDate) -> String {
         match self {
             Self::All => text(locale, "data.allTime"),
@@ -155,8 +140,7 @@ impl RangeSelection {
         }
     }
     fn adjacent(self, next: bool, today: NaiveDate, view: DataView) -> Option<Self> {
-        let current = self.for_controls(view, today);
-        match current {
+        match self {
             Self::All | Self::Today | Self::Yesterday | Self::Rolling(_) => {
                 let presets: &[Self] = if view == DataView::Titles {
                     &[
@@ -174,10 +158,10 @@ impl RangeSelection {
                         Self::Rolling(365),
                     ]
                 };
-                neighbor(presets, current, next)
+                neighbor(presets, self, next)
             }
             Self::Custom(..) => {
-                let (a, b) = current.bounds(today)?;
+                let (a, b) = self.bounds(today)?;
                 let span = Days::new(((b - a).num_days() + 1) as u64);
                 let (a, b) = if next {
                     (a + span, b + span)
@@ -334,8 +318,7 @@ impl DataPage {
             Some(DataView::Titles) => self.titles.selection().unwrap_or(selection),
             Some(_) => self.frame.as_ref().unwrap().request.selection,
             None => selection,
-        }
-        .for_controls(view, today);
+        };
         let caption = picker.map_or_else(
             || shown.label(locale, today),
             |p| {
@@ -450,7 +433,7 @@ impl DataPage {
                 } else {
                     "accessibility.data.previousPickerMode"
                 }
-            } else if selection.for_controls(view, today).special() {
+            } else if selection.special() {
                 if next {
                     "accessibility.data.newerRange"
                 } else {
@@ -798,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_dates_keep_their_bounds_across_view_specific_controls() {
+    fn yesterday_follows_the_current_day_while_a_picked_date_stays_fixed() {
         let first = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
         let last = first.pred_opt().unwrap();
         let yesterday = RangeSelection::Yesterday;
@@ -809,18 +792,6 @@ mod tests {
         );
         let fixed = RangeSelection::Period(PickerMode::Day, last);
         assert_eq!(fixed.bounds(first), fixed.bounds(first.succ_opt().unwrap()));
-        for view in [DataView::Overview, DataView::Detail] {
-            for range in [yesterday, fixed] {
-                assert_eq!(
-                    range.for_controls(view, first),
-                    RangeSelection::Custom(last, last)
-                );
-            }
-        }
-        let year = RangeSelection::Rolling(365);
-        let inherited = year.for_controls(DataView::Titles, first);
-        assert!(inherited.special());
-        assert_eq!(inherited.bounds(first), year.bounds(first));
     }
 
     #[test]
