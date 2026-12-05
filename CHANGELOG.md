@@ -28,29 +28,29 @@ App note en: TBD.
 
 ## [2.1.2] - 2026-12-05
 
-Release: 解锁或从睡眠中唤醒后，Patina 会恢复计时。CSV 导入与导出均支持应用用时、网页用时和匿名记录。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
-App note: 解锁或从睡眠中唤醒后，Patina 会恢复计时。CSV 导入与导出均支持应用用时、网页用时和匿名记录。短暂切换窗口后返回，同一标题的用时会合并显示。现在也可在「关于」页开启自动更新。
-App note en: Patina resumes tracking when you unlock your PC or wake it from sleep. CSV import and export both support app and web usage, including anonymous records. Visits to the same window title are grouped when you switch away briefly and return. You can also turn on automatic updates in About.
+Release: CSV 导入与导出均支持应用用时、网页用时和匿名记录。解锁或唤醒电脑后，Patina 会恢复计时。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
+App note: CSV 导入与导出均支持应用用时、网页用时和匿名记录。解锁或唤醒电脑后，Patina 会恢复计时。短暂切换窗口再返回时，同一标题的记录会合并显示。此版还新增可选的自动更新，并修复了插件运行库的安全问题。
+App note en: CSV import and export both support app and web usage, including anonymous records. Tracking resumes when you unlock or wake your PC. Visits to the same window title are grouped when you briefly switch away and return. This release also adds optional automatic updates and fixes security issues in the plugin runtime.
 
 ### Added
 
-- 在「设置 → 存储」中，可将应用和网页用时（含匿名记录）导出为 CSV，也可导入 Patina 导出的 CSV 文件。导入的应用用时也会出现在 Markdown、Parquet 和 SQLite 导出文件中。重复导入会跳过已有记录，删除导入批次只会移除该批次新增的记录。新导出的 CSV 保留毫秒和时区，旧文件中不带时区的时间按导入电脑的本地时区读取。
-- Patina 启动或跨天运行时会在后台检查更新。发现新版本后，点击主窗口标题栏的「更新」即可在当前页查看详情。选择「稍后」后，仍可从标题栏继续下载或重启安装。
-- 「关于」页新增默认关闭的「自动更新」。开启后，新版本会在后台下载。主窗口关闭后，Patina 可在托盘或迷你窗模式下安装，重启后恢复原来的显示状态。
+- 在「设置 → 存储」可导入 Patina 导出的 CSV，重复导入会跳过已有记录。删除导入批次只会移除该批次新增的记录。「存储」弹窗用浮动提示显示操作结果，CSV 预览失败时会说明原因，可直接重选文件。
+- Patina 启动或跨天运行时会在后台检查更新。可从主窗口标题栏查看新版本，点选「稍后」后仍可从这里继续下载或重启安装。「关于」页的「自动更新」默认关闭。开启后，新版本会在后台下载，主窗口关闭后可在托盘或迷你窗模式下安装，重启后恢复原来的显示状态。
 
 ### Changed
 
-- 「存储」弹窗统一用浮动提示显示操作结果。CSV 预览失败时会说明原因，可直接重新选择文件。
+- 从 Patina CSV 导入的应用用时，再导出为 Markdown、Parquet 或 SQLite 时也会保留。新导出的 CSV 时间精确到毫秒并保留时区，旧 CSV 中缺少时区的时间按本机时区读取。
 - 「数据 → 标题」中，短暂切换窗口或标题后，在「活动保持时间」内返回，同一标题的记录显示为一段，用时只累计该标题实际在前台的时间。展开标题后，明细加载完成即显示，有新记录时自动刷新并保留阅读位置。
 
 ### Fixed
 
 - 修复解锁、从睡眠中唤醒或短暂无法识别前台窗口后，应用用时可能一直停记的问题。恢复后从当前活动重新计时。
-- 修复定时导出 SQLite 时，有匿名用时记录就会导致文件校验失败的问题。
+- 修复定时导出 SQLite 时，文件含有匿名用时记录就会校验失败的问题。
+- 工具插件改用已修补的 WebAssembly 运行库。此前使用的 Wasmtime 版本涉及 14 项已知安全公告。
 
 ### Internal
 
-- 插件宿主使用包含安全修复的 Wasmtime 48.0.11，并固定到与其兼容的 Extism v1.40.0 源码。
+- 插件宿主从 Wasmtime 49.0.7 切换到安全修补版 48.0.11。Extism 固定到与其兼容的上游 v1.40.0 标签对应的提交。
 
 ## [2.1.1] - 2026-12-03
 
