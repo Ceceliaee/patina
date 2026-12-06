@@ -40,6 +40,6 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;
-pub use events::set_windowed_layout_width;
+pub use events::{request_frame_before_show, set_windowed_layout_width};
 
 pub(crate) use windows::Win32::Foundation::HWND;

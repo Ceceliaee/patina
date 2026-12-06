@@ -32,6 +32,19 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
 const WM_GPUI_LAYOUT_WIDTH_CHANGED: u32 = WM_USER + 11;
+const WM_GPUI_PRESENT_BEFORE_SHOW: u32 = WM_USER + 12;
+
+/// Request a presentation while hidden, independently of visibility-driven paints and throttling.
+pub fn request_frame_before_show(hwnd: HWND) -> windows::core::Result<()> {
+    unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_GPUI_PRESENT_BEFORE_SHOW,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    }
+}
 
 /// Keep the restored window's layout in design pixels while its drawable surface resizes.
 pub fn set_windowed_layout_width(
@@ -133,6 +146,7 @@ impl WindowsWindowInner {
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
+            WM_GPUI_PRESENT_BEFORE_SHOW => self.draw_window(handle, false, true),
             WM_GPUI_LAYOUT_WIDTH_CHANGED => {
                 self.state.windowed_layout_width.set(wparam.0 as u16);
                 let mut rect = RECT::default();
@@ -375,7 +389,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
-        self.draw_window(handle, false)
+        self.draw_window(handle, false, false)
     }
 
     fn handle_close_msg(&self) -> Option<isize> {
@@ -1396,7 +1410,7 @@ impl WindowsWindowInner {
     ) -> Option<isize> {
         self.report_visibility();
         if wparam.0 == 1 {
-            self.draw_window(handle, false);
+            self.draw_window(handle, false, false);
         }
         None
     }
@@ -1437,7 +1451,7 @@ impl WindowsWindowInner {
         }
         match message {
             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
-            WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+            WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true, false),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => unreachable!(),
         }
@@ -1471,7 +1485,12 @@ impl WindowsWindowInner {
     }
 
     #[inline]
-    fn draw_window(&self, handle: HWND, force_render: bool) -> Option<isize> {
+    fn draw_window(
+        &self,
+        handle: HWND,
+        force_render: bool,
+        require_presentation: bool,
+    ) -> Option<isize> {
         let Some(_guard) = self.state.draw_coordinator.try_begin_draw() else {
             log::debug!("deferring re-entrant draw of window {handle:?}");
             if force_render {
@@ -1513,7 +1532,7 @@ impl WindowsWindowInner {
             |(at, source)| (Some(at), source),
         );
         request_frame(RequestFrameOptions {
-            require_presentation: false,
+            require_presentation,
             force_render,
             signal_at,
             signal_source,
