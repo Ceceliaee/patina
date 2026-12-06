@@ -418,6 +418,32 @@ pub async fn has_recorded_process_extensions(pool: &Pool<Sqlite>) -> Result<bool
         .fetch_one(pool).await.map_err(|error| format!("inspect process extension triggers: {error}"))
 }
 
+pub async fn has_domain_favicons(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='view' AND name='web_activity_with_favicons')")
+        .fetch_one(pool).await.map_err(|e|e.to_string())
+}
+
+pub async fn has_title_dictionary(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar("SELECT count(*)=10 FROM sqlite_schema WHERE
+        (type='table' AND name IN ('session_title_intervals','title_dictionary','storage_compaction')) OR
+        (type='view' AND name='session_title_samples') OR
+        (type='index' AND name='idx_session_title_intervals_title' AND tbl_name='session_title_intervals') OR
+        (type='trigger' AND name IN ('title_sample_insert','title_sample_update','title_sample_delete',
+          'title_reference_remove','title_reference_change'))")
+        .fetch_one(pool).await.map_err(|e|e.to_string())
+}
+
+pub(super) async fn has_upgrade_cleanup(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar(
+        "SELECT count(*)=3 FROM pragma_table_info('storage_upgrade_cleanup') WHERE
+        (name='id' AND type='INTEGER' AND pk=1) OR (name='receipt' AND type='TEXT' AND [notnull]=1)
+        OR (name='blocked' AND type='INTEGER' AND [notnull]=1 AND dflt_value='0')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())
+}
+
 pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, String> {
     let scheduled_backup_migration_count = if has_scheduled_backup_schema(pool).await? {
         2
@@ -507,10 +533,25 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::ANONYMOUS_LIVE_SEGMENTS_VERSION as usize
                 && has_blocked_window_titles(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::BLOCKED_WINDOW_TITLES_VERSION as usize
                 && has_csv_activity(pool).await?,
+        );
+    let revision_limit = revision_limit
+        + usize::from(
+            revision_limit == crate::schema::CSV_ACTIVITY_VERSION as usize
+                && has_domain_favicons(pool).await?,
+        );
+    let revision_limit = revision_limit
+        + usize::from(
+            revision_limit == crate::schema::DOMAIN_FAVICONS_VERSION as usize
+                && has_title_dictionary(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::TITLE_DICTIONARY_VERSION as usize
+                && has_upgrade_cleanup(pool).await?,
         ))
 }
 

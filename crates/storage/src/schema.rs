@@ -50,6 +50,9 @@ pub const RECORDED_PROCESS_EXTENSIONS_VERSION: i64 = 28;
 pub const ANONYMOUS_LIVE_SEGMENTS_VERSION: i64 = 29;
 pub const BLOCKED_WINDOW_TITLES_VERSION: i64 = 30;
 pub const CSV_ACTIVITY_VERSION: i64 = 31;
+pub const DOMAIN_FAVICONS_VERSION: i64 = 32;
+pub const TITLE_DICTIONARY_VERSION: i64 = 33;
+pub const UPGRADE_CLEANUP_VERSION: i64 = 34;
 pub const CSV_ACTIVITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS import_csv_activity (
     fingerprint TEXT PRIMARY KEY NOT NULL,
@@ -1378,6 +1381,21 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: CSV_ACTIVITY_VERSION,
             description: "track web and anonymous CSV import batches",
             sql: CSV_ACTIVITY_SQL,
+        },
+        Migration {
+            version: DOMAIN_FAVICONS_VERSION,
+            description: "keep the latest observed favicon per domain",
+            sql: include_str!("domain_favicons.sql"),
+        },
+        Migration {
+            version: TITLE_DICTIONARY_VERSION,
+            description: "share exact window titles across observations",
+            sql: include_str!("title_dictionary.sql"),
+        },
+        Migration {
+            version: UPGRADE_CLEANUP_VERSION,
+            description: "bind upgrade snapshot cleanup to a local receipt",
+            sql: "CREATE TABLE IF NOT EXISTS storage_upgrade_cleanup(id INTEGER PRIMARY KEY CHECK(id=1), receipt TEXT NOT NULL, blocked INTEGER NOT NULL DEFAULT 0)",
         },
     ]
 }

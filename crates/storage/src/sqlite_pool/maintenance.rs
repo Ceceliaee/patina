@@ -1,7 +1,7 @@
 use sqlx::{Pool, Row, Sqlite};
 use tokio::sync::{Mutex, MutexGuard};
 
-static SQLITE_MAINTENANCE: Mutex<()> = Mutex::const_new(());
+pub(super) static SQLITE_MAINTENANCE: Mutex<()> = Mutex::const_new(());
 pub const QUERY_STATISTICS_OPTIMIZE_MASK: u32 = 0x2;
 
 pub async fn optimize_query_statistics(pool: &Pool<Sqlite>) -> Result<(), String> {

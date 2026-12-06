@@ -12,14 +12,27 @@ pub async fn open_single_connection_sqlite_pool(
     db_path: &Path,
     create_if_missing: bool,
 ) -> Result<Pool<Sqlite>, String> {
+    open_pool(db_path, create_if_missing, false).await
+}
+
+pub(super) async fn open_pool(
+    db_path: &Path,
+    create_if_missing: bool,
+    retain_connection: bool,
+) -> Result<Pool<Sqlite>, String> {
     let connect_options = SqliteConnectOptions::new()
         .filename(db_path)
         .create_if_missing(create_if_missing)
         .pragma("busy_timeout", "5000")
         .pragma("foreign_keys", "ON");
 
-    SqlitePoolOptions::new()
-        .max_connections(1)
+    let options = SqlitePoolOptions::new().max_connections(1);
+    let options = if retain_connection {
+        options.max_lifetime(None).idle_timeout(None)
+    } else {
+        options
+    };
+    options
         .connect_with(connect_options)
         .await
         .map_err(|error| format!("failed to open sqlite db `{}`: {error}", db_path.display()))
@@ -89,10 +102,49 @@ pub fn is_known_migration_prefix(rows: &[(i64, String, Vec<u8>, bool)]) -> bool 
         )
 }
 
-pub async fn run_current_migrations(pool: &Pool<Sqlite>) -> Result<(), String> {
-    let migrator = Migrator::new(InlineMigrationList(schema::tracker_migrations()))
+async fn migrator() -> Result<Migrator, String> {
+    Migrator::new(InlineMigrationList(schema::tracker_migrations()))
         .await
-        .map_err(|error| format!("failed to prepare sqlite migrations: {error}"))?;
+        .map_err(|error| format!("failed to prepare sqlite migrations: {error}"))
+}
+
+pub(super) async fn migrate_before_storage_deduplication(
+    pool: &Pool<Sqlite>,
+) -> Result<(), String> {
+    migrator()
+        .await?
+        .run_to(schema::CSV_ACTIVITY_VERSION, pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn run_current_migrations(pool: &Pool<Sqlite>) -> Result<(), String> {
+    let migrator = migrator().await?;
+    // Repair can truncate the migration ledger before an older damaged index.
+    // Replay the older migrations first, then adopt the verified storage layout.
+    if crate::schema_contracts::has_domain_favicons(pool).await?
+        && super::table_exists(pool, "_sqlx_migrations").await?
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=32)",
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        migrator
+            .run_to(schema::CSV_ACTIVITY_VERSION, pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        let version = if crate::schema_contracts::has_title_dictionary(pool).await? {
+            schema::TITLE_DICTIONARY_VERSION
+        } else {
+            schema::DOMAIN_FAVICONS_VERSION
+        };
+        migrator
+            .skip(pool, Some(version))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     migrator
         .run(pool)
         .await

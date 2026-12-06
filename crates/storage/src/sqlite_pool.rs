@@ -6,18 +6,24 @@ use std::path::Path;
 pub mod bootstrap;
 pub mod diagnostics;
 pub mod maintenance;
+pub mod storage_upgrade;
 use bootstrap::run_current_migrations;
 pub use bootstrap::{expected_migration_metadata, open_single_connection_sqlite_pool};
 pub use maintenance::checkpoint_sqlite_pool;
 #[cfg(test)]
 mod widget_retirement_tests;
-const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::CSV_ACTIVITY_VERSION;
+const VALIDATED_SCHEMA_MIGRATION_HEAD: i64 = schema::UPGRADE_CLEANUP_VERSION;
 mod activity_read_model_schema;
 pub mod import_schema;
 pub use activity_read_model_schema::has_activity_read_models_schema;
 use import_schema::{has_import_data_schema, has_import_data_v6_schema};
 pub use maintenance::QUERY_STATISTICS_OPTIMIZE_MASK;
 pub async fn prepare_pool_schema(pool: &Pool<Sqlite>, db_path: &Path) -> Result<(), String> {
+    prepare_migration_history(pool).await?;
+    apply_and_validate_schema(pool, db_path).await
+}
+
+async fn prepare_migration_history(pool: &Pool<Sqlite>) -> Result<(), String> {
     validate_schema_inspection_coverage()?;
     {
         let mut connection = pool.acquire().await.map_err(|error| error.to_string())?;
@@ -31,7 +37,10 @@ pub async fn prepare_pool_schema(pool: &Pool<Sqlite>, db_path: &Path) -> Result<
     if normalize_current_baseline_migration_history_for_pool(pool).await? {
         eprintln!("[sql] normalized sqlite migration history to the current schema");
     }
+    Ok(())
+}
 
+async fn apply_and_validate_schema(pool: &Pool<Sqlite>, db_path: &Path) -> Result<(), String> {
     run_current_migrations(pool).await?;
 
     if normalize_current_baseline_migration_history_for_pool(pool).await? {
@@ -164,6 +173,7 @@ async fn table_has_index(
     let pragma = match table_name {
         "sessions" => "PRAGMA index_list(sessions)",
         "session_title_samples" => "PRAGMA index_list(session_title_samples)",
+        "session_title_intervals" => "PRAGMA index_list(session_title_intervals)",
         "tool_reminders" => "PRAGMA index_list(tool_reminders)",
         "tool_pomodoro_runs" => "PRAGMA index_list(tool_pomodoro_runs)",
         "tool_daily_stats" => "PRAGMA index_list(tool_daily_stats)",
@@ -269,6 +279,9 @@ async fn ensure_current_indexes(pool: &Pool<Sqlite>) -> Result<bool, String> {
 }
 
 async fn ensure_session_title_samples_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    if table_exists(pool, "session_title_intervals").await? {
+        return Ok(false);
+    }
     let mut changed = false;
 
     if !table_exists(pool, "session_title_samples").await? {
@@ -428,18 +441,15 @@ pub async fn has_current_baseline_schema(pool: &Pool<Sqlite>) -> Result<bool, St
     .await?;
     let date_index_ready = sessions_has_index(pool, "idx_sessions_date").await?;
     let active_index_ready = sessions_has_index(pool, "idx_sessions_single_active").await?;
-    let title_sample_session_index_ready = table_has_index(
-        pool,
-        "session_title_samples",
-        "idx_session_title_samples_session_time",
-    )
-    .await?;
-    let title_sample_time_index_ready = table_has_index(
-        pool,
-        "session_title_samples",
-        "idx_session_title_samples_time",
-    )
-    .await?;
+    let intervals = if table_exists(pool, "session_title_intervals").await? {
+        "session_title_intervals"
+    } else {
+        "session_title_samples"
+    };
+    let title_sample_session_index_ready =
+        table_has_index(pool, intervals, "idx_session_title_samples_session_time").await?;
+    let title_sample_time_index_ready =
+        table_has_index(pool, intervals, "idx_session_title_samples_time").await?;
 
     Ok(sessions_ready
         && title_samples_ready
@@ -620,6 +630,9 @@ pub async fn has_web_favicon_cache_schema(pool: &Pool<Sqlite>) -> Result<bool, S
 
 async fn has_current_schema(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let checks = [
+        schema_contracts::has_upgrade_cleanup(pool).await?,
+        schema_contracts::has_domain_favicons(pool).await?,
+        schema_contracts::has_title_dictionary(pool).await?,
         schema_contracts::has_csv_activity(pool).await?,
         schema_contracts::has_blocked_window_titles(pool).await?,
         schema_contracts::has_anonymous_live_segments(pool).await?,
