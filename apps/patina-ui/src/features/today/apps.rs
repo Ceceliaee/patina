@@ -23,7 +23,10 @@ impl Today {
             menu: None,
             detail: (!classify).then(|| {
                 cx.new(|cx| {
-                    let icon = self.snapshot.as_ref().and_then(|s| s.icons.get(key));
+                    let icon = self.snapshot.as_ref().and_then(|s| {
+                        let icon = s.icons.get(key)?.read(cx);
+                        Some((icon.image.clone(), icon.prepared()?.color))
+                    });
                     crate::features::history::History::new(
                         self.client.clone(),
                         chrono::Local::now().timestamp_millis(),
@@ -36,7 +39,7 @@ impl Today {
                         window,
                         cx,
                     )
-                    .with_target_icon(icon.map(|icon| (icon.image.clone(), icon.color)))
+                    .with_target_icon(icon)
                 })
             }),
             name: None,
@@ -117,8 +120,13 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let key = app.key.clone();
-        let app_icon = self.snapshot.as_ref().and_then(|s| s.icons.get(&key));
-        let source_color = app.source_color(app_icon.and_then(|icon| icon.color));
+        let app_icon = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.icons.get(&key))
+            .and_then(|icon| icon.read(cx).prepared())
+            .map(|icon| (icon.pixels.clone(), icon.color));
+        let source_color = app.source_color(app_icon.as_ref().and_then(|(_, color)| *color));
         let bar_color =
             quietpro::activity_display_color(source_color, colors.track, self.client.dark(window));
         let pointer = key.clone();
@@ -145,7 +153,7 @@ impl Today {
             super::anonymous::icon(rgb(source_color), app.name.clone(), 24.).into_any_element()
         } else {
             match app_icon {
-                Some(icon) => img(icon.image.clone()).size(px(24.)).into_any_element(),
+                Some((pixels, _)) => img(pixels).size(px(24.)).into_any_element(),
                 None => glyph(Icon::AppWindow, rgb(source_color))
                     .size(px(24.))
                     .into_any_element(),

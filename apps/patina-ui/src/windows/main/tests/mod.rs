@@ -1,13 +1,16 @@
 use super::{MainWindow, Page, Section};
 use crate::test_support::click_and_settle;
+use crate::test_support::fixtures::answer_empty_today;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
 use patina_activity_model::{AppPreferences, Theme};
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use patina_updater::{Request as UpdateRequest, Snapshot};
 
-#[path = "navigation_tests.rs"]
 mod navigation;
+
+#[cfg(feature = "native-tests")]
+mod first_frame;
 
 #[gpui_kit::test]
 fn sidebar_toggle_tooltip_describes_its_next_state(cx: &mut TestAppContext) {
@@ -123,7 +126,7 @@ fn cold_resume_builds_only_the_saved_page_and_normal_reopen_keeps_it(cx: &mut Te
             Section::About
         )
     });
-    crate::features::today::tests::answer_empty_today(cx, &client, &messages);
+    answer_empty_today(cx, &client, &messages);
     cx.update(|cx| {
         assert_eq!(
             main.upgrade().unwrap().read(cx).page.section(),
@@ -139,7 +142,7 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let tool_request = || {
         requests
             .try_iter()
@@ -233,6 +236,20 @@ fn preferences() -> AppPreferences {
     }
 }
 
+fn storage_info() -> Reply {
+    use patina_activity_model::views::storage::{StorageInfo, StorageReply};
+    Reply::Storage(StorageReply::Info(StorageInfo {
+        install: "Patina".into(),
+        install_bytes: 100,
+        data: None,
+        default: "Profile".into(),
+        bytes: 50,
+        pending: None,
+        move_error: None,
+        dav: None,
+    }))
+}
+
 #[gpui_kit::test]
 fn settings_scrollbar_moves_the_body_and_keeps_save_in_place(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
@@ -240,7 +257,7 @@ fn settings_scrollbar_moves_the_body_and_keeps_save_in_place(cx: &mut TestAppCon
     let (client, requests) = crate::client::Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     cx.simulate_window_resize(window, size(px(1080.), px(720.)));
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     click_and_settle(cx, window, "settings.title");
     let id = requests
         .try_iter()
@@ -283,7 +300,7 @@ fn refreshing_language_choices_and_confirming_or_canceling_a_scheme_preserve_the
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     cx.simulate_window_resize(handle, size(px(1200.), px(1600.)));
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     click_and_settle(cx, handle, "settings.title");
     let id = requests
         .try_iter()
@@ -461,6 +478,7 @@ fn settings_press_reads_once_and_first_frame_uses_the_saved_values(cx: &mut Test
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, weak) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
     let preferences_request = || {
         requests.try_iter().find_map(|message| match message {
             FromWindow::Request(id, query) if matches!(*query, WindowRequest::Preferences) => {
@@ -516,6 +534,7 @@ fn slow_settings_read_can_be_cancelled_and_failed_reads_can_be_retried(cx: &mut 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, weak) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
     let click = |cx: &mut TestAppContext, id: &'static str| {
         cx.update(|cx| {
             handle
@@ -589,6 +608,7 @@ fn keeping_a_settings_draft_restores_focus_and_cancel_discards_changes(cx: &mut 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, weak) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
     cx.update(|cx| {
         handle
             .update(cx, |_, win, cx| {
@@ -669,14 +689,37 @@ fn closing_a_settings_draft_retains_focus_on_error_and_discard_sends_only_close(
         });
     let (window, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     cx.run_until_parked();
-    let load = requests
+    let mut storage = None;
+    for m in requests.try_iter() {
+        if let FromWindow::Request(id, query) = m {
+            match *query {
+                WindowRequest::Preferences => {
+                    client.test_answer(id, Reply::Preferences(preferences()))
+                }
+                WindowRequest::Storage(patina_activity_model::StorageRequest::Info) => {
+                    storage = Some(id)
+                }
+                _ => {}
+            }
+        }
+    }
+    cx.run_until_parked();
+    let login = requests
         .try_iter()
         .find_map(|m| match m {
-            FromWindow::Request(id, req) if matches!(*req, WindowRequest::Preferences) => Some(id),
+            FromWindow::Request(id, query) if matches!(*query, WindowRequest::LoginStatus) => {
+                Some(id)
+            }
             _ => None,
         })
         .unwrap();
-    client.test_answer(load, Reply::Preferences(preferences()));
+    client.test_answer(
+        login,
+        Reply::Login(patina_desktop_protocol::LoginStatus::Registered),
+    );
+    cx.run_until_parked();
+    assert!(cx.update(|cx| matches!(main.upgrade().unwrap().read(cx).page, Page::Opening(_))));
+    client.test_answer(storage.unwrap(), storage_info());
     cx.run_until_parked();
     click_and_settle(cx, window, "settings.timelineMergeGapLabel-1");
     let editor_focus = cx
@@ -747,6 +790,7 @@ fn failed_save_retries_the_same_draft_and_conflict_cancel_loads_latest(cx: &mut 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, weak) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
     cx.update(|cx| {
         handle
             .update(cx, |_, win, cx| {
@@ -909,6 +953,7 @@ fn titlebar_update_retains_settings_and_guards_installation_of_a_ready_update(
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, weak) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
     click_and_settle(cx, handle, "settings.title");
     let id = requests
         .try_iter()
@@ -997,7 +1042,7 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let has = |cx: &mut TestAppContext, id: &'static str| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);

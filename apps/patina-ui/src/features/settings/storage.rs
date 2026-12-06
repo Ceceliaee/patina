@@ -113,7 +113,7 @@ pub(super) struct StorageCard {
     header_action_focus: FocusHandle,
     dav_config_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
-    busy: bool,
+    pub(super) busy: bool,
     paths: Option<StorageInfo>,
     result: StorageReply,
     dav: form::WebDavForm,

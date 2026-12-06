@@ -1,12 +1,13 @@
 use crate::features::{
     activity_day::{PageCommit, PressedDay},
     page_controls::{anonymous, label, scrollable_rows},
+    source_icon::cache::{SourceIcon, read_apps},
 };
 use quietpro::{CARD_TITLE_GAP, CONTENT_INSET, content_card};
 mod apps;
 mod charts;
 #[cfg(all(test, feature = "test-support"))]
-pub(crate) mod tests;
+mod tests;
 use apps::Popup;
 
 use crate::features::format::duration;
@@ -21,7 +22,6 @@ use quietpro::{Icon, IconControl, Palette, glyph, heading};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -33,14 +33,9 @@ fn regular_caption(text: String, colors: Palette) -> Div {
     quietpro::caption(text, colors).text_color(colors.text)
 }
 
-struct AppIcon {
-    image: Arc<Image>,
-    color: Option<u32>,
-}
-
 pub(crate) struct TodaySnapshot {
     summary: DaySummary,
-    icons: HashMap<String, AppIcon>,
+    icons: HashMap<String, Entity<SourceIcon>>,
     locale: Locale,
     revision: u64,
 }
@@ -188,6 +183,7 @@ impl Today {
             }
         };
         let mut first = commit.awaiting_click().then(&read_summary);
+        let renderer = cx.svg_renderer();
         self.read = Some(cx.spawn(async move |view, cx| {
             let mut checked = HashSet::new();
             let mut checked_at = Instant::now();
@@ -224,7 +220,26 @@ impl Today {
                         .map(|app| app.key.clone())
                         .collect();
                     if !missing.is_empty() {
-                        match client.icons(missing).await {
+                        let Ok(known) = view.update(cx, |this, cx| {
+                            this.snapshot
+                                .iter()
+                                .flat_map(|s| s.icons.values())
+                                .map(|icon| icon.read(cx).clone())
+                                .collect()
+                        }) else {
+                            break;
+                        };
+                        let visible = missing.iter().map(|k| k.to_lowercase()).collect();
+                        match read_apps(
+                            client.clone(),
+                            missing,
+                            visible,
+                            known,
+                            cx.background_executor().clone(),
+                            renderer.clone(),
+                        )
+                        .await
+                        {
                             Ok(icons) => images = icons,
                             Err(error) => eprintln!("read Today icons: {error}"),
                         }
@@ -249,19 +264,25 @@ impl Today {
                             data.apps.iter().map(|a| a.key.as_str()).collect();
                         let mut icons = this.snapshot.take().map(|s| s.icons).unwrap_or_default();
                         icons.retain(|key, _| current.contains(key.as_str()));
-                        for (key, bytes) in images {
-                            if !icons
-                                .get(&key)
-                                .is_some_and(|icon| icon.image.bytes == bytes)
-                            {
-                                icons.insert(
-                                    key,
-                                    AppIcon {
-                                        color: patina_activity_model::icon_color(&bytes),
-                                        image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
-                                    },
-                                );
+                        for (key, icon) in images {
+                            let Some(icon) = icon else { continue };
+                            if icons.get(&key).is_some_and(|old| {
+                                std::sync::Arc::ptr_eq(&old.read(cx).image, &icon.image)
+                            }) {
+                                continue;
                             }
+                            icons.insert(
+                                key,
+                                cx.new(|cx| {
+                                    cx.on_release(|icon: &mut SourceIcon, cx| {
+                                        if let Some(raster) = icon.prepared() {
+                                            cx.drop_image(raster.pixels.clone(), None);
+                                        }
+                                    })
+                                    .detach();
+                                    icon
+                                }),
+                            );
                         }
                         this.error = None;
                         let until_midnight = Duration::from_millis(until_midnight as u64);
@@ -501,6 +522,6 @@ impl Render for Today {
         {
             page = page.child(self.dialog(popup, app, data, colors, window, cx));
         }
-        page.image_cache(retain_all("today-icons"))
+        page
     }
 }

@@ -11,11 +11,11 @@ fn wheel_moves_only_overflowing_categories_and_keeps_the_menu_frame_in_place(
         let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
         cx.simulate_window_resize(handle, size(px(1080.), px(window_height)));
         cx.run_until_parked();
-        let mut data = summary();
+        let mut data = today_summary();
         for i in 1..16 {
             data.apps.push(AppUsage {
                 key: format!("editor-{i}.exe"),
-                ..summary().apps.pop().unwrap()
+                ..today_summary().apps.pop().unwrap()
             });
         }
         data.category_choices = (0..count)

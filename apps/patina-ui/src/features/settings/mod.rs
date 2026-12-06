@@ -49,6 +49,7 @@ enum LoginCheck {
 
 pub(crate) struct Settings {
     storage: Entity<storage::StorageCard>,
+    initial_storage_read: Option<Subscription>,
     scroll: ScrollHandle,
     client: Rc<Client>,
     saved: Option<AppPreferences>,
@@ -273,6 +274,7 @@ impl Settings {
         .detach();
         let mut this = Self {
             storage,
+            initial_storage_read: None,
             scroll: ScrollHandle::new(),
             services,
             client,
@@ -296,6 +298,22 @@ impl Settings {
     }
     pub(crate) fn ready_to_present(&self) -> bool {
         self.draft.is_some() || self.failure == Some(Failure::Load)
+    }
+    pub(crate) fn wait_for_restore(&mut self, cx: &mut Context<Self>) {
+        if self.storage.read(cx).busy {
+            self.initial_storage_read = Some(cx.observe(&self.storage, |this, card, cx| {
+                if !card.read(cx).busy {
+                    this.initial_storage_read = None;
+                    cx.notify();
+                }
+            }));
+        }
+    }
+    pub(crate) fn ready_to_restore(&self) -> bool {
+        self.failure == Some(Failure::Load)
+            || (self.draft.is_some()
+                && self.login_read.is_none()
+                && self.initial_storage_read.is_none())
     }
     fn scale_state(limit: u16, percent: u16) -> SliderState {
         SliderState::new()

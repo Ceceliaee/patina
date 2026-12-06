@@ -1,7 +1,51 @@
 use super::*;
 use crate::test_support::click_and_settle;
+use crate::test_support::fixtures::answer_empty_today;
 use patina_activity_model::Trends;
 use patina_desktop_protocol::RequestError;
+
+#[gpui_kit::test]
+fn a_second_open_cannot_reveal_the_previous_pages_frame(cx: &mut TestAppContext) {
+    use patina_desktop_protocol::{MainNavigation, MainTarget};
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    client.navigation.set(MainNavigation {
+        section: Section::About,
+        ..Default::default()
+    });
+    let (window, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.run_until_parked();
+    client.test_answer(
+        about_status_request(&requests),
+        Reply::Update(Snapshot::idle("1.0.0")),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        main.update(cx, |m, cx| {
+            assert!(m.awaiting_first_frame && matches!(m.page, Page::About(_)));
+            m.reopen(MainTarget::Today, win, cx);
+        })
+        .unwrap();
+        win.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| main.upgrade().unwrap().read(cx).awaiting_first_frame));
+    answer_empty_today(cx, &client, &requests);
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("apps");
+        win.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let main = main.upgrade().unwrap();
+        assert!(
+            !main.read(cx).awaiting_first_frame && matches!(main.read(cx).page, Page::Today(_))
+        );
+    });
+}
 
 #[gpui_kit::test]
 fn a_new_main_window_can_present_prepared_data_on_the_first_click(cx: &mut TestAppContext) {
@@ -34,7 +78,7 @@ fn a_new_main_window_can_present_prepared_data_on_the_first_click(cx: &mut TestA
     assert_eq!((reads, rules), (2, 1));
     let (window, main) =
         cx.update(|cx| MainWindow::open_prepared(cx, client.clone(), start).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &messages);
+    answer_empty_today(cx, &client, &messages);
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
         win.click("data.title", cx);
@@ -58,7 +102,7 @@ fn fast_navigation_keeps_the_presented_page_selected_and_ignores_late_replies(
     cx.update(gpui_kit::init);
     let (client, messages) = crate::client::Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &messages);
+    answer_empty_today(cx, &client, &messages);
 
     let mut inbox = Vec::new();
     let mut requests_for = |wanted: fn(&WindowRequest) -> bool| {

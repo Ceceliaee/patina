@@ -1,5 +1,8 @@
-use super::{AppUsage, DaySummary, Locale, TodaySnapshot};
-use crate::test_support::click_and_settle;
+use super::{AppUsage, Locale, TodaySnapshot};
+use crate::test_support::{
+    click_and_settle,
+    fixtures::{RANKING_ICON_PNG, answer_empty_today, next_request, today_summary},
+};
 use crate::{client::Client, windows::main::MainWindow};
 use gpui_kit::{
     AppContext, TestAppContext, px,
@@ -7,7 +10,7 @@ use gpui_kit::{
 };
 use patina_activity_model::HistoryDay;
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
-use std::{collections::HashMap, sync::mpsc::Receiver, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 mod category_menu;
 
@@ -19,12 +22,12 @@ fn ranking_scrollbar_uses_the_panel_inset_and_scrolls_only_app_rows(cx: &mut Tes
         let (client, requests) = Client::test_connection();
         let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
         cx.run_until_parked();
-        let mut data = summary();
+        let mut data = today_summary();
         for index in 1..count {
             data.apps.push(AppUsage {
                 key: format!("editor-{index}.exe"),
                 name: format!("Editor {index}"),
-                ..summary().apps.pop().unwrap()
+                ..today_summary().apps.pop().unwrap()
             });
         }
         data.total_duration_ms = data.apps.iter().map(|app| app.duration_ms).sum();
@@ -85,59 +88,6 @@ fn ranking_scrollbar_uses_the_panel_inset_and_scrolls_only_app_rows(cx: &mut Tes
     }
 }
 
-fn next_request(requests: &Receiver<FromWindow>, matches: fn(&WindowRequest) -> bool) -> u64 {
-    requests
-        .try_iter()
-        .find_map(|msg| match msg {
-            FromWindow::Request(id, req) if matches(&req) => Some(id),
-            _ => None,
-        })
-        .expect("expected page request")
-}
-
-fn summary() -> DaySummary {
-    let tomorrow = chrono::Local::now().date_naive().succ_opt().unwrap();
-    let end = tomorrow
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_local_timezone(chrono::Local)
-        .earliest()
-        .unwrap()
-        .timestamp_millis();
-    DaySummary {
-        day_end_ms: end,
-        apps: vec![AppUsage {
-            key: "editor.exe".into(),
-            name: "Editor".into(),
-            category: "other".into(),
-            color: 0x4285aa,
-            custom_color: None,
-            anonymous: false,
-            hourly_duration_ms: [0; 24],
-            duration_ms: 60_000,
-        }],
-        categories: vec![],
-        category_choices: vec![],
-        total_duration_ms: 60_000,
-        yesterday_duration_ms: 0,
-        refresh_seconds: 60,
-    }
-}
-
-pub(crate) fn answer_empty_today(
-    cx: &mut TestAppContext,
-    client: &Client,
-    requests: &Receiver<FromWindow>,
-) {
-    cx.run_until_parked();
-    let id = next_request(requests, |r| matches!(r, WindowRequest::Today));
-    let mut empty = summary();
-    empty.apps.clear();
-    empty.total_duration_ms = 0;
-    client.test_answer(id, Reply::Today(empty));
-    cx.run_until_parked();
-}
-
 #[gpui_kit::test]
 fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     cx: &mut TestAppContext,
@@ -179,20 +129,43 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     };
     cx.run_until_parked();
     let first = request(|r| matches!(r, WindowRequest::Today));
-    let cold = panels(cx, false);
+    let still_opening = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            for id in [
+                "today-focus-panel",
+                "today-activity-panel",
+                "today-ranking-panel",
+            ] {
+                assert!(
+                    win.try_find(id).is_none(),
+                    "{id} appeared before its contents"
+                );
+            }
+        })
+        .unwrap();
+    };
+    still_opening(cx);
+    client.test_answer(first, Reply::Today(today_summary()));
+    cx.run_until_parked();
+    let icons = request(|r| matches!(r, WindowRequest::Icons(keys) if keys == &["editor.exe"]));
+    still_opening(cx);
+    client.test_answer(icons, Reply::Icons(vec![]));
+    cx.run_until_parked();
+    let cold = panels(cx, true);
     assert!(
         cold.iter()
             .all(|card| card.size.width > px(0.) && card.size.height > px(0.))
     );
-    cx.executor().advance_clock(Duration::from_secs(2));
-    assert_eq!(panels(cx, false), cold);
     leave_today(cx);
+    drop(client.edit_app(
+        "editor.exe".into(),
+        patina_activity_model::AppEdit::Name("Editor".into()),
+    ));
     click_and_settle(cx, handle, "dashboard.title");
     let today = request(|r| matches!(r, WindowRequest::Today));
-    client.test_answer(first, Reply::Today(summary()));
-    cx.run_until_parked();
     still_on_about(cx);
-    client.test_answer(today, Reply::Today(summary()));
+    client.test_answer(today, Reply::Today(today_summary()));
     cx.run_until_parked();
     let icons = request(|r| matches!(r, WindowRequest::Icons(keys) if keys == &["editor.exe"]));
     still_on_about(cx);
@@ -204,24 +177,12 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     cx.run_until_parked();
     still_on_about(cx);
     let fresh = request(|r| matches!(r, WindowRequest::Today));
-    let mut fresh_summary = summary();
-    fresh_summary.apps[0].hourly_duration_ms[12] = 60_000;
-    fresh_summary
-        .categories
-        .push(patina_activity_model::views::today::CategoryUsage {
-            id: "other".into(),
-            label: "Other".into(),
-            color: 0x4285aa,
-            hourly_duration_ms: fresh_summary.apps[0].hourly_duration_ms,
-            duration_ms: 60_000,
-        });
-    client.test_answer(fresh, Reply::Today(fresh_summary));
+    client.test_answer(fresh, Reply::Today(today_summary()));
     cx.run_until_parked();
     let icons = request(|r| matches!(r, WindowRequest::Icons(keys) if keys == &["editor.exe"]));
-    let icon_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQCeoBAAGgAQNhYOe6AAAAAElFTkSuQmCC";
     client.test_answer(
         icons,
-        Reply::Icons(vec![("editor.exe".into(), icon_png.into())]),
+        Reply::Icons(vec![("editor.exe".into(), RANKING_ICON_PNG.into())]),
     );
     cx.run_until_parked();
     assert_eq!(panels(cx, true), cold);
@@ -279,7 +240,7 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
     let cancelled = request(|r| matches!(r, WindowRequest::Today));
     still_on_about(cx);
     click_and_settle(cx, handle, "about.title");
-    client.test_answer(cancelled, Reply::Today(summary()));
+    client.test_answer(cancelled, Reply::Today(today_summary()));
     cx.run_until_parked();
     still_on_about(cx);
     click_and_settle(cx, handle, "dashboard.title");
@@ -300,7 +261,7 @@ fn navigation_waits_for_today_content_and_presents_cached_cards_immediately(
 fn cached_summary_requires_the_same_day_language_and_unmodified_data() {
     let (client, _requests) = Client::test_connection();
     let mut snapshot = TodaySnapshot {
-        summary: summary(),
+        summary: today_summary(),
         icons: HashMap::new(),
         locale: client.locale.get(),
         revision: client.activity_revision.get(),
@@ -349,7 +310,7 @@ fn pressing_a_cold_day_reads_its_icons_once_and_only_reuses_current_success(
     let abandoned = request();
     drop(cancelled);
     cx.run_until_parked();
-    client.test_answer(abandoned, Reply::Today(summary()));
+    client.test_answer(abandoned, Reply::Today(today_summary()));
     cx.run_until_parked();
     no_page_reads();
 
@@ -370,12 +331,12 @@ fn pressing_a_cold_day_reads_its_icons_once_and_only_reuses_current_success(
         cx.update(|cx| expired.commit(&client, today, |v| v.error.is_some(), cx))
             .is_none()
     );
-    client.test_answer(old, Reply::Today(summary()));
+    client.test_answer(old, Reply::Today(today_summary()));
     cx.run_until_parked();
     no_page_reads();
 
     let ready = press(cx);
-    client.test_answer(request(), Reply::Today(summary()));
+    client.test_answer(request(), Reply::Today(today_summary()));
     cx.run_until_parked();
     let icons = next_request(
         &requests,
@@ -403,7 +364,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     let request = |matches| next_request(&requests, matches);
     cx.run_until_parked();
-    let data = summary();
+    let data = today_summary();
     let end = data.day_end_ms;
     client.test_answer(
         request(|r| matches!(r, WindowRequest::Today)),
