@@ -34,7 +34,7 @@
 以下用例使用本次源码编译的测试程序、临时资料和专属登记。原生用例从 Cargo 入口进入非输入 Win32 桌面。
 
 - [x] **两个现场样本。** `equivalent_default_login_entries` 分别用「长名和短名，两个全零记录」及「主名和备用名，两个启用记录」启动。回读均只剩一条默认命令，旧项的批准记录已清除，目标批准记录逐字节保留。用鼠标关闭、键盘开启，每次保存并离开再进入设置，开关、登记数量均与选择一致。两组均未出现修复按钮、说明行或「无法核对启动项」。[原生设置测试](../../apps/patina/tests/pages/resident.rs)
-- [x] **系统禁用和真实错误。** GPUI 测试从实际开关操作，记录到只有用户主动开启且 Windows 明确禁用时才请求系统启动设置。模拟返回时，原样禁用仍显示关，系统已启用时可直接从开切到关。读取失败由页面重试恢复。原生用例另从窗口重新激活和注册表回读验证刷新。[GPUI 交互](../../apps/patina-ui/src/windows/main/tests.rs) · [原生设置测试](../../apps/patina/tests/pages/resident.rs)
+- [x] **系统禁用和真实错误。** GPUI 测试从实际开关操作，记录到只有用户主动开启且 Windows 明确禁用时才请求系统启动设置。模拟返回时，原样禁用仍显示关，系统已启用时可直接从开切到关。读取失败由页面重试恢复。原生用例另从窗口重新激活和注册表回读验证刷新。[GPUI 交互](../../apps/patina-ui/src/windows/main/tests/mod.rs) · [原生设置测试](../../apps/patina/tests/pages/resident.rs)
 - [x] **设置保存和资料隔离。** `settings_compensate_and_reopen` 覆盖缺项、旧命令、主名占用、保存失败回滚及关闭后的排队启动。`interrupted_cleanup_preserves_both_commands_and_can_retry` 核对其他程序和其他资料的登记原样保留，移除旧命令失败后可重试，多个登记中的禁用决定继续生效。[迁移测试](../../apps/patina/src/login.rs)
 - [x] **宿主和采样。** 按回读出的命令启动，显式指定同一默认目录可唤出原宿主。`login_keeps_recording_when_explorer_is_unavailable` 覆盖四种静默、托盘、暂停组合。活动样本在手动开窗之前推进，暂停样本保持零条记录。[登录生命周期测试](../../apps/patina/tests/lifecycle.rs)
 - [x] **升级交接。** `published_profile_copy_survives_install_upgrade_and_uninstall` 使用编译的 NSIS 安装器和 v1.10.0 资料样本。在临时安装目录完成安装、升级和卸载，验证重复交接后默认命令一致，原数据库和备份得到保留。[安装器回归](../../crates/updater/tests/installer/handoff.rs)

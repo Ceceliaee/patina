@@ -104,7 +104,7 @@
 
 ## 三、保护首帧与高频浏览流程
 
-七页切换的同一批样本用于核对今天排行与历史图例。GPUI 已有用例另覆盖今天快照失效和历史宽窄切换，其结果随七页切换一起报告。[今天页交互](../../apps/patina-ui/src/features/today/tests.rs) · [历史图例首帧](../../crates/quietpro/src/controls/timeline.rs)
+七页切换的同一批样本用于核对今天排行与历史图例。GPUI 已有用例另覆盖今天快照失效和历史宽窄切换，其结果随七页切换一起报告。[今天页交互](../../apps/patina-ui/src/features/today/tests/mod.rs) · [历史图例首帧](../../crates/quietpro/src/controls/timeline.rs)
 
 普通应用列表各做 8 次滚轮手势，每次 10 个输入，间隔约 20 ms。首次有可见位移的中位数为 GPUI 28.0、Tauri 41.8 ms，观察到的连续画面变化间隔中位数分别为 33.3、16.7 ms。GPUI 在最后输入后约 35.9 ms 停止变化，Tauri 约 169.1 ms。GPUI 较早响应，Tauri 滚动期间采到的中间画面更多，松手后的滚动也更长。此处测量窗口内容变化，显示设备的实际呈现帧率未采集。见 `short-comparison-f0e3e1dc9dcd/scroll-1350-*`。
 

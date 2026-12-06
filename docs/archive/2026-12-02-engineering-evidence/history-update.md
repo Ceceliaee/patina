@@ -1,6 +1,6 @@
 # 更新失败、下载进度与确认操作
 
-这些用例从桌面主窗口打开“关于”，使用正式控件、焦点与请求分派。测试宿主按事件次序回复更新状态，并收集按钮发出的目标地址。测试使用合成发布信息，行号取冻结版本的[发行说明](../../../CHANGELOG.md)。[真实窗口用例](../../../apps/patina-ui/src/windows/main/tests.rs) · [更新页面](../../../apps/patina-ui/src/features/about/mod.rs) · [详情弹窗](../../../apps/patina-ui/src/features/about/dialogs.rs)
+这些用例从桌面主窗口打开“关于”，使用正式控件、焦点与请求分派。测试宿主按事件次序回复更新状态，并收集按钮发出的目标地址。测试使用合成发布信息，行号取冻结版本的[发行说明](../../../CHANGELOG.md)。[真实窗口用例](../../../apps/patina-ui/src/windows/main/tests/mod.rs) · [更新页面](../../../apps/patina-ui/src/features/about/mod.rs) · [详情弹窗](../../../apps/patina-ui/src/features/about/dialogs.rs)
 
 | 发行记录 | 验收条件 | 结果与反例 |
 | --- | --- | --- |

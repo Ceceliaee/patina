@@ -45,7 +45,7 @@
 | 基线场景 | 本轮审查观测 | 复测时的口径 |
 | --- | --- | --- |
 | 文件 SQLite 标题排行，2,000 个标题 | 调试构建，5 轮中位数。7 天、2,800 个区间为 55.2 ms，30 天、12,000 个区间为 219.4 ms | 同一数据、日期和构建配置，分别记录查询时间、返回行数、区间数与 IPC 字节数。[查询基准](../../crates/activity/tests/contracts/title_usage.rs) |
-| GPUI 无头标题页，直接注入 2,000 行 | 回复到首帧 25.9 ms，20 轮搜索、清空、展开、收起合计 4.25 秒 | 保留键盘、搜索、展开行为，另测真实窗口收到请求至内容出现的耗时。[界面基准](../../apps/patina-ui/src/features/data/tests/title_usage.rs) |
+| GPUI 无头标题页，直接注入 2,000 行 | 回复到首帧 25.9 ms，20 轮搜索、清空、展开、收起合计 4.25 秒 | 保留键盘、搜索、展开行为，另测真实窗口收到请求至内容出现的耗时。[界面基准](../../apps/patina-ui/src/features/data/tests/title_usage/mod.rs) |
 | 趋势查询求最早活动时间 | 内存 SQLite 四表各十万行，31 对热查询。当前语句中位 12.94 ms，分表先求最小值的等价语句为 2.03 ms | 先比语句的执行计划和返回值，再测相同资料上的完整趋势请求。[趋势入口](../../crates/activity/src/recording/analysis.rs) · [最早时间查询](../../crates/activity/src/data/repositories/sessions/read.rs) |
 
 - [x] **停止重复读取已结束的时间段。** 在[数据页刷新](../../apps/patina-ui/src/features/data/mod.rs)和[标题缓存](../../apps/patina-ui/src/features/data/titles.rs)中区分已结束范围与包含今天的范围。对已结束范围，保持窗口活动跨过两次 30 秒周期，相关事实未变时额外完整标题查询数应为零。补测今天有新增活动，以及导入、删除、改归属、切换匿名和语言后的更新。在新结果之后交付过期回复，界面应保留新结果。

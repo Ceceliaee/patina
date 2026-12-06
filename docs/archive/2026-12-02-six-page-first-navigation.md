@@ -60,7 +60,7 @@
 
 ## 验证边界
 
-- [x] 合成库查询契约、日数据和图标失效、取消与重试、详情网页权限、热力图实际悬停与焦点、工具面板恢复、未保存设置和更新器状态均有对应检查。[主窗交互](../../apps/patina-ui/src/windows/main/navigation_tests.rs) · [热力图交互](../../apps/patina-ui/src/features/data/tests/first_visit.rs)
+- [x] 合成库查询契约、日数据和图标失效、取消与重试、详情网页权限、热力图实际悬停与焦点、工具面板恢复、未保存设置和更新器状态均有对应检查。[主窗交互](../../apps/patina-ui/src/windows/main/tests/navigation.rs) · [热力图交互](../../apps/patina-ui/src/features/data/tests/first_visit.rs)
 - [x] 撤回试验后，核对保留构建记录的 517 项输入，全部一致。最终 UI 库回归 114 项通过、3 项按原标记忽略。持久化查询契约、工作区格式和涉及库的生产 Clippy 通过。包含 UI 测试目标的严格 Clippy 仍报告关于页发布说明测试模块的位置，本轮开始时该改动已存在。[测试模块](../../apps/patina-ui/src/features/about/dialogs.rs)
 - [x] 归档前检查 UTF-8、相对链接和计划位置。仓库完整文档检查由 CI 承担，开发机遵守[本机验证约定](../quality.md#验证范围)。
 - [ ] 六页在所有极快点击场景中首访和回访均相差不超过一帧。现有短测仍观察到今天和历史超过一帧，数据在一条无抓图路线上相差 16.8 毫秒。

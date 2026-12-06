@@ -36,13 +36,13 @@ cargo test --offline --locked -p patina --features native-tests --test pages for
 
 ## 按收益逐项试验
 
-- [x] **分类页卡片。** 双列按可见行构建，共享分类选项。256 张卡片的测试中首屏构建 2 至 31 张，Tab 可跨屏，直接跳至编号 200 的应用时显示正确图标，滚回后仍保留编号 000 的重命名草稿。Windows 分类导航复查通过。热访对照见下表。[卡片列表](../../apps/patina-ui/src/features/classification/mod.rs) · [跨屏交互测试](../../apps/patina-ui/src/features/classification/tests.rs)
+- [x] **分类页卡片。** 双列按可见行构建，共享分类选项。256 张卡片的测试中首屏构建 2 至 31 张，Tab 可跨屏，直接跳至编号 200 的应用时显示正确图标，滚回后仍保留编号 000 的重命名草稿。Windows 分类导航复查通过。热访对照见下表。[卡片列表](../../apps/patina-ui/src/features/classification/mod.rs) · [跨屏交互测试](../../apps/patina-ui/src/features/classification/tests/mod.rs)
 - [x] **分类页图标。** 用当前筛选、滚动位置和窗口尺寸计算优先准备的行。首屏本地图标与卡片一同提交，首次滚入的新行会固定该行的图标，后续刷新可复用同一份像素。原生首访、屏外慢图标和直接跳到新行都有独立对照。网络读取与离页预算见资源验收。[分类页呈现](../../apps/patina-ui/src/features/classification/presentation.rs) · [慢图标与首屏测试](../../apps/patina-ui/src/features/source_icon/cache.rs)
 - [x] **PNG 解码与取色。** 常规 PNG 从同一份显示像素取主色，相同内容共享一次准备结果。16 位 PNG 沿用原取色路径以保持精度。异构、重复、透明、损坏和尺寸边界已核对。分拆计时显示主要节省来自主色聚类，单独减少一次解码的收益小于轮间波动。[准备图标](../../apps/patina-ui/src/features/source_icon/cache.rs) · [主色计算](../../crates/activity-model/src/color.rs)
-- [x] **数据详情。** 保留按可见行构建排行、在同一查询结果上复用总时长，以及只为首屏和选中项准备图标。普通种子的冷访多花 43–62 ms，大排行和热访的收益见下表。应用、分类、网页、搜索、切日期、双击详情及键盘路线已跑通。Ctrl 点击同一站点图标两次，先加入再移出选择，复用原来的像素。两种窗口尺寸均保持四项指标横排与每日热力图七行。[排行](../../apps/patina-ui/src/features/data/trend.rs) · [数据视图测试](../../apps/patina-ui/src/features/data/tests.rs) · [图标与选择测试](../../apps/patina-ui/src/features/data/tests/icons.rs)
+- [x] **数据详情。** 保留按可见行构建排行、在同一查询结果上复用总时长，以及只为首屏和选中项准备图标。普通种子的冷访多花 43–62 ms，大排行和热访的收益见下表。应用、分类、网页、搜索、切日期、双击详情及键盘路线已跑通。Ctrl 点击同一站点图标两次，先加入再移出选择，复用原来的像素。两种窗口尺寸均保持四项指标横排与每日热力图七行。[排行](../../apps/patina-ui/src/features/data/trend.rs) · [数据视图测试](../../apps/patina-ui/src/features/data/tests/mod.rs) · [图标与选择测试](../../apps/patina-ui/src/features/data/tests/icons.rs)
 - [x] **工具冷开。** 保留降低 Wasm 即时编译优化等级的改动。首次打开要等选中面板返回，列表请求占用见下文。两个交付位置的提醒、计时结束后通知启动一次短休息、独立移除内置工具、签名计数器安装更新移除均在独立桌面通过。计时用例以键盘激活标题栏关闭按钮，避免测试驱动尝试滚动固定标题栏。真实系统焦点的验证边界见下文。[工具页面](../../apps/patina-ui/src/features/tools/mod.rs) · [工具原生交互](../../apps/patina/tests/pages/tools.rs)
 - [x] **历史时间轴。** 日期、数据修订或分组变化时重新计算对应的分钟分布，拖动复用已计算的分组，放大视图只构建可见行。4,320 个片段、24 次拖动，输入到坐标轴变化的 p95 两对分别从 149、150 ms 缩至 89、90 ms。连续画面差分的 p95 从 151、151 ms 缩至 100、101 ms，最大间隔与各自的 p95 相同。系统拒绝 DXGI 事件会话，这里测到的是观察器采到画面变化的间隔。该数据不能换算成屏幕实际刷新率。[时间轴](../../apps/patina-ui/src/features/history/timeline.rs) · [拖动测量](../../apps/patina/tests/pages/foreground_dense.rs)
-- [x] **双击活动详情。** 保留固定高度的记录列表、按视口创建的卡片和标题浮层，普通日与碎片日分别验证。密集日直接重复打开的两组首条记录中位数缩短 90、65 ms。先拖动时间轴再打开的首条记录稍慢，见下文。日期、失败重试和关闭使用同一尺寸弹窗，关闭恢复触发处焦点。[记录卡片](../../apps/patina-ui/src/features/history/records.rs) · [弹窗几何与重试](../../apps/patina-ui/src/features/today/tests.rs)
+- [x] **双击活动详情。** 保留固定高度的记录列表、按视口创建的卡片和标题浮层，普通日与碎片日分别验证。密集日直接重复打开的两组首条记录中位数缩短 90、65 ms。先拖动时间轴再打开的首条记录稍慢，见下文。日期、失败重试和关闭使用同一尺寸弹窗，关闭恢复触发处焦点。[记录卡片](../../apps/patina-ui/src/features/history/records.rs) · [弹窗几何与重试](../../apps/patina-ui/src/features/today/tests/mod.rs)
 
 每项保留条件还须通过下列资源验收。若定位阶段表明该项成本低于同机波动，可记录数据后放弃，在结果中注明理由。
 

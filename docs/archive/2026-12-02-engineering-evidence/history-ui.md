@@ -4,12 +4,12 @@
 
 | 发行行 | 原故障与现行结果 |
 | --- | --- |
-| 335 | `155d311c` 的浏览器样例在相同内容的选项数组重建后，用 Enter 提交先前键盘高亮的选项。本轮从设置页已保存的英语打开语言菜单，按 Home 移到中文，刷新整个窗口让下拉选项重新生成，再按 Enter。窗口语言与设置导航按钮名称均变为中文。这个样例固定了相同顺序、相同内容的刷新条件。[原生下拉](../../../crates/quietpro/src/controls/dropdown.rs) · [主窗交互](../../../apps/patina-ui/src/windows/main/tests.rs) |
-| 1510 | `28205a28` 为保存配色增加独立回调，原先共用的设置保存回调也清除了语言预览。本轮从待保存的中文草稿开始，在深色库选择 Nord 并确认。收到的一次正式写请求前后语言均为已保存的英语；回复成功后窗口继续显示中文。随后取消整页草稿，英语恢复，已确认的 Nord 仍在。[配色保存](../../../apps/patina-ui/src/features/settings/schemes.rs) · [主窗交互](../../../apps/patina-ui/src/windows/main/tests.rs) |
-| 1605 | `96d8ffed` 将旧弹窗关闭接回撤销配色预览。本轮实际点击取消，选色时预览为 Nord，已保存的配色始终保持原值。取消后预览清空、零次写请求，中文语言草稿仍生效。原生 Windows 场景另有 Dracula 预览后 Escape、Nord 确认写库、浅色保存失败与重试的脚本；2026-11-18 归档记录了真实主题预览验收。[主窗交互](../../../apps/patina-ui/src/windows/main/tests.rs) · [Windows 场景](../../../apps/patina/tests/pages/schemes.rs) · [实屏归档](../../archive/2026-11-18-rust-gpui-architecture.md) |
+| 335 | `155d311c` 的浏览器样例在相同内容的选项数组重建后，用 Enter 提交先前键盘高亮的选项。本轮从设置页已保存的英语打开语言菜单，按 Home 移到中文，刷新整个窗口让下拉选项重新生成，再按 Enter。窗口语言与设置导航按钮名称均变为中文。这个样例固定了相同顺序、相同内容的刷新条件。[原生下拉](../../../crates/quietpro/src/controls/dropdown.rs) · [主窗交互](../../../apps/patina-ui/src/windows/main/tests/mod.rs) |
+| 1510 | `28205a28` 为保存配色增加独立回调，原先共用的设置保存回调也清除了语言预览。本轮从待保存的中文草稿开始，在深色库选择 Nord 并确认。收到的一次正式写请求前后语言均为已保存的英语；回复成功后窗口继续显示中文。随后取消整页草稿，英语恢复，已确认的 Nord 仍在。[配色保存](../../../apps/patina-ui/src/features/settings/schemes.rs) · [主窗交互](../../../apps/patina-ui/src/windows/main/tests/mod.rs) |
+| 1605 | `96d8ffed` 将旧弹窗关闭接回撤销配色预览。本轮实际点击取消，选色时预览为 Nord，已保存的配色始终保持原值。取消后预览清空、零次写请求，中文语言草稿仍生效。原生 Windows 场景另有 Dracula 预览后 Escape、Nord 确认写库、浅色保存失败与重试的脚本；2026-11-18 归档记录了真实主题预览验收。[主窗交互](../../../apps/patina-ui/src/windows/main/tests/mod.rs) · [Windows 场景](../../../apps/patina/tests/pages/schemes.rs) · [实屏归档](../../archive/2026-11-18-rust-gpui-architecture.md) |
 | 1579 | `db31df35` 修正启用本地化时多处沿用旧语言。设置切换时已实际观察导航标题更新。现行历史日历、数据范围日历和热力图在渲染时从当前语言读取同一组星期，28 个期望标签覆盖四种语言各七日。正式偏好写入后，用同一连接池和重新打开的文件库分别核对内置分类 `Game → Игры → Juegos → 游戏`，自定义显示名称四次均保留。旧 Widget 于 `b852b382` 删除。现行 Mini 按当前语言读取折叠状态和加载反馈。归档的 Windows 测试在两种尺寸、四种语言下预览或保存语言并重复切换七页。[星期生成](../../../apps/patina-ui/src/features/page_controls/mod.rs) · [星期样例](../../../apps/patina-ui/src/features/data/range_picker.rs) · [分类读取](../../../crates/activity/src/recording/classification_rules.rs) · [Mini](../../../apps/patina-ui/src/windows/mini/mod.rs) · [Windows 归档](../../archive/2026-11-18-rust-gpui-architecture.md) |
-| 1964 | `32ea8609` 移除了确认弹窗和保存提示的旧 React 纵向位移与缩放。现行主窗口用待保存设置触发确认框，比较两端按钮在连续绘制帧中的位置。保存提示的首帧、16、80、160 毫秒和再次触发后的尺寸与位置一致。[主窗交互](../../../apps/patina-ui/src/windows/main/tests.rs) · [确认框](../../../crates/quietpro/src/controls/dialog.rs) · [保存提示](../../../apps/patina-ui/src/windows/main/save_toast.rs) |
-| 1965 | `32ea8609` 在显示旧颜色浮层之前确定锚点，减少打开后的第二次定位。本轮用分类目录里的真实颜色按钮打开当前编辑器，在鼠标松开后的第一帧和 16、80、160 毫秒采样整个面板，位置和尺寸完全相等。[分类交互](../../../apps/patina-ui/src/features/classification/tests.rs) · [颜色编辑器](../../../apps/patina-ui/src/features/classification/color_picker.rs) |
+| 1964 | `32ea8609` 移除了确认弹窗和保存提示的旧 React 纵向位移与缩放。现行主窗口用待保存设置触发确认框，比较两端按钮在连续绘制帧中的位置。保存提示的首帧、16、80、160 毫秒和再次触发后的尺寸与位置一致。[主窗交互](../../../apps/patina-ui/src/windows/main/tests/mod.rs) · [确认框](../../../crates/quietpro/src/controls/dialog.rs) · [保存提示](../../../apps/patina-ui/src/windows/main/save_toast.rs) |
+| 1965 | `32ea8609` 在显示旧颜色浮层之前确定锚点，减少打开后的第二次定位。本轮用分类目录里的真实颜色按钮打开当前编辑器，在鼠标松开后的第一帧和 16、80、160 毫秒采样整个面板，位置和尺寸完全相等。[分类交互](../../../apps/patina-ui/src/features/classification/tests/mod.rs) · [颜色编辑器](../../../apps/patina-ui/src/features/classification/color_picker.rs) |
 
 本轮定向运行通过五个 GPUI 用例和一个真实 SQLite 用例。菜单刷新、主题确认和主题取消共用一条窗口轨迹；发行记录的数量与测试用例数分别统计。Windows 历史实屏记录使用其原归档日期。本机受隔离的 `pages` 验收由 CI 执行。[质量边界](../../quality.md)
 
@@ -32,7 +32,7 @@
 | 发行行 | 已观察的行为 |
 | --- | --- |
 | 214 | 滚到外层第 32 组后，指针在最后几张卡上反复移动，最后一张始终完整可见且位置不动。标题浮层的滚动区域与外框左右和下边各有至少 8 个逻辑像素的间距，滚到底能读到完整的第 12 项。三个尺寸各通过一次。[历史记录卡和标题列表](../../../apps/patina-ui/src/features/history/records.rs) |
-| 1366 | `c1d0a1c8` 区分旧窗口滚动与浮层内部滚动。现行标题列表滚到第 12 项后，连续划过第 10、11、12 项，浮层仍在原位置。经过提示延时，实际 Tooltip 含最后一条网址，四条边均在窗口内。原有窗口测试另验证时间线弹层打开后背景提示被遮挡。[浮层交互](../../../apps/patina-ui/src/features/history/tests/scrolled_details.rs) · [背景提示用例](../../../apps/patina-ui/src/features/history/tests.rs) |
+| 1366 | `c1d0a1c8` 区分旧窗口滚动与浮层内部滚动。现行标题列表滚到第 12 项后，连续划过第 10、11、12 项，浮层仍在原位置。经过提示延时，实际 Tooltip 含最后一条网址，四条边均在窗口内。原有窗口测试另验证时间线弹层打开后背景提示被遮挡。[浮层交互](../../../apps/patina-ui/src/features/history/tests/scrolled_details.rs) · [背景提示用例](../../../apps/patina-ui/src/features/history/tests/mod.rs) |
 | 1367 | QuietPro 下拉在下方空间充足时向下展开，靠近底边时向上展开，两次点选分别切到另一项、再切回原项。历史详情第一组在大窗口向下打开，最后一组在小窗口向上打开。旧 `c1d0a1c8` 还规定历史详情按钮展开时指向面板。现行历史与数据标题详情曾一律用向下箭头，原分支在两个上开位置本应画 `chevron-up.svg`，实际给出 `chevron-down.svg`。修复后两个消费者依据同一面板锚点选图标，左右对齐、向上或向下、开或关的八种组合全部通过；关闭时均向右。[共享方向与反例](../../../apps/patina-ui/src/features/page_controls/title_details.rs) · [下拉控件验收](../../../crates/quietpro/tests/headless.rs) · [历史详情](../../../apps/patina-ui/src/features/history/records.rs) · [数据标题详情](../../../apps/patina-ui/src/features/data/titles.rs) |
 
 ## Windows 标题栏和窗口边角
