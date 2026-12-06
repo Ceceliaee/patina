@@ -475,7 +475,7 @@ impl Render for Classification {
         .inset_0();
         let mut body = page(c)
             .child(pointer_events)
-            .child(page_title_row(tr("mapping.title"), Icon::Sparkles, c).child(actions));
+            .child(page_title_row(tr("mapping.title"), Icon::Shapes, c).child(actions));
         if self.error || (!self.web && self.sorting.failed) {
             body = body.child(text_button("retry", tr("common.retry"), c, true).on_click(
                 cx.listener(|t, _, _, cx| {

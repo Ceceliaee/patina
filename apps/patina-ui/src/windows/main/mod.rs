@@ -932,7 +932,7 @@ impl Render for MainWindow {
                     (Section::Today, "dashboard.title", Icon::Monitor),
                     (Section::History, "history.title", Icon::Clock),
                     (Section::Data, "data.title", Icon::ChartSpline),
-                    (Section::Classification, "mapping.title", Icon::Sparkles),
+                    (Section::Classification, "mapping.title", Icon::Shapes),
                     (Section::Tools, "tools.title", Icon::ToolCase),
                     (Section::Settings, "settings.title", Icon::Settings2),
                     (Section::About, "about.title", Icon::Info),
