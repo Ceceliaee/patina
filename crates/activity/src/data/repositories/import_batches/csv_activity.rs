@@ -51,28 +51,50 @@ pub(crate) async fn exists(
     }
 }
 
+pub(crate) enum FaviconPolicy {
+    LatestObservation,
+    KeepDestination,
+}
+
 pub(crate) async fn insert(
     db: &mut SqliteConnection,
     batch: &str,
     record: &CsvActivity,
     fingerprint: &str,
+    icons: FaviconPolicy,
 ) -> Result<(), sqlx::Error> {
     let (web, anonymous) = match &record.kind {
         ActivityKind::Web(w) => {
             let id = sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,
                 normalized_domain,url,title,favicon_url,start_time,end_time,duration,source,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+                VALUES(?,?,?,?,?,?,?,NULL,?,?,?,?,?,?)")
                 .bind(&w.client).bind(&w.browser).bind(&w.exe).bind(&w.domain).bind(&w.normalized_domain)
-                .bind(&w.url).bind(&w.title).bind(&w.favicon).bind(record.start).bind(record.end)
+                .bind(&w.url).bind(&w.title).bind(record.start).bind(record.end)
                 .bind(record.end-record.start).bind(&w.source).bind(w.created).bind(w.updated)
                 .execute(&mut *db).await?.last_insert_rowid();
-            super::super::web_activity::insert_missing_favicon_cache_tx(
-                db,
-                &w.normalized_domain,
-                w.favicon.as_deref(),
-                w.updated,
-            )
-            .await?;
+            use super::super::web_activity::{
+                insert_missing_favicon_cache_tx, upsert_favicon_cache_tx,
+            };
+            match icons {
+                FaviconPolicy::LatestObservation => {
+                    upsert_favicon_cache_tx(
+                        db,
+                        &w.normalized_domain,
+                        w.favicon.as_deref(),
+                        w.updated,
+                    )
+                    .await?
+                }
+                FaviconPolicy::KeepDestination => {
+                    insert_missing_favicon_cache_tx(
+                        db,
+                        &w.normalized_domain,
+                        w.favicon.as_deref(),
+                        w.updated,
+                    )
+                    .await?
+                }
+            }
             (Some(id), None)
         }
         ActivityKind::Anonymous { is_web } => {

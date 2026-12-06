@@ -319,6 +319,17 @@ async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure
     .await
     .unwrap();
     assert_eq!(title_owner, "source.exe");
+    target.execute("INSERT INTO session_title_samples(session_id,title,start_time,end_time)
+        VALUES(1,' New local title ',12,19)").await.unwrap();
+    for _ in 0..2 {
+        let candidate = open_snapshot_pool(&prepared.db_path, false).await.unwrap();
+        restore::merge_snapshot_backup(candidate, &target).await.unwrap();
+    }
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM session_title_samples
+        WHERE session_id=1 AND title=' New local title ' AND start_time=12 AND end_time=19")
+        .fetch_one(&target).await.unwrap(),1);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM title_dictionary WHERE title=' New local title '")
+        .fetch_one(&target).await.unwrap(),1);
     let web_owner: String = sqlx::query_scalar("SELECT exe_name FROM sessions JOIN web_activity_native_sessions w ON sessions.id=w.session_id").fetch_one(&target).await.unwrap();
     assert_eq!(web_owner, "source.exe");
     let language: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='language'")

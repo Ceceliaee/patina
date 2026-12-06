@@ -223,12 +223,40 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
             .map(|field| (*field).to_owned())
             .collect(),
     );
-    sqlx::query("UPDATE web_activity_segments SET favicon_url='https://docs.example.org/icon.png'")
-        .execute(source)
-        .await?;
+    sqlx::query(
+        "INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at)
+        VALUES('docs.example.org','https://docs.example.org/icon.png',103551)",
+    )
+    .execute(source)
+    .await?;
+    let sqlite = profile("all-fields.sqlite");
+    from.request(R::Export(ExportDataRequest {
+        format: "sqlite".into(),
+        output_path: sqlite.to_string_lossy().into_owned(),
+        start_time: None,
+        end_time: None,
+        selected_fields: all_fields.selected_fields.clone(),
+    }))
+    .await?;
+    let mut exported = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(sqlite).read_only(true),
+    )
+    .await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT favicon_url FROM web_activity_segments")
+            .fetch_one(&mut exported)
+            .await?,
+        "https://docs.example.org/icon.png"
+    );
     from.request(R::Export(all_fields)).await?;
     let preview = response!(to.request(R::PreviewCsv(full.clone())).await?, Csv);
     assert_eq!(preview.error_records, 0);
+    sqlx::query(
+        "INSERT OR REPLACE INTO web_favicon_cache(normalized_domain,favicon_url,updated_at)
+        VALUES('docs.example.org','older-icon',1)",
+    )
+    .execute(target)
+    .await?;
     to.request(R::Import {
         path: full,
         fingerprint: preview.file_fingerprint,

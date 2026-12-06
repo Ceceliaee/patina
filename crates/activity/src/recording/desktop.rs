@@ -110,12 +110,7 @@ pub struct Recorder<'runtime> {
 }
 
 pub async fn open_database(path: &Path) -> Result<SqlitePool, String> {
-    let pool = data::sqlite_pool::bootstrap::open_single_connection_sqlite_pool(path, true).await?;
-    if let Err(error) = data::sqlite_pool::prepare_pool_schema(&pool, path).await {
-        pool.close().await;
-        return Err(error);
-    }
-    Ok(pool)
+    patina_storage::sqlite_pool::storage_upgrade::open_profile_database(path).await
 }
 
 impl<'runtime> Recorder<'runtime> {

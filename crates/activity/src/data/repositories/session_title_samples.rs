@@ -29,7 +29,7 @@ pub async fn insert_missing_for_restore(
     session_id_map: &HashMap<i64, i64>,
 ) -> Result<(), String> {
     for sample in title_samples {
-        let title = sample.title.trim();
+        let title = &sample.title;
         let Some(restored_session_id) = session_id_map.get(&sample.session_id).copied() else {
             continue;
         };
@@ -140,20 +140,20 @@ pub async fn finish_active_title_sample_tx(
     session_id: i64,
     raw_end_time: i64,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
+    let result = sqlx::query_scalar::<_, i64>(
         "UPDATE session_title_samples
          SET end_time = CASE WHEN ? < start_time THEN start_time ELSE ? END
          WHERE session_id = ?
-           AND (end_time IS NULL OR end_time > MAX(start_time, ?))",
+           AND (end_time IS NULL OR end_time > MAX(start_time, ?)) RETURNING 1",
     )
     .bind(raw_end_time)
     .bind(raw_end_time)
     .bind(session_id)
     .bind(raw_end_time)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
 
-    Ok(result.rows_affected() > 0)
+    Ok(result.is_some())
 }
 
 pub async fn replace_active_title_sample_tx(

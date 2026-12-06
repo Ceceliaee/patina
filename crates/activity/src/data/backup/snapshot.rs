@@ -322,6 +322,8 @@ pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), S
         || !history.supported
         || !crate::data::schema_contracts::has_anonymous_live_segments(pool).await?
         || !crate::data::schema_contracts::has_blocked_window_titles(pool).await?
+        || !crate::data::schema_contracts::has_domain_favicons(pool).await?
+        || !crate::data::schema_contracts::has_title_dictionary(pool).await?
         || !crate::data::schema_contracts::has_csv_activity(pool).await?
         || !crate::data::schema_contracts::has_recorded_process_extensions(pool).await?
         || !crate::data::schema_contracts::has_web_activity_session_schema(pool).await?

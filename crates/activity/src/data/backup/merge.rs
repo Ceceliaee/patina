@@ -18,15 +18,15 @@ pub(super) async fn merge_backup_records_in_tx(
     .await?;
     repositories::settings::insert_missing_for_restore(tx, &records.settings).await?;
     repositories::icon_cache::insert_missing_for_restore(tx, &records.icon_cache).await?;
+    repositories::web_activity::insert_missing_favicon_cache_for_restore(
+        tx,
+        &records.web_favicon_cache,
+    )
+    .await?;
     repositories::web_activity::insert_missing_for_restore(
         tx,
         &records.web_activity_segments,
         &session_id_map,
-    )
-    .await?;
-    repositories::web_activity::insert_missing_favicon_cache_for_restore(
-        tx,
-        &records.web_favicon_cache,
     )
     .await?;
     repositories::tools::insert_missing_for_restore(

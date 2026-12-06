@@ -125,13 +125,11 @@ pub async fn upsert_active_segment(
                 "UPDATE web_activity_segments
                  SET domain = ?,
                      title = ?,
-                     favicon_url = ?,
                      updated_at = ?
                  WHERE id = ?",
             )
             .bind(&input.domain)
             .bind(&input.title)
-            .bind(&input.favicon_url)
             .bind(timestamp_ms)
             .bind(active.id)
             .execute(&mut *tx)
@@ -169,12 +167,11 @@ pub async fn upsert_active_segment(
              normalized_domain,
              url,
              title,
-             favicon_url,
              start_time,
              source,
              created_at,
              updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&input.browser_client_id)
     .bind(&input.browser_kind)
@@ -183,7 +180,6 @@ pub async fn upsert_active_segment(
     .bind(&input.normalized_domain)
     .bind(&input.url)
     .bind(&input.title)
-    .bind(&input.favicon_url)
     .bind(timestamp_ms)
     .bind(WEB_ACTIVITY_SOURCE_BROWSER_EXTENSION)
     .bind(timestamp_ms)
@@ -427,7 +423,7 @@ pub async fn insert_missing_for_restore(
                 normalized_domain, url, title, favicon_url, start_time, end_time,
                 duration, source, created_at, updated_at
              )
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?
              WHERE NOT EXISTS (
                 SELECT 1
                 FROM web_activity_segments
@@ -447,7 +443,6 @@ pub async fn insert_missing_for_restore(
         .bind(&segment.normalized_domain)
         .bind(&segment.url)
         .bind(&segment.title)
-        .bind(&segment.favicon_url)
         .bind(segment.start_time)
         .bind(segment.end_time)
         .bind(segment.duration)
@@ -571,8 +566,8 @@ async fn finish_segment_tx(
     Ok(())
 }
 
-async fn upsert_favicon_cache_tx(
-    tx: &mut Transaction<'_, Sqlite>,
+pub(super) async fn upsert_favicon_cache_tx(
+    db: &mut sqlx::SqliteConnection,
     normalized_domain: &str,
     favicon_url: Option<&str>,
     timestamp_ms: i64,
@@ -589,12 +584,12 @@ async fn upsert_favicon_cache_tx(
          ON CONFLICT(normalized_domain) DO UPDATE SET
              favicon_url = excluded.favicon_url,
              updated_at = excluded.updated_at
-         WHERE web_favicon_cache.favicon_url <> excluded.favicon_url",
+         WHERE excluded.updated_at > web_favicon_cache.updated_at",
     )
     .bind(domain)
     .bind(favicon)
     .bind(timestamp_ms)
-    .execute(&mut **tx)
+    .execute(db)
     .await?;
 
     Ok(())
@@ -1284,7 +1279,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(first, ("data:image/png;base64,one".to_string(), 1_000));
+        assert_eq!(first, ("data:image/png;base64,one".to_string(), 2_000));
 
         upsert_active_segment(
             &pool,
@@ -1303,5 +1298,31 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(second, ("data:image/png;base64,two".to_string(), 3_000));
+        let mut tx = pool.begin().await.unwrap();
+        for (icon, time) in [(Some("old.ico"), 2_500), (Some(" "), 4_000), (None, 5_000)] {
+            upsert_favicon_cache_tx(&mut tx, "github.com", icon, time)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(
+            sqlx::query_as::<_, (String, i64)>(
+                "SELECT favicon_url,updated_at FROM web_favicon_cache
+            WHERE normalized_domain='github.com'"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            second
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM web_activity_segments WHERE favicon_url IS NOT NULL"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0
+        );
     }
 }

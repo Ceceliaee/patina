@@ -403,6 +403,16 @@ pub fn launch(
     let sealed = recorder.shutdown();
     drop(maintenance);
     drop(recorder);
+    if matches!(&loop_result, Ok(requests::ExitAction::Quit))
+        && update_shutdown.snapshot().phase != patina_updater::Phase::Installing
+        && tools_stopped.is_ok()
+        && maintenance_stopped.is_ok()
+        && sealed.is_ok()
+        && let Err(error) =
+            runtime.block_on(patina_activity::compact_after_shutdown(pool, &database))
+    {
+        eprintln!("defer storage compaction: {error}");
+    }
     drop(database_runtime);
     tools_stopped?;
     maintenance_stopped?;

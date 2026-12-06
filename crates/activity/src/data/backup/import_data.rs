@@ -224,9 +224,15 @@ pub(super) async fn merge_external_import_backup_in_tx(
         .map_err(|error| format!("failed to restore external import batch: {error}"))?;
 
         for (fingerprint, record) in new_activity {
-            csv_activity::insert(tx, &target_batch_id, record, fingerprint)
-                .await
-                .map_err(|e| e.to_string())?;
+            csv_activity::insert(
+                tx,
+                &target_batch_id,
+                record,
+                fingerprint,
+                csv_activity::FaviconPolicy::KeepDestination,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         }
         for record in new_exact_sessions {
             sqlx::query(

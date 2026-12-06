@@ -337,7 +337,7 @@ pub(super) async fn load_web_activity(
         "SELECT id, browser_client_id, browser_kind, browser_exe_name, domain,
                 normalized_domain, url, title, favicon_url, start_time, end_time,
                 duration, source, created_at, updated_at
-         FROM web_activity_segments {} ORDER BY id ASC",
+         FROM web_activity_with_favicons {} ORDER BY id ASC",
         clause
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));

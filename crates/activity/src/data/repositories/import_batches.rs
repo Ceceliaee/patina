@@ -208,9 +208,15 @@ pub async fn commit(
         }
     }
     for (record, fingerprint) in activity {
-        csv_activity::insert(&mut tx, &batch_id, record, &fingerprint)
-            .await
-            .map_err(|e| e.to_string())?;
+        csv_activity::insert(
+            &mut tx,
+            &batch_id,
+            record,
+            &fingerprint,
+            csv_activity::FaviconPolicy::LatestObservation,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     apply_classification_setting_mutations_in_tx(&mut tx, classification_mutations)

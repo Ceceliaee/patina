@@ -455,7 +455,8 @@ async fn copy_web(
         return Ok(0);
     }
 
-    let (query, params) = build_select_query("web_activity_segments", WEB_SOURCE_COLUMNS, filter);
+    let (query, params) =
+        build_select_query("web_activity_with_favicons", WEB_SOURCE_COLUMNS, filter);
     let rows = fetch_rows(src, sqlx::AssertSqlSafe(query), params).await?;
     let insert_sql = build_insert_query("web_activity_segments", &resolved.web_cols);
 
