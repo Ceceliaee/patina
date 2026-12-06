@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::click_and_settle;
+use crate::test_support::fixtures::answer_empty_today;
 use gpui_kit::InputEvent as _;
 
 const LONG_TITLE: &str = "Document 0000 — reviewing the project proposal, implementation schedule, and release checklist with the team";
@@ -1015,7 +1016,7 @@ fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut Test
         ..Default::default()
     });
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let has_row = |cx: &mut TestAppContext, i| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);

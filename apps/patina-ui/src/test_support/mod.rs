@@ -1,3 +1,5 @@
+pub(crate) mod fixtures;
+
 use gpui_kit::{
     AnyWindowHandle, AppContext, ElementId, SharedString, TestAppContext, test::TestWindowExt,
 };

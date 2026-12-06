@@ -50,7 +50,7 @@ fn timeline_uses_one_zoom_step_for_a_mouse_wheel_notch(cx: &mut TestAppContext) 
     });
     client.test_answer(
         wait_for_day(cx, &client, &requests, date),
-        Reply::History(day(date)),
+        Reply::History(history_day(date)),
     );
     cx.run_until_parked();
     cx.update_window(window, |_, win, cx| {
@@ -126,7 +126,7 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
                     WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(24.)),
                     WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
                     WindowRequest::History { day: date, web, .. } => {
-                        let mut data = day(date);
+                        let mut data = history_day(date);
                         let count = match (date == first, web) {
                             (true, false) => 24,
                             (false, true) => 7,
@@ -275,7 +275,7 @@ fn detail_lists_keep_the_last_record_and_title_visible_across_pointer_moves(
         })
         .unwrap()
     });
-    let mut data = day(date);
+    let mut data = history_day(date);
     for id in 0..32usize {
         let start = date + id as i64 * 60000;
         data.records.push(HistoryRecord {

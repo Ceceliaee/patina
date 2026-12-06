@@ -1,4 +1,5 @@
 use crate::test_support::click_and_settle;
+use crate::test_support::fixtures::answer_empty_today;
 use crate::{client::Client, windows::main::MainWindow};
 use chrono::{Days, Local};
 use gpui_kit::{
@@ -165,7 +166,7 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let segment = |cx: &mut TestAppContext, group: &'static str, index: usize| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
@@ -432,7 +433,7 @@ fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestApp
     segment(cx, "data-view", 0);
     assert_eq!(client.navigation.get().data_view, super::DataView::Overview);
     click_and_settle(cx, handle, "dashboard.title");
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     click_and_settle(cx, handle, "data.title");
     assert!(has(cx, "open-range"));
     assert!(!has(cx, "trend-open-Editor"));

@@ -18,7 +18,7 @@ type RulesRead = LocalBoxFuture<'static, Result<ClassificationRules, RequestErro
 const FIRST_READ_AGE: Duration = Duration::from_secs(30);
 
 #[cfg(all(test, feature = "test-support"))]
-#[path = "tests.rs"]
+#[path = "tests/mod.rs"]
 mod tests;
 
 #[derive(Default)]

@@ -1,5 +1,8 @@
-use super::{Client, History, HistoryDay};
-use crate::test_support::click_and_settle;
+use super::{Client, History};
+use crate::test_support::{
+    click_and_settle,
+    fixtures::{answer_empty_today, history_day},
+};
 use gpui_kit::{AppContext, TestAppContext, WindowOptions};
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use std::sync::mpsc::Receiver;
@@ -8,24 +11,6 @@ use crate::windows::main::MainWindow;
 use gpui_kit::{px, test::TestWindowExt};
 use patina_desktop_protocol::RequestError;
 mod scrolled_details;
-
-fn day(start: i64) -> HistoryDay {
-    HistoryDay {
-        start,
-        end: start + 86_400_000,
-        apps: vec![],
-        records: vec![],
-        minimum_seconds: 0,
-        timeline_merge_gap_ms: 0,
-        colors: Default::default(),
-        category_colors: Default::default(),
-        custom_colors: Default::default(),
-        favicons: Default::default(),
-        hours: [0; 24],
-        category_hours: Default::default(),
-        categories: vec![],
-    }
-}
 
 fn wait_for_day(
     cx: &TestAppContext,
@@ -57,7 +42,7 @@ fn history_press_completes_enabled_overviews_once_before_committing(cx: &mut Tes
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let date = chrono::Local::now().timestamp_millis();
     let mut cache = super::HistoryCache::default();
     let press = cx
@@ -81,7 +66,7 @@ fn history_press_completes_enabled_overviews_once_before_committing(cx: &mut Tes
                     } => {
                         assert_eq!(selected, date);
                         sources.push(web);
-                        client.test_answer(id, Reply::History(day(date)));
+                        client.test_answer(id, Reply::History(history_day(date)));
                     }
                     _ => {}
                 }
@@ -119,7 +104,7 @@ fn switching_timeline_legends_shows_the_selected_names_and_colors(cx: &mut TestA
         .unwrap()
     });
     let id = wait_for_day(cx, &client, &requests, date);
-    let mut data = day(date);
+    let mut data = history_day(date);
     data.apps = vec![("editor.exe".into(), "Editor alias".into(), 60_000)];
     data.categories = vec![("editor.exe".into(), 60_000)];
     data.colors.insert("editor.exe".into(), 0x2050b0);
@@ -219,7 +204,7 @@ fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
         }
         assert_eq!(app.is_some(), !explicit_web);
         if let Some(app) = app {
-            client.test_answer(app, Reply::History(day(date)));
+            client.test_answer(app, Reply::History(history_day(date)));
         }
         client.test_answer(zoom.unwrap(), Reply::Zoom(4.));
         cx.run_until_parked();
@@ -240,7 +225,7 @@ fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
         if enabled == Some(false) {
             assert!(cx.update(|cx| history.read(cx).data.is_none()));
             let fresh = wait_for_day(cx, &client, &requests, date);
-            client.test_answer(fresh, Reply::History(day(date)));
+            client.test_answer(fresh, Reply::History(history_day(date)));
             cx.run_until_parked();
             assert!(cx.update(|cx| history.read(cx).by_category && history.read(cx).timeline_categories));
         }
@@ -252,7 +237,7 @@ fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
                 matches!(*request, WindowRequest::History { web: true, ref app, day, .. }
                 if day == date && app.as_deref() == explicit_web.then_some("example.test"))
             );
-            client.test_answer(id, Reply::History(day(date)));
+            client.test_answer(id, Reply::History(history_day(date)));
             cx.run_until_parked();
         }
         assert!(requests.try_iter().next().is_none());
@@ -291,7 +276,7 @@ fn late_history_response_cannot_replace_the_selected_day(cx: &mut TestAppContext
     let old = wait_for_day(cx, &client, &requests, first);
     cx.update(|cx| view.update(cx, |history, cx| history.change_day(second, cx)));
     let current = wait_for_day(cx, &client, &requests, second);
-    let mut detail_day = day(second);
+    let mut detail_day = history_day(second);
     detail_day.apps = vec![
         ("example".into(), "Example".into(), 60_000),
         ("another".into(), "Another".into(), 30_000),
@@ -304,7 +289,7 @@ fn late_history_response_cannot_replace_the_selected_day(cx: &mut TestAppContext
     assert!(matches!(*request, WindowRequest::Icons(keys) if keys == ["example"]));
     client.test_answer(id, Reply::Icons(vec![]));
     cx.run_until_parked();
-    client.test_answer(old, Reply::History(day(first)));
+    client.test_answer(old, Reply::History(history_day(first)));
     cx.run_until_parked();
     cx.update(|cx| {
         assert_eq!(view.read(cx).date, second);
@@ -321,10 +306,10 @@ fn late_history_response_cannot_replace_the_selected_day(cx: &mut TestAppContext
     assert!(cx.update(|_| weak.upgrade().is_none()));
     let (_, reopened) = open(cx, second);
     let fresh = wait_for_day(cx, &client, &requests, second);
-    client.test_answer(closing, Reply::History(day(first)));
+    client.test_answer(closing, Reply::History(history_day(first)));
     cx.run_until_parked();
     cx.update(|cx| assert!(reopened.read(cx).data.is_none()));
-    client.test_answer(fresh, Reply::History(day(second)));
+    client.test_answer(fresh, Reply::History(history_day(second)));
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(reopened.read(cx).data.as_ref().unwrap().start, second));
 }
@@ -341,7 +326,7 @@ fn open_timeline_blocks_its_background_tooltip(cx: &mut TestAppContext) {
         .unwrap()
     });
     let id = wait_for_day(cx, &client, &requests, date);
-    client.test_answer(id, Reply::History(day(date)));
+    client.test_answer(id, Reply::History(history_day(date)));
     cx.run_until_parked();
     let tips = crate::test_support::observe_tooltips(cx);
     let hover = |cx: &mut TestAppContext| {
@@ -366,7 +351,7 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let layout = |cx: &mut TestAppContext, editor: bool| {
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
@@ -424,14 +409,16 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
         let local = chrono::DateTime::from_timestamp_millis(date)
             .unwrap()
             .with_timezone(&chrono::Local);
-        let mut data = day(local
-            .date_naive()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_local_timezone(chrono::Local)
-            .earliest()
-            .unwrap()
-            .timestamp_millis());
+        let mut data = history_day(
+            local
+                .date_naive()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .earliest()
+                .unwrap()
+                .timestamp_millis(),
+        );
         data.apps
             .push(("editor.exe".into(), "Editor".into(), 60_000));
         for hour in [8, 11, 12, 18] {
@@ -483,12 +470,12 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     click_and_settle(cx, window, "prev-date");
     let (earlier, earlier_date) = next_read(cx);
     assert!(earlier_date < yesterday);
-    client.test_answer(previous, Reply::History(day(yesterday)));
+    client.test_answer(previous, Reply::History(history_day(yesterday)));
     cx.run_until_parked();
     assert_eq!(layout(cx, true), ready);
     assert_eq!(caption(cx), today_caption);
     let start = populated_day(earlier_date).start;
-    client.test_answer(earlier, Reply::History(day(start)));
+    client.test_answer(earlier, Reply::History(history_day(start)));
     cx.run_until_parked();
     assert_eq!(layout(cx, false), ready);
     assert_ne!(caption(cx), today_caption);
@@ -575,7 +562,7 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     click_and_settle(cx, window, "dashboard.title");
     client.test_answer(
         abandoned,
-        Reply::History(day(populated_day(selected).start)),
+        Reply::History(history_day(populated_day(selected).start)),
     );
     cx.run_until_parked();
     waiting_on_previous_page(cx);

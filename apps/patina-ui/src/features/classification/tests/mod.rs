@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::click_and_settle;
+use crate::test_support::fixtures::answer_empty_today;
 use crate::windows::main::MainWindow;
 use gpui_kit::{
     AppContext, ScrollDelta, SharedString, TestAppContext, WindowOptions, point, px, size,
@@ -9,12 +10,9 @@ use patina_activity_model::{AppRule, WebsiteRuleDraft};
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::{sync::mpsc::Receiver, time::Duration};
 
-#[path = "tests/app_sort.rs"]
 mod app_sort;
-#[path = "tests/category_names.rs"]
 mod category_names;
 #[cfg(feature = "native-tests")]
-#[path = "tests/transient_frames.rs"]
 mod transient_frames;
 
 const PNG: &str =
@@ -325,10 +323,10 @@ fn a_classification_press_requires_a_current_click_inside_the_button(cx: &mut Te
     ] {
         let (client, requests) = Client::test_connection();
         let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-        cx.update_window(window, |_, win, _| win.activate_window())
+        answer_empty_today(cx, &client, &requests);
+        cx.update_window(window, |_, win, cx| win.simulate_next_frame(cx))
             .unwrap();
         cx.run_until_parked();
-        crate::features::today::tests::answer_empty_today(cx, &client, &requests);
         let position = cx
             .update_window(window, |_, win, cx| {
                 win.render_frame(cx);
@@ -462,7 +460,7 @@ fn pressing_near_the_end_of_a_prepared_read_does_not_extend_its_lifetime(cx: &mu
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     cx.update_window(window, |_, win, cx| {
         for age in [Duration::from_secs(29), Duration::from_secs(31)] {
             let mut cache = ClassificationCache::default();
@@ -935,7 +933,7 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    crate::features::today::tests::answer_empty_today(cx, &client, &requests);
+    answer_empty_today(cx, &client, &requests);
     let has = |cx: &mut TestAppContext, id: &'static str| {
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
