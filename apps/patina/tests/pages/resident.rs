@@ -213,12 +213,11 @@ fn exercise_default_login(long_name: bool) -> Result<(), Error> {
     }
     let mut host = TestChild(start.arg("--main").spawn()?);
     let pid = host.0.id();
-    let hwnd = wait("default profile window", || {
-        children::find(pid, |p| window(p, w!("Patina")))
+    let hwnd = wait("visible default profile window", || {
+        let hwnd = children::find(pid, |p| window(p, w!("Patina")))?;
+        unsafe { IsWindowVisible(hwnd) }.as_bool().then_some(hwnd)
     })?;
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_MAXIMIZE);
-    }
+    unsafe { ShowWindowAsync(hwnd, SW_MAXIMIZE).ok()? };
     wait("maximized test window", || unsafe {
         IsZoomed(hwnd).as_bool().then_some(())
     })?;
