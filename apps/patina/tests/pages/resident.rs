@@ -5,15 +5,21 @@ use windows::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
 mod login;
 use login::TestLoginEntry;
 
-fn toggle_element(hwnd: HWND, name: &str) -> Result<IUIAutomationElement, Error> {
-    wait(name, || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+fn current_toggle(hwnd: HWND, name: &str) -> Result<IUIAutomationElement, String> {
+    controls(hwnd)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|el| unsafe {
             el.CurrentName().is_ok_and(|n| n == name)
                 && el
                     .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
                     .is_ok()
         })
-    })
+        .ok_or_else(|| format!("missing switch {name}"))
+}
+
+fn toggle_element(hwnd: HWND, name: &str) -> Result<IUIAutomationElement, Error> {
+    Ok(desktop::wait_observed(name, || current_toggle(hwnd, name))?)
 }
 
 fn toggle(hwnd: HWND, name: &str) -> Result<IUIAutomationTogglePattern, Error> {
@@ -21,24 +27,41 @@ fn toggle(hwnd: HWND, name: &str) -> Result<IUIAutomationTogglePattern, Error> {
 }
 
 fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Result<(), Error> {
-    let control = toggle_element(hwnd, name)?;
-    wait("enabled settings switch", || unsafe {
-        control.CurrentIsEnabled().ok()?.as_bool().then_some(())
+    // Maximizing the window and loading settings can both move a visible switch.
+    let mut previous = None;
+    let control = desktop::wait_observed(name, || unsafe {
+        let el = current_toggle(hwnd, name)?;
+        if !el.CurrentIsEnabled().map_err(|e| e.to_string())?.as_bool() {
+            previous = None;
+            return Err("switch disabled".into());
+        }
+        if !keyboard {
+            let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
+            if bounds.right <= bounds.left
+                || bounds.bottom <= bounds.top
+                || previous.replace(bounds) != Some(bounds)
+            {
+                return Err(format!("waiting for stable switch bounds: {bounds:?}"));
+            }
+        }
+        Ok(el)
     })?;
     activate_control(hwnd, &control, keyboard)?;
-    wait(name, || unsafe {
-        (control
+    // Observe the current tree after the single input, even if UIA replaced the node.
+    desktop::wait_observed(name, || unsafe {
+        let el = current_toggle(hwnd, name)?;
+        let actual = el
             .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-            .ok()?
-            .CurrentToggleState()
-            .ok()?
-            == expected)
-            .then_some(())
+            .and_then(|pattern| pattern.CurrentToggleState())
+            .map_err(|e| e.to_string())?;
+        if actual == expected {
+            return Ok(());
+        }
+        Err(format!("actual {actual:?}, bounds {:?}, enabled {:?}", el.CurrentBoundingRectangle(), el.CurrentIsEnabled()))
     })
     .map_err(|e| {
         format!(
-            "{e}; expected {expected:?}, keyboard {keyboard}, toggle bounds {:?}, nodes {:?}",
-            unsafe { control.CurrentBoundingRectangle() },
+            "{e}; expected {expected:?}, keyboard {keyboard}, pre-scroll bounds {previous:?}, nodes {:?}",
             names(hwnd)
         )
         .into()
