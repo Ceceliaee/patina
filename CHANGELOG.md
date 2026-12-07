@@ -20,16 +20,28 @@ App note en: TBD.
 
 ### Changed
 
-- 测试副本升级并正常退出后，数据目录占用减少约 52%。实测日常切页、查询历史和打开标题排行的响应速度整体保持原有水平。每个完整域名只保留最新的有效图标，相同的窗口标题只存一份，每次活动的历史明细都保留。
-- 升级后首次正常退出时，Patina 会回收数据库的空闲空间，重新打开数据库并核对历史。全部通过后只删除本次升级生成的快照。整理或校验失败、进程中断时保留快照，用户备份不受影响。
-
 ### Fixed
-
-- 修复从托盘重新打开主窗口时，七个页面会先闪过空白框架的问题。恢复到「今天」时，专注分布、今日活动和应用排行随窗口一起显示。
 
 ### Removed
 
 ### Internal
+
+## [2.1.3] - 2026-12-07
+
+Release: 活动历史完整保留，测试副本的存储占用减少约 52%，日常切页和查历史的响应速度整体保持原有水平。从托盘打开主窗口时不再闪过空白页面，Windows 触摸屏也可再次滑动列表。
+App note: 活动历史完整保留，测试副本的存储占用减少约 52%，日常切页和查历史的响应速度整体保持原有水平。从托盘打开主窗口时不再闪过空白页面，Windows 触摸屏也可再次滑动列表。
+App note en: Patina keeps your full activity history. A test profile used about 52% less disk space, with similar response times when switching pages and browsing history. Reopening the main window from the tray no longer flashes a blank page, and you can scroll lists on Windows touchscreens again.
+
+### Changed
+
+- 测试副本升级并正常退出后，数据目录占用减少约 52%。实测日常切页、查询历史和打开标题排行的响应速度整体保持原有水平。每个完整域名只保留最新的有效图标，相同的窗口标题只存一份，每次活动的历史明细都保留。
+- 升级后首次正常退出时，Patina 会回收数据库的空闲空间，重新打开数据库并核对历史。全部通过后只删除本次升级生成的快照。整理或校验失败、进程中断时保留快照，用户备份不受影响。
+- 侧栏和「分类」页标题现在使用相同的几何图形图标。
+
+### Fixed
+
+- 修复从托盘重新打开主窗口时，七个页面会先闪过空白框架的问题。恢复到「今天」时，专注分布、今日活动和应用排行随窗口一起显示。
+- 修复 Windows 触摸屏无法滑动列表的问题。用手指滑动时，会滚动触点所在的列表。Refs [#92](https://github.com/Ceceliaee/patina/issues/92)
 
 ## [2.1.2] - 2026-12-05
 
