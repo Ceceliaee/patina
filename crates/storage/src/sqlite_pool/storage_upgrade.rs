@@ -6,10 +6,15 @@ mod receipt;
 
 /// The desktop owns the profile lock and has not started its recorder yet.
 pub async fn open_profile_database(path: &Path) -> Result<SqlitePool, String> {
-    open_with_space_check(path, room_for_vacuum).await
+    let pool = open_migrated(path, room_for_vacuum).await?;
+    if let Err(error) = finish_upgrade(&pool, path, room_for_vacuum).await {
+        pool.close().await;
+        return Err(error);
+    }
+    Ok(pool)
 }
 
-async fn open_with_space_check(
+async fn open_migrated(
     path: &Path,
     check_space: fn(&Path, u64) -> Result<bool, String>,
 ) -> Result<SqlitePool, String> {
@@ -126,31 +131,26 @@ async fn save_snapshot(
     Ok((saved, created))
 }
 
-/// The host retains the profile lock until its views, recorder and jobs have stopped.
-pub async fn compact_after_shutdown(pool: &SqlitePool, path: &Path) -> Result<bool, String> {
-    let Ok(_guard) = super::maintenance::SQLITE_MAINTENANCE.try_lock() else {
-        return Ok(false);
-    };
-    let Ok(conn) =
-        tokio::time::timeout(std::time::Duration::from_millis(100), pool.acquire()).await
-    else {
-        return Ok(false);
-    };
-    let mut conn = conn.map_err(|e| e.to_string())?;
-    let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM storage_compaction)")
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(|e| e.to_string())?;
-    let cleanup: Option<(String, bool)> =
-        sqlx::query_as("SELECT receipt,blocked FROM storage_upgrade_cleanup WHERE id=1")
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(|e| e.to_string())?;
-    if cleanup.as_ref().is_some_and(|(_, blocked)| *blocked) {
+// The exclusive migration connection has closed. The profile lock is still held
+// and no recorder, UI query or maintenance job can use this pool yet.
+async fn finish_upgrade(
+    pool: &SqlitePool,
+    path: &Path,
+    check_space: fn(&Path, u64) -> Result<bool, String>,
+) -> Result<(), String> {
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    let (pending, receipt, blocked): (bool, Option<String>, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM storage_compaction), receipt, coalesce(blocked,0)
+         FROM (SELECT 1 AS id) LEFT JOIN storage_upgrade_cleanup USING(id)",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    if blocked {
         return Err("upgrade snapshot retained after history mismatch".into());
     }
-    if !pending && cleanup.is_none() {
-        return Ok(false);
+    if !pending && receipt.is_none() {
+        return Ok(());
     }
     let active: String =
         sqlx::query_scalar("SELECT file FROM pragma_database_list WHERE name='main'")
@@ -164,26 +164,26 @@ pub async fn compact_after_shutdown(pool: &SqlitePool, path: &Path) -> Result<bo
         .fetch_one(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
-    if pending && free > 0 && !room_for_vacuum(path, database_bytes(&mut conn).await?)? {
-        return Ok(false);
+    if pending && free > 0 && !check_space(path, database_bytes(&mut conn).await?)? {
+        // The migrated database is usable. Keep both tickets for the next open.
+        return Ok(());
     }
-    let owned = match cleanup {
-        Some((key, _)) => receipt::prepare(path, &key)
-            .map_err(|e| format!("verify upgrade snapshot ownership: {e}"))?,
+    let owned = match receipt {
+        Some(key) => match receipt::prepare(path, &key) {
+            Ok(owned) => owned,
+            Err(error) => {
+                eprintln!("defer upgrade snapshot cleanup: {error}");
+                return Ok(());
+            }
+        },
         None => None,
     };
-    let before = if owned.is_some() {
-        Some(
-            history::History::layout(&mut conn, false)
-                .await
-                .map_err(|e| e.to_string())?
-                .digest(&mut conn)
-                .await
-                .map_err(|e| format!("read history before compaction: {e}"))?,
-        )
-    } else {
-        None
-    };
+    let before = history::History::layout(&mut conn, false)
+        .await
+        .map_err(|e| e.to_string())?
+        .digest(&mut conn)
+        .await
+        .map_err(|e| format!("read history before compaction: {e}"))?;
     if pending && free > 0 {
         conn.execute("VACUUM")
             .await
@@ -194,16 +194,13 @@ pub async fn compact_after_shutdown(pool: &SqlitePool, path: &Path) -> Result<bo
         .await
         .map_err(|e| e.to_string())?;
     super::checkpoint_sqlite_pool(pool).await?;
-    if let Some(before) = before {
-        if history::reopen(path).await? != before {
-            pool.execute("UPDATE storage_upgrade_cleanup SET blocked=1 WHERE id=1")
-                .await
-                .map_err(|e| e.to_string())?;
-            return Err(
-                "compacted history differs from the pre-compaction records; snapshot retained"
-                    .into(),
-            );
-        }
+    if history::reopen(path).await? != before {
+        pool.execute("UPDATE storage_upgrade_cleanup SET blocked=1 WHERE id=1")
+            .await
+            .map_err(|e| e.to_string())?;
+        return Err(
+            "compacted history differs from the pre-compaction records; snapshot retained".into(),
+        );
     }
     pool.execute("DELETE FROM storage_upgrade_cleanup")
         .await
@@ -216,7 +213,7 @@ pub async fn compact_after_shutdown(pool: &SqlitePool, path: &Path) -> Result<bo
             .retire()
             .map_err(|e| format!("retire upgrade snapshot: {e}"))?;
     }
-    Ok(true)
+    Ok(())
 }
 
 async fn database_bytes(conn: &mut sqlx::SqliteConnection) -> Result<u64, String> {
@@ -252,30 +249,4 @@ fn room_for_vacuum(_: &Path, _: u64) -> Result<bool, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn insufficient_space_preserves_old_database_before_migration() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("old.db");
-        let db = open_single_connection_sqlite_pool(&path, true)
-            .await
-            .unwrap();
-        db.execute(
-            "CREATE TABLE sessions(id INTEGER PRIMARY KEY); INSERT INTO sessions VALUES(42)",
-        )
-        .await
-        .unwrap();
-        db.close().await;
-        let before = std::fs::read(&path).unwrap();
-        let error = open_with_space_check(&path, |_, bytes| {
-            assert!(bytes > 0);
-            Ok(false)
-        })
-        .await
-        .unwrap_err();
-        assert!(error.contains("Insufficient disk space"));
-        assert_eq!(std::fs::read(path).unwrap(), before);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-}
+mod tests;

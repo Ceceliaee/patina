@@ -1,6 +1,5 @@
 use patina_storage::sqlite_pool::{
-    open_single_connection_sqlite_pool,
-    storage_upgrade::{compact_after_shutdown, open_profile_database},
+    open_single_connection_sqlite_pool, storage_upgrade::open_profile_database,
 };
 use sqlx::{Executor, SqlitePool};
 use std::{fs, io, path::Path};
@@ -108,40 +107,52 @@ async fn measure_snapshot_cleanup() -> Result {
             bytes.len(),
             allocated(&manual)?
         );
+        if case == "validation_failure" {
+            // Confine the broken reference to a synthetic table in the disposable copy.
+            let db = open_single_connection_sqlite_pool(&dbfile, false).await?;
+            db.execute(
+                "PRAGMA foreign_keys=OFF;
+                CREATE TABLE invalid_reference(id INTEGER REFERENCES sessions(id));
+                INSERT INTO invalid_reference VALUES(-1);
+                PRAGMA foreign_keys=ON",
+            )
+            .await?;
+            db.close().await;
+        }
         measure(case, "before", &dir, &dbfile)?;
-        let db = open_profile_database(&dbfile).await?;
-        db.close().await;
-        measure(case, "upgraded", &dir, &dbfile)?;
-        let snapshot = fs::read_dir(&dir)?
-            .filter_map(|e| e.ok())
-            .find(|e| {
+        let start = std::time::Instant::now();
+        let result = open_profile_database(&dbfile).await;
+        println!("{case} first_open_ms={}", start.elapsed().as_millis());
+        let snapshots: Vec<_> = fs::read_dir(&dir)?
+            .collect::<io::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|e| {
                 e.file_name()
                     .to_string_lossy()
                     .starts_with("pre-storage-upgrade-")
             })
-            .unwrap()
-            .path();
-        println!("{case} snapshot_bytes={}", snapshot.metadata()?.len());
-        let db = open_profile_database(&dbfile).await?;
-        verify_original_history(&db, &reference).await?;
-        if case == "validation_failure" {
-            db.execute("PRAGMA foreign_keys=OFF; UPDATE session_title_intervals SET session_id=-1 WHERE id=(SELECT min(id) FROM session_title_intervals); PRAGMA foreign_keys=ON").await?;
-        }
-        let result = compact_after_shutdown(&db, &dbfile).await;
-        db.close().await;
-        let total = measure(case, "after_exit", &dir, &dbfile)?;
+            .map(|e| e.path())
+            .collect();
         assert_eq!(fs::read(&manual)?, bytes);
         if case == "success" {
-            assert!(result?);
-            assert!(!snapshot.exists());
-            assert_eq!(total[2], 2);
-            let db = open_profile_database(&dbfile).await?;
+            let db = result?;
+            assert!(snapshots.is_empty());
             verify_original_history(&db, &reference).await?;
-            assert!(!compact_after_shutdown(&db, &dbfile).await?);
             db.close().await;
+            let total = measure(case, "after_upgrade", &dir, &dbfile)?;
+            assert_eq!(total[2], 2);
+            let start = std::time::Instant::now();
+            let db = open_profile_database(&dbfile).await?;
+            println!("{case} next_open_ms={}", start.elapsed().as_millis());
+            verify_original_history(&db, &reference).await?;
+            db.close().await;
+            assert_eq!(measure(case, "reopened", &dir, &dbfile)?, total);
         } else {
-            assert!(result.unwrap_err().contains("foreign_key_check"));
-            let old = open_single_connection_sqlite_pool(&snapshot, false).await?;
+            let err = result.unwrap_err();
+            assert!(err.contains("foreign_key_check"), "{err}");
+            assert_eq!(snapshots.len(), 1);
+            measure(case, "retained", &dir, &dbfile)?;
+            let old = open_single_connection_sqlite_pool(&snapshots[0], false).await?;
             verify_original_history(&old, &reference).await?;
             assert_eq!(
                 sqlx::query_scalar::<_, String>("PRAGMA integrity_check")
