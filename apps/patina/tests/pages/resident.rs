@@ -27,26 +27,44 @@ fn toggle(hwnd: HWND, name: &str) -> Result<IUIAutomationTogglePattern, Error> {
 }
 
 fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Result<(), Error> {
-    // Maximizing the window and loading settings can both move a visible switch.
-    let mut previous = None;
-    let control = desktop::wait_observed(name, || unsafe {
+    let enabled = || unsafe {
         let el = current_toggle(hwnd, name)?;
         if !el.CurrentIsEnabled().map_err(|e| e.to_string())?.as_bool() {
-            previous = None;
             return Err("switch disabled".into());
         }
-        if !keyboard {
-            let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
-            if bounds.right <= bounds.left
-                || bounds.bottom <= bounds.top
-                || previous.replace(bounds) != Some(bounds)
-            {
-                return Err(format!("waiting for stable switch bounds: {bounds:?}"));
-            }
-        }
         Ok(el)
-    })?;
-    activate_control(hwnd, &control, keyboard)?;
+    };
+    let control = desktop::wait_observed(name, enabled)?;
+    let mut target = None;
+    if keyboard {
+        activate_control(hwnd, &control, true)?;
+    } else {
+        // Keep the switch away from the clipped bottom edge of the settings panel.
+        let mut frame = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut frame)? };
+        reveal_control(hwnd, &control, (frame.bottom - frame.top) / 3)?;
+        // Moving away from the wheel origin can finish a pending scroll. Recheck
+        // the hit point after that move before sending a single down/up pair.
+        let position = desktop::wait_observed(name, || unsafe {
+            let el = enabled()?;
+            let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
+            if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+                target = None;
+                return Err(format!("empty switch bounds: {bounds:?}"));
+            }
+            let point = client_center(hwnd, &el).map_err(|e| e.to_string())?;
+            if target == Some((bounds, point)) {
+                return Ok(point);
+            }
+            PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), point).map_err(|e| e.to_string())?;
+            target = Some((bounds, point));
+            Err(format!("waiting for switch after pointer move: {bounds:?}"))
+        })?;
+        unsafe {
+            PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), position)?;
+            PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), position)?;
+        }
+    }
     // Observe the current tree after the single input, even if UIA replaced the node.
     desktop::wait_observed(name, || unsafe {
         let el = current_toggle(hwnd, name)?;
@@ -57,11 +75,15 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
         if actual == expected {
             return Ok(());
         }
-        Err(format!("actual {actual:?}, bounds {:?}, enabled {:?}", el.CurrentBoundingRectangle(), el.CurrentIsEnabled()))
+        Err(format!(
+            "actual {actual:?}, bounds {:?}, enabled {:?}",
+            el.CurrentBoundingRectangle(),
+            el.CurrentIsEnabled()
+        ))
     })
     .map_err(|e| {
         format!(
-            "{e}; expected {expected:?}, keyboard {keyboard}, pre-scroll bounds {previous:?}, nodes {:?}",
+            "{e}; expected {expected:?}, keyboard {keyboard}, click target {target:?}, nodes {:?}",
             names(hwnd)
         )
         .into()
