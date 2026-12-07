@@ -186,11 +186,12 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/setup-nsis.ps1
 
-      - name: Verify Windows wheel scrolling, Direct3D textures and idle probe resources
+      - name: Verify Windows scrolling, Direct3D textures and idle probe resources
         shell: pwsh
         run: |
           . ./.github/scripts/native-test.ps1
           Invoke-NativeTest --locked -p gpui-pre-windows --lib smooth_scroll::tests
+          Invoke-NativeTest --locked -p gpui-pre-windows --lib direct_manipulation::tests
           Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::first_pages_fit_the_tile_and_later_pages_use_the_full_size '--' --exact --test-threads=1
           Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::test_remove_deallocates_tile_space_for_reuse '--' --exact --test-threads=1
           Invoke-NativeTest --locked -p patina --features native-tests --test resources idle_metadata_workers_release_resources_and_serve_the_first_new_request '--' --ignored --exact --test-threads=1

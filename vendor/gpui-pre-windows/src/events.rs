@@ -217,7 +217,13 @@ impl WindowsWindowInner {
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
-            DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
+            WM_POINTERDOWN | DM_POINTERHITTEST => {
+                self.state
+                    .direct_manipulation
+                    .on_pointer_contact(msg, wparam);
+                // Windows promotes stationary contacts to taps or press-and-hold.
+                None
+            }
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
@@ -1477,11 +1483,6 @@ impl WindowsWindowInner {
         // `skip_draws` and bypasses the view cache.
         self.state.force_render_pending.set(true);
         Some(0)
-    }
-
-    fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
-        self.state.direct_manipulation.on_pointer_hit_test(wparam);
-        None
     }
 
     #[inline]
