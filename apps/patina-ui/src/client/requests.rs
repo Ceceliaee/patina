@@ -152,15 +152,19 @@ impl Client {
     ) -> impl Future<Output = Result<model::ClassificationRules, RequestError>> + 'static {
         self.request(WindowRequest::Rules)
     }
-    pub(crate) fn classification_app_usage(
+    pub(crate) fn classification_usage(
         &self,
+        web_owners: Option<std::collections::BTreeMap<String, String>>,
     ) -> impl Future<
         Output = Result<
-            std::collections::BTreeMap<String, model::ClassificationAppUsage>,
+            std::collections::BTreeMap<String, model::ClassificationUsage>,
             RequestError,
         >,
     > + 'static {
-        self.request(WindowRequest::ClassificationAppUsage)
+        self.request(match web_owners {
+            Some(owners) => WindowRequest::ClassificationWebUsage(owners),
+            None => WindowRequest::ClassificationAppUsage,
+        })
     }
     pub(crate) fn save_classification_rules(
         &self,

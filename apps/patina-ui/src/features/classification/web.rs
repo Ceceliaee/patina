@@ -22,6 +22,15 @@ impl Classification {
         self.website_draft().map(|d| d.cards()).unwrap_or_default()
     }
 
+    pub(super) fn panel_websites(&self, rules: &ClassificationRules) -> Vec<WebsiteRule> {
+        if !self.saved_reload
+            && (self.web_draft.is_some() || self.pending.values().any(Card::is_web))
+        {
+            return self.websites();
+        }
+        rules.websites.cards()
+    }
+
     fn edit_website(&mut self, edit: impl FnOnce(&mut WebsiteRuleDraft), cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -31,6 +40,7 @@ impl Classification {
             edit(&mut draft);
             self.web_draft = Some(draft);
             self.pending.retain(|_, card| !card.is_web());
+            self.refresh_web_sort(cx);
         }
         self.color_picker = None;
         cx.notify();

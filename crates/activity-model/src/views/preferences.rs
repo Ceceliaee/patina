@@ -20,13 +20,14 @@ pub enum DataView {
 }
 
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum ClassificationAppSort {
+pub enum ClassificationSort {
     #[default]
     DisplayName,
     RecentlyUsed,
     ActiveDays,
     TotalUsage,
-    ProgramName,
+    #[serde(alias = "ProgramName")]
+    Identifier,
 }
 
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -35,10 +36,24 @@ pub struct MainNavigation {
     #[serde(default)]
     pub data_view: DataView,
     pub data_kind: super::analysis::SeriesKind,
+    #[serde(default)]
+    pub data_period: super::analysis::DayPeriod,
     pub sidebar_labels: bool,
     pub hourly_by_category: bool,
     #[serde(default)]
-    pub classification_app_sort: ClassificationAppSort,
+    pub classification_app_sort: ClassificationSort,
+    #[serde(default)]
+    pub classification_web_sort: ClassificationSort,
+}
+
+impl MainNavigation {
+    pub fn classification_sort(&self, web: bool) -> ClassificationSort {
+        if web {
+            self.classification_web_sort
+        } else {
+            self.classification_app_sort
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]

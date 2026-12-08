@@ -34,9 +34,9 @@ pub use tool_notifications::{
     PreferencesPatch as NoticePreferencesPatch, Sound as NoticeSound,
 };
 pub use views::{
-    analysis::{Series, SeriesKind, Trends},
+    analysis::{DataRange, DayPeriod, Series, SeriesKind, Trends},
     classification::{
-        AppLinkEdit, AppRule, CategoryEdit, ClassificationAppUsage, ClassificationRules,
+        AppLinkEdit, AppRule, CategoryEdit, ClassificationRules, ClassificationUsage,
     },
     deletion::Impact as DeletionImpact,
     history::{HistoryDay, HistoryRecord},

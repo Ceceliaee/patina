@@ -30,7 +30,8 @@ pub(crate) struct Classification {
     focus: FocusHandle,
     client: Rc<Client>,
     rules: Option<Rc<ClassificationRules>>,
-    sorting: sorting::AppSorting,
+    app_sorting: sorting::Sorting,
+    web_sorting: sorting::Sorting,
     cache: ClassificationCache,
     read: Option<Task<()>>,
     preparing: Option<Task<()>>,
@@ -161,7 +162,8 @@ impl Classification {
             focus: cx.focus_handle(),
             client,
             rules: None,
-            sorting: Default::default(),
+            app_sorting: Default::default(),
+            web_sorting: Default::default(),
             read: None,
             cache,
             preparing: None,
@@ -270,6 +272,7 @@ impl Classification {
     pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
         self.pending.clear();
         self.web_draft = None;
+        self.refresh_web_sort(cx);
         self.web_group = None;
         self.link_edits.clear();
         self.category_edits.clear();
@@ -476,10 +479,10 @@ impl Render for Classification {
         let mut body = page(c)
             .child(pointer_events)
             .child(page_title_row(tr("mapping.title"), Icon::Shapes, c).child(actions));
-        if self.error || (!self.web && self.sorting.failed) {
+        if self.error || self.sorting(self.web).failed {
             body = body.child(text_button("retry", tr("common.retry"), c, true).on_click(
                 cx.listener(|t, _, _, cx| {
-                    t.sorting.failed = false;
+                    t.sorting_mut(t.web).failed = false;
                     if t.error {
                         t.reload(cx);
                     } else {
@@ -509,7 +512,9 @@ impl Render for Classification {
         };
         let app_links = self.app_links();
         let cards: Vec<_> = if self.web {
-            self.websites().into_iter().map(Card::from).collect()
+            let mut websites = self.websites();
+            self.web_sorting.sort_websites(&mut websites, locale);
+            websites.into_iter().map(Card::from).collect()
         } else {
             rules
                 .apps
@@ -580,7 +585,7 @@ impl Render for Classification {
                 win,
                 cx,
             )
-            .w(px(if self.web { 200. } else { 224. }))
+            .w(px(224.))
             .h(ControlSize::Medium.height())
             .pr(px(4.))
             .child(search_actions),
@@ -661,13 +666,8 @@ impl Render for Classification {
             .into_iter()
             .filter(|a| self.matches_card(a, &query) && self.accepts_category(a.track, &a.category))
             .collect();
-        if self.web {
-            visible.sort_by(|a, b| {
-                category_manager::compare_names(locale, &a.name, &b.name)
-                    .then_with(|| a.identity.cmp(&b.identity))
-            });
-        } else {
-            let compare = self.sorting.comparator(locale, &app_links);
+        if !self.web {
+            let compare = self.app_sorting.comparator(locale, &app_links);
             visible.sort_by(|a, b| compare((&a.name, &a.identity), (&b.name, &b.identity)));
         }
         if visible.is_empty() {
@@ -685,7 +685,7 @@ impl Render for Classification {
                 self.web,
                 self.filter,
                 self.category_filter,
-                self.client.navigation.get().classification_app_sort,
+                self.client.navigation.get().classification_sort(self.web),
                 query,
                 win.viewport_size()
             ),
@@ -1266,6 +1266,9 @@ impl Classification {
                                 t.name_rule(&track.key).unwrap_or_else(|| (*track).clone());
                             rule.track = !track.track;
                             t.pending.insert(rule.key.clone(), rule);
+                            if track.is_web() {
+                                t.refresh_web_sort(cx);
+                            }
                             cx.notify();
                         });
                     }

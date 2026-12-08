@@ -1,6 +1,6 @@
-use super::{Classification, sorting::SORT_CHOICES};
+use super::{Classification, sorting::sort_choices};
 use gpui_kit::{div, prelude::*};
-use patina_activity_model::{text, views::preferences::ClassificationAppSort};
+use patina_activity_model::text;
 use quietpro::{Dropdown, Icon, Palette};
 use std::rc::Rc;
 
@@ -39,36 +39,31 @@ impl Classification {
             },
         )
         .icon(Icon::Funnel, category != 0);
+        let web = self.web;
+        let sort = self.client.navigation.get().classification_sort(web);
+        let view = cx.weak_entity();
+        let sort_menu = Dropdown::new(
+            if web { "web-sort" } else { "app-sort" },
+            tr(if web {
+                "mapping.webSort"
+            } else {
+                "mapping.appSort"
+            }),
+            sort_choices(web).map(|(value, key)| (value, tr(key))),
+            sort,
+            colors,
+            move |value, _, cx| {
+                let _ = view.update(cx, |t, cx| t.select_sort(web, value, cx));
+            },
+        )
+        .icon(Icon::ArrowDownWideNarrow, false)
+        .with_tooltip();
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_0()
-            .child(if self.web {
-                filter
-            } else {
-                filter.with_tooltip()
-            })
-            .when(!self.web, |row| {
-                let sort = self.client.navigation.get().classification_app_sort;
-                let view = cx.weak_entity();
-                row.child(
-                    Dropdown::new(
-                        "app-sort",
-                        tr("mapping.appSort"),
-                        SORT_CHOICES.map(|(value, key)| (value, tr(key))),
-                        sort,
-                        colors,
-                        move |value, _, cx| {
-                            let _ = view.update(cx, |t, cx| t.select_app_sort(value, cx));
-                        },
-                    )
-                    .icon(
-                        Icon::ArrowDownWideNarrow,
-                        sort != ClassificationAppSort::DisplayName,
-                    )
-                    .with_tooltip(),
-                )
-            })
+            .child(filter.with_tooltip())
+            .child(sort_menu)
     }
 }

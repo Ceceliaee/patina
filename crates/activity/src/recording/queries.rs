@@ -72,10 +72,21 @@ impl ActivityQueries {
         &self,
         last_sample: Option<i64>,
     ) -> Result<
-        std::collections::BTreeMap<String, patina_activity_model::ClassificationAppUsage>,
+        std::collections::BTreeMap<String, patina_activity_model::ClassificationUsage>,
         String,
     > {
         super::classification_usage::load(&self.pool, unix_timestamp_millis_i64(), last_sample)
+            .await
+    }
+
+    pub async fn classification_web_usage(
+        &self,
+        owners: std::collections::BTreeMap<String, String>,
+    ) -> Result<
+        std::collections::BTreeMap<String, patina_activity_model::ClassificationUsage>,
+        String,
+    > {
+        super::classification_usage::load_web(&self.pool, unix_timestamp_millis_i64(), &owners)
             .await
     }
 

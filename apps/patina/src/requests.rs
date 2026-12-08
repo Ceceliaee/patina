@@ -85,6 +85,7 @@ impl Dispatch {
             | WindowRequest::HistoryMinimum(..)
             | WindowRequest::Rules
             | WindowRequest::ClassificationAppUsage
+            | WindowRequest::ClassificationWebUsage(_)
             | WindowRequest::ClassificationMode(_)
             | WindowRequest::DeleteApplication(..)
             | WindowRequest::DeleteWebsite(..)
@@ -212,12 +213,17 @@ impl DesktopRequests {
             ),
             WindowRequest::ClassificationAppUsage => {
                 let last = self.recording.last_successful_sample_ms();
-                Reply::ClassificationAppUsage(
+                Reply::ClassificationUsage(
                     self.queries
                         .run(|q| async move { q.classification_app_usage(last).await })
                         .await?,
                 )
             }
+            WindowRequest::ClassificationWebUsage(owners) => Reply::ClassificationUsage(
+                self.queries
+                    .run(|q| async move { q.classification_web_usage(owners).await })
+                    .await?,
+            ),
             WindowRequest::ClassificationMode(web) => {
                 self.classification
                     .remember_classification_mode(web)

@@ -6,7 +6,7 @@ use patina_desktop_protocol::{
 
 use crate::windows::AppWindows;
 use gpui_kit::{QuitMode, WindowingRequest};
-use patina_activity_model::{CurrentActivity, Locale, views::preferences::ClassificationAppSort};
+use patina_activity_model::{CurrentActivity, Locale, views::preferences::ClassificationSort};
 use patina_desktop_protocol::{FromReply, MAX_PENDING, RequestError};
 use std::{
     cell::{Cell, RefCell},
@@ -281,11 +281,14 @@ impl Client {
             ..self.navigation.get()
         });
     }
-    pub(crate) fn set_classification_app_sort(&self, sort: ClassificationAppSort) {
-        self.remember_navigation(MainNavigation {
-            classification_app_sort: sort,
-            ..self.navigation.get()
-        });
+    pub(crate) fn set_classification_sort(&self, web: bool, sort: ClassificationSort) {
+        let mut navigation = self.navigation.get();
+        if web {
+            navigation.classification_web_sort = sort;
+        } else {
+            navigation.classification_app_sort = sort;
+        }
+        self.remember_navigation(navigation);
     }
     pub(crate) fn close_main(&self, window: &mut gpui_kit::Window) {
         let _ = self.tx.send(FromWindow::MainClosed);

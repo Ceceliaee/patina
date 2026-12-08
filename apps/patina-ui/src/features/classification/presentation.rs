@@ -206,6 +206,7 @@ impl Classification {
                         }
                         this.cache.version = Some(stamp);
                         this.cache.rules = Some(Rc::new(rules));
+                        this.web_sorting = Default::default();
                         this.error = false;
                         this.prepare_panel(cx);
                     }
@@ -224,7 +225,7 @@ impl Classification {
         let Some(rules) = self.cache.rules.clone() else {
             return;
         };
-        if !self.cache.web && !self.prepare_app_sort(cx) {
+        if !self.prepare_sort(&rules, cx) {
             return;
         }
         let renderer = cx.svg_renderer();
@@ -246,12 +247,9 @@ impl Classification {
                 self.present_web(rules, None, cx);
                 return;
             }
-            let mut cards = rules.websites.cards();
-            let locale = self.client.locale.get();
-            cards.sort_by(|a, b| {
-                super::category_manager::compare_names(locale, &a.name, &b.name)
-                    .then(a.domain.cmp(&b.domain))
-            });
+            let mut cards = self.panel_websites(&rules);
+            self.web_sorting
+                .sort_websites(&mut cards, self.client.locale.get());
             let visible = cards
                 .iter()
                 .filter(|site| {
@@ -287,7 +285,7 @@ impl Classification {
                 .collect();
             let locale = self.client.locale.get();
             {
-                let compare = self.sorting.comparator(locale, &rules.app_links);
+                let compare = self.app_sorting.comparator(locale, &rules.app_links);
                 ordered.sort_by(|a, b| compare((&a.name, &a.exe), (&b.name, &b.exe)));
             }
             let first_screen = ordered

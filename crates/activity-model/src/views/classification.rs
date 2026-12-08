@@ -2,7 +2,7 @@ use super::website_rules::WebsiteRuleDraft;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ClassificationAppUsage {
+pub struct ClassificationUsage {
     pub last_used_ms: Option<i64>,
     /// Bit zero is the oldest of the last 30 local calendar days, bit 29 is today.
     pub active_days_mask: u32,

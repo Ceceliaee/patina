@@ -115,7 +115,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
     assert!(request(R::ResumeAfterUpdate(Some("unexpected".into()))).is_err());
     use patina_activity_model::views::preferences::{
-        ClassificationAppSort, MainNavigation, MainSection,
+        ClassificationSort, MainNavigation, MainSection,
     };
     let navigation = patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
     assert!(!rt.block_on(navigation.automatic_updates())?);
@@ -145,17 +145,31 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
             .hourly_by_category
     );
     assert_eq!(rt.block_on(navigation.history_modes(None))?.0, [1, 2]);
+    rt.block_on(sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES('__ui_classification_app_sort','\"ProgramName\"')").execute(&pool))?;
+    let legacy = rt.block_on(navigation.main_navigation())?;
+    assert_eq!(
+        legacy.classification_app_sort,
+        ClassificationSort::Identifier
+    );
+    assert_eq!(
+        legacy.classification_web_sort,
+        ClassificationSort::DisplayName
+    );
+    assert_eq!(legacy.data_period, patina_activity_model::DayPeriod::All);
     let history = MainNavigation {
         section: MainSection::History,
         data_view: patina_activity_model::views::preferences::DataView::Detail,
         data_kind: patina_activity_model::SeriesKind::Web,
+        data_period: patina_activity_model::DayPeriod::Evening,
         sidebar_labels: true,
         hourly_by_category: true,
-        classification_app_sort: ClassificationAppSort::TotalUsage,
+        classification_app_sort: ClassificationSort::TotalUsage,
+        classification_web_sort: ClassificationSort::Identifier,
     };
     let titles = MainNavigation {
         data_view: patina_activity_model::views::preferences::DataView::Titles,
-        classification_app_sort: ClassificationAppSort::RecentlyUsed,
+        classification_app_sort: ClassificationSort::RecentlyUsed,
+        classification_web_sort: ClassificationSort::ActiveDays,
         ..history
     };
     rt.block_on(navigation.save_main_navigation(titles))?;
@@ -176,7 +190,7 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     );
     assert!(response!(request(R::ResumeAfterUpdate(None))?, Text).is_none());
     rt.block_on(
-        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_sidebar_labels','__ui_classification_app_sort')")
+        sqlx::query("UPDATE settings SET value='obsolete' WHERE key IN ('__ui_main_section','__ui_data_kind','__ui_data_period','__ui_sidebar_labels','__ui_classification_app_sort','__ui_classification_web_sort')")
             .execute(&pool),
     )?;
     assert_eq!(

@@ -262,8 +262,9 @@ async fn write_main_navigation(
 ) -> Result<(), String> {
     sqlx::query(
         "INSERT INTO settings(key,value) VALUES('__ui_main_section',?),('__ui_data_detailed',?),
-            ('__ui_data_kind',?),('__ui_sidebar_labels',?),('hourly_activity_chart_mode',?),
-            ('__ui_classification_app_sort',?)
+            ('__ui_data_kind',?),('__ui_data_period',?),('__ui_sidebar_labels',?),('hourly_activity_chart_mode',?),
+            ('__ui_classification_app_sort',?),
+            ('__ui_classification_web_sort',?)
          ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
     )
     .bind(serde_json::to_string(&navigation.section).map_err(|e| e.to_string())?)
@@ -273,6 +274,7 @@ async fn write_main_navigation(
         patina_activity_model::views::preferences::DataView::Titles => "titles",
     })
     .bind(serde_json::to_string(&navigation.data_kind).map_err(|e| e.to_string())?)
+    .bind(serde_json::to_string(&navigation.data_period).map_err(|e| e.to_string())?)
     .bind(if navigation.sidebar_labels { "1" } else { "0" })
     .bind(if navigation.hourly_by_category {
         "category"
@@ -280,6 +282,7 @@ async fn write_main_navigation(
         "total"
     })
     .bind(serde_json::to_string(&navigation.classification_app_sort).map_err(|e| e.to_string())?)
+    .bind(serde_json::to_string(&navigation.classification_web_sort).map_err(|e| e.to_string())?)
     .execute(conn)
     .await
     .map_err(|e| e.to_string())?;
@@ -382,41 +385,41 @@ impl Preferences {
             .await
             .map_err(|e| e.to_string())?;
         }
-        let (saved, data_view, data_kind, sidebar_labels, hourly_by_category, app_sort): (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            bool,
-            bool,
-            Option<String>,
-        ) = sqlx::query_as(
-            "SELECT (SELECT value FROM settings WHERE key='__ui_main_section'),
-                    (SELECT value FROM settings WHERE key='__ui_data_detailed'),
-                    (SELECT value FROM settings WHERE key='__ui_data_kind'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='__ui_sidebar_labels' AND value='1'),
-                    EXISTS(SELECT 1 FROM settings WHERE key='hourly_activity_chart_mode' AND value='category'),
-                    (SELECT value FROM settings WHERE key='__ui_classification_app_sort')",
+        let values: BTreeMap<String, String> = sqlx::query_as(
+            "SELECT key,value FROM settings WHERE key IN (
+                '__ui_main_section','__ui_data_detailed','__ui_data_kind','__ui_data_period','__ui_sidebar_labels',
+                'hourly_activity_chart_mode','__ui_classification_app_sort','__ui_classification_web_sort')",
         )
-        .fetch_one(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .collect();
+        let value = |key: &str| values.get(key).map(String::as_str);
+        let sort = |key: &str| {
+            value(key)
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default()
+        };
         let mut navigation = MainNavigation {
-            section: saved
-                .and_then(|page| serde_json::from_str(&page).ok())
+            section: value("__ui_main_section")
+                .and_then(|page| serde_json::from_str(page).ok())
                 .unwrap_or_default(),
-            data_view: match data_view.as_deref() {
+            data_view: match value("__ui_data_detailed") {
                 Some("1") => patina_activity_model::views::preferences::DataView::Detail,
                 Some("titles") => patina_activity_model::views::preferences::DataView::Titles,
                 _ => Default::default(),
             },
-            data_kind: data_kind
-                .and_then(|v| serde_json::from_str(&v).ok())
+            data_kind: value("__ui_data_kind")
+                .and_then(|v| serde_json::from_str(v).ok())
                 .unwrap_or_default(),
-            sidebar_labels,
-            hourly_by_category,
-            classification_app_sort: app_sort
-                .and_then(|value| serde_json::from_str(&value).ok())
+            data_period: value("__ui_data_period")
+                .and_then(|v| serde_json::from_str(v).ok())
                 .unwrap_or_default(),
+            sidebar_labels: value("__ui_sidebar_labels") == Some("1"),
+            hourly_by_category: value("hourly_activity_chart_mode") == Some("category"),
+            classification_app_sort: sort("__ui_classification_app_sort"),
+            classification_web_sort: sort("__ui_classification_web_sort"),
         };
         if let Some(section) = handoff.and_then(|page| {
             serde_json::from_value::<MainSection>(serde_json::Value::String(page)).ok()
