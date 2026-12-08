@@ -10,7 +10,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use patina_activity_model::{SeriesKind, Trends, text};
+use patina_activity_model::{DayPeriod, SeriesKind, Trends, text};
 use patina_desktop_protocol::MainNavigation;
 use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, page_title_row};
 use std::{
@@ -83,6 +83,63 @@ impl DataPage {
     fn displayed_view(&self) -> DataView {
         self.presented
             .unwrap_or(self.client.navigation.get().data_view)
+    }
+
+    fn period_picker(
+        &self,
+        colors: quietpro::Palette,
+        cx: &Context<Self>,
+    ) -> quietpro::Dropdown<DayPeriod> {
+        use quietpro::Icon;
+        let locale = self.client.locale.get();
+        let shown = match self.displayed_view() {
+            DataView::Titles => self.titles.frame.as_ref().map(|frame| frame.query.period),
+            _ => self.frame.as_ref().map(|frame| frame.request.period()),
+        }
+        .unwrap_or(self.client.navigation.get().data_period);
+        let view = cx.weak_entity();
+        let options = [
+            (DayPeriod::All, "data.period.all"),
+            (DayPeriod::Overnight, "data.period.overnight"),
+            (DayPeriod::Morning, "data.period.morning"),
+            (DayPeriod::Afternoon, "data.period.afternoon"),
+            (DayPeriod::Evening, "data.period.evening"),
+        ]
+        .map(|(period, key)| {
+            let (start, end) = period.hours();
+            (
+                period,
+                format!("{} · {start:02}:00–{end:02}:00", text(locale, key)),
+            )
+        });
+        quietpro::Dropdown::new(
+            "data-period",
+            text(locale, "data.period.label"),
+            options,
+            shown,
+            colors,
+            move |data_period, win, cx| {
+                let _ = view.update(cx, |page, cx| {
+                    let current = page.client.navigation.get();
+                    if current.data_period != data_period {
+                        page.close_range(false, win, cx);
+                        page.client.remember_navigation(MainNavigation {
+                            data_period,
+                            ..current
+                        });
+                        page.load_panel(false, cx);
+                    }
+                });
+            },
+        )
+        .icon_options(|period| match period {
+            DayPeriod::All => Icon::SunMoon,
+            DayPeriod::Overnight => Icon::MoonStar,
+            DayPeriod::Morning => Icon::Sunrise,
+            DayPeriod::Afternoon => Icon::Sunset,
+            DayPeriod::Evening => Icon::Moon,
+        })
+        .trigger_size(quietpro::ControlSize::Large)
     }
 
     fn select_titles(&mut self, cx: &mut Context<Self>) {
@@ -586,6 +643,7 @@ impl Render for DataPage {
         );
         page = page.child(
             page_title_row(tr("data.title"), quietpro::Icon::ChartSpline, colors)
+                .child(self.period_picker(colors, cx))
                 .child(view_switch),
         );
         if self.error {

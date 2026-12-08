@@ -22,27 +22,51 @@ pub fn local_day_range_at(timestamp_ms: i64) -> Result<(i64, i64), String> {
         .single()
         .ok_or("Invalid local timestamp")?;
     let date = local.date_naive();
-    let midnight = |date| {
-        first_valid_local_time(date, |value| {
-            chrono::Local
-                .from_local_datetime(&value)
-                .earliest()
-                .map(|value| value.timestamp_millis())
-        })
-    };
+    let midnight = |date| local_boundary(date, 0);
     Ok((
         midnight(date)?,
         midnight(date.succ_opt().ok_or("Local date overflow")?)?,
     ))
 }
 
+/// Resolve each wall-clock boundary independently, including days with offset changes.
+pub fn local_day_hours(day: (i64, i64), hours: (u32, u32)) -> Result<(i64, i64), String> {
+    use chrono::TimeZone;
+    if hours == (0, 24) {
+        return Ok(day);
+    }
+    let date = chrono::Local
+        .timestamp_millis_opt(day.0)
+        .single()
+        .ok_or("Invalid local timestamp")?
+        .date_naive();
+    let boundary = |hour| match hour {
+        0 => Ok(day.0),
+        24 => Ok(day.1),
+        _ => local_boundary(date, hour).map(|ms| ms.min(day.1)),
+    };
+    Ok((boundary(hours.0)?, boundary(hours.1)?))
+}
+
+fn local_boundary(date: chrono::NaiveDate, hour: u32) -> Result<i64, String> {
+    use chrono::TimeZone;
+    first_valid_local_time(
+        date.and_hms_opt(hour, 0, 0).ok_or("Invalid local hour")?,
+        |value| {
+            chrono::Local
+                .from_local_datetime(&value)
+                .earliest()
+                .map(|value| value.timestamp_millis())
+        },
+    )
+}
+
 fn first_valid_local_time(
-    date: chrono::NaiveDate,
+    start: chrono::NaiveDateTime,
     resolve: impl Fn(chrono::NaiveDateTime) -> Option<i64>,
 ) -> Result<i64, String> {
-    let midnight = date.and_hms_opt(0, 0, 0).ok_or("Local date overflow")?;
     let at = |seconds| {
-        midnight
+        start
             .checked_add_signed(chrono::Duration::seconds(seconds))
             .and_then(&resolve)
     };
@@ -91,12 +115,12 @@ mod tests {
         let midnight = date.and_hms_opt(0, 0, 0).unwrap();
         for gap_seconds in [0, 1800, 3600, 86400] {
             let first = midnight + chrono::Duration::seconds(gap_seconds);
-            let actual = first_valid_local_time(date, |value| {
+            let actual = first_valid_local_time(midnight, |value| {
                 (value >= first).then(|| value.and_utc().timestamp_millis())
             })
             .unwrap();
             assert_eq!(actual, first.and_utc().timestamp_millis());
         }
-        assert!(first_valid_local_time(date, |_| None).is_err());
+        assert!(first_valid_local_time(midnight, |_| None).is_err());
     }
 }

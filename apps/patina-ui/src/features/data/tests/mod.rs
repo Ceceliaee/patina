@@ -62,6 +62,142 @@ impl Render for PageWindow {
 }
 
 #[gpui_kit::test]
+fn day_period_icons_filter_both_charts_and_title_details_without_changing_dates(
+    cx: &mut TestAppContext,
+) {
+    use patina_activity_model::{DayPeriod, Locale};
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.locale.set(Locale::ZhCn);
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |win, cx| {
+            cx.new(|cx| super::DataPage::new(client.clone(), Default::default(), win, cx))
+        })
+        .unwrap()
+    });
+    let settle = |cx: &mut TestAppContext, expected| {
+        let mut dates = Vec::new();
+        for _ in 0..4 {
+            cx.run_until_parked();
+            for message in requests.try_iter() {
+                if let FromWindow::Request(id, request) = message {
+                    let reply = match *request {
+                        WindowRequest::Trends(range, _) => {
+                            assert_eq!(range.period, expected);
+                            dates.push(range.dates);
+                            trends("Editor")
+                        }
+                        WindowRequest::HistoryModes(None) => Reply::HistoryModes(([0; 2], true)),
+                        WindowRequest::Icons(_) => Reply::Icons(vec![]),
+                        _ => panic!("unexpected trend request"),
+                    };
+                    client.test_answer(id, reply);
+                }
+            }
+        }
+        dates
+    };
+    let original = settle(cx, DayPeriod::All);
+    assert_eq!(original.len(), 2);
+    assert_ne!(original[0], original[1]);
+    let tooltip = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.try_find("quietpro-text-tooltip")
+                .and_then(|tip| tip.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    cx.update_window(handle, |_, win, cx| win.hover("data-period", cx))
+        .unwrap();
+    assert_eq!(tooltip(cx), None);
+    click_and_settle(cx, handle, "data-period");
+    cx.update_window(handle, |_, win, cx| win.hover(("option", 1usize), cx))
+        .unwrap();
+    assert_eq!(tooltip(cx).as_deref(), Some("凌晨 · 00:00–06:00"));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        let trigger = win.find("data-period");
+        assert_eq!(trigger.value(), Some("全天 · 00:00–24:00"));
+        let bounds = trigger.bounds();
+        assert_eq!(bounds.size.width, bounds.size.height);
+        assert!(
+            bounds.right()
+                < win
+                    .within("data-view")
+                    .find(("segment", 0usize))
+                    .bounds()
+                    .left()
+        );
+        for (i, name) in [
+            "全天 · 00:00–24:00",
+            "凌晨 · 00:00–06:00",
+            "上午 · 06:00–12:00",
+            "下午 · 12:00–18:00",
+            "晚上 · 18:00–24:00",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let item = win.find(("option", i));
+            assert_eq!(item.label(), Some(*name));
+            assert_eq!(item.selected(), Some(i == 0));
+            assert_eq!(item.bounds().size.width, item.bounds().size.height);
+        }
+        win.press("end", cx);
+        win.render_frame(cx);
+        assert_eq!(win.find("option-hint").label(), Some("晚上 · 18:00–24:00"));
+        win.press("enter", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("option-hint").is_none());
+    })
+    .unwrap();
+    assert_eq!(settle(cx, DayPeriod::Evening), original);
+    assert_eq!(client.navigation.get().data_period, DayPeriod::Evening);
+    let switch = |cx: &mut TestAppContext, index: usize| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find("data-period").value(), Some("晚上 · 18:00–24:00"));
+            win.within("data-view").click(("segment", index), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    switch(cx, 1);
+    settle(cx, DayPeriod::Evening);
+    switch(cx, 2);
+    let (id, range) = requests
+        .try_iter()
+        .find_map(|m| match m {
+            FromWindow::Request(id, req) => match *req {
+                WindowRequest::TitleUsage(range) => Some((id, range)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(range.period, DayPeriod::Evening);
+    assert_ne!(range.dates, original[0]);
+    client.test_answer(id, title_usage::title_report(1));
+    settle(cx, DayPeriod::Evening);
+    click_and_settle(cx, handle, ("usage-title-toggle", 0usize));
+    let id = requests.try_iter().find_map(|m| match m {
+        FromWindow::Request(id, req) if matches!(*req, WindowRequest::TitleIntervals { range: r, .. } if r == range) => Some(id),
+        _ => None,
+    }).unwrap();
+    client.test_answer(id, Reply::TitleIntervals(vec![]));
+    cx.run_until_parked();
+    click_and_settle(cx, handle, "data-period");
+    click_and_settle(cx, handle, ("option", 0usize));
+    assert_eq!(client.navigation.get().data_period, DayPeriod::All);
+    assert!(requests.try_iter().any(|m| matches!(m, FromWindow::Request(_, req)
+        if matches!(*req, WindowRequest::TitleUsage(r) if r.period == DayPeriod::All && r.dates == range.dates))));
+}
+#[gpui_kit::test]
 fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for (start, enabled) in [

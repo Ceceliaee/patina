@@ -8,6 +8,51 @@ const MIN: i64 = 60_000;
 mod blocked;
 
 #[tokio::test]
+async fn day_period_clips_title_rankings_and_expanded_intervals() -> Result<(), Error> {
+    use patina_activity_model::{DataRange, DayPeriod};
+    let dir = tempfile::tempdir()?;
+    let db = open_database(&dir.path().join("period.db")).await?;
+    let q = ActivityQueries::new(db.clone());
+    let noon = time(12, 12, 0);
+    let midnight = time(13, 0, 0);
+    for split in [noon, midnight] {
+        let id = session(
+            &db,
+            "editor.exe",
+            "Editor",
+            split - 10 * MIN,
+            split + 20 * MIN,
+            "Notes",
+        )
+        .await?;
+        sample(&db, id, split - 10 * MIN, split + 20 * MIN, "Notes").await?;
+    }
+    for (period, start, end) in [
+        (DayPeriod::Morning, noon - 10 * MIN, noon),
+        (DayPeriod::Afternoon, noon, noon + 20 * MIN),
+        (DayPeriod::Evening, midnight - 10 * MIN, midnight),
+        (DayPeriod::Overnight, midnight, midnight + 20 * MIN),
+    ] {
+        let range = DataRange {
+            dates: Some((noon, midnight)),
+            period,
+        };
+        let report = q.title_usage(range, Locale::EnUs, None).await?;
+        assert_eq!(report.rows.len(), 1);
+        let row = &report.rows[0];
+        assert_eq!((row.duration, row.interval_count), (end - start, 1));
+        let details = q
+            .title_intervals(range, &row.app, &row.title, Locale::EnUs, None)
+            .await?;
+        assert_eq!(details.len(), 1);
+        assert_eq!(
+            (details[0].start, details[0].end, details[0].duration),
+            (start, end, end - start)
+        );
+    }
+    Ok(())
+}
+#[tokio::test]
 async fn persisted_continuity_groups_do_not_count_the_intervening_application() -> Result<(), Error>
 {
     let dir = tempfile::tempdir()?;

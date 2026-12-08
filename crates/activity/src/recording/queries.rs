@@ -92,31 +92,31 @@ impl ActivityQueries {
 
     pub async fn trends(
         &self,
-        range: Option<(i64, i64)>,
+        range: impl Into<patina_activity_model::DataRange>,
         kind: crate::SeriesKind,
         locale: Locale,
     ) -> Result<crate::Trends, String> {
-        analysis::load(self.pool.clone(), range, kind, locale).await
+        analysis::load(self.pool.clone(), range.into(), kind, locale).await
     }
 
     pub async fn title_usage(
         &self,
-        range: Option<(i64, i64)>,
+        range: impl Into<patina_activity_model::DataRange>,
         locale: Locale,
         last: Option<i64>,
     ) -> Result<crate::domain::window_titles::TitleReport, String> {
-        super::titles::load(self, range, locale, last).await
+        super::titles::load(self, range.into(), locale, last).await
     }
 
     pub async fn title_intervals(
         &self,
-        range: Option<(i64, i64)>,
+        range: impl Into<patina_activity_model::DataRange>,
         app: &str,
         title: &str,
         locale: Locale,
         last: Option<i64>,
     ) -> Result<Vec<crate::domain::window_titles::TitleInterval>, String> {
-        super::titles::intervals(self, range, app, title, locale, last).await
+        super::titles::intervals(self, range.into(), app, title, locale, last).await
     }
 
     pub async fn blocked_titles(

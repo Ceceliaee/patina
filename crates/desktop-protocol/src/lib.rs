@@ -76,10 +76,10 @@ pub enum WindowRequest {
         patina_activity_model::AppPreferences,
         patina_activity_model::AppPreferences,
     ),
-    Trends(Option<(i64, i64)>, patina_activity_model::SeriesKind),
-    TitleUsage(Option<(i64, i64)>),
+    Trends(model::DataRange, model::SeriesKind),
+    TitleUsage(model::DataRange),
     TitleIntervals {
-        range: Option<(i64, i64)>,
+        range: model::DataRange,
         app: String,
         title: String,
         last_sample: Option<i64>,

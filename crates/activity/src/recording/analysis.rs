@@ -6,13 +6,13 @@ use crate::data::{
     },
 };
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
-use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
+use crate::platform::clock::{local_day_hours, local_day_range_at, unix_timestamp_millis_i64};
 pub use patina_activity_model::views::analysis::{Series, SeriesKind, Trends};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) async fn load(
     pool: sqlx::SqlitePool,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     kind: SeriesKind,
     locale: crate::Locale,
 ) -> Result<Trends, String> {
@@ -25,7 +25,7 @@ pub(super) async fn load(
             .await
             .map_err(|e| e.to_string())?
     };
-    let (from, to) = match range {
+    let (from, to) = match range.dates {
         Some((a, b)) => (local_day_range_at(a)?.0, local_day_range_at(b)?.1.min(now)),
         None => (local_day_range_at(earliest.unwrap_or(now))?.0, now),
     };
@@ -33,11 +33,23 @@ pub(super) async fn load(
         return Err("invalid trend dates".into());
     }
     let mut days = Vec::new();
+    let mut windows = Vec::new();
+    let mut bounds = Vec::new();
     let mut day = from;
     while day < to {
+        let span = local_day_range_at(day)?;
+        let (start, end) = local_day_hours(span, range.period.hours())?;
         days.push(day);
-        day = local_day_range_at(day)?.1;
+        windows.push((start, end));
+        bounds.push(day);
+        bounds.extend(
+            [start, end]
+                .into_iter()
+                .filter(|&t| t > day && t < span.1 && t < to),
+        );
+        day = span.1;
     }
+    bounds.dedup();
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let mapping = load_classification_snapshot(&mut *tx).await?;
     let mut values = BTreeMap::<String, Series>::new();
@@ -47,6 +59,10 @@ pub(super) async fn load(
             return;
         }
         let index = days.partition_point(|d| *d <= start) - 1;
+        let (begin, end) = windows[index];
+        if start < begin || start >= end {
+            return;
+        }
         let series = values.entry(key.clone()).or_insert_with(|| Series {
             key,
             name,
@@ -125,7 +141,6 @@ pub(super) async fn load(
             appearance.insert(key.clone(), (fallback, custom, favicon));
             names.insert(key, name);
         }
-        let mut bounds = days.clone();
         bounds.push(to);
         for record in
             crate::data::web_range::aggregate_website_snapshot(&snapshot, &mapping, &bounds)
@@ -142,7 +157,7 @@ pub(super) async fn load(
             );
         }
     } else {
-        let records = load_range_in_tx(&mut tx, from, to, &days, now)
+        let records = load_range_in_tx(&mut tx, from, to, &bounds, now)
             .await?
             .records;
         tx.commit().await.map_err(|e| e.to_string())?;
@@ -166,13 +181,20 @@ pub(super) async fn load(
             let mut index = days.partition_point(|day| *day <= start) - 1;
             while start < end {
                 let next = days.get(index + 1).copied().unwrap_or(to).min(end);
-                *series.daily.entry(index).or_default() += next - start;
+                let (begin, stop) = windows[index];
+                let overlap = next.min(stop) - start.max(begin);
+                if overlap > 0 {
+                    *series.daily.entry(index).or_default() += overlap;
+                }
                 start = next;
                 index += 1;
             }
         }
     }
-    let mut series: Vec<_> = values.into_values().collect();
+    let mut series: Vec<_> = values
+        .into_values()
+        .filter(|s| !s.daily.is_empty())
+        .collect();
     for series in &mut series {
         if let Some((color, custom, favicon)) = appearance.remove(&series.key) {
             series.color = color;

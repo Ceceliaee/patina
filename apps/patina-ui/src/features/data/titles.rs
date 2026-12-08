@@ -2,7 +2,7 @@ use super::*;
 use crate::features::page_controls::title_details;
 use gpui_kit::base::{Popover, TestSupportExt};
 use patina_activity_model::{
-    Locale,
+    DataRange, DayPeriod, Locale,
     window_titles::{TitleInterval, TitleReport, TitleUsage},
 };
 use std::cell::Cell;
@@ -11,13 +11,17 @@ use std::cell::Cell;
 pub(super) struct TitleQuery {
     selection: range_picker::RangeSelection,
     dates: Option<(NaiveDate, NaiveDate)>,
+    pub(super) period: DayPeriod,
     includes_today: bool,
     locale: Locale,
     revision: u64,
 }
 impl TitleQuery {
-    fn range(self) -> Option<(i64, i64)> {
-        self.dates.and_then(|(a, b)| noon(a).zip(noon(b)))
+    fn range(self) -> DataRange {
+        DataRange {
+            dates: self.dates.and_then(|(a, b)| noon(a).zip(noon(b))),
+            period: self.period,
+        }
     }
 }
 
@@ -70,7 +74,7 @@ impl OpenTitle {
     }
 }
 pub(super) struct TitleFrame {
-    query: TitleQuery,
+    pub(super) query: TitleQuery,
     report: TitleReport,
     search_keys: Vec<(String, String)>,
 }
@@ -646,6 +650,7 @@ impl DataPage {
         TitleQuery {
             selection,
             dates,
+            period: self.client.navigation.get().data_period,
             includes_today: dates.is_none_or(|(_, end)| end >= day),
             locale: self.client.locale.get(),
             revision: self.client.activity_revision.get(),

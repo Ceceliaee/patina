@@ -5,13 +5,13 @@ use super::{
 use chrono::{Local, NaiveDate};
 use futures::{FutureExt, future::LocalBoxFuture};
 use gpui_kit::{App, Context};
-use patina_activity_model::{Locale, SeriesKind, Trends};
+use patina_activity_model::{DataRange, DayPeriod, Locale, SeriesKind, Trends};
 use patina_desktop_protocol::RequestError;
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Query {
-    range: Option<(i64, i64)>,
+    range: DataRange,
     kind: SeriesKind,
 }
 
@@ -25,12 +25,17 @@ pub(super) struct PanelRequest {
 }
 
 impl PanelRequest {
+    pub(super) fn period(&self) -> DayPeriod {
+        self.trend.range.period
+    }
+
     fn new(
         detailed: bool,
         selection: RangeSelection,
         year: Option<i32>,
         kind: SeriesKind,
         today: NaiveDate,
+        period: DayPeriod,
     ) -> Self {
         let range = selection
             .bounds(today)
@@ -40,9 +45,18 @@ impl PanelRequest {
             detailed,
             selection,
             year,
-            trend: Query { range, kind },
+            trend: Query {
+                range: DataRange {
+                    dates: range,
+                    period,
+                },
+                kind,
+            },
             heat: Query {
-                range: noon(start).zip(noon(end.min(today))),
+                range: DataRange {
+                    dates: noon(start).zip(noon(end.min(today))),
+                    period,
+                },
                 kind,
             },
         }
@@ -95,6 +109,7 @@ impl DataCache {
             None,
             SeriesKind::App,
             stamp.0,
+            client.navigation.get().data_period,
         );
         self.version = Some(stamp);
         self.first_overview = Some(FirstOverview {
@@ -204,7 +219,14 @@ impl DataPage {
             (SeriesKind::App, self.overview_year)
         };
         let selection = self.selected_range(view);
-        Some(PanelRequest::new(detailed, selection, year, kind, today))
+        Some(PanelRequest::new(
+            detailed,
+            selection,
+            year,
+            kind,
+            today,
+            self.client.navigation.get().data_period,
+        ))
     }
 
     pub(super) fn load_panel(&mut self, mut refresh: bool, cx: &mut Context<Self>) {

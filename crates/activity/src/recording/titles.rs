@@ -12,7 +12,7 @@ use crate::domain::{
     views::history::{merge_lane_fragments, LaneInterval},
     window_titles::{TitleInterval, TitleNames, TitleReport, TitleUsage},
 };
-use crate::platform::clock::{local_day_range_at, unix_timestamp_millis_i64};
+use crate::platform::clock::{local_day_hours, local_day_range_at, unix_timestamp_millis_i64};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) mod rules;
 
@@ -98,7 +98,7 @@ struct TitleSource<'a> {
 
 pub(super) async fn load(
     queries: &super::queries::ActivityQueries,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     locale: crate::Locale,
     last: Option<i64>,
 ) -> Result<TitleReport, String> {
@@ -142,7 +142,7 @@ pub(super) async fn load(
 
 pub(super) async fn intervals(
     queries: &super::queries::ActivityQueries,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     app: &str,
     title: &str,
     locale: crate::Locale,
@@ -176,10 +176,10 @@ pub(super) async fn intervals(
 
 async fn bounds(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     now: i64,
 ) -> Result<(i64, i64), String> {
-    let (a, b) = match range {
+    let (a, b) = match range.dates {
         Some(range) => range,
         None => {
             let first: Option<i64> = sqlx::query_scalar(
@@ -204,7 +204,7 @@ async fn bounds(
 
 async fn isolated_native_intervals(
     queries: &super::queries::ActivityQueries,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     app: &str,
     title: &str,
     last: Option<i64>,
@@ -285,7 +285,14 @@ async fn isolated_native_intervals(
         for (mut start, end) in matches {
             while start < end {
                 let day = local_day_range_at(start)?;
-                let stop = end.min(day.1);
+                let next = end.min(day.1);
+                let (begin, finish) = local_day_hours(day, range.period.hours())?;
+                let stop = next.min(finish);
+                start = start.max(begin);
+                if start >= stop {
+                    start = next;
+                    continue;
+                }
                 let key = (day.0, &row.exe_name);
                 if visits
                     .insert(
@@ -301,7 +308,7 @@ async fn isolated_native_intervals(
                 {
                     return Ok(None);
                 }
-                start = stop;
+                start = next;
             }
         }
     }
@@ -318,7 +325,7 @@ async fn isolated_native_intervals(
 
 async fn visit_runs(
     queries: &super::queries::ActivityQueries,
-    range: Option<(i64, i64)>,
+    range: patina_activity_model::DataRange,
     locale: crate::Locale,
     last: Option<i64>,
     owner: Option<&str>,
@@ -365,6 +372,7 @@ async fn visit_runs(
     let local = local.unwrap_or_default();
     let mut sources = HashMap::new();
     let mut day = (from, from);
+    let mut window = day;
     let mut groups = BTreeMap::new();
     for span in session_spans(&facts.sessions, from, to, live) {
         let row = &facts.sessions[span.value];
@@ -387,8 +395,15 @@ async fn visit_runs(
         while start < span.end_ms {
             if start < day.0 || start >= day.1 {
                 day = local_day_range_at(start)?;
+                window = local_day_hours(day, range.period.hours())?;
             }
-            let end = day.1.min(span.end_ms);
+            let next = day.1.min(span.end_ms);
+            let end = next.min(window.1);
+            start = start.max(window.0);
+            if start >= end {
+                start = next;
+                continue;
+            }
             let (_, lanes) = groups.entry((day.0, &row.exe_name)).or_insert_with(|| {
                 (
                     TitleSource {
@@ -408,7 +423,7 @@ async fn visit_runs(
                     lanes.entry(title.to_owned()).or_default().push((a, b));
                 }
             });
-            start = end;
+            start = next;
         }
     }
     for (source, lanes) in groups.into_values() {

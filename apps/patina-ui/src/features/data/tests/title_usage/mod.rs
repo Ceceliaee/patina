@@ -39,7 +39,7 @@ pub(super) fn title_report(count: usize) -> Reply {
 fn title_request(requests: &Receiver<FromWindow>) -> (u64, Option<(i64, i64)>) {
     let mut reads = requests.try_iter().filter_map(|message| match message {
         FromWindow::Request(id, request) => match *request {
-            WindowRequest::TitleUsage(range) => Some((id, range)),
+            WindowRequest::TitleUsage(range) => Some((id, range.dates)),
             _ => None,
         },
         _ => None,

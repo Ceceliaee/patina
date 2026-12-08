@@ -41,6 +41,7 @@ pub struct Dropdown<T: Copy + Eq + 'static> {
     colors: Palette,
     disabled: bool,
     icon: Option<(Icon, bool)>,
+    option_icon: Option<fn(T) -> Icon>,
     tooltip: bool,
     trigger_size: Option<ControlSize>,
     value_font_size: Pixels,
@@ -88,6 +89,7 @@ impl<T: Copy + Eq> Dropdown<T> {
             colors,
             disabled: false,
             icon: None,
+            option_icon: None,
             tooltip: false,
             trigger_size: None,
             value_font_size: px(12.),
@@ -107,6 +109,12 @@ impl<T: Copy + Eq> Dropdown<T> {
 
     pub fn icon(mut self, icon: Icon, active: bool) -> Self {
         self.icon = Some((icon, active));
+        self
+    }
+
+    pub fn icon_options(mut self, icon: fn(T) -> Icon) -> Self {
+        self.icon = Some((icon(self.selected), false));
+        self.option_icon = Some(icon);
         self
     }
 
@@ -222,6 +230,8 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
         let c = self.colors;
         let disabled = self.disabled || self.options.is_empty();
         let icon = self.icon;
+        let option_icon = self.option_icon;
+        let icon_only = option_icon.is_some();
         let width_for = |name: &SharedString| {
             let mut run = win.text_style().to_run(name.len());
             run.font.weight = self.value_font_weight;
@@ -231,17 +241,20 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 .ceil()
                 + px(2. * TRIGGER_INSET + super::LABEL_ARROW_GAP + ARROW_SIZE)
         };
-        let width = self
-            .virtual_width_sample
-            .as_ref()
-            .map(&width_for)
-            .unwrap_or_else(|| {
-                self.options
-                    .iter()
-                    .map(|(_, name)| width_for(name))
-                    .max()
-                    .unwrap_or_else(|| width_for(&value))
-            });
+        let width = if icon_only {
+            px(42.)
+        } else {
+            self.virtual_width_sample
+                .as_ref()
+                .map(&width_for)
+                .unwrap_or_else(|| {
+                    self.options
+                        .iter()
+                        .map(|(_, name)| width_for(name))
+                        .max()
+                        .unwrap_or_else(|| width_for(&value))
+                })
+        };
         let open = active.is_some();
         let trigger_height = self
             .trigger_size
@@ -291,6 +304,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     }
                 })
             });
+        let keyboard_focus = focus.is_focused(win) && win.last_input_was_keyboard();
         let face = if let Some((icon, filtered)) = icon {
             face.justify_center()
                 .text_color(if open || filtered {
@@ -306,8 +320,10 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     div()
                         .absolute()
                         .inset_0()
-                        .text_color(if focus.is_focused(win) && win.last_input_was_keyboard() {
+                        .text_color(if keyboard_focus {
                             c.secondary
+                        } else if icon_only {
+                            c.border
                         } else {
                             transparent_black().into()
                         })
@@ -321,13 +337,11 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 })
                 .px(px(TRIGGER_INSET))
                 .gap(px(super::LABEL_ARROW_GAP))
-                .text_color(
-                    if !disabled && focus.is_focused(win) && win.last_input_was_keyboard() {
-                        c.secondary
-                    } else {
-                        c.border
-                    },
-                )
+                .text_color(if !disabled && keyboard_focus {
+                    c.secondary
+                } else {
+                    c.border
+                })
                 .child(continuous_corner_layer(px(FRAME_RADIUS), px(0.)))
                 .child(layer(FRAME_RADIUS, 1., c.panel))
                 .child(
@@ -444,6 +458,29 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 }
             })
             .child(face);
+        if let Some(i) = active
+            && icon_only
+            && keyboard_focus
+        {
+            let hint = options[i].1.clone();
+            root = root.child(
+                deferred(
+                    Positioner::side(bounds)
+                        .placement(Placement::Left)
+                        .offset(px(8.))
+                        .margin(px(4.))
+                        .child(
+                            crate::tooltip_surface(c)
+                                .id("option-hint")
+                                .test_support()
+                                .role(Role::Tooltip)
+                                .aria_label(hint.clone())
+                                .child(hint),
+                        ),
+                )
+                .with_priority(POPUP_PRIORITY),
+            );
+        }
         if let Some(active) = active {
             let menu = div()
                 .id("options")
@@ -474,6 +511,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             let hover_fill = c.panel.blend(c.secondary.opacity(0.03));
             let selected_ink = self.selected_option_color;
             let option_font_size = self.option_font_size;
+            let row_height = if icon_only { 32. } else { 28. };
             let count = options.len();
             let render_row = move |i: usize| {
                 let name = &options[i].1;
@@ -489,7 +527,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     .when(i == active, |d| d.aria_active_descendant())
                     .relative()
                     .flex_none()
-                    .h(px(28.))
+                    .h(px(row_height))
                     .px(px(8.))
                     .flex()
                     .items_center()
@@ -503,19 +541,30 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     })
                     .when(!is_selected, |d| d.hover(move |d| d.text_color(hover_fill)))
                     .child(continuous_corner_layer(px(12.), px(0.)))
-                    .child(
-                        div()
-                            .text_color(if is_selected {
-                                selected_ink
-                            } else {
-                                c.secondary
-                            })
-                            .group_hover("dropdown-option", move |s| s.text_color(selected_ink))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(option_font_size)
-                            .whitespace_nowrap()
-                            .child(name.clone()),
-                    )
+                    .map(|row| {
+                        if let Some(icon) = option_icon {
+                            let row = row
+                                .justify_center()
+                                .child(glyph(icon(options[i].0), c.text).size(px(16.)));
+                            crate::with_text_tooltip(row, name.clone(), c)
+                        } else {
+                            row.child(
+                                div()
+                                    .text_color(if is_selected {
+                                        selected_ink
+                                    } else {
+                                        c.secondary
+                                    })
+                                    .group_hover("dropdown-option", move |s| {
+                                        s.text_color(selected_ink)
+                                    })
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(option_font_size)
+                                    .whitespace_nowrap()
+                                    .child(name.clone()),
+                            )
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
                     .on_a11y_action(AccessibleAction::Click, {
                         let pick = pick.clone();
@@ -526,7 +575,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         cx.stop_propagation();
                     })
             };
-            let height = px(28. * count.min(7) as f32)
+            let height = px(row_height * count.min(7) as f32)
                 .min((win.viewport_size().height - px(26.)).max(px(0.)));
             let list = match &state.read(cx).scroll {
                 OptionScroll::All(scroll) => div()
@@ -552,13 +601,15 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 deferred(
                     Positioner::side(bounds)
                         .placement(Placement::Bottom)
-                        .align(
-                            if icon.is_some() || self.trigger_width == TriggerWidth::SelectedValue {
-                                Align::End
-                            } else {
-                                Align::Start
-                            },
-                        )
+                        .align(if icon_only {
+                            Align::Center
+                        } else if icon.is_some()
+                            || self.trigger_width == TriggerWidth::SelectedValue
+                        {
+                            Align::End
+                        } else {
+                            Align::Start
+                        })
                         .offset(px(4.))
                         .margin(px(8.))
                         .occlude()
