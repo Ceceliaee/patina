@@ -91,6 +91,7 @@ pub struct Palette {
     pub scrollbar_thumb: Rgba,
     pub scrollbar_dragged: Rgba,
     pub success: Rgba,
+    pub participation: Rgba,
     pub warning: Rgba,
     pub danger: Rgba,
     pub disabled_text: Rgba,
@@ -141,6 +142,7 @@ impl Palette {
             scrollbar_thumb: mix(base, ink, if dark { 0.72 } else { 0.28 }),
             scrollbar_dragged: mix(base, ink, if dark { 0.56 } else { 0.44 }),
             success: p.semantic_colors.diff_added,
+            participation: p.semantic_colors.skill,
             danger: p.semantic_colors.diff_removed,
             warning: if dark {
                 mix(rgb(0xd29922), p.accent, 0.52)
@@ -177,6 +179,7 @@ impl From<WindowAppearance> for Palette {
             scrollbar_thumb: tone(0xbcbcbc, 0xa3a8af),
             scrollbar_dragged: tone(0x999999, 0x868b92),
             success: tone(0x2f7d49, 0x82ad8b),
+            participation: tone(0x3f74c2, 0x93a9c8),
             warning: tone(0x9a6700, 0xc19b5c),
             danger: tone(0xb53a3a, 0xc98383),
             disabled_text: tone(0xadadad, 0x6f7680),
@@ -197,12 +200,15 @@ mod tests {
         for dark in [false, true] {
             for (id, preset) in ThemePreset::options(dark) {
                 let palette = Palette::for_scheme(dark, id);
-                let [surface, ink, accent, success, danger, _] = preset.swatches();
+                let [surface, ink, accent, success, danger, skill] = preset.swatches();
                 assert_eq!(
                     (palette.canvas, palette.text, palette.accent),
                     (surface, ink, accent)
                 );
                 assert_eq!((palette.success, palette.danger), (success, danger));
+                if id != "default" {
+                    assert_eq!(palette.participation, skill);
+                }
             }
             assert_eq!(
                 Palette::for_scheme(dark, "unknown").panel,

@@ -4,6 +4,8 @@ pub enum CurrentActivity {
     Unavailable,
     Paused,
     Inactive,
-    Anonymous,
-    Application(String),
+    Recording {
+        app_name: Option<String>,
+        sustained: bool,
+    },
 }

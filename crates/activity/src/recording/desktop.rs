@@ -1,3 +1,4 @@
+use crate::domain::tracking::{ActiveSessionSnapshot, TrackingStatusSnapshot};
 use crate::{data, engine::tracking, platform};
 use data::repositories::app_settings::{commit_app_setting_mutations, AppSettingMutation};
 use futures_util::FutureExt;
@@ -93,6 +94,31 @@ impl TrackingHost for RecordingSignals {
 }
 
 pub use patina_activity_model::views::tracking::CurrentActivity;
+
+fn recording_activity(
+    status: &TrackingStatusSnapshot,
+    anonymous: bool,
+    session: Option<ActiveSessionSnapshot>,
+) -> CurrentActivity {
+    if !status.is_tracking_active {
+        return CurrentActivity::Inactive;
+    }
+    let app_name = if anonymous {
+        None
+    } else if let Some(session) = session {
+        Some(if session.app_name.is_empty() {
+            session.exe_name
+        } else {
+            session.app_name
+        })
+    } else {
+        return CurrentActivity::Waiting;
+    };
+    CurrentActivity::Recording {
+        app_name,
+        sustained: status.sustained_participation_active,
+    }
+}
 
 #[derive(Clone)]
 pub struct RecordingControl {
@@ -207,21 +233,11 @@ impl RecordingControl {
         if snapshot.probe_status != tracking::runtime_snapshot::TrackingRuntimeProbeStatus::Ok {
             return CurrentActivity::Unavailable;
         }
-        if !snapshot.status.is_tracking_active {
-            return CurrentActivity::Inactive;
-        }
-        if snapshot.anonymous {
-            return CurrentActivity::Anonymous;
-        }
-        snapshot
-            .active_session
-            .map_or(CurrentActivity::Waiting, |s| {
-                CurrentActivity::Application(if s.app_name.is_empty() {
-                    s.exe_name
-                } else {
-                    s.app_name
-                })
-            })
+        recording_activity(
+            &snapshot.status,
+            snapshot.anonymous,
+            snapshot.active_session,
+        )
     }
 
     pub fn set_paused(
@@ -360,6 +376,45 @@ impl Drop for Recorder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_activity_follows_participation_without_changing_sessions() {
+        let session = ActiveSessionSnapshot {
+            id: 1,
+            app_name: "Douyin".into(),
+            exe_name: "douyin.exe".into(),
+            start_time: 1,
+            continuity_group_start_time: 1,
+            closed_duration_ms: 0,
+        };
+        let mut status = TrackingStatusSnapshot {
+            is_tracking_active: true,
+            sustained_participation_eligible: true,
+            ..Default::default()
+        };
+        for active in [false, true, false] {
+            status.sustained_participation_active = active;
+            assert!(matches!(
+                recording_activity(&status, false, Some(session.clone())),
+                CurrentActivity::Recording { app_name: Some(name), sustained }
+                    if name == "Douyin" && sustained == active
+            ));
+            assert!(matches!(
+                recording_activity(&status, true, Some(session.clone())),
+                CurrentActivity::Recording { app_name: None, sustained } if sustained == active
+            ));
+        }
+        status.sustained_participation_active = true;
+        assert!(matches!(
+            recording_activity(&status, false, None),
+            CurrentActivity::Waiting
+        ));
+        status.is_tracking_active = false;
+        assert!(matches!(
+            recording_activity(&status, false, Some(session)),
+            CurrentActivity::Inactive
+        ));
+    }
 
     #[test]
     fn shutdown_seals_at_the_last_sample_and_rejects_later_pause_requests() {

@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "23";
+pub const WIRE_VERSION: &str = "25";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 

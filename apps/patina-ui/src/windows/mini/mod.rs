@@ -19,6 +19,7 @@ const HEADER_HEIGHT: f32 = 32.;
 enum StatusTone {
     Idle,
     Recording,
+    Sustained,
     Paused,
     Failed,
 }
@@ -26,7 +27,10 @@ enum StatusTone {
 impl StatusTone {
     fn for_activity(activity: &CurrentActivity) -> Self {
         match activity {
-            CurrentActivity::Application(_) | CurrentActivity::Anonymous => Self::Recording,
+            CurrentActivity::Recording {
+                sustained: true, ..
+            } => Self::Sustained,
+            CurrentActivity::Recording { .. } => Self::Recording,
             CurrentActivity::Paused => Self::Paused,
             CurrentActivity::Unavailable => Self::Failed,
             CurrentActivity::Waiting | CurrentActivity::Inactive => Self::Idle,
@@ -37,8 +41,19 @@ impl StatusTone {
         match self {
             Self::Idle => palette.secondary,
             Self::Recording => palette.success,
+            Self::Sustained => palette.participation,
             Self::Paused => palette.warning,
             Self::Failed => palette.danger,
+        }
+    }
+
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Idle => "miniWindow.idle",
+            Self::Recording => "miniWindow.tracking",
+            Self::Sustained => "miniWindow.sustainedTracking",
+            Self::Paused => "miniWindow.paused",
+            Self::Failed => "miniWindow.failed",
         }
     }
 }
@@ -345,12 +360,7 @@ impl Mini {
     }
 
     fn expand_button(&self, colors: Palette, cx: &Context<Self>) -> gpui_kit::base::Button {
-        let status = self.text(match self.tone {
-            StatusTone::Idle => "miniWindow.idle",
-            StatusTone::Recording => "miniWindow.tracking",
-            StatusTone::Paused => "miniWindow.paused",
-            StatusTone::Failed => "miniWindow.failed",
-        });
+        let status = self.text(self.tone.label_key());
         gpui_kit::base::Button::new("expand")
             .accessibility_label(format!("{} ･ {status}", self.text("miniWindow.open")))
             .size_full()
@@ -513,5 +523,33 @@ impl Render for Mini {
             .size_full()
             .child(panel)
             .child(self.drag_events(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CurrentActivity, Palette, StatusTone, rgb};
+
+    #[test]
+    fn sustained_recording_changes_the_marker_and_accessible_status() {
+        for (dark, blue) in [(false, 0x3f74c2), (true, 0x93a9c8)] {
+            let palette = Palette::for_scheme(dark, "default");
+            for sustained in [false, true, false] {
+                let tone = StatusTone::for_activity(&CurrentActivity::Recording {
+                    app_name: Some("Douyin".into()),
+                    sustained,
+                });
+                let (color, key) = if sustained {
+                    (rgb(blue), "miniWindow.sustainedTracking")
+                } else {
+                    (palette.success, "miniWindow.tracking")
+                };
+                assert_eq!(tone.color(palette), color);
+                assert_eq!(tone.label_key(), key);
+                for &locale in patina_i18n::Locale::ALL {
+                    assert!(patina_i18n::has_message(locale, key));
+                }
+            }
+        }
     }
 }

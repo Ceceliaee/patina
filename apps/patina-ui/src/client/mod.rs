@@ -602,7 +602,10 @@ mod tests {
             for revision in sequence.into_iter().chain(sequence) {
                 let activity = match revision {
                     1 => CurrentActivity::Paused,
-                    2 => CurrentActivity::Application("Editor".into()),
+                    2 => CurrentActivity::Recording {
+                        app_name: Some("Editor".into()),
+                        sustained: true,
+                    },
                     _ => CurrentActivity::Unavailable,
                 };
                 let accepted = client.apply_recording_change(revision, activity, revision == 1);
@@ -614,7 +617,15 @@ mod tests {
                 assert_eq!(client.paused(), newest == 1);
                 match (newest, client.current_activity()) {
                     (1, CurrentActivity::Paused) | (3, CurrentActivity::Unavailable) => {}
-                    (2, CurrentActivity::Application(name)) => assert_eq!(name, "Editor"),
+                    (
+                        2,
+                        CurrentActivity::Recording {
+                            app_name: Some(name),
+                            sustained: true,
+                        },
+                    ) => {
+                        assert_eq!(name, "Editor")
+                    }
                     _ => panic!("wrong activity for revision {newest}"),
                 }
             }
