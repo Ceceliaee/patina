@@ -14,7 +14,7 @@
   "accessibility.color.redChannel": "Red channel",
   "accessibility.color.saturationChannel": "Saturation",
   "accessibility.data.appTrendRange": "Select app trend range",
-  "accessibility.data.categoryTrendRange": "Select app category trend range",
+  "accessibility.data.categoryTrendRange": "Select category trend range",
   "accessibility.data.earlierRange": "Switch to earlier range",
   "accessibility.data.heatmapCell": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"dateKey"},", ",{"$op":"arg","name":"summary"},""]}},
   "accessibility.data.heatmapRange": "Select heatmap range",

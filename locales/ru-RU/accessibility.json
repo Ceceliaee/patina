@@ -14,7 +14,7 @@
   "accessibility.color.redChannel": "Красный канал",
   "accessibility.color.saturationChannel": "Насыщенность",
   "accessibility.data.appTrendRange": "Выбрать период динамики приложений",
-  "accessibility.data.categoryTrendRange": "Выбрать период динамики категорий приложений",
+  "accessibility.data.categoryTrendRange": "Выбрать период динамики категорий",
   "accessibility.data.earlierRange": "Перейти к предыдущему периоду",
   "accessibility.data.heatmapCell": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"dateKey"},", ",{"$op":"arg","name":"summary"},""]}},
   "accessibility.data.heatmapRange": "Выбрать период тепловой карты",

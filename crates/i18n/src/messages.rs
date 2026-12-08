@@ -166,6 +166,12 @@ pub fn data_not_started(locale: Locale) -> String { super::format_text(locale, "
 pub fn data_overview(locale: Locale) -> String { super::format_text(locale, "data.overview", &[]) }
 pub fn data_past_seven_days(locale: Locale) -> String { super::format_text(locale, "data.pastSevenDays", &[]) }
 pub fn data_past_thirty_days(locale: Locale) -> String { super::format_text(locale, "data.pastThirtyDays", &[]) }
+pub fn data_period_afternoon(locale: Locale) -> String { super::format_text(locale, "data.period.afternoon", &[]) }
+pub fn data_period_all(locale: Locale) -> String { super::format_text(locale, "data.period.all", &[]) }
+pub fn data_period_evening(locale: Locale) -> String { super::format_text(locale, "data.period.evening", &[]) }
+pub fn data_period_label(locale: Locale) -> String { super::format_text(locale, "data.period.label", &[]) }
+pub fn data_period_morning(locale: Locale) -> String { super::format_text(locale, "data.period.morning", &[]) }
+pub fn data_period_overnight(locale: Locale) -> String { super::format_text(locale, "data.period.overnight", &[]) }
 pub fn data_pick_date(locale: Locale) -> String { super::format_text(locale, "data.pickDate", &[]) }
 pub fn data_pick_end_date(locale: Locale) -> String { super::format_text(locale, "data.pickEndDate", &[]) }
 pub fn data_pick_start_date(locale: Locale) -> String { super::format_text(locale, "data.pickStartDate", &[]) }
@@ -405,6 +411,7 @@ pub fn mapping_rename_category_title(locale: Locale) -> String { super::format_t
 pub fn mapping_restore_default_color(locale: Locale) -> String { super::format_text(locale, "mapping.restoreDefaultColor", &[]) }
 pub fn mapping_search_no_results(locale: Locale) -> String { super::format_text(locale, "mapping.searchNoResults", &[]) }
 pub fn mapping_sort_display_name(locale: Locale) -> String { super::format_text(locale, "mapping.sortDisplayName", &[]) }
+pub fn mapping_sort_domain(locale: Locale) -> String { super::format_text(locale, "mapping.sortDomain", &[]) }
 pub fn mapping_sort_program_name(locale: Locale) -> String { super::format_text(locale, "mapping.sortProgramName", &[]) }
 pub fn mapping_sort_recently_used(locale: Locale) -> String { super::format_text(locale, "mapping.sortRecentlyUsed", &[]) }
 pub fn mapping_sort_total_usage(locale: Locale) -> String { super::format_text(locale, "mapping.sortTotalUsage", &[]) }
@@ -416,6 +423,7 @@ pub fn mapping_web_empty_state(locale: Locale) -> String { super::format_text(lo
 pub fn mapping_web_independent(locale: Locale) -> String { super::format_text(locale, "mapping.webIndependent", &[]) }
 pub fn mapping_web_links(locale: Locale) -> String { super::format_text(locale, "mapping.webLinks", &[]) }
 pub fn mapping_web_search_placeholder(locale: Locale) -> String { super::format_text(locale, "mapping.webSearchPlaceholder", &[]) }
+pub fn mapping_web_sort(locale: Locale) -> String { super::format_text(locale, "mapping.webSort", &[]) }
 pub fn mini_window_activity(locale: Locale) -> String { super::format_text(locale, "miniWindow.activity", &[]) }
 pub fn mini_window_failed(locale: Locale) -> String { super::format_text(locale, "miniWindow.failed", &[]) }
 pub fn mini_window_hold(locale: Locale) -> String { super::format_text(locale, "miniWindow.hold", &[]) }
@@ -425,6 +433,7 @@ pub fn mini_window_open(locale: Locale) -> String { super::format_text(locale, "
 pub fn mini_window_paused(locale: Locale) -> String { super::format_text(locale, "miniWindow.paused", &[]) }
 pub fn mini_window_previous_page(locale: Locale) -> String { super::format_text(locale, "miniWindow.previousPage", &[]) }
 pub fn mini_window_recent_hour(locale: Locale) -> String { super::format_text(locale, "miniWindow.recentHour", &[]) }
+pub fn mini_window_sustained_tracking(locale: Locale) -> String { super::format_text(locale, "miniWindow.sustainedTracking", &[]) }
 pub fn mini_window_title(locale: Locale) -> String { super::format_text(locale, "miniWindow.title", &[]) }
 pub fn mini_window_tracking(locale: Locale) -> String { super::format_text(locale, "miniWindow.tracking", &[]) }
 pub fn native_category_ai(locale: Locale) -> String { super::format_text(locale, "native.category.ai", &[]) }
