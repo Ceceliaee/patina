@@ -12,15 +12,23 @@
 
 ## [Unreleased]
 
-Release: 待定。
-App note: 待定。
-App note en: TBD.
+Release: 网页用时现在优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页新增五种网页排序方式。迷你窗也能正确显示持续记录状态。
+App note: 网页用时现在优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页新增五种网页排序方式。迷你窗也能正确显示持续记录状态。
+App note en: Browsing time now counts toward each website’s category when available, while the browser’s total app time stays the same. You can filter the Data page by time of day and sort websites five ways on the Classification page. The mini window now correctly indicates when sustained tracking is active.
 
 ### Added
 
+- 「数据」页可按全天、凌晨、上午、下午或晚上筛选。展开菜单后，悬停或用键盘选中图标可查看具体时间。总览、详情和标题共用时段，各自保留日期范围。跨时段的活动只统计落在所选时段内的部分。Refs [#72](https://github.com/Ceceliaee/patina/issues/72)
+- 「分类 → 网页」可按显示名称、最近使用、活跃天数、累计用时或网站域名排序。活跃天数按最近 30 天统计，同一网站组的多个子域名在同一天只算一天。应用和网页分别记住上次的排序方式。
+
 ### Changed
 
+- 「今天」「历史」和「数据」的分类统计优先采用网站分类。网站未分类或无法确认网页属于哪次浏览器活动时，仍沿用浏览器的分类。应用排行保留浏览器的完整用时，桌面总时长不变。
+- 「分类」页的排序按钮在选定任一排序方式后都不再保留底色，展开菜单可查看当前选项。
+
 ### Fixed
+
+- 修复迷你窗在持续记录时指示条不变色的问题。使用默认配色时，普通追踪显示绿色，进入持续记录后变为蓝色。
 
 ### Removed
 
