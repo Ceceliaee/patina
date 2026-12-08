@@ -285,8 +285,9 @@ Commit reviewability rules:
 - Keep subjects focused and changes related unless the user requests one commit.
 
 Do not use issue-closing keywords such as `Closes`, `Fixes`, or `Resolves`
-unless the maintainer explicitly asks to close the issue. Reference related
-issues in a separate commit-body paragraph, never in the subject. Use a concise
+unless the maintainer explicitly asks to close the issue. Put
+[verified references](#73-reference-issues-without-closing-them) in a separate
+commit-body paragraph, never in the subject. Use a concise
 conventional subject, and do not rewrite pushed history to normalize older
 subjects. For example:
 
@@ -432,6 +433,16 @@ UI evidence and validation fields, then the Contributor Checklist. Use a reasone
 `N/A` for unaffected areas. Keep the description readable and lead with behavior.
 
 ### 7.3 Reference Issues Without Closing Them
+
+For each commit, PR, or changelog entry, look for corresponding issues and PRs.
+Read the original report or proposal and any scope decisions in the discussion.
+Compare the affected users or data, trigger, defaults, and expected outcome
+with the actual change. Check any acceptance criteria against the diff and tests.
+
+Include a reference for each confirmed match. If a request has several parts,
+identify the specific part delivered and attach the reference only to that result.
+Omit the reference if only the topic matches, a key requirement differs, or you
+cannot verify the connection. Recheck references copied from earlier work.
 
 Use:
 
@@ -885,7 +896,7 @@ commit 可审查性规则：
 - 除非用户要求合为一个 commit，否则保持标题聚焦、改动相关。
 
 除非维护者明确要求关闭 issue，否则不要使用 `Closes`、`Fixes` 或 `Resolves`
-等自动关闭关键词。相关 issue 引用放在 commit 正文的独立段落中，不放进标题。
+等自动关闭关键词。将[核实后的引用](#73-引用-issue但不要自动关闭)放在 commit 正文的独立段落中，不放进标题。
 标题使用简洁的规范格式；不要为了统一旧标题而重写已推送历史。例如：
 
 ```text
@@ -1020,6 +1031,14 @@ docs: document contribution and PR workflow
 `N/A`。正文先解释行为与风险，再补充必要实现细节。
 
 #### 7.3 引用 issue，但不要自动关闭
+
+撰写 commit、PR 或更新日志时，逐项查找对应的 issue 和 PR。阅读原始问题或提案，
+以及讨论中确认的范围，核对实际改动涉及的用户或数据、触发条件、默认行为和预期结果。
+有验收条件时，结合代码差异和测试逐项核对。
+
+确认一致的都要关联。一个提案包含多项独立诉求时，写明本次交付的是哪一项，
+只在对应结果处引用。仅主题相近、关键要求不同或无法核实时，省略引用。
+从已有记录沿用的编号也要重新核对。
 
 请使用：
 
