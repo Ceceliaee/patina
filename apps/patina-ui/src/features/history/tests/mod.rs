@@ -4,6 +4,7 @@ use crate::test_support::{
     fixtures::{answer_empty_today, history_day},
 };
 use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+use patina_activity_model::HistoryRecord;
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
 use std::sync::mpsc::Receiver;
 
@@ -109,6 +110,19 @@ fn switching_timeline_legends_shows_the_selected_names_and_colors(cx: &mut TestA
     data.categories = vec![("editor.exe".into(), 60_000)];
     data.colors.insert("editor.exe".into(), 0x2050b0);
     data.category_colors.insert("editor.exe".into(), 0xb05020);
+    data.records.push(HistoryRecord {
+        key: "editor.exe".into(),
+        name: "Editor alias".into(),
+        category: "Original".into(),
+        start: date,
+        end: date + 60_000,
+        group_duration: 60_000,
+        group_id: 0,
+        current: false,
+        titles: vec![],
+    });
+    data.category_segments
+        .insert(0, vec![(date, date + 60_000, "editor.exe".into())]);
     client.test_answer(id, Reply::History(data));
     for _ in 0..3 {
         cx.run_until_parked();
@@ -141,11 +155,13 @@ fn switching_timeline_legends_shows_the_selected_names_and_colors(cx: &mut TestA
             let colors = client.palette(win);
             let dark = client.dark(win);
             let expected = quietpro::activity_display_color(rgb, colors.canvas, dark);
-            let legends = history.update(cx, |view, cx| {
+            let timeline = history.update(cx, |view, cx| {
                 view.day_timeline(view.timeline_data(), colors, dark, cx)
-                    .legends
             });
-            assert_eq!(legends, [(label.into(), expected)]);
+            assert_eq!(timeline.legends, [(label.into(), expected)]);
+            assert_eq!(timeline.segments.len(), 1);
+            assert_eq!(timeline.segments[0].color, expected);
+            assert!(timeline.segments[0].description.starts_with(label));
             let header_action = win.find("timeline-mode").bounds().scale(win.scale_factor());
             let size = px(quietpro::LEGEND_DOT_SIZE).scale(win.scale_factor());
             assert!(win.painted_quads().iter().any(|quad| {

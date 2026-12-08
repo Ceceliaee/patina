@@ -270,6 +270,14 @@ impl ClassificationSnapshot {
             .map_or_else(|| normalize_category_id(id), String::as_str)
     }
 
+    pub fn has_web_categories(&self) -> bool {
+        self.web_sites.values().any(|rule| rule.category.is_some())
+            || self
+                .web_overrides
+                .values()
+                .any(|rule| rule.category.is_some())
+    }
+
     pub fn resolve_web_category(&self, normalized_domain: &str) -> ResolvedCategory {
         self.resolve_tracked_web_category(normalized_domain)
             .unwrap_or_else(|| self.resolve_category("other".to_string()))
@@ -428,7 +436,14 @@ impl ClassificationSnapshot {
         owner: &str,
         defaults: &std::collections::BTreeMap<String, String>,
     ) -> ResolvedCategory {
-        let mut c = self.category_for_owner(owner);
+        self.display_resolved_category(self.category_for_owner(owner), defaults)
+    }
+
+    pub fn display_resolved_category(
+        &self,
+        mut c: ResolvedCategory,
+        defaults: &std::collections::BTreeMap<String, String>,
+    ) -> ResolvedCategory {
         if SEEDED_CATEGORIES.contains(&c.id.as_str())
             && c.id != "ai"
             && !self.label_overrides.contains_key(&c.id)

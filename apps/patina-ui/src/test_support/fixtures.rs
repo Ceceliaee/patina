@@ -82,6 +82,7 @@ pub(crate) fn history_day(start: i64) -> HistoryDay {
         timeline_merge_gap_ms: 0,
         colors: Default::default(),
         category_colors: Default::default(),
+        category_segments: Default::default(),
         custom_colors: Default::default(),
         favicons: Default::default(),
         hours: [0; 24],

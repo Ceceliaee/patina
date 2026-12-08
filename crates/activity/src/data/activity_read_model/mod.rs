@@ -1,6 +1,8 @@
 mod catalog;
 mod hourly;
-pub(crate) use hourly::load_range_in_tx;
+mod web_categories;
+pub(crate) use hourly::{load_range_in_tx, load_range_with_web_in_tx};
+pub(crate) use web_categories::WebCategories;
 
 #[cfg(test)]
 mod contention_tests;
@@ -90,6 +92,7 @@ fn aggregate_records_into_boundaries(
         while remaining_ms > 0 {
             let chunk_ms = remaining_ms.min(bucket_duration_ms);
             result.push(ActivityAggregateRecordDto {
+                web_category: None,
                 anonymous,
                 app_name: app_name.clone(),
                 exe_name: exe_name.clone(),
@@ -394,6 +397,7 @@ mod tests {
     fn page_shaped_boundaries_reduce_records_without_changing_duration() {
         let records = vec![
             ActivityAggregateRecordDto {
+                web_category: None,
                 app_name: "Code".into(),
                 anonymous: false,
                 exe_name: "code.exe".into(),
@@ -401,6 +405,7 @@ mod tests {
                 end_time: 10,
             },
             ActivityAggregateRecordDto {
+                web_category: None,
                 app_name: "Code".into(),
                 anonymous: false,
                 exe_name: "code.exe".into(),
@@ -417,6 +422,7 @@ mod tests {
     fn page_shaped_boundaries_preserve_overlapping_duration_without_crossing_the_bucket() {
         let records = vec![
             ActivityAggregateRecordDto {
+                web_category: None,
                 app_name: "App".into(),
                 anonymous: false,
                 exe_name: "app.exe".into(),
@@ -424,6 +430,7 @@ mod tests {
                 end_time: HOUR_MS,
             },
             ActivityAggregateRecordDto {
+                web_category: None,
                 app_name: "App".into(),
                 anonymous: false,
                 exe_name: "app.exe".into(),
@@ -453,6 +460,7 @@ mod tests {
         let records =
             [(-20, 100), (10, 50), (100, 120), (40, 40), (60, 20)].map(|(start_time, end_time)| {
                 ActivityAggregateRecordDto {
+                    web_category: None,
                     app_name: "Editor".into(),
                     anonymous: false,
                     exe_name: "editor.exe".into(),

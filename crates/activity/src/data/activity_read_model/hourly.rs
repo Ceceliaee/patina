@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityAggregateRecordDto {
+    #[serde(skip)]
+    pub(crate) web_category:
+        Option<std::sync::Arc<crate::domain::classification::ResolvedCategory>>,
     pub anonymous: bool,
     pub app_name: String,
     pub exe_name: String,
@@ -73,6 +76,7 @@ const FACT_CANDIDATES_SQL: &str =
 
 #[derive(Clone, Debug)]
 struct CandidateValue {
+    native_id: Option<i64>,
     anonymous: bool,
     app_name: String,
     exe_name: String,
@@ -529,6 +533,25 @@ pub(crate) async fn load_range_in_tx(
     bucket_boundaries_ms: &[i64],
     sampled_at_ms: i64,
 ) -> Result<ActivityAggregateRangeDto, String> {
+    load_range_with_web_in_tx(
+        tx,
+        start_ms,
+        end_ms,
+        bucket_boundaries_ms,
+        sampled_at_ms,
+        &super::WebCategories::default(),
+    )
+    .await
+}
+
+pub(crate) async fn load_range_with_web_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    start_ms: i64,
+    end_ms: i64,
+    bucket_boundaries_ms: &[i64],
+    sampled_at_ms: i64,
+    web: &super::WebCategories,
+) -> Result<ActivityAggregateRangeDto, String> {
     let state_result = sqlx::query(
         "SELECT state, schema_version, algorithm_version, timezone_fingerprint,
                 coverage_start_ms, coverage_end_ms,
@@ -637,6 +660,13 @@ pub(crate) async fn load_range_in_tx(
             }
         }
     }
+    // Hourly totals have no session identity or exact position within the hour.
+    if ready {
+        fact_intervals.extend(web.ranges().map(|(a, b)| Interval {
+            start_ms: floor_to_hour(a),
+            end_ms: ceil_to_hour(b),
+        }));
+    }
     let mut fact_intervals = merge_intervals(fact_intervals, start_ms, end_ms);
 
     let mut projection_unavailable = false;
@@ -678,6 +708,7 @@ pub(crate) async fn load_range_in_tx(
         }
         let duration_ms: i64 = row.get("effective_duration_ms");
         records.push(ActivityAggregateRecordDto {
+            web_category: None,
             anonymous: row.get::<String, _>("app_key") == ANONYMOUS_APP_KEY,
             app_name: row.get("display_app_name"),
             exe_name: if row.get::<String, _>("app_key") == ANONYMOUS_APP_KEY {
@@ -691,6 +722,17 @@ pub(crate) async fn load_range_in_tx(
         projection_row_count += 1;
     }
 
+    // Batch linked hours across empty gaps, but never read over a retained bucket.
+    if !web.is_empty() {
+        fact_intervals.dedup_by(|next, previous| {
+            let i = records.partition_point(|r| r.start_time < previous.end_ms);
+            if records.get(i).is_some_and(|r| r.start_time < next.start_ms) {
+                return false;
+            }
+            previous.end_ms = next.end_ms;
+            true
+        });
+    }
     let mut fact_row_count = 0;
     for interval in &fact_intervals {
         let candidates =
@@ -702,13 +744,21 @@ pub(crate) async fn load_range_in_tx(
             if clipped_end <= clipped_start {
                 continue;
             }
-            records.push(ActivityAggregateRecordDto {
-                anonymous: range.value.anonymous,
-                app_name: range.value.app_name,
-                exe_name: range.value.exe_name,
-                start_time: clipped_start,
-                end_time: clipped_end,
-            });
+            web.visit(
+                range.value.native_id,
+                clipped_start,
+                clipped_end,
+                |start_time, end_time, category| {
+                    records.push(ActivityAggregateRecordDto {
+                        web_category: category.cloned(),
+                        anonymous: range.value.anonymous,
+                        app_name: range.value.app_name.clone(),
+                        exe_name: range.value.exe_name.clone(),
+                        start_time,
+                        end_time,
+                    });
+                },
+            );
             fact_row_count += 1;
         }
     }
@@ -793,6 +843,7 @@ async fn load_fact_candidates(
             end_ms: row.get("end_ms"),
             capacity_end_ms: row.get("capacity_end_ms"),
             value: CandidateValue {
+                native_id: (origin == ActivityOrigin::Native).then(|| row.get("record_id")),
                 anonymous: false,
                 app_name,
                 exe_name,
@@ -818,6 +869,7 @@ async fn load_fact_candidates(
             end_ms: row.get("end_time"),
             capacity_end_ms: None,
             value: CandidateValue {
+                native_id: None,
                 anonymous: true,
                 app_name: String::new(),
                 exe_name: String::new(),
@@ -850,8 +902,8 @@ fn merge_intervals(mut intervals: Vec<Interval>, start_ms: i64, end_ms: i64) -> 
 
 fn overlaps_any(intervals: &[Interval], start_ms: i64, end_ms: i64) -> bool {
     intervals
-        .iter()
-        .any(|interval| interval.start_ms < end_ms && interval.end_ms > start_ms)
+        .get(intervals.partition_point(|i| i.end_ms <= start_ms))
+        .is_some_and(|i| i.start_ms < end_ms)
 }
 
 async fn current_revision(tx: &mut Transaction<'_, Sqlite>) -> Result<i64, String> {

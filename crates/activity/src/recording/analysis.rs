@@ -1,5 +1,5 @@
 use crate::data::{
-    activity_read_model::load_range_in_tx,
+    activity_read_model::{load_range_with_web_in_tx, WebCategories},
     repositories::{
         classification_settings::load_classification_snapshot,
         sessions::read::earliest_activity_start,
@@ -157,7 +157,12 @@ pub(super) async fn load(
             );
         }
     } else {
-        let records = load_range_in_tx(&mut tx, from, to, &bounds, now)
+        let web = if kind == SeriesKind::Category {
+            WebCategories::load(&mut tx, &mapping, from, to, now).await?
+        } else {
+            WebCategories::default()
+        };
+        let records = load_range_with_web_in_tx(&mut tx, from, to, &bounds, now, &web)
             .await?
             .records;
         tx.commit().await.map_err(|e| e.to_string())?;
@@ -169,12 +174,22 @@ pub(super) async fn load(
                 continue;
             }
             let exe = (!record.anonymous).then_some(record.exe_name);
-            let key = series_by_exe.entry(exe).or_insert_with_key(|exe| {
-                let series = app_series(&mapping, kind, exe.as_deref(), &record.app_name, locale)?;
-                let key = series.key.clone();
-                values.entry(key.clone()).or_insert(series);
-                Some(key)
-            });
+            let category = record.web_category.as_deref();
+            let key = series_by_exe
+                .entry((exe, category.map(|c| c.id.clone())))
+                .or_insert_with_key(|(exe, _)| {
+                    let series = app_series(
+                        &mapping,
+                        kind,
+                        exe.as_deref(),
+                        &record.app_name,
+                        locale,
+                        category,
+                    )?;
+                    let key = series.key.clone();
+                    values.entry(key.clone()).or_insert(series);
+                    Some(key)
+                });
             let Some(series) = key.as_ref().and_then(|key| values.get_mut(key)) else {
                 continue;
             };
@@ -216,10 +231,13 @@ fn app_series(
     exe: Option<&str>,
     app_name: &str,
     locale: crate::Locale,
+    web_category: Option<&crate::domain::classification::ResolvedCategory>,
 ) -> Option<Series> {
     let (key, name, color, custom_color) = if let Some(exe) = exe {
         let key = mapping.tracked_app_owner(exe)?;
-        let category = mapping.category_for_owner(&key);
+        let category = web_category
+            .cloned()
+            .unwrap_or_else(|| mapping.category_for_owner(&key));
         let color = super::today::parse_color(&category.color).unwrap_or(0x8f98a8);
         if kind == SeriesKind::Category {
             (category.id, category.label, color, None)

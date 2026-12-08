@@ -723,6 +723,7 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             category_colors: BTreeMap::new(),
+            category_segments: Default::default(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             category_hours: BTreeMap::new(),

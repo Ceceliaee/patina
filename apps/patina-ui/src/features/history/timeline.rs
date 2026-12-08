@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct DisplayDay {
     pub day: HistoryDay,
+    category_records: std::cell::OnceCell<Vec<HistoryRecord>>,
     overview: [std::cell::OnceCell<Vec<HistoryRecord>>; 2],
 }
 
@@ -14,6 +15,7 @@ impl From<HistoryDay> for DisplayDay {
     fn from(day: HistoryDay) -> Self {
         Self {
             day,
+            category_records: Default::default(),
             overview: Default::default(),
         }
     }
@@ -27,8 +29,24 @@ impl std::ops::Deref for DisplayDay {
 }
 
 impl DisplayDay {
+    fn track_records(&self, categories: bool) -> &[HistoryRecord] {
+        if categories && !self.category_segments.is_empty() {
+            self.category_records
+                .get_or_init(|| self.timeline_records(true).into_owned())
+        } else {
+            &self.records
+        }
+    }
+
     pub(super) fn overview(&self, categories: bool) -> &[HistoryRecord] {
-        self.overview[usize::from(categories)].get_or_init(|| self.dominant_records(categories))
+        self.overview[usize::from(categories)].get_or_init(|| {
+            patina_activity_model::views::history::dominant_records(
+                self.track_records(categories),
+                self.start..self.end,
+                categories,
+                self.timeline_merge_gap_ms,
+            )
+        })
     }
 }
 
@@ -70,9 +88,15 @@ struct Lane {
     records: Vec<HistoryRecord>,
 }
 
-fn lanes(day: &HistoryDay, left: i64, right: i64, categories: bool) -> Vec<Lane> {
+fn collect_lanes(
+    records: &[HistoryRecord],
+    merge_gap: i64,
+    left: i64,
+    right: i64,
+    categories: bool,
+) -> Vec<Lane> {
     let mut by_key = BTreeMap::<&str, Vec<&HistoryRecord>>::new();
-    for r in &day.records {
+    for r in records {
         if r.end.min(right) <= r.start.max(left) {
             continue;
         }
@@ -83,7 +107,7 @@ fn lanes(day: &HistoryDay, left: i64, right: i64, categories: bool) -> Vec<Lane>
         .into_iter()
         .map(|(key, fragments)| {
             let name = if categories { key } else { &fragments[0].name }.to_owned();
-            let records = merged_lane_records(fragments, (left, right), day.timeline_merge_gap_ms);
+            let records = merged_lane_records(fragments, (left, right), merge_gap);
             Lane {
                 key: key.to_owned(),
                 name,
@@ -389,7 +413,7 @@ impl History {
 
     fn zoom_lanes(
         &self,
-        day: Option<&HistoryDay>,
+        day: Option<&DisplayDay>,
         title: String,
         colors: Palette,
         dark: bool,
@@ -415,7 +439,13 @@ impl History {
             );
         };
         let (left, right) = self.viewport(day);
-        let lanes = lanes(day, left, right, self.timeline_categories);
+        let lanes = collect_lanes(
+            day.track_records(self.timeline_categories),
+            day.timeline_merge_gap_ms,
+            left,
+            right,
+            self.timeline_categories,
+        );
         if lanes.is_empty() {
             return rows.items_center().justify_center().child(
                 label(text(
@@ -663,7 +693,7 @@ impl History {
             )
             .child(heading(lane_title.clone()).text_size(px(14.)))
             .child(
-                self.zoom_lanes(day.map(|day| &day.day), lane_title, colors, dark, win, cx)
+                self.zoom_lanes(day, lane_title, colors, dark, win, cx)
                     .test_support(),
             )
     }
@@ -772,9 +802,64 @@ impl History {
 
 #[cfg(test)]
 mod tests {
-    use super::{HOUR, initial_offset, lanes};
+    use super::{HOUR, initial_offset};
     use patina_activity_model::{HistoryDay, HistoryRecord};
     use std::collections::BTreeMap;
+
+    fn lanes(day: &HistoryDay, left: i64, right: i64, categories: bool) -> Vec<super::Lane> {
+        super::collect_lanes(
+            &day.timeline_records(categories),
+            day.timeline_merge_gap_ms,
+            left,
+            right,
+            categories,
+        )
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn web_segments_change_only_category_tracks_and_survive_zoom() {
+        let mut day = crate::test_support::fixtures::history_day(0);
+        day.records.push(HistoryRecord {
+            key: "msedge.exe".into(),
+            name: "Edge".into(),
+            category: "Tools".into(),
+            start: 0,
+            end: HOUR,
+            group_duration: HOUR,
+            group_id: 0,
+            titles: vec![],
+            current: false,
+        });
+        day.category_segments.insert(
+            0,
+            vec![
+                (0, HOUR / 2, "Tools".into()),
+                (HOUR / 2, 5 * HOUR / 6, "Video".into()),
+                (5 * HOUR / 6, HOUR, "Tools".into()),
+            ],
+        );
+        let view = super::DisplayDay::from(day);
+        assert_eq!(view.overview(false).len(), 1);
+        assert_eq!(
+            view.overview(true)
+                .iter()
+                .map(|r| r.category.as_str())
+                .collect::<Vec<_>>(),
+            ["Tools", "Video", "Tools"]
+        );
+        let zoom = super::collect_lanes(view.track_records(true), 0, HOUR / 4, HOUR, true);
+        assert_eq!(
+            (
+                zoom[0].key.as_str(),
+                zoom[0].duration,
+                zoom[0].records.len()
+            ),
+            ("Tools", 25 * 60_000, 2)
+        );
+        assert_eq!(zoom[1].duration, 20 * 60_000);
+        assert_eq!(view.track_records(false).len(), 1);
+    }
 
     #[test]
     fn lanes_clip_visible_time_and_group_categories() {
@@ -819,6 +904,7 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             category_colors: BTreeMap::new(),
+            category_segments: Default::default(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
@@ -907,6 +993,7 @@ mod tests {
             colors: BTreeMap::new(),
             custom_colors: BTreeMap::new(),
             category_colors: BTreeMap::new(),
+            category_segments: Default::default(),
             favicons: BTreeMap::new(),
             hours: [0; 24],
             categories: Vec::new(),
@@ -986,6 +1073,7 @@ mod tests {
             colors: Default::default(),
             custom_colors: Default::default(),
             category_colors: Default::default(),
+            category_segments: Default::default(),
             favicons: Default::default(),
             hours: [0; 24],
             categories: Vec::new(),

@@ -20,6 +20,9 @@ pub struct HistoryDay {
     pub end: i64,
     pub apps: Vec<(String, String, i64)>,
     pub records: Vec<HistoryRecord>,
+    /// Only records with website attribution have replacement intervals, keyed by record index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub category_segments: BTreeMap<usize, Vec<(i64, i64, String)>>,
     pub minimum_seconds: i64,
     #[serde(default)]
     pub timeline_merge_gap_ms: i64,
@@ -41,9 +44,32 @@ impl HistoryDay {
             .copied()
             .unwrap_or(0x8f98a8)
     }
+    pub fn timeline_records(&self, categories: bool) -> std::borrow::Cow<'_, [HistoryRecord]> {
+        if !categories || self.category_segments.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.records);
+        }
+        let mut parts = Vec::with_capacity(self.records.len());
+        for (index, record) in self.records.iter().enumerate() {
+            if let Some(spans) = self.category_segments.get(&index) {
+                for (start, end, label) in spans {
+                    let mut part = record.timeline_segment(*start, *end, end - start);
+                    part.category.clone_from(label);
+                    parts.push(part);
+                }
+            } else {
+                parts.push(record.timeline_segment(
+                    record.start,
+                    record.end,
+                    record.group_duration,
+                ));
+            }
+        }
+        std::borrow::Cow::Owned(parts)
+    }
+
     pub fn dominant_records(&self, categories: bool) -> Vec<HistoryRecord> {
         dominant_records(
-            &self.records,
+            &self.timeline_records(categories),
             self.start..self.end,
             categories,
             self.timeline_merge_gap_ms,

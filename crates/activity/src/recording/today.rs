@@ -1,5 +1,5 @@
 use crate::data::{
-    activity_read_model::load_range_in_tx,
+    activity_read_model::{load_range_with_web_in_tx, WebCategories},
     repositories::{
         classification_settings::{
             apply_classification_setting_mutations_in_tx, load_classification_snapshot,
@@ -36,12 +36,14 @@ pub async fn load_day_summary_at(
     let prefs: Vec<(String, String)> = sqlx::query_as("SELECT key,value FROM settings WHERE key='refresh_interval_secs' OR key GLOB '__category_default_color_assignment::*'")
         .fetch_all(&mut *tx).await.map_err(|e| e.to_string())?;
     let prefs: BTreeMap<_, _> = prefs.into_iter().collect();
-    let ranges = load_range_in_tx(
+    let web = WebCategories::load(&mut tx, &mapping, day_start_ms, as_of_ms, as_of_ms).await?;
+    let ranges = load_range_with_web_in_tx(
         &mut tx,
         yesterday_start_ms,
         as_of_ms,
         &[day_start_ms],
         as_of_ms,
+        &web,
     )
     .await?;
     tx.commit().await.map_err(|e| e.to_string())?;
@@ -73,19 +75,10 @@ pub async fn load_day_summary_at(
         } else {
             mapping.display_category(&key, &prefs)
         };
-        let category = categories
-            .entry(resolved.id.clone())
-            .or_insert_with(|| CategoryUsage {
-                color: parse_color(&resolved.color).unwrap_or(0x8f98a8),
-                id: resolved.id.clone(),
-                label: resolved.label.clone(),
-                hourly_duration_ms: [0; 24],
-                duration_ms: 0,
-            });
         let (custom_name, color) = mapping.app_appearance(&key);
         let app = apps.entry(key.clone()).or_insert_with(|| AppUsage {
             name: if record.anonymous {
-                category.label.clone()
+                resolved.label.clone()
             } else {
                 custom_name
                     .unwrap_or_else(|| {
@@ -100,19 +93,31 @@ pub async fn load_day_summary_at(
                     .into()
             },
             color: color.and_then(parse_color).unwrap_or_else(|| {
-                if category.id == "other" {
+                if resolved.id == "other" {
                     crate::color::app_color(&key)
                 } else {
-                    category.color
+                    parse_color(&resolved.color).unwrap_or(0x8f98a8)
                 }
             }),
             custom_color: color.and_then(parse_color),
             key,
-            category: category.id.clone(),
+            category: resolved.id.clone(),
             anonymous: record.anonymous,
             hourly_duration_ms: [0; 24],
             duration_ms: 0,
         });
+        let resolved = record.web_category.map_or(resolved, |c| {
+            mapping.display_resolved_category((*c).clone(), &prefs)
+        });
+        let category = categories
+            .entry(resolved.id.clone())
+            .or_insert_with(|| CategoryUsage {
+                color: parse_color(&resolved.color).unwrap_or(0x8f98a8),
+                id: resolved.id,
+                label: resolved.label,
+                hourly_duration_ms: [0; 24],
+                duration_ms: 0,
+            });
         let duration_ms = end - start;
         category.duration_ms += duration_ms;
         app.duration_ms += duration_ms;

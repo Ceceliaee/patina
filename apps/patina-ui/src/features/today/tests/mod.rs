@@ -437,6 +437,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
             colors: Default::default(),
             custom_colors: Default::default(),
             category_colors: Default::default(),
+            category_segments: Default::default(),
             favicons: Default::default(),
             hours: [0; 24],
             category_hours: Default::default(),

@@ -5,6 +5,9 @@ use crate::data::schema::{
 };
 use sqlx::{Executor, SqlitePool};
 
+#[path = "web_category_tests.rs"]
+mod web_category_tests;
+
 pub(super) async fn setup_pool() -> SqlitePool {
     let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     for schema in [

@@ -1,6 +1,6 @@
 use super::timeline::{merge_gap_ms, session_spans, SessionGroups, TimelineApp};
 use crate::data::{
-    activity_read_model::load_range_in_tx,
+    activity_read_model::{load_range_with_web_in_tx, WebCategories},
     repositories::{
         classification_settings::load_classification_snapshot,
         sessions::read::load_history_range_in_tx,
@@ -71,6 +71,7 @@ pub(super) async fn load(
             end,
             apps: Vec::new(),
             records: Vec::new(),
+            category_segments: BTreeMap::new(),
             minimum_seconds,
             timeline_merge_gap_ms: merge_gap,
             colors: BTreeMap::new(),
@@ -92,7 +93,13 @@ pub(super) async fn load(
         )?;
         return Ok(finish_colors(day));
     }
-    let aggregate = load_range_in_tx(&mut tx, start, cutoff, &[], live).await?;
+    let web_categories = if app.is_none() {
+        WebCategories::load(&mut tx, &mapping, start, cutoff, live).await?
+    } else {
+        WebCategories::default()
+    };
+    let aggregate =
+        load_range_with_web_in_tx(&mut tx, start, cutoff, &[], live, &web_categories).await?;
     let rows = load_history_range_in_tx(&mut tx, start, cutoff, live, titles)
         .await
         .map_err(|e| e.to_string())?;
@@ -130,6 +137,13 @@ pub(super) async fn load(
                 custom_colors.insert(key.clone(), color);
             }
             colors.insert(key.clone(), custom_color.unwrap_or(fallback_color));
+            let (category, category_color) = match r.web_category {
+                Some(c) => (
+                    c.label.clone(),
+                    super::today::parse_color(&c.color).unwrap_or(0x8f98a8),
+                ),
+                None => (category, category_color),
+            };
             category_colors.insert(category.clone(), category_color);
             *categories.entry(category.clone()).or_insert(0) += (end - a).max(0);
             while a < end {
@@ -157,6 +171,7 @@ pub(super) async fn load(
         .local_title_names(titles && !samples.is_empty())
         .await;
     let mut records = Vec::new();
+    let mut category_segments = BTreeMap::new();
     let mut groups = SessionGroups::default();
     let mut sources = std::collections::HashMap::new();
     for span in session_spans(&rows.sessions, start, cutoff, live) {
@@ -214,6 +229,17 @@ pub(super) async fn load(
                 detail.push((a, b, title.to_owned(), None))
             });
         }
+        if r.origin == "native" && source.key != ANONYMOUS_ACTIVITY_KEY {
+            web_categories.visit(Some(r.id), lo, hi, |a, b, category| {
+                if category.is_some() || a != lo || b != hi {
+                    let label = category.map_or(&source.category, |c| &c.label);
+                    category_segments
+                        .entry(records.len())
+                        .or_insert_with(Vec::new)
+                        .push((a, b, label.clone()));
+                }
+            });
+        }
         records.push(HistoryRecord {
             category: source.category.clone(),
             key: source.key.clone(),
@@ -234,6 +260,7 @@ pub(super) async fn load(
         end,
         apps,
         records,
+        category_segments,
         minimum_seconds,
         timeline_merge_gap_ms: merge_gap,
         colors,
