@@ -14,7 +14,7 @@
 
 1. 找到最近已发布版本，审查其后完整 commit 与 diff，再按实际范围选择 SemVer；不能只看最后一轮局部改动。
 2. 在本地同步所有版本文件并整理 changelog。长期政策文档不保存当前版本值。
-3. 运行版本一致性、changelog 和 `cargo xtask check`；正式资产由 workflow 生成，本地默认不创建 `dist-release`、安装包或 updater 产物。
+3. 本地核对版本文件、更新日志和中英文摘要，按[验证范围](quality.md#验证范围)运行或复用本次改动的定向检查。准备版本本身不触发本地全量测试。已知会被安全软件隔离的目标直接交给 CI，准备结果注明本地已验证项和待 CI 验证项。
 4. 获得当前任务的远程 push 授权后推送准备提交。等该提交在 `main` 的 `Verify` 全绿，再依单独的 tag 或发布授权为该提交创建并推送 `vX.Y.Z`。
 5. [`release.yml`](../.github/workflows/release.yml) 从 tag 对应 commit 校验版本与 changelog，拒绝已有 Release，生成并独立验证安装包、校验和与 updater manifest，完成 attestation 后以禁止覆盖的方式创建 GitHub Release。
 6. GitHub Release 成立后再同步 R2 镜像；镜像失败不能撤销、覆盖或改变 GitHub Release 主事实，updater 继续优先使用 GitHub endpoint。
@@ -426,15 +426,16 @@ cargo xtask release package --target arm64 --output target/bundles/arm64 --maken
 
 ## 发布前的最低验证门槛
 
-正式发布前至少应完成以下验证：
+本地准备时核对根 `Cargo.toml` 的版本、`Cargo.lock` 中继承该版本的本地包，以及 `CHANGELOG.md` 的版本节、日期与中英文摘要。能运行仓库工具的环境可使用：
 
 - `cargo xtask release validate-version-files <version>`
 - `cargo xtask release validate-changelog <version>`
-- `cargo xtask check`
 
-通用质量门槛见[工程质量](./quality.md#验证范围)。正式发布前，目标提交必须在本仓库 `main` 的 push 事件上通过 `Verify`。发布工作流按 tag 的完整提交 SHA 查验最近一次对应运行及其全部作业；记录缺失、运行未结束、作业未全绿或查询失败时停止。通过后，版本、changelog 和安装包均取自该提交。
+受拦截开发机按[工程质量](quality.md#验证范围)直接核对上述文件。`Publish Release` 会在生成资产前校验 tag 对应的版本文件并解析该版本的更新日志。
 
-`Verify commit` 核验候选提交。`Repo checks` 检查仓库工具并审计依赖。`Headless checks` 在 x64 和 arm64 上检查格式、运行 workspace 单元、契约和无头控件交互测试，并运行 Clippy。`Windows E2E` 在两种架构上运行原生窗口交互和安装、升级、卸载验收。发布门禁要求同一候选提交的六个任务全部成功。版本准备使用 `cargo xtask release sync-version <version>` 同步工作区与锁文件中的产品版本。
+正式发布的全量门槛由 [Verify](../.github/workflows/verify.yml) 执行，覆盖 `cargo xtask check` 的仓库工具、原生工作区和依赖审计，并增加双架构原生验收。目标提交必须在本仓库 `main` 的 push 事件上通过 `Verify`。发布工作流按 tag 的完整提交 SHA 查验最近一次对应运行及其全部作业；记录缺失、运行未结束、作业未全绿或查询失败时停止。通过后，版本、changelog 和安装包均取自该提交。
+
+`Verify commit` 核验候选提交。`Repo checks` 检查仓库工具并审计依赖。`Headless checks` 在 x64 和 arm64 上检查格式、运行 workspace 单元、契约和无头控件交互测试，并运行 Clippy。`Windows E2E` 在两种架构上运行原生窗口交互和安装、升级、卸载验收。发布门禁要求同一候选提交的六个任务全部成功。能运行仓库工具的环境可用 `cargo xtask release sync-version <version>` 同步工作区与锁文件中的产品版本。
 
 GitHub Actions 生成正式发布资产后、发布 GitHub Release 前，还必须执行：
 

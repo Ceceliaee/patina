@@ -365,23 +365,13 @@ From the repository root, run `cargo test-headless --locked` for the native work
 
 ### 6.3 Release Validation
 
-For release, changelog, or updater changes, add this check to the default and
-risk-based validation required by
-[engineering quality](docs/quality.md#验证范围):
-
-```bash
-cargo xtask release validate-changelog
-```
-
-When preparing a formal release, run:
-
-```bash
-cargo xtask check
-cargo xtask release validate-changelog
-```
-
-Follow the [release policy](docs/release.md) and its
-[release validation requirements](docs/release.md#发布前的最低验证门槛).
+For local release preparation, check the version files and changelog and run or
+reuse targeted checks for the changes since the last release. For release,
+changelog or updater changes, use `cargo xtask release validate-changelog` on
+machines that can run the repository tools. Follow the documented
+[local quarantine rules](docs/quality.md#验证范围) before choosing commands.
+The release candidate must pass the full [release checks](docs/release.md#发布前的最低验证门槛)
+in CI on the exact commit pushed to `main`.
 
 ### 6.4 Documentation-Only Changes
 
@@ -969,22 +959,9 @@ cargo xtask check
 
 #### 6.3 发布验证
 
-对于 release、changelog 或 updater 改动，在
-[工程质量](docs/quality.md#验证范围) 要求的默认门槛和风险追加验证之外运行：
-
-```bash
-cargo xtask release validate-changelog
-```
-
-准备正式发布时运行：
-
-```bash
-cargo xtask check
-cargo xtask release validate-changelog
-```
-
-遵循[发布规范](docs/release.md)及其
-[发布验证要求](docs/release.md#发布前的最低验证门槛)。
+本地准备版本时核对版本文件和更新日志，运行或复用上次发布以来受影响功能的定向检查。
+涉及发布、更新日志或更新器的改动，在可运行仓库工具的环境使用 `cargo xtask release validate-changelog`。
+选择命令前先查[本机隔离约定](docs/quality.md#验证范围)。推送到 `main` 的候选提交须在 CI 完成[全量发布验收](docs/release.md#发布前的最低验证门槛)。
 
 #### 6.4 仅文档改动
 

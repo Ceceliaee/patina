@@ -12,7 +12,7 @@ Read the owner relevant to the decision. Follow additional links when the change
 - Fixes, review evidence, and risk-based validation follow [quality](docs/quality.md). Cargo manifests and xtask define the executable checks.
 - UI work follows [Quiet Pro](docs/ui.md). A new visual direction requires an explicit user decision.
 - Translation and product copy follow [localization](docs/localization.md).
-- Versions, changelogs, releases, and cross-repository acceptance follow [release](docs/release.md).
+- Versions, changelogs, releases, and cross-repository acceptance follow [release](docs/release.md). Before running local release checks, consult the [validation scope and known quarantined targets](docs/quality.md#验证范围).
 - Changes to the desktop and browser exchange follow the [Web Sync protocol](docs/web-sync-protocol.md).
 - Documentation changes follow [documentation governance](docs/documentation.md).
 
