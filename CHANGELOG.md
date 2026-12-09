@@ -12,9 +12,25 @@
 
 ## [Unreleased]
 
-Release: 网页用时现在优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页新增五种网页排序方式。迷你窗也能正确显示持续记录状态。
-App note: 网页用时现在优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页新增五种网页排序方式。迷你窗也能正确显示持续记录状态。
-App note en: Browsing time now counts toward each website’s category when available, while the browser’s total app time stays the same. You can filter the Data page by time of day and sort websites five ways on the Classification page. The mini window now correctly indicates when sustained tracking is active.
+Release: 待定。
+App note: 待定。
+App note en: TBD.
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+### Internal
+
+## [2.1.4] - 2026-12-09
+
+Release: 网页用时优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页支持五种网页排序方式。迷你窗恢复了持续记录的颜色提示，下载更新时可在「关于」页同一行查看状态和进度。
+App note: 网页用时优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页支持五种网页排序方式。迷你窗恢复了持续记录的颜色提示，下载更新时可在「关于」页同一行查看状态和进度。
+App note en: Browsing time counts toward the website’s category when available, while the browser’s total app time stays the same. You can filter the Data page by time of day and sort websites five ways on the Classification page. The mini window changes color again when sustained tracking is active, and the About page shows the update status and download progress in one row.
 
 ### Added
 
@@ -25,14 +41,16 @@ App note en: Browsing time now counts toward each website’s category when avai
 
 - 「今天」「历史」和「数据」的分类统计优先采用网站分类。网站未分类或无法确认网页属于哪次浏览器活动时，仍沿用浏览器的分类。应用排行保留浏览器的完整用时，桌面总时长不变。
 - 「分类」页的排序按钮在选定任一排序方式后都不再保留底色，展开菜单可查看当前选项。
+- 下载更新时，「关于」页将状态、下载进度和「检查更新」按钮排在同一行。下载量和百分比显示在进度条上方。
+- 更新弹窗里的长说明可以用滚轮、键盘或右侧滚动条浏览。滚动时，标题、版本信息和底部按钮保持原位。
 
 ### Fixed
 
 - 修复迷你窗在持续记录时指示条不变色的问题。使用默认配色时，普通追踪显示绿色，进入持续记录后变为蓝色。
 
-### Removed
-
 ### Internal
+
+- 主程序、插件和远端状态桥接示例使用 `serde_json` 1.0.157，修复旧版依赖涉及的三项安全公告。
 
 ## [2.1.3] - 2026-12-07
 
