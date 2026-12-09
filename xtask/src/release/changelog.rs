@@ -3,9 +3,9 @@ use std::{fs, path::Path};
 
 const SECTIONS: [(&str, &str); 4] = [
     ("Added", "新增"),
-    ("Changed", "改进"),
+    ("Changed", "改变"),
     ("Fixed", "修复"),
-    ("Removed", "移除"),
+    ("Removed", "去除"),
 ];
 
 pub struct Notes {

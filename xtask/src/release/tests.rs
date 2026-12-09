@@ -204,8 +204,8 @@ fn release_notes_validate_limits_and_visible_sections() -> Result<()> {
     let notes = changelog::parse(source, &v)?;
     assert_eq!(notes.app(), "zh-CN: 中文\nen-US: English");
     let public = notes.public(&v)?;
-    assert!(public.starts_with("**Stable**\n\n### 改进\n\n- First\n"));
-    for x in ["### 移除", "- Old", "x64-setup.exe", "arm64-setup.exe"] {
+    assert!(public.starts_with("**Stable**\n\n### 改变\n\n- First\n\n### 去除\n\n- Old\n"));
+    for x in ["x64-setup.exe", "arm64-setup.exe"] {
         assert!(public.contains(x));
     }
     assert!(!public.contains("Hidden"));

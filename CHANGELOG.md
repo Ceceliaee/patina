@@ -7,7 +7,7 @@
 每个正式版本应同时维护：
 
 - `Release:` 给 GitHub Release 使用的简短摘要。
-- `App note:` 给应用内更新弹窗使用的一句话。
+- `App note:` 与中文发布摘要一致，`App note en:` 提供英文版，供应用内更新弹窗使用。
 - 分类条目保留完整版本记录，供后续追溯和维护使用。
 
 ## [Unreleased]
@@ -28,21 +28,21 @@ App note en: TBD.
 
 ## [2.1.4] - 2026-12-09
 
-Release: 网页用时优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页支持五种网页排序方式。迷你窗恢复了持续记录的颜色提示，下载更新时可在「关于」页同一行查看状态和进度。
-App note: 网页用时优先计入网站所属分类，浏览器的应用总时长保持不变。「数据」页可按每日时段筛选，「分类」页支持五种网页排序方式。迷你窗恢复了持续记录的颜色提示，下载更新时可在「关于」页同一行查看状态和进度。
-App note en: Browsing time counts toward the website’s category when available, while the browser’s total app time stays the same. You can filter the Data page by time of day and sort websites five ways on the Classification page. The mini window changes color again when sustained tracking is active, and the About page shows the update status and download progress in one row.
+Release: 「数据」新增时段筛选，「分类」新增五种网页排序方式。已分类网站的浏览用时现在计入网站分类。修复了迷你窗持续记录时指示条不变色的问题。
+App note: 「数据」新增时段筛选，「分类」新增五种网页排序方式。已分类网站的浏览用时现在计入网站分类。修复了迷你窗持续记录时指示条不变色的问题。
+App note en: You can now filter the Data page by time of day and sort websites five ways on the Classification page. Time spent on a categorized website now counts toward its category. The mini window’s indicator changes color again when sustained tracking is active.
 
 ### Added
 
-- 「数据」页可按全天、凌晨、上午、下午或晚上筛选。展开菜单后，悬停或用键盘选中图标可查看具体时间。总览、详情和标题共用时段，各自保留日期范围。跨时段的活动只统计落在所选时段内的部分。Refs [#72](https://github.com/Ceceliaee/patina/issues/72)
+- 「数据」页可按全天、凌晨、上午、下午或晚上筛选。悬停或用键盘选中时段图标可查看起止时间。总览、详情和标题共用时段筛选，各自保留日期范围。跨时段的活动只计入选中时段内的用时。Refs [#72](https://github.com/Ceceliaee/patina/issues/72)
 - 「分类 → 网页」可按显示名称、最近使用、活跃天数、累计用时或网站域名排序。活跃天数按最近 30 天统计，同一网站组的多个子域名在同一天只算一天。应用和网页分别记住上次的排序方式。
 
 ### Changed
 
-- 「今天」「历史」和「数据」的分类统计优先采用网站分类。网站未分类或无法确认网页属于哪次浏览器活动时，仍沿用浏览器的分类。应用排行保留浏览器的完整用时，桌面总时长不变。
-- 「分类」页的排序按钮在选定任一排序方式后都不再保留底色，展开菜单可查看当前选项。
-- 下载更新时，「关于」页将状态、下载进度和「检查更新」按钮排在同一行。下载量和百分比显示在进度条上方。
-- 更新弹窗里的长说明可以用滚轮、键盘或右侧滚动条浏览。滚动时，标题、版本信息和底部按钮保持原位。
+- 在「今天」「历史」和「数据」中，能匹配到已分类网站的浏览器用时计入网站分类，其余计入浏览器的应用分类。应用排行仍显示浏览器的全部用时。
+- 「分类」页选定排序方式后，按钮恢复默认底色。展开菜单可查看当前选项。
+- 下载更新时，「关于」页在同一行显示更新状态、下载进度和「检查更新」按钮。进度条上方显示百分比和下载量。
+- 更新弹窗支持用滚轮、键盘或右侧滚动条浏览长说明。只有说明文字滚动，标题、版本和底部按钮保持原位。
 
 ### Fixed
 
