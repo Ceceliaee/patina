@@ -87,16 +87,20 @@ impl About {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .w_full()
-            .child(label(match percent {
-                None => tr("update.progressPending"),
-                Some(fraction) => format!(
-                    "{:.0}% ･ {:.1} / {:.1} MiB",
-                    fraction * 100.,
-                    status.received_bytes as f64 / 1048576.,
-                    size as f64 / 1048576.
-                ),
-            }))
+            .child(
+                label(match percent {
+                    None => tr("update.progressPending"),
+                    Some(fraction) => format!(
+                        "{:.0}% ･ {:.1} / {:.1} MiB",
+                        fraction * 100.,
+                        status.received_bytes as f64 / 1048576.,
+                        size as f64 / 1048576.
+                    ),
+                })
+                .whitespace_nowrap()
+                .flex_none()
+                .test_support(),
+            )
             .child(
                 div()
                     .id("update-progress")
@@ -174,12 +178,22 @@ impl About {
             }
         }));
         if matches!(kind, DialogKind::Update) {
-            let mut body = div().flex().flex_col().gap(px(quietpro::CARD_TITLE_GAP));
+            let mut body = div()
+                .id("update-dialog-body")
+                .test_support()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .gap(px(quietpro::CARD_TITLE_GAP));
             if let Some(release) = &status.release {
-                body = body.child(label(format!(
-                    "v{} → v{}",
-                    status.installed_version, release.version
-                )));
+                body = body.child(
+                    label(format!(
+                        "v{} → v{}",
+                        status.installed_version, release.version
+                    ))
+                    .flex_none()
+                    .test_support(),
+                );
             }
             let detail = match status.phase {
                 _ if self.install_error => "update.installErrorDetail",
@@ -191,7 +205,7 @@ impl About {
                 Phase::Failed => "update.checkErrorDetail",
                 _ => "update.dialogAvailableDetail",
             };
-            body = body.child(label(tr(detail)).test_support());
+            body = body.child(label(tr(detail)).flex_none().test_support());
             if status.phase == Phase::Failed || self.install_error {
                 body = body.child(div().flex().child(self.manual_download_button(
                     "manual-dialog-download",
@@ -201,18 +215,33 @@ impl About {
                 )));
             }
             if status.phase == Phase::Downloading {
-                body = body.child(self.progress(status, c));
+                body = body.child(self.progress(status, c).flex_none());
             }
             if let Some(release) = &status.release
                 && let Some(notes) = localized_notes(&release.notes, self.client.locale.get())
             {
-                body = body.child(
-                    div()
-                        .id("update-release-notes")
-                        .child(heading(tr("update.releaseNotes")))
-                        .child(label(notes.to_owned()).test_support())
-                        .test_support(),
-                );
+                let viewport = div()
+                    .id("update-release-notes")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.notes_scroll)
+                    .child(label(notes.to_owned()).test_support())
+                    .test_support();
+                body = body
+                    .child(heading(tr("update.releaseNotes")).flex_none())
+                    .child(
+                        scrollable_rows(
+                            "update-notes-scrollbar",
+                            viewport,
+                            &self.notes_scroll,
+                            win.line_height(),
+                            tr("update.releaseNotes"),
+                            self.client.locale.get(),
+                            c,
+                        )
+                        .flex_initial(),
+                    );
             }
             if let Some(error) = self.link_error {
                 body = body.child(label(tr(error)).text_color(c.danger));
@@ -222,14 +251,7 @@ impl About {
             {
                 body = body.child(label(error.clone()).text_color(c.danger).test_support());
             }
-            content = content.child(
-                div()
-                    .id("update-dialog-body")
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body)
-                    .test_support(),
-            );
+            content = content.child(body);
             let busy = matches!(
                 status.phase,
                 Phase::Checking | Phase::Downloading | Phase::Installing

@@ -1,6 +1,6 @@
 use crate::{
     client::Client,
-    features::page_controls::{label, logo},
+    features::page_controls::{label, logo, scrollable_rows},
 };
 use gpui_kit::{base::TestSupportExt, prelude::*, *};
 use patina_activity_model::{format_text, text};
@@ -45,6 +45,7 @@ pub(crate) struct About {
     dialog: Option<DialogKind>,
     focus: FocusHandle,
     content_focus: FocusHandle,
+    notes_scroll: ScrollHandle,
     return_focus: Option<FocusHandle>,
     image: Option<Arc<Image>>,
     status: Option<Snapshot>,
@@ -77,6 +78,7 @@ impl About {
             dialog: None,
             focus: cx.focus_handle(),
             content_focus: cx.focus_handle(),
+            notes_scroll: ScrollHandle::new(),
             return_focus: None,
             image: None,
             status,
@@ -143,6 +145,7 @@ impl About {
         self.dialog = Some(kind);
         self.link_error = None;
         if matches!(kind, DialogKind::Update) {
+            self.notes_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
             return;
         }
@@ -610,21 +613,14 @@ impl Render for About {
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(heading(tr("update.status")).flex_none())
-                                            .child(
-                                                label(status).min_w_0().truncate().test_support(),
-                                            ),
-                                    )
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(heading(tr("update.status")).flex_none())
+                                    .child(label(status).min_w_0().truncate().test_support())
                                     .when(
                                         snapshot.phase == Phase::Downloading
                                             && !matches!(self.dialog, Some(DialogKind::Update)),
-                                        |d| d.child(self.progress(snapshot, c)),
+                                        |d| d.child(self.progress(snapshot, c).flex_1()),
                                     ),
                             )
                             .child(

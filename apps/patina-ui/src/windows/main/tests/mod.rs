@@ -1390,12 +1390,13 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn update_notes_size_to_content_and_scroll_above_the_actions(cx: &mut TestAppContext) {
-    use gpui_kit::{ScrollDelta, point, px};
+fn only_release_notes_scroll_in_the_update_dialog(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, point, px, size};
 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.simulate_window_resize(handle, size(px(800.), px(520.)));
     cx.update_window(handle, |_, win, cx| win.click("about.title", cx))
         .unwrap();
     client.test_answer(
@@ -1423,7 +1424,8 @@ fn update_notes_size_to_content_and_scroll_above_the_actions(cx: &mut TestAppCon
             body
         })
         .unwrap();
-    open_notes(cx, "Release notes\n".repeat(100));
+    let long_notes = "Release notes\n".repeat(100);
+    open_notes(cx, long_notes.clone());
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
         let body = win.find("update-dialog-body").bounds();
@@ -1432,15 +1434,32 @@ fn update_notes_size_to_content_and_scroll_above_the_actions(cx: &mut TestAppCon
         let expected_width = px(500. - 2. * quietpro::DIALOG_FRAME_INSET);
         assert!((body.size.width - expected_width).abs() <= px(1.));
         assert_eq!(body.size.width, short.size.width);
-        assert!(body.size.height > short.size.height && notes.bottom() > body.bottom());
+        assert!(body.size.height > short.size.height);
+        let version = win.find("v1.0.0 → v1.1.0").bounds();
+        let text = win
+            .within("update-release-notes")
+            .find(long_notes.clone())
+            .bounds();
+        let gutter = win.find("update-notes-scrollbar").bounds();
+        assert!(text.bottom() > notes.bottom());
+        assert_eq!(
+            (gutter.top(), gutter.bottom()),
+            (notes.top(), notes.bottom())
+        );
+        assert!(gutter.left() >= notes.right());
         assert!(body.bottom() <= footer.top() && footer.bottom() < win.viewport_size().height);
         win.scroll(
-            "update-dialog-body",
+            "update-release-notes",
             ScrollDelta::Pixels(point(px(0.), px(-10000.))),
             cx,
         );
-        let end = win.find("update-release-notes").bounds();
-        assert!((body.bottom() - end.bottom()).abs() <= px(1.));
+        let end = win
+            .within("update-release-notes")
+            .find(long_notes.clone())
+            .bounds();
+        assert!((notes.bottom() - end.bottom()).abs() <= px(1.));
+        assert_eq!(win.find("v1.0.0 → v1.1.0").bounds(), version);
+        assert_eq!(win.find("update-release-notes").bounds(), notes);
         assert_eq!(win.find("download-detail").bounds(), footer);
     })
     .unwrap();
@@ -1498,6 +1517,7 @@ fn update_progress_moves_to_the_card_after_later(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn update_progress_reports_only_observed_bytes(cx: &mut TestAppContext) {
+    use gpui_kit::px;
     cx.update(gpui_kit::init);
     for (size, received, expected) in [
         (0, 0, None),
@@ -1522,6 +1542,22 @@ fn update_progress_reports_only_observed_bytes(cx: &mut TestAppContext) {
             win.render_frame(cx);
             assert_eq!(win.find("update-progress").value(), expected);
             assert_eq!(win.find_all("update-progress").len(), 1);
+            let caption = match expected {
+                Some(value) => format!("{value} ･ 0.0 / 0.0 MiB"),
+                None => patina_i18n::messages::update_progress_pending(client.locale.get()),
+            };
+            let label = win.find(caption).bounds();
+            let bar = win.find("update-progress").bounds();
+            let status = win
+                .find(patina_i18n::text(client.locale.get(), "update.downloading"))
+                .bounds();
+            let check = win.find("check-updates").bounds();
+            assert!(status.right() < label.left() && bar.right() < check.left());
+            assert_eq!(label.left(), bar.left());
+            assert!(label.bottom() < bar.top() && bar.size.width > px(0.));
+            let progress_center = (label.top() + bar.bottom()) / 2.;
+            assert!((progress_center - status.center().y).abs() <= px(1.));
+            assert!((progress_center - check.center().y).abs() <= px(1.));
         })
         .unwrap();
     }
