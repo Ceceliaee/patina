@@ -1,6 +1,6 @@
 # 版本与发布
 
-本文帮助维护者选择版本、维护 changelog、准备和验收发布；同时提供已发布资产、升级兼容和更新通道的长期约束。临时发布习惯不能覆盖这些约束。
+本地准备时核对版本、更新日志和本次改动的验证证据。运行仓库工具前先查[验证范围和本机限制](quality.md#验证范围)。正式发布要求同一候选提交通过 CI，推送、标签和发布各自遵守[授权边界](#授权与事项引用)。
 
 | 当前任务 | 阅读位置 |
 | --- | --- |
@@ -15,10 +15,10 @@
 1. 找到最近已发布版本，审查其后完整 commit 与 diff，再按实际范围选择 SemVer；不能只看最后一轮局部改动。
 2. 在本地同步所有版本文件并整理 changelog。长期政策文档不保存当前版本值。
 3. 本地核对版本文件、更新日志和中英文摘要，按[验证范围](quality.md#验证范围)运行或复用本次改动的定向检查。准备版本本身不触发本地全量测试。已知会被安全软件隔离的目标直接交给 CI，准备结果注明本地已验证项和待 CI 验证项。
-4. 获得当前任务的远程 push 授权后推送准备提交。等该提交在 `main` 的 `Verify` 全绿，再依单独的 tag 或发布授权为该提交创建并推送 `vX.Y.Z`。
+4. 获得当前任务的远程推送授权后推送准备提交。等该提交在 `main` 的 `Verify` 全绿。推送 `vX.Y.Z` 会自动触发公开发布，执行前须确认本次授权同时覆盖标签操作和发布。
 5. [`release.yml`](../.github/workflows/release.yml) 从 tag 对应 commit 校验版本与 changelog，拒绝已有 Release，生成并独立验证安装包、校验和与 updater manifest，完成 attestation 后以禁止覆盖的方式创建 GitHub Release。
 6. GitHub Release 成立后再同步 R2 镜像；镜像失败不能撤销、覆盖或改变 GitHub Release 主事实，updater 继续优先使用 GitHub endpoint。
-7. 发布模式的 `workflow_dispatch` 只补跑已有 tag 且尚无 Release 的流程。补跑使用原 tag 的工作流和源码，仍需满足该工作流的发布门槛。Release 已存在时必须按不可变规则准备新版本。
+7. `workflow_dispatch` 只补跑已有 tag 且尚无 Release 的流程。补跑沿用原 tag 的工作流和源码。现行工作流从 `main` 取[候选核验逻辑](../xtask/src/release/gate.rs)，验证通过后才从标签对应的提交准备发布内容。Release 已存在时必须按不可变规则准备新版本。
 
 目标 tag 包含 `release.yml` 时，用 `gh workflow run release.yml --ref v<version> -f version=<version>` 补跑。对于仅含 `prepare-release.yml` 的历史 tag，若原发布运行仍可重试，用 `gh run rerun <run-id> --failed` 从原提交重试失败任务。[GitHub 运行重试说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
@@ -41,19 +41,7 @@
 - GitHub Release 标题
 - 桌面更新清单 `latest.json`
 
-长期政策不保存当前版本副本。发布 validator 负责比较版本文件、tag、Release 与 updater manifest，避免靠人工同步 prose。
-
-统一规则：
-
-- 代码版本号使用不带前缀的 `SemVer` 字符串，例如 `1.0.1`
-- Git tag 使用带 `v` 前缀的形式，例如 `v1.0.1`
-- GitHub Release 标题使用 `Patina vX.Y.Z`
-
-示例：
-
-- 代码版本：`1.0.1`
-- Git tag：`v1.0.1`
-- GitHub Release 标题：`Patina v1.0.1`
+长期政策不保存当前版本副本。代码使用不带前缀的 SemVer 字符串，例如 `1.0.1`，对应标签 `v1.0.1` 和发布标题 `Patina v1.0.1`。[发布工具](../xtask/src/release)负责校验版本文件、标签、Release 和更新清单的一致性。
 
 ---
 
@@ -79,7 +67,7 @@
 - `1.1.0-beta.2`
 - `1.1.0-rc.1`
 
-当前 `Patina` 默认不维护复杂的 `beta / rc` 预发布线。除非用户明确要求测试版、候选版或灰度验证，否则准备完成后直接按稳定版本发布。
+默认按稳定版本准备和验收。只有用户明确要求测试版、候选版或灰度验证时才采用预发布流程。
 
 不应为了“先放着以后再改成 Latest”而默认把稳定 tag 做成预发布。GitHub Release 界面允许修改 `Pre-release / Latest` 标记，但本项目的长期默认是：稳定版本成熟后再发布稳定版本；如果确实需要预发布，就使用带语义后缀的版本号，例如 `1.6.0-rc.1`，正式发布再使用 `1.6.0`。
 
@@ -167,11 +155,13 @@ SQLite 快照的 ZIP 格式沿用原契约。紧凑数据库超过 512 MiB 时�
 
 ### 存储位置配置的升级边界
 
-首次交付注册表存储配置时，发布说明必须告知旧定位文件自动转存、数据本身不搬动及配置异常的恢复方式。旧 JSON 格式只由首次导入入口读取，新运行时不双写、不回退。
+当前版本通过[资料目录内的定位文件](../crates/storage/src/location.rs)读写 `database-location.json`。以下导入与退出条件仅适用于将来改用注册表存储位置配置的情况。
+
+首次交付注册表存储配置时，发布说明必须告知旧定位文件自动转存、数据本身不搬动及配置异常的恢复方式。届时旧 JSON 格式只由首次导入入口读取，新运行时不双写、不回退。
 
 维护者在每次拟删除该导入器的发布中核对仍支持的直接升级来源。只要未迁移版本仍可直接更新到候选版本，就保留窄导入入口；删除前必须明确并验证替代升级路径、完成用户提醒和失败恢复验证。不能套用旧备份的 90 天窗口，也不能用客户端日期自动拒绝导入。卸载或安装旧版不构成本机路径配置的自动回滚方案。
 
-WebDAV 凭据引用的升级与恢复遵循[本地数据边界](architecture.md#本地数据读取通道)。首次交付该协议的发布说明须说明旧配置在首次保存时转换、备份恢复后的密码配置要求，以及旧程序无法读取新凭据引用的降级限制。只要无引用的旧配置仍属于支持中的直接升级来源，就保留窄凭据读取入口；删除前验证替代升级路径。不能把安装旧版当成跨资源保存协议的回滚操作。
+WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](architecture.md#webdav-凭据与跨资源保存)。首次交付该协议的发布说明须说明旧配置在首次保存时转换、备份恢复后的密码配置要求，以及旧程序无法读取新凭据引用的降级限制。只要无引用的旧配置仍属于支持中的直接升级来源，就保留窄凭据读取入口，删除前验证替代升级路径。不能把安装旧版当成跨资源保存协议的回滚操作。
 
 安装验收须覆盖旧正式版自定义目录升级、后续更新保留路径、普通用户权限以及发行架构。源代码或测试 profile 的验证不能代替正式安装/updater 证据；缺少这些证据时不得宣称该发布的升级验收完成。
 
@@ -277,7 +267,7 @@ App note en: Summarize the main changes in a short paragraph.
 - 基于上一个已发布版本之后的完整 commit 与 diff 范围整理内容，确认没有遗漏已经进入发布结果的用户变化、发布级修复或重要内部收口
 - 对照最终交付结果复核每条引用，补上遗漏的关联，移除因范围变化而不再匹配的引用
 - 补上版本号与日期
-- 完成 `Release:` 与 `App note:`
+- 完成[三个摘要字段](#release-与-app-note)，核对中英文发布事实一致
 - 新建空的 `Unreleased`
 
 ---
@@ -382,7 +372,7 @@ GitHub Release 继续作为正式发布源、主下载入口和主更新清单�
 
 ### Windows 安装与更新
 
-用户在下载详情确认「重启安装」后，原生更新器交给安装器继续执行。安装器沿用原目录，等待旧宿主退出并核对正常退出回执，自动完成安装，再用原资料打开新版。普通手动安装提供目录选择。
+手动确认「重启安装」或满足[后台自动安装条件](architecture.md#桌面更新)后，更新器将通过验签的安装包交给安装器。安装器沿用原目录，等待旧宿主退出并核对正常退出回执，自动完成安装，再用原资料打开新版。普通手动安装提供目录选择。
 
 Windows 应用 ID 为 `Ceceliaee.Patina`。开始菜单和已安装的应用均显示为 Patina。[`release.yml`](../.github/workflows/release.yml) 发布 NSIS 安装包和原生更新清单 `latest.json`，沿用 `vX.Y.Z` 标签和 `Patina vX.Y.Z` 发布标题。
 
@@ -420,7 +410,7 @@ cargo xtask release package --target arm64 --output target/bundles/arm64 --maken
 
 `Verify commit` 核验候选提交。`Repo checks` 检查仓库工具并审计依赖。`Headless checks` 在 x64 和 arm64 上检查格式、运行 workspace 单元、契约和无头控件交互测试，并运行 Clippy。`Windows E2E` 在两种架构上运行原生窗口交互和安装、升级、卸载验收。发布门禁要求同一候选提交的六个任务全部成功。能运行仓库工具的环境可用 `cargo xtask release sync-version <version>` 同步工作区与锁文件中的产品版本。
 
-GitHub Actions 生成正式发布资产后、发布 GitHub Release 前，还必须执行：
+任一架构的安装包签名失败时，停止发布。两个架构的资产生成后，GitHub Actions 必须在创建 GitHub Release 前完成独立校验。校验失败时同样停止发布。
 
 - `cargo xtask release verify <version> <bundle-dir> <output-dir> <repository> v<version>`
 

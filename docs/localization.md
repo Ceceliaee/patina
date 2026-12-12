@@ -1,6 +1,6 @@
 # 本地化
 
-从仓库根目录运行本文中的命令。修改文案时直接编辑 JSON，向译者交接时使用 XLSX。桌面程序通过编译进二进制的 Rust 资源显示文案。
+桌面程序通过编译进二进制的 Rust 资源显示文案。直接修改[文案 JSON](#修改或新增文案)，向译者交接时使用 [XLSX](#向非开发者交接-xlsx-翻译包)。先查[验证范围和本机限制](quality.md#验证范围)，确认环境支持仓库工具后，从仓库根目录执行下列命令。CI 校验已提交的生成结果，不能代替生成或人工审阅。
 
 <a id="1-方案结论"></a>
 <a id="1-消息与实现-owner"></a>
@@ -23,19 +23,22 @@
 
 ## 修改或新增文案
 
-1. 在消息契约中定义 key、种类和参数。原生专用消息使用 `surface: "native"`，其他已有消息增加原生消费者时使用 `alsoNative: true`。对有歧义的短文案、品牌名或无障碍标签填写 `description` 或 `translatorNote`，导出的工作簿会给译者展示。
-2. 在每个语言的业务域文件中补齐同一条消息。标准原文的语言由 `metadata.json` 中的 `source` 标志确定。原文改变后，人工复核每份译文，再分别执行以下命令。示例复核英文托盘退出项。
+| 改动 | 需要同步的内容 |
+| --- | --- |
+| 只修正一份现有译文 | 编辑目标语言的业务域文件。原文未变且审阅仍有效时，无需重新确认全部语言 |
+| 修改标准原文 | 由 `metadata.json` 的 `source` 标志确定原文语言。逐份人工复核译文，再按语言和 key 记录审阅 |
+| 新增消息或改变参数 | 同步消息契约、各语言的消息和实际调用方。核对每个分支的参数，并检查生成的类型化函数，例如 `patina_i18n::messages::native_export_records(locale, count)` |
 
-   ```sh
-   cargo xtask i18n review en-US --key native.tray.quit
-   ```
+原生专用消息使用 `surface: "native"`，其他已有消息增加原生消费者时使用 `alsoNative: true`。对有歧义的短文案、品牌名或无障碍标签填写 `description` 或 `translatorNote`，导出的工作簿会给译者展示。
 
-3. 重新生成资源并检查。提交源 JSON 和生成文件。单个消费者可以使用生成的类型化函数，例如 `patina_i18n::messages::native_export_records(locale, count)`。
+例如，确认英文托盘退出项的译文后，用 `cargo xtask i18n review en-US --key native.tray.quit` 记录对应原文的指纹。新增消息需要逐语言复核。改参数时如果同时改了原文，也要逐语言复核。原文指纹只反映原文是否变化，参数与调用方仍须单独校验。
 
-   ```sh
-   cargo xtask i18n generate
-   cargo xtask i18n check
-   ```
+上述改动都要重新生成并检查，提交源 JSON 和生成文件。按[本地化验证](quality.md#本地化验证)选择类型、界面和工具测试。
+
+```sh
+cargo xtask i18n generate
+cargo xtask i18n check
+```
 
 <a id="5-新增内置语言"></a>
 <a id="51-开发者直接编辑资源"></a>
