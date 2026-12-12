@@ -40,6 +40,7 @@ enum Page {
 }
 
 pub(super) struct MainWindowOpen {
+    minimized: bool,
     section: Section,
     preview: Option<patina_desktop_protocol::PreviewPlacement>,
     tool_target: Option<patina_activity_model::ToolTarget>,
@@ -50,13 +51,14 @@ pub(super) struct MainWindowOpen {
 impl MainWindowOpen {
     fn new(client: &crate::client::Client, target: MainTarget) -> Self {
         let (section, tool_target) = match target {
-            MainTarget::Resume | MainTarget::RestorePreview(_) => {
+            MainTarget::Resume | MainTarget::Minimized | MainTarget::RestorePreview(_) => {
                 (client.navigation.get().section, None)
             }
             MainTarget::Today => (Section::Today, None),
             MainTarget::Tool(tool) => (Section::Tools, Some(tool)),
         };
         Self {
+            minimized: matches!(target, MainTarget::Minimized),
             section,
             preview: if let MainTarget::RestorePreview(saved) = target {
                 Some(saved)
@@ -102,6 +104,7 @@ pub(crate) struct Saved {
 }
 
 pub(crate) struct MainWindow {
+    minimized_on_open: bool,
     awaiting_first_frame: bool,
     preview: Option<patina_desktop_protocol::PreviewPlacement>,
     save_toast: Option<save_toast::SaveToast>,
@@ -125,6 +128,26 @@ pub(crate) struct MainWindow {
 }
 
 impl MainWindow {
+    pub(super) fn can_background_install(&self, cx: &App) -> bool {
+        !self.awaiting_first_frame
+            && self.pending.is_none()
+            && self.opening_page.is_none()
+            && self
+                .notice
+                .as_ref()
+                .is_none_or(|n| !n.read(cx).is_presented())
+            && match &self.page {
+                Page::Opening(_) => false,
+                Page::About(v) => v.read(cx).can_background_install(),
+                Page::Today(v) => v.read(cx).can_background_install(),
+                Page::History(v) => v.read(cx).can_background_install(),
+                Page::Data(v) => v.read(cx).can_background_install(),
+                Page::Settings(v) => v.read(cx).can_background_install(cx),
+                Page::Classification(v) => v.read(cx).can_background_install(cx),
+                Page::Tools(v) => v.read(cx).can_background_install(),
+            }
+    }
+
     pub(crate) fn update_changed(
         &mut self,
         snapshot: patina_updater::Snapshot,
@@ -154,16 +177,12 @@ impl MainWindow {
     fn open_update(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         if self.pending.is_some()
             || self.update_dialog.is_some()
-            || matches!(self.page, Page::Opening(_))
+            || matches!(self.page, Page::Opening(_) | Page::About(_))
         {
             return;
         }
         self.cancel_opening_page(cx);
         self.pressed = None;
-        if let Page::About(view) = &self.page {
-            view.update(cx, |about, cx| about.open_update(win, cx));
-            return;
-        }
         let Some(status) = self.update_status.clone().filter(|s| s.release.is_some()) else {
             return;
         };
@@ -227,6 +246,13 @@ impl MainWindow {
                         {
                             eprintln!("Restore preview window: {error}");
                         }
+                    } else if main.minimized_on_open {
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SW_SHOWMINNOACTIVE, ShowWindow,
+                        };
+                        if let Ok(hwnd) = super::placement::hwnd(win) {
+                            let _ = unsafe { ShowWindow(hwnd, SW_SHOWMINNOACTIVE) };
+                        }
                     } else {
                         win.activate_window();
                     }
@@ -274,6 +300,7 @@ impl MainWindow {
         start: MainWindowOpen,
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         let MainWindowOpen {
+            minimized,
             section,
             preview,
             tool_target,
@@ -306,6 +333,7 @@ impl MainWindow {
                 .detach();
             client.main_opened(window);
             let view = cx.new(|_| Self {
+                minimized_on_open: minimized,
                 awaiting_first_frame: true,
                 preview,
                 page: Page::Opening(section),
@@ -329,7 +357,9 @@ impl MainWindow {
             });
             view.update(cx, |_, cx| {
                 cx.observe_window_activation(window, |main, win, _| {
-                    if !win.is_window_active() {
+                    let active = win.is_window_active();
+                    main.client.main_active(active);
+                    if !active {
                         main.pressed = None;
                     }
                 })
@@ -389,9 +419,11 @@ impl Render for MainWindow {
                     .child("Patina"),
             )
             .when(
-                self.update_status
-                    .as_ref()
-                    .is_some_and(|s| s.release.is_some()),
+                !matches!(self.page, Page::About(_))
+                    && self.update_status.as_ref().is_some_and(|s| {
+                        s.release.is_some()
+                            && (!s.automatic || s.phase == patina_updater::Phase::Failed)
+                    }),
                 |bar| {
                     let caption = label("update.sidebarEntry");
                     bar.child(

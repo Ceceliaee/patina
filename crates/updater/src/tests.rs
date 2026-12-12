@@ -34,6 +34,7 @@ fn desktop_progress_snapshot_keeps_its_wire_fields() {
     assert!(!legacy.automatic);
     assert_eq!(legacy.received_bytes, 4096);
     wire["automatic"] = json!(false);
+    wire["background_install_supported"] = json!(false);
     assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
 
     wire["automatic"] = json!(true);
@@ -349,12 +350,14 @@ fn a_successful_check_survives_restart_and_manual_check_bypasses_the_day_limit()
     assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
     reopened.request(Request::Check).unwrap();
     assert_eq!(settled(&reopened).phase, Phase::Available);
-    assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 1);
     drop(reopened);
     let upgraded = service("0.2.0");
     upgraded.check_when_due();
     assert_eq!(upgraded.snapshot().phase, Phase::Current);
     assert!(upgraded.snapshot().release.is_none());
+    upgraded.request(Request::Check).unwrap();
+    assert_eq!(settled(&upgraded).phase, Phase::Current);
     assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
 }
 

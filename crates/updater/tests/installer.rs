@@ -297,6 +297,12 @@ fn main() {
         ("tray", "--resume-tray"),
         ("mini", "--resume-mini"),
         ("mini-collapsed", "--resume-mini-collapsed"),
+        ("main-minimized", "--resume-main-minimized"),
+        ("main-minimized-mini", "--resume-main-minimized-mini"),
+        (
+            "main-minimized-mini-collapsed",
+            "--resume-main-minimized-mini-collapsed",
+        ),
     ] {
         fs::remove_file(destination.join("started.txt"))?;
         run(Command::new(&setup)

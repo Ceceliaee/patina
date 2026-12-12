@@ -140,16 +140,28 @@ impl Service {
     pub fn snapshot(&self) -> Snapshot {
         self.inner.lock().unwrap().snapshot.clone()
     }
+    pub fn set_background_install_supported(&self, supported: bool) {
+        self.inner
+            .lock()
+            .unwrap()
+            .snapshot
+            .background_install_supported = supported;
+    }
     pub fn set_automatic(&self, enabled: bool) {
         self.inner.lock().unwrap().snapshot.automatic = enabled;
-        self.download_if_automatic();
+        self.download_if_automatic(false);
         self.notify();
     }
 
-    fn download_if_automatic(&self) {
+    pub fn resume_background_download(&self) {
+        self.download_if_automatic(true);
+    }
+
+    fn download_if_automatic(&self, background: bool) {
         let mut state = self.inner.lock().unwrap();
         if state.shutting_down
             || !state.snapshot.automatic
+            || (state.manual_check && !background)
             || state.snapshot.phase != Phase::Available
         {
             return;
@@ -173,18 +185,23 @@ impl Service {
             if state.shutting_down {
                 return Err("Update service is stopping".into());
             }
-            if matches!(request, Request::Check) && state.snapshot.phase == Phase::Checking {
+            if matches!(request, Request::Check | Request::Recheck) {
                 state.manual_check = true;
+                if matches!(request, Request::Check)
+                    && matches!(state.snapshot.phase, Phase::Available | Phase::Ready)
+                {
+                    return Ok(state.snapshot.clone());
+                }
             }
             if matches!(
                 state.snapshot.phase,
                 Phase::Checking | Phase::Downloading | Phase::Installing
-            ) {
+            ) || (matches!(request, Request::Download) && state.snapshot.phase == Phase::Ready)
+            {
                 return Ok(state.snapshot.clone());
             }
             match request {
-                Request::Check => {
-                    state.manual_check = true;
+                Request::Check | Request::Recheck => {
                     state.snapshot.release = None;
                     state.ready = None;
                     state.snapshot.phase = Phase::Checking;
@@ -212,14 +229,14 @@ impl Service {
             .name("patina-update".into())
             .spawn(move || {
                 let result = match request {
-                    Request::Check => worker.check(),
+                    Request::Check | Request::Recheck => worker.check(),
                     Request::Download => worker.download(),
                     Request::Status => unreachable!(),
                 };
                 if let Err(error) = result {
                     worker.fail(error, previous);
-                } else if matches!(request, Request::Check) {
-                    worker.download_if_automatic();
+                } else if matches!(request, Request::Check | Request::Recheck) {
+                    worker.download_if_automatic(false);
                 }
                 worker.notify();
             })
@@ -372,6 +389,15 @@ impl Service {
                 BackgroundWindows::Tray => "/RESUME=tray",
                 BackgroundWindows::Mini { expanded: true } => "/RESUME=mini",
                 BackgroundWindows::Mini { expanded: false } => "/RESUME=mini-collapsed",
+                BackgroundWindows::Main {
+                    mini_expanded: None,
+                } => "/RESUME=main-minimized",
+                BackgroundWindows::Main {
+                    mini_expanded: Some(true),
+                } => "/RESUME=main-minimized-mini",
+                BackgroundWindows::Main {
+                    mini_expanded: Some(false),
+                } => "/RESUME=main-minimized-mini-collapsed",
             });
         }
         command

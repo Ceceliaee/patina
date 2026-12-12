@@ -197,6 +197,16 @@ impl About {
             }
             let detail = match status.phase {
                 _ if self.install_error => "update.installErrorDetail",
+                Phase::Available if status.automatic && status.background_install_supported => {
+                    "update.backgroundAvailableDetail"
+                }
+                Phase::Available if status.automatic => "update.backgroundDownloadOnlyDetail",
+                Phase::Downloading if status.automatic && status.background_install_supported => {
+                    "update.backgroundDownloadingDetail"
+                }
+                Phase::Ready if status.automatic && status.background_install_supported => {
+                    "update.backgroundReadyDetail"
+                }
                 Phase::Ready => "update.dialogDownloadedDetail",
                 Phase::Installing => "update.dialogInstallingDetail",
                 Phase::Checking => "update.checkingUpdates",
@@ -303,10 +313,10 @@ impl About {
                     ),
                 );
             }
-            if matches!(status.phase, Phase::Failed | Phase::Downloading) || self.install_error {
+            if status.phase == Phase::Failed || self.install_error {
                 actions = actions.child(
                     update_button("retry-update", tr("update.checkAgain"), c, !busy).on_click(
-                        cx.listener(|s, _, w, cx| s.update_request(Request::Check, w, cx)),
+                        cx.listener(|s, _, w, cx| s.update_request(Request::Recheck, w, cx)),
                     ),
                 );
             }

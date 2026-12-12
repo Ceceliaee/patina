@@ -60,7 +60,10 @@ fn about_check_request(requests: &std::sync::mpsc::Receiver<FromWindow>) -> u64 
         .try_iter()
         .find_map(|message| match message {
             FromWindow::Request(id, query)
-                if matches!(*query, WindowRequest::Update(UpdateRequest::Check)) =>
+                if matches!(
+                    *query,
+                    WindowRequest::Update(UpdateRequest::Check | UpdateRequest::Recheck)
+                ) =>
             {
                 Some(id)
             }
@@ -965,6 +968,17 @@ fn titlebar_update_retains_settings_and_guards_installation_of_a_ready_update(
     client.test_answer(id, Reply::Preferences(preferences()));
     cx.run_until_parked();
     click_and_settle(cx, handle, "settings.timelineMergeGapLabel-1");
+    cx.update_window(handle, |_, win, cx| win.simulate_next_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    gpui_kit::VisualTestContext::from_window(handle, cx).deactivate_window();
+    cx.update(|cx| {
+        let main = weak.upgrade().unwrap();
+        assert!(main.read(cx).dirty(cx));
+        assert!(!main.read(cx).can_background_install(cx));
+    });
+    cx.update_window(handle, |_, win, _| win.activate_window())
+        .unwrap();
     let mut status = available_update();
     status.phase = Phase::Ready;
     cx.update_window(handle, |_, win, cx| {
@@ -1087,23 +1101,28 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
         win.pointer_up(about, MouseButton::Left, cx);
         win.render_frame(cx);
         let card = win.find("about-update-card").bounds();
-        let install = win.find("install-update").bounds();
+        let check = win.find("check-updates").bounds();
+        assert!(win.try_find("install-update").is_none());
+        win.find(patina_i18n::text(
+            client.locale.get(),
+            "update.dialogDownloaded",
+        ));
         let automatic = win.find("automatic-updates").bounds();
         assert!((card.size.height - px(102.4)).abs() <= px(1.));
-        assert!((install.center().y - card.top() - px(25.6)).abs() <= px(1.));
+        assert!((check.center().y - card.top() - px(25.6)).abs() <= px(1.));
         assert!((card.bottom() - automatic.center().y - px(25.6)).abs() <= px(1.));
         assert!(!requests.try_iter().any(|message| matches!(
             message, FromWindow::Request(_, query) if matches!(*query, WindowRequest::Update(_))
         )));
     })
     .unwrap();
-    assert!(has(cx, "install-update"));
+    assert!(has(cx, "check-updates"));
     click_and_settle(cx, handle, "dashboard.title");
     click_and_settle(cx, handle, "about.title");
-    assert!(has(cx, "install-update"));
+    assert!(has(cx, "check-updates"));
     client.test_reject(about_status_request(&requests), RequestError::Busy);
     cx.run_until_parked();
-    assert!(has(cx, "install-update"));
+    assert!(has(cx, "check-updates"));
     click_and_settle(cx, handle, "dashboard.title");
     click_and_settle(cx, handle, "about.title");
     status.phase = Phase::Downloading;
@@ -1124,6 +1143,76 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn manual_update_opens_existing_progress_and_later_stays_dismissed(cx: &mut TestAppContext) {
+    use patina_updater::{BackgroundWindows, Phase};
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    let windows = crate::windows::AppWindows::with_test_main((handle, main.clone()));
+    answer_empty_today(cx, &client, &requests);
+    let mut status = available_update();
+    status.automatic = true;
+    status.background_install_supported = true;
+    status.phase = Phase::Downloading;
+    status.release.as_mut().unwrap().notes = "Release summary".into();
+    cx.update_window(handle, |_, win, cx| {
+        main.update(cx, |m, cx| m.update_changed(status.clone(), win, cx))
+            .unwrap();
+        win.render_frame(cx);
+        assert!(win.try_find("titlebar-update").is_none());
+    })
+    .unwrap();
+    click_and_settle(cx, handle, "about.title");
+    client.test_answer(
+        about_status_request(&requests),
+        Reply::Update(status.clone()),
+    );
+    cx.run_until_parked();
+    click_and_settle(cx, handle, "check-updates");
+    client.test_answer(about_check_request(&requests), Reply::Update(status));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.within("update-release-notes").find("Release summary");
+        win.within("update-dialog-body").find(patina_i18n::text(
+            client.locale.get(),
+            "update.backgroundDownloadingDetail",
+        ));
+        assert!(win.try_find("retry-update").is_none());
+        assert!(win.try_find("download-detail").is_none());
+    })
+    .unwrap();
+    click_and_settle(cx, handle, "later-update");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    let mut ready = available_update();
+    ready.phase = Phase::Ready;
+    ready.automatic = true;
+    client.test_answer(about_status_request(&requests), Reply::Update(ready));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("later-update").is_none());
+        assert!(win.try_find("install-update").is_none());
+        win.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    gpui_kit::VisualTestContext::from_window(handle, cx).deactivate_window();
+    assert_eq!(
+        cx.update(|cx| windows.background_update_state(cx)),
+        Some(BackgroundWindows::Main {
+            mini_expanded: None
+        })
+    );
+    cx.update_window(handle, |_, win, _| win.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| windows.background_update_state(cx)), None);
+}
+
+#[gpui_kit::test]
 fn update_check_and_current_status_stay_in_the_card(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
@@ -1131,6 +1220,8 @@ fn update_check_and_current_status_stay_in_the_card(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, win, cx| win.click("about.title", cx))
         .unwrap();
     let mut status = Snapshot::idle("1.10.0");
+    status.phase = patina_updater::Phase::Checking;
+    status.automatic = true;
     client.test_answer(
         about_status_request(&requests),
         Reply::Update(status.clone()),
@@ -1281,24 +1372,24 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
     use patina_updater::Phase;
 
     cx.update(gpui_kit::init);
-    let (client, requests) = crate::client::Client::test_connection();
-    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    let pending = || {
-        requests
-            .try_iter()
-            .filter_map(|message| match message {
-                FromWindow::Request(id, r) => Some((id, *r)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    click_and_settle(cx, handle, "about.title");
-    client.test_answer(
-        about_status_request(&requests),
-        Reply::Update(Snapshot::idle("1.0.0")),
-    );
-    cx.run_until_parked();
     for later in [false, true] {
+        let (client, requests) = crate::client::Client::test_connection();
+        let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        let pending = || {
+            requests
+                .try_iter()
+                .filter_map(|message| match message {
+                    FromWindow::Request(id, r) => Some((id, *r)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        click_and_settle(cx, handle, "about.title");
+        client.test_answer(
+            about_status_request(&requests),
+            Reply::Update(Snapshot::idle("1.0.0")),
+        );
+        cx.run_until_parked();
         click_and_settle(cx, handle, "check-updates");
         client.test_answer(
             about_check_request(&requests),
@@ -1312,33 +1403,28 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
         };
         let mut ready = available_update();
         ready.phase = Phase::Ready;
-        client.test_answer(*id, Reply::Update(ready));
+        client.test_answer(*id, Reply::Update(ready.clone()));
         cx.run_until_parked();
         if later {
             click_and_settle(cx, handle, "later-update");
-            click_and_settle(cx, handle, "install-update");
-            click_and_settle(cx, handle, "cancel-install");
-            click_and_settle(cx, handle, "install-update");
+            click_and_settle(cx, handle, "check-updates");
+            client.test_answer(about_check_request(&requests), Reply::Update(ready.clone()));
+            cx.run_until_parked();
             cx.update_window(handle, |_, win, cx| {
                 win.press("escape", cx);
                 win.render_frame(cx);
-                assert!(win.try_find("confirm-install").is_none());
+                assert!(win.try_find("install-detail").is_none());
                 win.press("enter", cx);
-                win.render_frame(cx);
-                win.find("confirm-install");
             })
             .unwrap();
             cx.run_until_parked();
+            client.test_answer(about_check_request(&requests), Reply::Update(ready));
+            cx.run_until_parked();
             assert!(pending().is_empty());
         }
-        let confirm = if later {
-            "confirm-install"
-        } else {
-            "install-detail"
-        };
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
-            let button = win.find(confirm).bounds().center();
+            let button = win.find("install-detail").bounds().center();
             for _ in 0..2 {
                 win.pointer_down(button, MouseButton::Left, cx);
                 win.pointer_up(button, MouseButton::Left, cx);
@@ -1376,7 +1462,7 @@ fn update_install_submits_once_from_detail_or_later(cx: &mut TestAppContext) {
         assert!(page.is_empty());
         client.test_answer(*id, Reply::Done);
         cx.run_until_parked();
-        click_and_settle(cx, handle, "install-update");
+        click_and_settle(cx, handle, "check-updates");
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
             win.find("install-detail");

@@ -10,6 +10,8 @@
 
 自 2026-11-24 起，开发机已有 `Trojan/ShellLoader.gx` 隔离记录，涉及 `xtask.exe`、部分桌面窗口测试和 `patina-updater` 库测试。执行下表前先排除这些目标及包含它们的聚合命令。在这台机器上，`cargo xtask …`、`cargo test -p patina-updater --lib`、已被拦截的具名测试和 `cargo test-headless` 均交给 CI。准备新版本也沿用这项约定，无需再次触发隔离。
 
+2026-12-10 火绒以同一检测名隔离了 `target/debug/build/patina-updater/382a431a3ee8b21b/out/manual_review-382a431a3ee8b21b.exe`。`cargo test -p patina-updater --test manual_review` 的检查、下载和安装交接回归由 CI 运行。
+
 | 实际改动 | 本地验收范围 |
 | --- | --- |
 | 纯文档 | `cargo xtask docs check`，核对事实、UTF-8、链接和义务；治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
@@ -100,7 +102,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 }
 ```
 
-从该实例的「关于 → 检查更新」核对测试版本 `0.1.0 → 0.2.0`。简体中文界面显示「离线样本更新说明」，其余支持的界面语言显示 `Migration fixture release notes`。下载完成后在详情中点一次「重启安装」。样本通过签名验证，但内容无法执行，界面应报告安装失败，宿主继续运行。再次下载并选择「稍后」，从「关于」进入安装确认后取消，已下载的包应仍可安装。验收后从托盘退出测试实例，再清理临时资料目录。
+从该实例的「关于 → 检查更新」核对测试版本 `0.1.0 → 0.2.0`。简体中文界面显示「离线样本更新说明」，其余支持的界面语言显示 `Migration fixture release notes`。下载完成后点「稍后」，再点「检查更新」应直接看到已下载版本的说明。按 Esc 关闭后仍可重新打开，点一次「重启安装」即可提交。样本通过签名验证，但内容无法执行，界面应报告安装失败，宿主继续运行。开启自动更新后，在错误详情中重新检查，前台应显示更新说明并等待下载。点「稍后」并最小化，宿主应继续下载。验收后从托盘退出测试实例，再清理临时资料目录。
 
 完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Windows x64 和 ARM64 CI](../.github/workflows/verify.yml) 运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
 

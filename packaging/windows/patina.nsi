@@ -521,6 +521,12 @@ Function .onInstSuccess
       StrCpy $2 "--resume-mini"
     ${ElseIf} $UpdateResume == "mini-collapsed"
       StrCpy $2 "--resume-mini-collapsed"
+    ${ElseIf} $UpdateResume == "main-minimized"
+      StrCpy $2 "--resume-main-minimized"
+    ${ElseIf} $UpdateResume == "main-minimized-mini"
+      StrCpy $2 "--resume-main-minimized-mini"
+    ${ElseIf} $UpdateResume == "main-minimized-mini-collapsed"
+      StrCpy $2 "--resume-main-minimized-mini-collapsed"
     ${EndIf}
   ${EndIf}
   ${If} $ProfileParent == ""

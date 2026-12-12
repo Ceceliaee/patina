@@ -51,7 +51,7 @@ pub(crate) struct About {
     status: Option<Snapshot>,
     update_task: Option<Task<()>>,
     saving_automatic: bool,
-    confirm_install: bool,
+    manual_check_pending: bool,
     install_error: bool,
     opening: bool,
     link_error: Option<&'static str>,
@@ -65,6 +65,12 @@ pub(crate) enum TitlebarAction {
 impl EventEmitter<TitlebarAction> for About {}
 
 impl About {
+    pub(crate) fn can_background_install(&self) -> bool {
+        !self.saving_automatic
+            && !self.opening
+            && matches!(self.dialog, None | Some(DialogKind::Update))
+    }
+
     pub(crate) fn new(
         client: Rc<Client>,
         status: Option<Snapshot>,
@@ -84,7 +90,7 @@ impl About {
             status,
             update_task: None,
             saving_automatic: false,
-            confirm_install: false,
+            manual_check_pending: false,
             install_error: false,
             opening: false,
             link_error: None,
@@ -93,15 +99,6 @@ impl About {
         let read = read.unwrap_or_else(|| Box::pin(view.client.update(Request::Status)));
         view.watch_update(Request::Status, read, win, cx);
         view
-    }
-    pub(crate) fn open_update(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_none() && !self.confirm_install {
-            self.show(DialogKind::Update, win, cx);
-            if self.update_task.is_none() {
-                let read = Box::pin(self.client.update(Request::Status));
-                self.watch_update(Request::Status, read, win, cx);
-            }
-        }
     }
     pub(crate) fn from_titlebar(
         client: Rc<Client>,
@@ -208,16 +205,27 @@ impl About {
         cx.notify();
     }
     fn update_request(&mut self, request: Request, win: &mut Window, cx: &mut Context<Self>) {
+        if matches!(request, Request::Check) && self.install_error {
+            self.show(DialogKind::Update, win, cx);
+            return;
+        }
         self.install_error = false;
+        self.manual_check_pending = matches!(request, Request::Check | Request::Recheck);
         if !self.titlebar
-            && matches!(request, Request::Check)
+            && self.manual_check_pending
             && matches!(self.dialog, Some(DialogKind::Update))
         {
             self.dismiss(win, cx);
         }
         if let Some(status) = &mut self.status {
             match request {
-                Request::Check => {
+                Request::Check | Request::Recheck
+                    if matches!(request, Request::Recheck)
+                        || !matches!(
+                            status.phase,
+                            Phase::Available | Phase::Downloading | Phase::Ready
+                        ) =>
+                {
                     status.phase = Phase::Checking;
                     status.release = None;
                     status.received_bytes = 0;
@@ -226,7 +234,7 @@ impl About {
                     status.phase = Phase::Downloading;
                     status.received_bytes = 0;
                 }
-                Request::Status => {}
+                Request::Status | Request::Check | Request::Recheck => {}
             }
         }
         let read = Box::pin(self.client.update(request));
@@ -326,14 +334,19 @@ impl About {
                 status.error = Some(error.to_string());
             }
         }
-        if matches!(request, Request::Check)
-            && self.dialog.is_none()
-            && self
-                .status
-                .as_ref()
-                .is_some_and(|s| matches!(s.phase, Phase::Available | Phase::Failed))
+        if self.manual_check_pending
+            && let Some(status) = &self.status
+            && status.phase != Phase::Checking
         {
-            self.show(DialogKind::Update, win, cx);
+            self.manual_check_pending = false;
+            if self.dialog.is_none()
+                && matches!(
+                    status.phase,
+                    Phase::Available | Phase::Downloading | Phase::Ready | Phase::Failed
+                )
+            {
+                self.show(DialogKind::Update, win, cx);
+            }
         }
         if matches!(self.dialog, Some(DialogKind::Update))
             && self
@@ -367,19 +380,6 @@ impl About {
             s.external(url.clone(), "update.genericErrorDetail", false, w, cx)
         }))
     }
-    fn ask_install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.return_focus = win.focused(cx);
-        win.focus(&self.content_focus, cx);
-        self.confirm_install = true;
-        cx.notify();
-    }
-    fn cancel_install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.confirm_install = false;
-        if let Some(focus) = self.return_focus.take() {
-            win.focus(&focus, cx);
-        }
-        cx.notify();
-    }
     fn request_install(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         if self.titlebar {
             cx.emit(TitlebarAction::Install);
@@ -401,7 +401,9 @@ impl About {
             win.focus(&self.content_focus, cx);
         } else {
             self.dialog = None;
-            self.cancel_install(win, cx);
+            if let Some(focus) = self.return_focus.take() {
+                win.focus(&focus, cx);
+            }
         }
         let client = self.client.clone();
         let section = client.navigation.get().section;
@@ -546,10 +548,7 @@ impl Render for About {
                 }),
             }
         };
-        let busy = matches!(
-            snapshot.phase,
-            Phase::Checking | Phase::Downloading | Phase::Installing
-        );
+        let can_check = !self.manual_check_pending && snapshot.phase != Phase::Installing;
         let view = cx.weak_entity();
         // Each row is 64 screen pixels at 125% scale.
         let update_row = || div().flex().w_full().h(px(51.2)).flex_none().items_center();
@@ -624,50 +623,18 @@ impl Render for About {
                                     ),
                             )
                             .child(
-                                update_button("check-updates", tr("update.checkUpdates"), c, !busy)
-                                    .on_click(cx.listener(|t, _, w, cx| {
-                                        t.update_request(Request::Check, w, cx);
-                                    })),
-                            )
-                            .when(
-                                !busy
-                                    && snapshot.release.is_some()
-                                    && snapshot.phase != Phase::Ready,
-                                |s| {
-                                    s.child(
-                                        update_button(
-                                            "download-update",
-                                            tr("update.downloadNow"),
-                                            c,
-                                            true,
-                                        )
-                                        .on_click(
-                                            cx.listener(|t, _, w, cx| {
-                                                t.show(DialogKind::Update, w, cx)
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .when(snapshot.phase == Phase::Ready, |s| {
-                                s.child(
-                                    update_button(
-                                        "install-update",
-                                        tr("update.restartInstall"),
-                                        c,
-                                        true,
-                                    )
-                                    .on_click(cx.listener(
-                                        |t, _, w, cx| {
-                                            if t.install_error {
-                                                t.show(DialogKind::Update, w, cx);
-                                            } else {
-                                                t.ask_install(w, cx);
-                                            }
-                                        },
-                                    )),
+                                update_button(
+                                    "check-updates",
+                                    tr("update.checkUpdates"),
+                                    c,
+                                    can_check,
                                 )
-                            })
+                                .on_click(cx.listener(
+                                    |t, _, w, cx| {
+                                        t.update_request(Request::Check, w, cx);
+                                    },
+                                )),
+                            )
                             .when(snapshot.phase == Phase::Failed || self.install_error, |s| {
                                 s.child(self.manual_download_button("downloads", snapshot, c, cx))
                             }),
@@ -682,48 +649,6 @@ impl Render for About {
                 self.link_error.filter(|_| self.dialog.is_none()),
                 |s, key| s.child(label(tr(key)).text_color(c.danger)),
             );
-        if self.confirm_install {
-            let view = cx.weak_entity();
-            let content = update_dialog_surface(c, win)
-                .track_focus(&self.content_focus)
-                .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
-                    if event.keystroke.key == "escape" {
-                        s.cancel_install(w, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(heading(tr("update.dialogDownloaded")).flex_none())
-                .child(
-                    div()
-                        .id("install-confirmation-body")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(label(tr("update.dialogDownloadedDetail"))),
-                )
-                .child(
-                    quietpro::dialog_actions()
-                        .child(
-                            update_button("cancel-install", tr("common.cancel"), c, true)
-                                .on_click(cx.listener(|t, _, w, cx| t.cancel_install(w, cx))),
-                        )
-                        .child(
-                            update_button("confirm-install", tr("update.restartInstall"), c, true)
-                                .on_click(cx.listener(|t, _, w, cx| t.install(w, cx))),
-                        ),
-                );
-            shell = shell.child(
-                quietpro::modal_dialog(
-                    tr("update.dialogDownloaded"),
-                    self.focus.clone(),
-                    content,
-                    move |w, cx| {
-                        let _ = view.update(cx, |t, cx| t.cancel_install(w, cx));
-                    },
-                    cx,
-                )
-                .close_on_escape(false),
-            );
-        }
         if let Some(kind) = self.dialog {
             shell = shell.child(self.detail_dialog(kind, snapshot, win, cx));
         }

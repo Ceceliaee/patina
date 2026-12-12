@@ -24,6 +24,7 @@ pub enum Action {
     ReconcileLogin,
     Mini { focus: bool },
     Main,
+    BackgroundMain,
     RestorePreview(patina_desktop_protocol::PreviewPlacement),
     RestoreMini { foreground_input: Option<u32> },
     BackgroundMini { expanded: bool },

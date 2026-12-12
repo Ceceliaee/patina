@@ -46,15 +46,19 @@ pub(super) struct PendingNavigation {
 
 impl MainWindow {
     pub(crate) fn reopen(&mut self, target: MainTarget, win: &mut Window, cx: &mut Context<Self>) {
-        if matches!(target, MainTarget::RestorePreview(_)) {
+        if matches!(
+            target,
+            MainTarget::RestorePreview(_) | MainTarget::Minimized
+        ) {
             return;
         }
         self.preview = None;
+        self.minimized_on_open = false;
         if !self.awaiting_first_frame {
             win.activate_window();
         }
         match target {
-            MainTarget::Resume | MainTarget::RestorePreview(_) => {}
+            MainTarget::Resume | MainTarget::Minimized | MainTarget::RestorePreview(_) => {}
             MainTarget::Today => {
                 self.tool_target = None;
                 self.select(Section::Today, win, cx);

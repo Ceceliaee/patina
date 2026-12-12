@@ -266,6 +266,9 @@ impl Client {
             .map(|h| h.0 as usize);
         let _ = self.tx.send(FromWindow::MainOpened(hwnd));
     }
+    pub(crate) fn main_active(&self, active: bool) {
+        let _ = self.tx.send(FromWindow::MainActive(active));
+    }
     pub(crate) fn remember_window_scale(&self, percent: u16) {
         if self.window_scale.replace(percent) != percent {
             let _ = self.tx.send(FromWindow::WindowScale(percent));

@@ -108,31 +108,21 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     assert!(button(hwnd, "Cancel").is_none());
     assert!(child.0.try_wait()?.is_none());
     click(hwnd, "Check updates")?;
+    click(hwnd, "Check again")?;
     click(hwnd, "Download now")?;
     click(hwnd, "Later")?;
     click(hwnd, "Settings")?;
     click(hwnd, "About")?;
-    wait("verified update", || button(hwnd, "Restart to install"))?;
-    click(hwnd, "Restart to install")?;
-    wait("installation confirmation", || button(hwnd, "Cancel"))?;
-    click(hwnd, "Cancel")?;
-    wait("confirmation dismissed", || {
-        button(hwnd, "Cancel").is_none().then_some(())
+    click(hwnd, "Check updates")?;
+    wait("reopen downloaded release notes", || {
+        button(hwnd, "Restart to install")
     })?;
-    click(hwnd, "Restart to install")?;
-    wait("confirmation reopened", || button(hwnd, "Cancel"))?;
     key(hwnd, 0x1b)?;
-    wait("escape dismissed", || {
-        button(hwnd, "Cancel").is_none().then_some(())
+    wait("escape dismissed release notes", || {
+        button(hwnd, "Later").is_none().then_some(())
     })?;
-    assert!(
-        child.0.try_wait()?.is_none(),
-        "cancel must not exit the host"
-    );
-    assert!(button(hwnd, "Restart to install").is_some());
-    // The signed fixture is deliberately not executable. Spawn failure must keep the host alive.
-    click(hwnd, "Restart to install")?;
-    wait("confirm invalid executable", || button(hwnd, "Cancel"))?;
+    assert!(child.0.try_wait()?.is_none());
+    click(hwnd, "Check updates")?;
     click(hwnd, "Restart to install")?;
     wait("installation failure", || {
         named(hwnd, "Update installation failed")
@@ -141,6 +131,7 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     // A fresh check can report failure without executing the previously downloaded file.
     fs::write(fixture.join("manifest.json"), "invalid manifest")?;
     click(hwnd, "Check updates")?;
+    click(hwnd, "Check again")?;
     wait("check failure", || named(hwnd, "Could not check updates"))?;
     assert!(button(hwnd, "Restart to install").is_none());
     key(hwnd, 0x1b)?;
@@ -162,7 +153,29 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
     }
     fs::copy(source.join("manifest.json"), fixture.join("manifest.json"))?;
     click(hwnd, "Check updates")?;
-    wait("automatic download complete", || {
+    wait(
+        "manual check with automatic updates displays the offer",
+        || button(hwnd, "Download now"),
+    )?;
+    click(hwnd, "Later")?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+    }
+    let payload_size = fs::metadata(fixture.join("payload.bin"))?.len();
+    wait("background download finished", || {
+        fs::read_dir(dir.join("updates"))
+            .ok()?
+            .flatten()
+            .find(|entry| {
+                fs::metadata(entry.path().join("Patina-setup.exe"))
+                    .is_ok_and(|file| file.len() == payload_size)
+            })
+    })?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    click(hwnd, "Check updates")?;
+    wait("downloaded notes after returning to foreground", || {
         button(hwnd, "Restart to install")
     })?;
     assert!(child.0.try_wait()?.is_none());
@@ -171,7 +184,14 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
 }
 
 fn verify_background_relaunch(fixture: &std::path::Path) -> Result<(), Error> {
-    for mode in ["--resume-tray", "--resume-mini", "--resume-mini-collapsed"] {
+    for mode in [
+        "--resume-tray",
+        "--resume-mini",
+        "--resume-mini-collapsed",
+        "--resume-main-minimized",
+        "--resume-main-minimized-mini",
+        "--resume-main-minimized-mini-collapsed",
+    ] {
         let root = tempfile::tempdir()?;
         let profile = root.path().join(patina::PROFILE_DIRECTORY);
         fs::create_dir(&profile)?;
@@ -203,8 +223,14 @@ fn verify_background_relaunch(fixture: &std::path::Path) -> Result<(), Error> {
                 .then_some(())
         })?;
         let find = |title| children::find(child.0.id(), |pid| window(pid, title));
-        assert!(find(w!("Patina")).is_none());
-        if mode == "--resume-tray" {
+        if mode.starts_with("--resume-main-minimized") {
+            wait("restored minimized main window", || {
+                find(w!("Patina")).filter(|h| unsafe { IsIconic(*h).as_bool() })
+            })?;
+        } else {
+            assert!(find(w!("Patina")).is_none());
+        }
+        if matches!(mode, "--resume-tray" | "--resume-main-minimized") {
             assert!(find(w!("Patina Mini")).is_none());
         } else {
             let mini = wait("restored Mini", || find(w!("Patina Mini")))?;
@@ -215,7 +241,7 @@ fn verify_background_relaunch(fixture: &std::path::Path) -> Result<(), Error> {
             };
             unsafe { GetGUIThreadInfo(tid, &mut info)? };
             assert_ne!(info.hwndActive, mini);
-            if mode == "--resume-mini-collapsed" {
+            if mode.ends_with("mini-collapsed") {
                 wait("restored folded Mini", || {
                     controls(mini).ok()?.into_iter().find(|el| unsafe {
                         el.CurrentName()

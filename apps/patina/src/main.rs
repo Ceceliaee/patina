@@ -48,6 +48,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--resume-tray") => Some(BackgroundWindows::Tray),
             Some("--resume-mini") => Some(BackgroundWindows::Mini { expanded: true }),
             Some("--resume-mini-collapsed") => Some(BackgroundWindows::Mini { expanded: false }),
+            Some("--resume-main-minimized") => Some(BackgroundWindows::Main {
+                mini_expanded: None,
+            }),
+            Some("--resume-main-minimized-mini") => Some(BackgroundWindows::Main {
+                mini_expanded: Some(true),
+            }),
+            Some("--resume-main-minimized-mini-collapsed") => Some(BackgroundWindows::Main {
+                mini_expanded: Some(false),
+            }),
             _ => None,
         } {
             resume = Some(windows);

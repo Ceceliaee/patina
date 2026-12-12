@@ -340,7 +340,17 @@ pub fn launch(
     let behavior = initial.desktop;
     let silent =
         resume.is_some() || restored_tray_only || (actions.is_empty() && behavior.start_minimized);
-    if let Some(patina_updater::BackgroundWindows::Mini { expanded }) = resume {
+    use patina_updater::BackgroundWindows;
+    if matches!(resume, Some(BackgroundWindows::Main { .. })) {
+        send.try_send(Action::BackgroundMain)?;
+    }
+    if let Some(
+        BackgroundWindows::Mini { expanded }
+        | BackgroundWindows::Main {
+            mini_expanded: Some(expanded),
+        },
+    ) = resume
+    {
         send.try_send(Action::BackgroundMini { expanded })?;
     }
     if actions.is_empty() && !silent {

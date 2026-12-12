@@ -27,13 +27,21 @@ use patina_desktop_protocol::{
 
 enum Event {
     Action(Action),
-    InspectInstall,
+    InspectUpdate,
     Message(u64, FromWindow),
     Disconnected(u64),
 }
 
+fn foreground_belongs_to(ui_pid: Option<u32>) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut foreground = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground)) };
+    Some(foreground) == ui_pid
+}
+
 struct WindowProcess {
     main_hwnd: Option<usize>,
+    main_active: bool,
     child: Child,
     _job: OwnedHandle,
     generation: u64,
@@ -100,6 +108,7 @@ impl WindowProcess {
                 generation,
                 serial: 0,
                 main_hwnd: None,
+                main_active: false,
                 tx,
             }),
             Err(e) => {
@@ -121,6 +130,7 @@ impl WindowProcess {
             return Err(io::Error::other("window process has exited"));
         }
         let may_activate = match target {
+            Target::Main(MainTarget::Minimized) => false,
             Target::Main(MainTarget::RestorePreview(saved)) => {
                 !saved.minimized && saved.foreground_input.is_some()
             }
@@ -192,6 +202,10 @@ pub(super) async fn serve(
         !cfg!(feature = "local-fix")
             && patina_updater::Service::installation_directory(exe).is_some()
     });
+    requests
+        .updater
+        .set_background_install_supported(installed_exe.is_some());
+    let mut awaiting_download = false;
     let mut awaiting_install = false;
     let mut inspected = None;
     let tray_events = events.clone();
@@ -221,13 +235,17 @@ pub(super) async fn serve(
             let mut background = None;
             let target = match event {
                 Event::Action(Action::Exit) => break,
-                Event::InspectInstall => {
+                Event::InspectUpdate => {
                     install_timer = None;
-                    if awaiting_install {
+                    if foreground_belongs_to(worker.as_ref().map(|w| w.child.id())) {
+                        inspected = None;
+                    } else if awaiting_download {
+                        if inbox.is_empty() {
+                            requests.updater.resume_background_download();
+                        }
+                    } else if awaiting_install {
                         if let Some(w) = &worker {
-                            if w.main_hwnd.is_none()
-                                && w.tx.send(ToWindow::InspectBackgroundWindows).is_ok()
-                            {
+                            if w.tx.send(ToWindow::InspectBackgroundWindows).is_ok() {
                                 inspected = Some((w.generation, w.serial));
                             }
                         } else {
@@ -242,6 +260,8 @@ pub(super) async fn serve(
                 }
                 Event::Action(Action::UpdateChanged) => {
                     let snapshot = requests.updater.snapshot();
+                    awaiting_download =
+                        snapshot.automatic && snapshot.phase == patina_updater::Phase::Available;
                     awaiting_install = installed_exe.is_some()
                         && snapshot.automatic
                         && snapshot.phase == patina_updater::Phase::Ready;
@@ -260,6 +280,7 @@ pub(super) async fn serve(
                     None
                 }
                 Event::Action(Action::Main) => Some(Target::Main(MainTarget::Resume)),
+                Event::Action(Action::BackgroundMain) => Some(Target::Main(MainTarget::Minimized)),
                 Event::Action(Action::RestorePreview(saved)) => {
                     Some(Target::Main(MainTarget::RestorePreview(saved)))
                 }
@@ -304,10 +325,7 @@ pub(super) async fn serve(
                     let current = worker.as_mut().unwrap();
                     match msg {
                         FromWindow::BackgroundWindows(serial, state) => {
-                            if inspected.take() == Some((id, serial))
-                                && current.serial == serial
-                                && current.main_hwnd.is_none()
-                            {
+                            if inspected.take() == Some((id, serial)) && current.serial == serial {
                                 background = Some(state);
                             }
                             None
@@ -343,9 +361,15 @@ pub(super) async fn serve(
                         }
                         FromWindow::MainClosed => {
                             current.main_hwnd = None;
+                            current.main_active = false;
                             if !tray.behavior.get().should_keep_running_in_background() {
                                 break;
                             }
+                            None
+                        }
+                        FromWindow::MainActive(active) => {
+                            current.main_active = active;
+                            inspected = None;
                             None
                         }
                         FromWindow::Idle(serial) => {
@@ -421,14 +445,7 @@ pub(super) async fn serve(
                 let ui_pid = worker.as_ref().map(|w| w.child.id());
                 match blocking::unblock(move || {
                     updater.begin_background_install(&exe, state, || {
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            GetForegroundWindow, GetWindowThreadProcessId,
-                        };
-                        let mut foreground = 0;
-                        unsafe {
-                            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground))
-                        };
-                        queued.is_empty() && Some(foreground) != ui_pid
+                        queued.is_empty() && !foreground_belongs_to(ui_pid)
                     })
                 })
                 .await
@@ -441,9 +458,11 @@ pub(super) async fn serve(
                     }
                 }
             }
-            if awaiting_install && worker.as_ref().is_none_or(|w| w.main_hwnd.is_none()) {
+            if (awaiting_download || awaiting_install)
+                && !worker.as_ref().is_some_and(|w| w.main_active)
+            {
                 if install_timer.is_none() {
-                    install_timer = Some(schedule(Duration::from_secs(2), Event::InspectInstall));
+                    install_timer = Some(schedule(Duration::from_secs(2), Event::InspectUpdate));
                 }
             } else {
                 install_timer = None;

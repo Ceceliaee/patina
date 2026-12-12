@@ -125,6 +125,12 @@ impl Service {
         if !wait.is_zero() {
             return wait;
         }
+        if state.manual_check
+            && state.snapshot.automatic
+            && state.snapshot.phase == Phase::Available
+        {
+            return MINUTE;
+        }
         state.history.attempt(now);
         state.history.save(&self.root);
         let previous = state.snapshot.phase;

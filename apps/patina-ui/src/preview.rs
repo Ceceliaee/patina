@@ -1,12 +1,10 @@
+use crate::windows::last_input;
 use patina_desktop_protocol::PreviewPlacement;
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io, path::PathBuf};
 use windows::Win32::{
     Foundation::{HWND, RECT},
-    UI::{
-        Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-        WindowsAndMessaging::*,
-    },
+    UI::WindowsAndMessaging::*,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -18,16 +16,6 @@ pub struct PreviewWindows {
 
 fn snapshot_path() -> Option<PathBuf> {
     env::var_os("PATINA_DEV_SESSION").map(|dir| PathBuf::from(dir).join("windows.json"))
-}
-
-fn last_input() -> Option<u32> {
-    let mut input = LASTINPUTINFO {
-        cbSize: size_of::<LASTINPUTINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe { GetLastInputInfo(&mut input) }
-        .as_bool()
-        .then_some(input.dwTime)
 }
 
 pub fn still_foreground(input: Option<u32>) -> bool {

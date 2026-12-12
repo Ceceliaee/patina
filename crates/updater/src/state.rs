@@ -16,6 +16,7 @@ pub enum Phase {
 pub enum Request {
     Status,
     Check,
+    Recheck,
     Download,
 }
 /// The windows to reopen after an unattended installation.
@@ -23,12 +24,15 @@ pub enum Request {
 pub enum BackgroundWindows {
     Tray,
     Mini { expanded: bool },
+    Main { mini_expanded: Option<bool> },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub installed_version: String,
     #[serde(default)]
     pub automatic: bool,
+    #[serde(default)]
+    pub background_install_supported: bool,
     pub phase: Phase,
     pub release: Option<Release>,
     #[serde(rename = "received")]
@@ -41,6 +45,7 @@ impl Snapshot {
         Self {
             installed_version: installed_version.to_owned(),
             automatic: false,
+            background_install_supported: false,
             phase: Phase::Idle,
             release: None,
             received_bytes: 0,

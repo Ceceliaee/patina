@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "25";
+pub const WIRE_VERSION: &str = "26";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -28,6 +28,7 @@ pub enum Target {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum MainTarget {
     Resume,
+    Minimized,
     Today,
     Tool(model::ToolTarget),
     RestorePreview(PreviewPlacement),
@@ -252,6 +253,7 @@ pub enum FromWindow {
     Navigation(MainNavigation),
     WindowScale(u16),
     MainOpened(Option<usize>),
+    MainActive(bool),
     MainClosed,
     Idle(u64),
     #[serde(rename = "Query")]
@@ -344,6 +346,8 @@ mod tests {
         for frame in [
             r#"{"Query":[7,"Preferences"]}"#,
             r#"{"Query":[8,{"SaveRules":[[],null,[],[]]}]}"#,
+            r#"{"Query":[8,{"SaveRules":[[{"exe":"editor.exe","name":"Editor","category":"office","color":"","track":true,"titles":true,"original":null}],null,[],[]]}]}"#,
+            r#"{"Query":[8,{"SaveRules":[[{"exe":"editor.exe","name":"Notes","original_name":"Editor","category":"office","color":"","track":true,"titles":true,"original":null}],null,[],[]]}]}"#,
         ] {
             let message: FromWindow = serde_json::from_str(frame).unwrap();
             assert!(

@@ -13,6 +13,17 @@ use gpui_kit::{
 use patina_desktop_protocol::MainTarget;
 use std::rc::Rc;
 
+pub(crate) fn last_input() -> Option<u32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut input = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetLastInputInfo(&mut input) }
+        .as_bool()
+        .then_some(input.dwTime)
+}
+
 #[derive(Default)]
 pub(crate) struct AppWindows {
     main: Option<(AnyWindowHandle, WeakEntity<MainWindow>)>,
@@ -30,20 +41,41 @@ impl AppWindows {
     ) -> Option<patina_updater::BackgroundWindows> {
         use patina_updater::BackgroundWindows;
         let open = cx.windows();
-        if open.is_empty() {
-            return Some(BackgroundWindows::Tray);
+        let mut has_main = false;
+        let mut mini_expanded = None;
+        for handle in open {
+            if let Some((_, main)) = self.main.as_ref().filter(|(h, _)| *h == handle) {
+                let quiet = handle
+                    .update(cx, |_, win, cx| {
+                        !win.is_window_active()
+                            && main
+                                .upgrade()
+                                .is_some_and(|m| m.read(cx).can_background_install(cx))
+                    })
+                    .ok()?;
+                if !quiet {
+                    return None;
+                }
+                has_main = true;
+            } else if let Some((_, mini)) = self.mini.as_ref().filter(|(h, _)| *h == handle) {
+                mini_expanded = Some(
+                    handle
+                        .update(cx, |_, win, cx| {
+                            mini.upgrade()?.read(cx).background_update_state(win)
+                        })
+                        .ok()??,
+                );
+            } else {
+                return None;
+            }
         }
-        let (handle, mini) = self.mini.as_ref()?;
-        if open.as_slice() != [*handle] {
-            return None;
-        }
-        handle
-            .update(cx, |_, win, cx| {
-                mini.upgrade()?.read(cx).background_update_state(win)
-            })
-            .ok()
-            .flatten()
-            .map(|expanded| BackgroundWindows::Mini { expanded })
+        Some(if has_main {
+            BackgroundWindows::Main { mini_expanded }
+        } else if let Some(expanded) = mini_expanded {
+            BackgroundWindows::Mini { expanded }
+        } else {
+            BackgroundWindows::Tray
+        })
     }
 
     #[cfg(debug_assertions)]
