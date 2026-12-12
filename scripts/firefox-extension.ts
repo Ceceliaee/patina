@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MANIFEST_LOCALE_FILES } from "../locales/registry.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SOURCE_DIR = join(REPO_ROOT, "src", "firefox");
@@ -18,10 +19,6 @@ const REQUIRED_ICON_FILES = {
   "64": "icons/icon-64.png",
   "128": "icons/icon-128.png",
 } as const;
-const LOCALE_FILES = [
-  "_locales/en/messages.json",
-  "_locales/zh_CN/messages.json",
-] as const;
 const EXTENSION_FILES = [
   "manifest.json",
   "background-status.js",
@@ -33,7 +30,7 @@ const EXTENSION_FILES = [
   "popup.html",
   "popup.js",
   "generated/messages.js",
-  ...LOCALE_FILES,
+  ...MANIFEST_LOCALE_FILES,
   ...Object.values(REQUIRED_ICON_FILES),
 ] as const;
 
@@ -178,7 +175,7 @@ async function ensureFile(relativePath: string) {
 }
 
 async function checkLocaleMessages() {
-  for (const localeFile of LOCALE_FILES) {
+  for (const localeFile of MANIFEST_LOCALE_FILES) {
     let messages: Record<string, { message?: unknown }>;
     try {
       messages = JSON.parse(await readFile(join(SOURCE_DIR, localeFile), "utf8"));

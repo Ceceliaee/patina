@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MANIFEST_LOCALE_FILES } from "../locales/registry.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CHROMIUM = join(REPO_ROOT, "src", "chromium");
@@ -39,7 +40,7 @@ for (const file of new Set([...chromiumFiles, ...firefoxFiles])) {
 
 for (const required of [
   "background-status.js", "generated/messages.js", "i18n.js", "options.html", "options.js",
-  "platform.js", "popup.html", "popup.js", "_locales/en/messages.json", "_locales/zh_CN/messages.json",
+  "platform.js", "popup.html", "popup.js", ...MANIFEST_LOCALE_FILES,
 ]) {
   if (!chromiumFiles.includes(required) || !firefoxFiles.includes(required)) {
     errors.push(`Required shared target file is missing: ${required}.`);

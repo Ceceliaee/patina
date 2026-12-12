@@ -16,3 +16,7 @@ export const localeRegistry = {
   "ru-RU": { displayName: "Русский", webExtensionLocale: "ru", ui: ruUi, manifest: ruManifest },
   "es": { displayName: "Español", webExtensionLocale: "es", ui: esUi, manifest: esManifest },
 } as const;
+
+export const MANIFEST_LOCALE_FILES = SUPPORTED_LOCALES.map(
+  (locale) => `_locales/${localeRegistry[locale].webExtensionLocale}/messages.json`,
+);

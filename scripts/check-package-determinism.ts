@@ -1,8 +1,10 @@
+import { throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildGeneratedOutputs } from "./i18n/model.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
@@ -14,6 +16,42 @@ const packages = {
 function sha256(bytes: Buffer) { return createHash("sha256").update(bytes).digest("hex"); }
 
 type ZipEntry = { name: string; data: Buffer };
+
+const generated = await buildGeneratedOutputs(REPO_ROOT);
+
+function checkPackageContents(target: string, entries: ZipEntry[]) {
+  const prefix = `src/${target}/`;
+  const outputs = generated.filter(({ relativePath }) => relativePath.startsWith(prefix));
+  const expected = [
+    ...outputs.map(({ relativePath }) => relativePath.slice(prefix.length)),
+    "background.js", "manifest.json",
+    ...[16, 20, 24, 32, 40, 48, 64, 128].map((size) => `icons/icon-${size}.png`),
+  ].sort((left, right) => left.localeCompare(right));
+  const files = entries.map(({ name }) => name);
+  if (files.join("\0") !== expected.join("\0")) {
+    const missing = expected.filter((file) => !files.includes(file));
+    const extra = files.filter((file) => !expected.includes(file));
+    throw new Error(`${target} package file set or order differs. Missing: ${missing.join(", ")}. Extra: ${extra.join(", ")}.`);
+  }
+  const contents = new Map(entries.map(({ name, data }) => [name, data]));
+  for (const { relativePath, content } of outputs) {
+    const name = relativePath.slice(prefix.length);
+    if (!contents.get(name)?.equals(Buffer.from(content))) {
+      throw new Error(`${target} package differs from generated source: ${name}`);
+    }
+  }
+}
+
+function checkNegativeCases(target: string, entries: ZipEntry[]) {
+  for (const locale of ["ru", "es"]) {
+    const file = `_locales/${locale}/messages.json`;
+    throws(() => checkPackageContents(target, entries.filter(({ name }) => name !== file)), /package file set/);
+  }
+  const changed = entries.map((entry) => entry.name === "_locales/es/messages.json"
+    ? { ...entry, data: Buffer.from("{}") } : entry);
+  throws(() => checkPackageContents(target, changed), /differs from generated source/);
+  throws(() => checkPackageContents(target, [...entries, { name: "extra.js", data: Buffer.alloc(0) }]), /package file set/);
+}
 
 function zipEntries(bytes: Buffer): ZipEntry[] {
   let end = -1;
@@ -70,15 +108,8 @@ for (const target of ["chromium", "firefox"] as const) {
   for (const forbidden of ["node_modules/", ".git/", "docs/working/", ".map", ".secrets", "WEB_EXT_API_SECRET"]) {
     if (files.some((file) => file.includes(forbidden))) throw new Error(`${target} package contains forbidden entry: ${forbidden}`);
   }
-  const expectedFiles = [
-    "_locales/en/messages.json", "_locales/zh_CN/messages.json", "background-status.js", "background.js",
-    "generated/messages.js", "i18n.js",
-    ...[16, 20, 24, 32, 40, 48, 64, 128].map((size) => `icons/icon-${size}.png`),
-    "manifest.json", "options.html", "options.js", "platform.js", "popup.html", "popup.js",
-  ].sort((left, right) => left.localeCompare(right));
-  if (files.join("\0") !== expectedFiles.join("\0")) {
-    throw new Error(`${target} package file set differs from the explicit allowlist: ${files.join(", ")}.`);
-  }
+  checkPackageContents(target, entries);
+  checkNegativeCases(target, entries);
   const manifestEntry = entries.find((entry) => entry.name === "manifest.json");
   const manifest = JSON.parse(manifestEntry?.data.toString("utf8") || "null");
   if (manifest.version !== packageJson.version || manifest.manifest_version !== 3) {
