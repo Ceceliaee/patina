@@ -50,4 +50,40 @@ impl Default for Placement {
 pub struct MiniPreferences {
     pub placement: Placement,
     pub held: bool,
+    pub appearance: MiniAppearance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MiniAppearance {
+    pub size_percent: u16,
+    pub transparency_percent: u16,
+}
+
+impl Default for MiniAppearance {
+    fn default() -> Self {
+        Self {
+            size_percent: 100,
+            transparency_percent: 0,
+        }
+    }
+}
+
+impl MiniAppearance {
+    pub const MIN_SIZE: u16 = 50;
+    pub const MAX_SIZE: u16 = 150;
+    pub const MAX_TRANSPARENCY: u16 = 60;
+    pub const STEP: u16 = 5;
+
+    pub fn normalized(self) -> Self {
+        let step = |value: u16| (value + Self::STEP / 2) / Self::STEP * Self::STEP;
+        Self {
+            size_percent: step(self.size_percent.clamp(Self::MIN_SIZE, Self::MAX_SIZE)),
+            transparency_percent: step(self.transparency_percent.min(Self::MAX_TRANSPARENCY)),
+        }
+    }
+
+    pub fn scale(self) -> f32 {
+        f32::from(self.size_percent) / 100.
+    }
 }

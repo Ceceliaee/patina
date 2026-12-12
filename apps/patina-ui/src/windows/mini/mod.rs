@@ -1,4 +1,5 @@
 mod activity;
+mod appearance;
 mod drag;
 #[cfg(all(test, feature = "native-tests", feature = "test-support"))]
 mod frame_tests;
@@ -7,7 +8,7 @@ mod interaction;
 mod native;
 use geometry::{CORNER_RADIUS, Layout, Monitor, initial_bounds};
 use gpui_kit::{prelude::*, *};
-use interaction::{Interaction, LEAVE_GRACE, motion_progress};
+use interaction::{INPUT_INTERVAL, Interaction, LEAVE_GRACE, motion_progress};
 use patina_activity_model::CurrentActivity;
 use patina_activity_model::views::mini::{Edge, MiniPreferences};
 use quietpro::{Icon, IconControl, Palette};
@@ -65,11 +66,13 @@ pub struct Mini {
     preferences: MiniPreferences,
     saved: MiniPreferences,
     save_revision: u64,
+    saved_revision: u64,
+    appearance_window: Option<(AnyWindowHandle, WeakEntity<appearance::AppearancePanel>)>,
+    appearance_focus: FocusHandle,
     dock: Option<(Monitor, Layout)>,
     drag: Option<drag::Drag>,
     leave: Option<Task<()>>,
     pointer_inside: Option<bool>,
-    awaiting_entry: bool,
     recent: Option<Result<patina_activity_model::Recent, patina_desktop_protocol::RequestError>>,
     read: Option<Task<()>>,
     client: Rc<crate::client::Client>,
@@ -80,8 +83,11 @@ pub struct Mini {
 
 impl Mini {
     pub(super) fn background_update_state(&self, window: &Window) -> Option<bool> {
-        (self.drag.is_none() && self.saved == self.preferences && !window.is_window_active())
-            .then_some(self.interaction.expanded)
+        (self.drag.is_none()
+            && self.appearance_window.is_none()
+            && self.saved == self.preferences
+            && !window.is_window_active())
+        .then_some(self.interaction.expanded)
     }
     pub fn open(
         cx: &mut App,
@@ -92,7 +98,14 @@ impl Mini {
     ) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         let monitor = native::restore_monitor(preferences.placement.monitor.as_ref())
             .map_err(std::io::Error::other)?;
-        let panel = monitor.layout(&preferences.placement).panel;
+        let appearance = preferences.appearance.normalized();
+        let preferences = MiniPreferences {
+            appearance,
+            ..preferences
+        };
+        let panel = monitor
+            .layout(&preferences.placement, appearance.scale())
+            .panel;
         let expanded = expanded || preferences.held || preferences.placement.edge.is_none();
         let options = WindowOptions {
             display_id: Some(native::display_for(panel)),
@@ -126,16 +139,19 @@ impl Mini {
                     focus: cx.focus_handle(),
                     interaction: Interaction {
                         expanded,
+                        opening_input: expanded.then(native::input_sample),
                         ..Default::default()
                     },
                     saved: preferences.clone(),
                     preferences,
                     save_revision: 0,
+                    saved_revision: 0,
+                    appearance_window: None,
+                    appearance_focus: cx.focus_handle().tab_stop(true),
                     dock: None,
                     drag: None,
                     leave: None,
                     pointer_inside: None,
-                    awaiting_entry: expanded,
                     recent: None,
                     read: None,
                     client,
@@ -155,6 +171,27 @@ impl Mini {
                 let placed = view
                     .update(cx, |mini, cx| mini.place_on(monitor, win, cx))
                     .and_then(|()| {
+                        native::transparency(win, appearance.transparency_percent)?;
+                        if appearance.size_percent != 100 {
+                            // The layout-width message takes effect before this hidden frame is presented.
+                            win.on_next_frame(move |win, cx| {
+                                win.spawn(cx, async move |cx| {
+                                    let _ = cx.update(|win, _| {
+                                        if let Err(error) =
+                                            native::show(win, expanded.then_some(panel), focus)
+                                        {
+                                            eprintln!("show Mini: {error}");
+                                            win.remove_window();
+                                        }
+                                    });
+                                })
+                                .detach();
+                            });
+                            return gpui_kit::platform::request_frame_before_show(
+                                crate::windows::placement::hwnd(win)?,
+                            )
+                            .map_err(|e| e.to_string());
+                        }
                         win.draw(cx).clear(cx);
                         native::show(win, expanded.then_some(panel), focus)
                     });
@@ -173,6 +210,7 @@ impl Mini {
             native::activate(window);
             window.focus(&self.focus, cx);
         }
+        self.sync_pointer(window, cx);
     }
 
     fn expand(&mut self, value: bool, cx: &mut Context<Self>) {
@@ -181,8 +219,8 @@ impl Mini {
         }
         self.leave = None;
         self.pointer_inside = None;
-        self.awaiting_entry = value;
         let mut next = self.interaction.clone();
+        next.opening_input = (value && self.drag.is_none()).then(native::input_sample);
         if value {
             next.reveal();
         } else {
@@ -240,10 +278,7 @@ impl Mini {
             return;
         }
         let inside = native::contains_cursor(window);
-        if inside {
-            self.awaiting_entry = false;
-        }
-        let protected = self.awaiting_entry
+        let protected = self.appearance_window.is_some()
             || self.preferences.held
             || self.preferences.placement.edge.is_none()
             || (window.is_window_active()
@@ -258,14 +293,27 @@ impl Mini {
         let mut next = self.interaction.clone();
         next.protected = protected;
         next.observe_pointer(inside, Instant::now());
+        let opening = next.opening_input;
         let deadline = next.leave_since.map(|t| t + LEAVE_GRACE);
         self.apply(next, cx);
-        if let Some(deadline) = deadline {
+        if opening.is_some() || deadline.is_some() {
             self.leave = Some(cx.spawn_in(window, async move |view, cx| {
-                cx.background_executor()
-                    .timer(deadline.saturating_duration_since(Instant::now()))
-                    .await;
+                if let Some(opened) = opening {
+                    // An explicit open outside Mini produces no mouse-leave event.
+                    // Wait for new input without redrawing or polling after entry.
+                    loop {
+                        cx.background_executor().timer(INPUT_INTERVAL).await;
+                        if native::input_sample().changed_since(opened) {
+                            break;
+                        }
+                    }
+                } else if let Some(deadline) = deadline {
+                    cx.background_executor()
+                        .timer(deadline.saturating_duration_since(Instant::now()))
+                        .await;
+                }
                 let _ = view.update_in(cx, |v, window, cx| {
+                    v.interaction.opening_input = None;
                     v.pointer_inside = None;
                     v.sync_pointer(window, cx)
                 });
@@ -328,6 +376,7 @@ impl Mini {
             .child(
                 quietpro::icon_actions()
                     .children(self.client.shortcut_buttons(colors))
+                    .child(self.appearance_button(colors, cx))
                     .child(pin)
                     .child(main)
                     .child(close),

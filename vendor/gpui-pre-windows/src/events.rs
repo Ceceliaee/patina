@@ -33,6 +33,18 @@ const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
 const WM_GPUI_LAYOUT_WIDTH_CHANGED: u32 = WM_USER + 11;
 const WM_GPUI_PRESENT_BEFORE_SHOW: u32 = WM_USER + 12;
+const WM_GPUI_SET_OPACITY: u32 = WM_USER + 13;
+
+/// Apply a global alpha to the composed window, including opaque child primitives.
+pub fn set_window_opacity(hwnd: HWND, alpha: u8) -> windows::core::Result<()> {
+    let result =
+        unsafe { SendMessageW(hwnd, WM_GPUI_SET_OPACITY, Some(WPARAM(alpha.into())), None) };
+    if result.0 == 1 {
+        Ok(())
+    } else {
+        Err(windows::core::Error::from(E_FAIL))
+    }
+}
 
 /// Request a presentation while hidden, independently of visibility-driven paints and throttling.
 pub fn request_frame_before_show(hwnd: HWND) -> windows::core::Result<()> {
@@ -147,6 +159,14 @@ impl WindowsWindowInner {
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
             WM_GPUI_PRESENT_BEFORE_SHOW => self.draw_window(handle, false, true),
+            WM_GPUI_SET_OPACITY => Some(isize::from(
+                self.state
+                    .renderer
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut renderer| renderer.set_opacity(wparam.0 as u8).log_err())
+                    .is_some(),
+            )),
             WM_GPUI_LAYOUT_WIDTH_CHANGED => {
                 self.state.windowed_layout_width.set(wparam.0 as u16);
                 let mut rect = RECT::default();

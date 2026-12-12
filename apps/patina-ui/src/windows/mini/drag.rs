@@ -16,8 +16,20 @@ impl Mini {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let layout = monitor.layout(&self.preferences.placement);
+        let layout = monitor.layout(
+            &self.preferences.placement,
+            self.preferences.appearance.scale(),
+        );
         native::place(window, layout.panel)?;
+        if self
+            .dock
+            .as_ref()
+            .is_none_or(|(_, previous)| previous.panel.width != layout.panel.width)
+        {
+            // SetWindowPos sends WM_SIZE while GPUI is updating this window. Deliver the
+            // new layout scale after that update so painting and hit testing see it too.
+            native::configure_scale(window)?;
+        }
         self.dock = Some((monitor, layout));
         self.clipped = None;
         cx.notify();
@@ -55,13 +67,22 @@ impl Mini {
         cx.spawn_in(window, async move |view, cx| {
             let result = write.await;
             let _ = view.update_in(cx, |mini, win, cx| match result {
-                Ok(()) => mini.saved = prefs,
+                Ok(()) if revision > mini.saved_revision => {
+                    mini.saved_revision = revision;
+                    mini.saved = prefs;
+                }
+                Ok(()) => (),
                 Err(error) => {
-                    eprintln!("save Mini placement: {error}");
+                    eprintln!("save Mini preferences: {error}");
                     if revision == mini.save_revision {
                         mini.preferences = mini.saved.clone();
                         mini.drag = None;
                         let _ = mini.restore(win, cx);
+                        let _ = native::transparency(
+                            win,
+                            mini.preferences.appearance.transparency_percent,
+                        );
+                        mini.reset_appearance_editor(cx);
                         mini.expand(true, cx);
                         cx.notify();
                     }
@@ -135,7 +156,7 @@ impl Mini {
             cx.notify();
         }
         let monitor = native::pointer_monitor(point)?;
-        let panel = monitor.dragged_panel(point, drag.grab);
+        let panel = monitor.dragged_panel(point, drag.grab, self.preferences.appearance.scale());
         if released {
             let previous = self.preferences.placement.clone();
             self.preferences.placement = monitor.released(&previous, panel);
@@ -144,7 +165,6 @@ impl Mini {
                 return Err(error);
             }
             self.drag = None;
-            self.awaiting_entry = false;
             self.pointer_inside = None;
             self.persist(window, cx);
         } else {

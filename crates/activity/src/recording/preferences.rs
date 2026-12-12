@@ -318,12 +318,16 @@ impl Preferences {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|e| e.to_string())?;
-        Ok(raw
+        let mut prefs: MiniPreferences = raw
             .and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        prefs.appearance = prefs.appearance.normalized();
+        Ok(prefs)
     }
 
     pub async fn save_mini(&self, prefs: &MiniPreferences) -> Result<(), String> {
+        let mut prefs = prefs.clone();
+        prefs.appearance = prefs.appearance.normalized();
         sqlx::query(
             "INSERT INTO settings(key,value) VALUES('mini_window_preferences',?)
              ON CONFLICT(key) DO UPDATE SET value=json_set(
@@ -331,9 +335,10 @@ impl Preferences {
                     CASE WHEN json_type(value)='object' THEN value ELSE '{}' END
                     ELSE '{}' END,
                 '$.placement',json_extract(excluded.value,'$.placement'),
-                '$.held',json(excluded.value -> '$.held'))",
+                '$.held',json(excluded.value -> '$.held'),
+                '$.appearance',json_extract(excluded.value,'$.appearance'))",
         )
-        .bind(serde_json::to_string(prefs).map_err(|e| e.to_string())?)
+        .bind(serde_json::to_string(&prefs).map_err(|e| e.to_string())?)
         .execute(&self.pool)
         .await
         .map_err(|e| e.to_string())?;

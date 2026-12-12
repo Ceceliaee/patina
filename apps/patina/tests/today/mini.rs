@@ -111,6 +111,162 @@ fn legacy_profile_restores_floating_window_and_pin() -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
+fn appearance_sliders_resize_the_mini_and_restore_on_reopen() -> Result<(), Error> {
+    if !patina_test_support::run_case()? {
+        return Ok(());
+    }
+    let _com = ComApartment::init()?;
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let root = tempfile::tempdir()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (mut host, _) = launch(root.path(), r#"{"held":true}"#, &rt)?;
+    let owner = host.0.id();
+    let mini = || {
+        children::find(owner, |pid| {
+            window(pid, w!("Patina Mini")).map(|hwnd| (pid, hwnd))
+        })
+    };
+    let (pid, hwnd) = wait("Mini", mini)?;
+    let tray = wait("tray", || window(owner, w!("Patina Tray")))?;
+    let pin_width = || {
+        let pin = named(hwnd, "Keep expanded")?;
+        let bounds = unsafe { pin.CurrentBoundingRectangle().ok()? };
+        Some(bounds.right - bounds.left)
+    };
+    let default_pin = wait("Mini pin", pin_width)?;
+    let open_editor = |hwnd| -> Result<HWND, Error> {
+        let toggle: IUIAutomationTogglePattern = unsafe {
+            wait("Mini appearance button", || named(hwnd, "Mini appearance"))?
+                .GetCurrentPatternAs(UIA_TogglePatternId)?
+        };
+        unsafe { toggle.Toggle()? };
+        let editor = wait("Mini appearance panel", || {
+            window(pid, w!("Mini appearance"))
+                .filter(|hwnd| unsafe { IsWindowVisible(*hwnd).as_bool() })
+        })?;
+        let mut client = RECT::default();
+        unsafe { GetClientRect(editor, &mut client)? };
+        assert_eq!(
+            clip_size(editor),
+            Some((client.right, client.bottom)),
+            "the native frame extends past the Mini appearance panel"
+        );
+        Ok(editor)
+    };
+    let client_size = |hwnd| {
+        let mut rect = RECT::default();
+        unsafe { GetClientRect(hwnd, &mut rect).ok()? };
+        Some((rect.right, rect.bottom))
+    };
+    let editor = open_editor(hwnd)?;
+    let editor_size = client_size(editor);
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let dim = |dip: f64| (dip * f64::from(dpi) / 96.).round() as i32;
+    let slider = |editor: HWND, name: &str| {
+        controls(editor).ok()?.into_iter().find(|e| unsafe {
+            e.CurrentName().is_ok_and(|n| n == name)
+                && e.CurrentControlType().ok() == Some(UIA_SliderControlTypeId)
+        })
+    };
+    let expect_value = |editor, name: &str, expected: f64| -> Result<(), Error> {
+        patina_test_support::polling::wait_observed(name, || {
+            let el =
+                slider(editor, name).ok_or_else(|| format!("available: {:?}", names(editor)))?;
+            let bounds = unsafe { el.CurrentBoundingRectangle() }.map_err(|e| e.to_string())?;
+            let mut origin = POINT::default();
+            unsafe { ClientToScreen(editor, &mut origin).ok() }.map_err(|e| e.to_string())?;
+            let (width, height) = client_size(editor).ok_or("missing editor")?;
+            if bounds.left < origin.x
+                || bounds.right > origin.x + width
+                || bounds.top < origin.y
+                || bounds.bottom > origin.y + height
+            {
+                return Err(format!(
+                    "{name} bounds {bounds:?} outside {width}x{height} at {origin:?}"
+                ));
+            }
+            let range: IUIAutomationRangeValuePattern =
+                unsafe { el.GetCurrentPatternAs(UIA_RangeValuePatternId) }
+                    .map_err(|e| e.to_string())?;
+            let value = unsafe { range.CurrentValue() }.map_err(|e| e.to_string())?;
+            (value == expected)
+                .then_some(())
+                .ok_or_else(|| format!("current {value}, expected {expected}"))
+        })
+        .map_err(Into::into)
+    };
+    expect_value(editor, "Window size", 100.)?;
+    let track_top = |name: &str| -> Result<i32, Error> {
+        let track = wait(name, || slider(editor, name))?;
+        Ok(unsafe { track.CurrentBoundingRectangle()? }.top)
+    };
+    let separation = track_top("Transparency")? - track_top("Window size")?;
+    assert!(
+        (separation - dim(28. + 4. + 20.)).abs() <= 1,
+        "slider separation: {separation}"
+    );
+    key(editor, 36)?; // Home
+    wait("50% Mini size", || {
+        (client_size(hwnd) == Some((dim(160.), dim(120.)))).then_some(())
+    })?;
+    patina_test_support::polling::wait_observed("pin scales with the window", || {
+        let width = pin_width().ok_or("pin missing")?;
+        ((width * 2 - default_pin).abs() <= 2)
+            .then_some(())
+            .ok_or_else(|| format!("pin width at 100%: {default_pin}, at 50%: {width}"))
+    })?;
+    let middle = client_center(
+        editor,
+        &wait("size track", || slider(editor, "Window size"))?,
+    )?;
+    unsafe {
+        PostMessageW(Some(editor), WM_LBUTTONDOWN, WPARAM(1), middle)?;
+        PostMessageW(Some(editor), WM_LBUTTONUP, WPARAM(0), middle)?;
+    }
+    expect_value(editor, "Window size", 100.)?;
+    key(editor, 35)?; // End
+    let large = (dim(480.), dim(360.));
+    wait("150% Mini size", || {
+        (clip_size(hwnd) == Some(large)).then_some(())
+    })?;
+    assert_eq!(client_size(editor), editor_size);
+    key(editor, 9)?; // Tab from window size to transparency.
+    key(editor, 39)?; // Right moves only the focused slider by one step.
+    expect_value(editor, "Transparency", 5.)?;
+    expect_value(editor, "Window size", 150.)?;
+    key(editor, 35)?;
+    expect_value(editor, "Transparency", 60.)?;
+    if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_NOREDIRECTIONBITMAP.0 as isize == 0 {
+        wait("layered Mini renders at 40% opacity", || {
+            let mut alpha = 0;
+            unsafe { GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), None).ok()? };
+            (alpha == 102).then_some(())
+        })?;
+    }
+    key(editor, 27)?;
+    wait("settings closed", || {
+        window(pid, w!("Mini appearance")).is_none().then_some(())
+    })?;
+    command(tray, 4)?; // Keep the renderer alive while Mini closes.
+    wait("main window", || window(pid, w!("Patina")))?;
+    unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))? };
+    wait("Mini closed", || mini().is_none().then_some(()))?;
+    command(tray, 1)?;
+    let (_, reopened) = wait("restored Mini size", || {
+        mini().filter(|(_, hwnd)| clip_size(*hwnd) == Some(large))
+    })?;
+    let editor = open_editor(reopened)?;
+    expect_value(editor, "Window size", 150.)?;
+    expect_value(editor, "Transparency", 60.)?;
+    command(tray, 2)?;
+    assert!(wait("host exits", || host.0.try_wait().ok().flatten())?.success());
+    Ok(())
+}
+
+#[test]
+#[ignore = "isolated Win32 desktop"]
 fn top_dock_pin_keyboard_and_reopen() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());

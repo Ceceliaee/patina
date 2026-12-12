@@ -44,6 +44,7 @@ pub(crate) struct DirectXRenderer {
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    opacity: u8,
     font_info: &'static FontInfo,
 
     width: u32,
@@ -190,6 +191,7 @@ impl DirectXRenderer {
             globals,
             pipelines,
             direct_composition,
+            opacity: u8::MAX,
             font_info: Self::get_font_info(),
             width: 1,
             height: 1,
@@ -199,6 +201,24 @@ impl DirectXRenderer {
 
     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.atlas.clone()
+    }
+
+    pub(crate) fn set_opacity(&mut self, alpha: u8) -> Result<()> {
+        if alpha == self.opacity {
+            return Ok(());
+        }
+        if let Some(composition) = &self.direct_composition {
+            composition.set_opacity(alpha)?;
+        } else {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            unsafe {
+                let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+                SetLayeredWindowAttributes(self.hwnd, Default::default(), alpha, LWA_ALPHA)?;
+            }
+        }
+        self.opacity = alpha;
+        Ok(())
     }
 
     fn pre_draw(&self, clear_color: &[f32; 4]) -> Result<()> {
@@ -307,6 +327,9 @@ impl DirectXRenderer {
             let composition =
                 DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), self.hwnd)?;
             composition.set_swap_chain(&resources.swap_chain)?;
+            if self.opacity != u8::MAX {
+                composition.set_opacity(self.opacity)?;
+            }
             Some(composition)
         };
 
@@ -1028,6 +1051,20 @@ impl DirectComposition {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
             self.comp_target.SetRoot(&self.comp_visual)?;
+            self.comp_device.Commit()?;
+        }
+        Ok(())
+    }
+
+    fn set_opacity(&self, alpha: u8) -> Result<()> {
+        unsafe {
+            if alpha == u8::MAX {
+                self.comp_visual.SetEffect(None::<&IDCompositionEffect>)?;
+            } else {
+                let effect = self.comp_device.CreateEffectGroup()?;
+                effect.SetOpacity2(f32::from(alpha) / 255.)?;
+                self.comp_visual.SetEffect(&effect)?;
+            }
             self.comp_device.Commit()?;
         }
         Ok(())

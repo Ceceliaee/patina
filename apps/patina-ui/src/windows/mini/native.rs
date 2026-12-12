@@ -1,4 +1,4 @@
-use super::geometry::{CORNER_RADIUS, Monitor};
+use super::geometry::{CORNER_RADIUS, MINI_PANEL_SIZE_DIP, Monitor};
 use crate::windows::placement::hwnd;
 use gpui_kit::{Bounds, DisplayId, Pixels, Point, Size, Window, px, size};
 use patina_activity_model::views::mini::{MonitorAffinity, Rect};
@@ -125,7 +125,6 @@ pub fn display_for(panel: Rect) -> DisplayId {
 pub fn show(window: &Window, panel: Option<Rect>, focus: bool) -> Result<(), String> {
     let handle = hwnd(window)?;
     if let Some(panel) = panel {
-        let scale = unsafe { GetDpiForWindow(handle) } as f32 / 96.;
         clip_client(
             handle,
             RECT {
@@ -133,7 +132,7 @@ pub fn show(window: &Window, panel: Option<Rect>, focus: bool) -> Result<(), Str
                 bottom: panel.height as i32,
                 ..Default::default()
             },
-            scale,
+            window.scale_factor(),
         )?;
     }
     unsafe {
@@ -158,6 +157,16 @@ pub fn activate(window: &Window) {
     if let Ok(handle) = hwnd(window) {
         let _ = unsafe { SetForegroundWindow(handle) };
     }
+}
+
+pub fn configure_scale(window: &Window) -> Result<(), String> {
+    let width = std::num::NonZeroU16::new(MINI_PANEL_SIZE_DIP.0 as u16).unwrap();
+    gpui_kit::platform::set_windowed_layout_width(hwnd(window)?, width).map_err(|e| e.to_string())
+}
+
+pub fn transparency(window: &Window, percent: u16) -> Result<(), String> {
+    let alpha = ((100 - percent) * 255 + 50) / 100;
+    gpui_kit::platform::set_window_opacity(hwnd(window)?, alpha as u8).map_err(|e| e.to_string())
 }
 
 pub fn pointer_monitor(point: (i32, i32)) -> Result<Monitor, String> {
@@ -242,6 +251,17 @@ pub fn animations_enabled() -> bool {
         );
     }
     enabled.as_bool()
+}
+
+pub(super) fn input_sample() -> super::interaction::InputSample {
+    let mut cursor = POINT::default();
+    let position = unsafe { GetCursorPos(&mut cursor) }
+        .ok()
+        .map(|()| (cursor.x, cursor.y));
+    super::interaction::InputSample {
+        cursor: position,
+        timestamp: crate::windows::last_input(),
+    }
 }
 
 pub fn contains_cursor(window: &Window) -> bool {

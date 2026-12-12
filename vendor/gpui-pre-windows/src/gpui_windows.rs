@@ -39,7 +39,7 @@ pub(crate) use vsync::*;
 pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
-pub use events::{request_frame_before_show, set_windowed_layout_width};
+pub use events::{request_frame_before_show, set_window_opacity, set_windowed_layout_width};
 pub use platform::WindowsPlatform;
 
 pub(crate) use windows::Win32::Foundation::HWND;

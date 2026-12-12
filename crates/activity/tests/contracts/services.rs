@@ -1,4 +1,47 @@
 #[tokio::test]
+async fn mini_appearance_survives_reopening_a_legacy_profile() -> Result<(), super::Error> {
+    use patina_activity::{Locale, Preferences};
+    use patina_activity_model::views::mini::MiniAppearance;
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("mini.db");
+    let pool = patina_activity::open_database(&path).await?;
+    sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES('mini_window_preferences', ?)")
+        .bind(r#"{"held":true,"page":"tools","placement":{"anchor":0.25}}"#)
+        .execute(&pool)
+        .await?;
+    let service = Preferences::new(pool.clone(), Locale::EnUs);
+    let mut prefs = service.mini().await?;
+    assert_eq!(prefs.appearance, MiniAppearance::default());
+    prefs.appearance = MiniAppearance {
+        size_percent: 48,
+        transparency_percent: 68,
+    };
+    service.save_mini(&prefs).await?;
+    pool.close().await;
+
+    let reopened = patina_activity::open_database(&path).await?;
+    let service = Preferences::new(reopened.clone(), Locale::EnUs);
+    let restored = service.mini().await?;
+    assert_eq!(
+        (
+            restored.appearance.size_percent,
+            restored.appearance.transparency_percent
+        ),
+        (50, 60)
+    );
+    assert!(restored.held);
+    assert_eq!(restored.placement.anchor, 0.25);
+    let page: String = sqlx::query_scalar(
+        "SELECT json_extract(value,'$.page') FROM settings WHERE key='mini_window_preferences'",
+    )
+    .fetch_one(&reopened)
+    .await?;
+    assert_eq!(page, "tools");
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupted_preference_saves_keep_committed_values_and_accept_the_same_retry(
 ) -> Result<(), super::Error> {
     use patina_activity::{Locale, Preferences};
