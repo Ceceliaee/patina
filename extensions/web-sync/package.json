@@ -50,7 +50,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ceceliaee/patina-web-sync.git"
+    "url": "git+https://github.com/Ceceliaee/patina.git",
+    "directory": "extensions/web-sync"
   },
   "keywords": [
     "patina",
@@ -61,9 +62,9 @@
   "author": "Ceceliaee",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/Ceceliaee/patina-web-sync/issues"
+    "url": "https://github.com/Ceceliaee/patina/issues"
   },
-  "homepage": "https://github.com/Ceceliaee/patina-web-sync#readme",
+  "homepage": "https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/README.md",
   "devDependencies": {
     "@types/node": "^24.13.3",
     "jsdom": "^30.0.1",

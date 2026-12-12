@@ -6,6 +6,8 @@ English is the primary policy text. The Simplified Chinese section below is an e
 
 ## English
 
+This text describes the source build with explicit pairing. For version 0.2.1, see [User Controls](#user-controls) before disconnecting.
+
 ### Purpose and Local-Only Boundary
 
 Patina Web Sync is a browser extension companion for the free Patina Windows desktop app. Its single purpose is to add the current non-private active website context to local Patina time records.
@@ -57,7 +59,7 @@ Incognito, private, and InPrivate tabs are detected and skipped before website i
 
 If an earlier regular page may still be counted, losing focus, closing the last eligible tab or moving to an unsupported or private page can trigger a stop notification with `url: "about:blank"` and `incognito: false`. It contains no actual page URL, title, icon or stop reason. The same consent rules apply to technical fields. A local flag allows a later retry if delivery fails, including after a background restart. It contains no browsing history and clears when Patina acknowledges the notification or you change or remove the saved pair.
 
-Patina checks the source before ending a record. For example, Firefox can omit the browser client identifier. If Patina cannot match the source, the earlier page may still count until the next eligible page, the end of the foreground session or expiry of the last observation. The [local protocol](docs/web-sync-protocol.md) limits each observation to 45 seconds from receipt.
+Patina checks the source before ending a record. For example, Firefox can omit the browser client identifier. If Patina cannot match the source, the earlier page may still count until the next eligible page, the end of the foreground session or expiry of the last observation. The [local protocol](../../docs/web-sync-protocol.md#无页面信息的停止通知) limits each observation to 45 seconds from receipt.
 
 Patina retains receiver-side private-payload rejection as a compatibility safeguard for older or abnormal local clients. It is not a substitute for the extension's pre-send filtering.
 
@@ -85,11 +87,11 @@ Turning off Web Sync in Patina stops the desktop app from accepting new records.
 
 This policy may be updated when the extension changes its data handling. The updated policy and source will be published in this repository.
 
-For privacy questions or support, use the Patina Web Sync issue tracker:
-
-https://github.com/Ceceliaee/patina-web-sync/issues
+For privacy questions or support, use [Patina Issues](https://github.com/Ceceliaee/patina/issues). Omit tokens, private URLs and personal records.
 
 ## 简体中文
+
+本文说明带有显式保存功能的源码版本。使用 0.2.1 时，请先查看[用户控制](#用户控制)中的断开方法。
 
 ### 用途与本机边界
 
@@ -133,7 +135,7 @@ Patina 桌面应用收到网页数据后，按你的本机规则处理。具名�
 
 此前的普通网页可能仍在计时时，浏览器失焦、关闭最后一个可同步标签或切到不支持的页面、私密页面，都可能触发停止通知。通知使用固定的 `url: "about:blank"` 和 `incognito: false`，不含真实网页地址、标题、图标或停止原因。技术字段遵循相同的授权规则。若发送失败，扩展可根据本地标记稍后重试，后台重启后也能重试。标记不含浏览历史，在 Patina 确认收到通知或用户更换、移除配对后清除。
 
-Patina 会核对来源再结束记录。例如，Firefox 可能省略浏览器客户端标识。若 Patina 无法确认来源，旧网页可能持续计时，直到收到下一条有效网页信息、前台会话结束或上次观察到期。[本机协议](docs/web-sync-protocol.md)规定每次观察从接收起最多有效 45 秒。
+Patina 会核对来源再结束记录。例如，Firefox 可能省略浏览器客户端标识。若 Patina 无法确认来源，旧网页可能持续计时，直到收到下一条有效网页信息、前台会话结束或上次观察到期。[本机协议](../../docs/web-sync-protocol.md#无页面信息的停止通知)规定每次观察从接收起最多有效 45 秒。
 
 Patina 接收端继续保留拒绝私密 payload 的兼容保护，用于应对旧客户端或异常本机客户端；它不替代扩展发送前的过滤。
 
@@ -161,6 +163,4 @@ Patina Web Sync 不出售用户数据，不把同步的网页数据用于广告�
 
 当扩展的数据处理方式变化时，本政策可能更新。更新后的政策和源码会发布在本仓库。
 
-隐私问题或支持请求请使用 Patina Web Sync Issues：
-
-https://github.com/Ceceliaee/patina-web-sync/issues
+隐私问题或支持请求请使用 [Patina Issues](https://github.com/Ceceliaee/patina/issues)。请省略 Token、私人网址和个人记录。

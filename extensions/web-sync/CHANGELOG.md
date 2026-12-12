@@ -1,8 +1,6 @@
 # Changelog
 
-本文件是版本说明的唯一来源。
-
-格式遵循仓库内的 [`docs/versioning-and-release-policy.md`](docs/versioning-and-release-policy.md)。
+本文件是扩展版本说明的唯一来源。格式见[扩展发布规则](docs/release.md)。历史版本的分发证据见 [0.2.0](docs/store-releases/0.2.0.md) 和 [0.2.1](docs/store-releases/0.2.1.md)。
 
 每个正式版本应同时维护：
 

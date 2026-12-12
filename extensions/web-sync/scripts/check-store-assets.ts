@@ -97,7 +97,7 @@ async function expectScreenshotSet(
 async function checkDocumentation() {
   const listing = await readFile(join(REPO_ROOT, "STORE_LISTING.md"), "utf8");
   const privacy = await readFile(join(REPO_ROOT, "PRIVACY.md"), "utf8");
-  const storeSubmission = await readFile(join(REPO_ROOT, "docs", "store-submission.md"), "utf8");
+  const storeSubmission = await readFile(join(REPO_ROOT, "docs", "release.md"), "utf8");
   const releaseRecord = await readFile(join(REPO_ROOT, "docs", "store-releases", "0.2.0.md"), "utf8");
   const englishMessages = JSON.parse(
     await readFile(join(REPO_ROOT, "src", "chromium", "_locales", "en", "messages.json"), "utf8"),
@@ -136,7 +136,7 @@ async function checkDocumentation() {
       report(`STORE_LISTING.md still contains stale text or path: ${staleText}`);
     }
   }
-  for (const [label, content] of [["STORE_LISTING.md", listing], ["docs/store-submission.md", storeSubmission]] as const) {
+  for (const [label, content] of [["STORE_LISTING.md", listing], ["docs/release.md", storeSubmission]] as const) {
     for (const pattern of [
       /\b(?:awaiting review|currently in review|pending approval)\b/i,
       /候选版本是\s*`\d+\.\d+\.\d+`/,
@@ -151,7 +151,19 @@ async function checkDocumentation() {
     report("STORE_LISTING.md must link version-specific evidence instead of embedding review status.");
   }
   if (!storeSubmission.includes("./store-releases/0.2.0.md")) {
-    report("docs/store-submission.md must link the 0.2.0 version record.");
+    report("docs/release.md must link the 0.2.0 version record.");
+  }
+  const storeIds = {
+    "Item ID": "gimdckblhckibmeklhemgccabmbnoemd",
+    "Stable Gecko ID": "web-sync@patina.local",
+    "Product ID": "1c97f45f-593b-4d9b-a75e-67e8d46e1e25",
+  };
+  const listingLines = listing.split(/\r?\n/);
+  for (const [label, id] of Object.entries(storeIds)) {
+    const fields = listingLines.filter((line) => line.startsWith(`- ${label}:`));
+    if (fields.length !== 1 || fields[0].trimEnd().replace(/\.$/, "") !== `- ${label}: \`${id}\``) {
+      report(`STORE_LISTING.md must give exactly one ${label} field with value ${id}.`);
+    }
   }
   for (const requiredRecordText of [
     "0.2.0",
@@ -159,10 +171,8 @@ async function checkDocumentation() {
     "D935B77D6AA2FA9599A0DEA7AC44336DA29EDBF7B23F25C6F4757F2A4AC53038",
     "F34FD0511C7BFFDE12CBDCA8F584A97F9D671B5A58A2E6F80E19265AE996DCB2",
     "patina_web_sync-0.2.0.xpi",
-    "web-sync@patina.local",
-    "gimdckblhckibmeklhemgccabmbnoemd",
+    ...Object.values(storeIds),
     "6349117",
-    "1c97f45f-593b-4d9b-a75e-67e8d46e1e25",
     "已审核通过并公开",
     "最后核验日期：2026-08-09",
   ]) {
@@ -171,12 +181,12 @@ async function checkDocumentation() {
     }
   }
 
-  const supportUrl = "https://github.com/Ceceliaee/patina-web-sync/issues";
+  const supportUrl = "https://github.com/Ceceliaee/patina/issues";
   if (!listing.includes(supportUrl)) {
-    report("STORE_LISTING.md must use the extension repository Issues URL for support.");
+    report("STORE_LISTING.md must use the Patina Issues URL for support.");
   }
   if (!privacy.includes(supportUrl)) {
-    report("PRIVACY.md must use the extension repository Issues URL for privacy contact.");
+    report("PRIVACY.md must use the Patina Issues URL for privacy contact.");
   }
 
   const localizedDescriptions = [
@@ -220,44 +230,36 @@ async function checkDocumentation() {
 
   const maintainerDocs = [
     {
-      path: "src/chromium/README.md",
+      path: "README.md",
       required: [
         "chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd",
         "microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai",
+        "chrome://extensions", "edge://extensions", "Load unpacked",
         "The zip root contains `manifest.json`.",
-        "Tab/window id, timestamps, and event reason stay out of the payload.",
-      ],
-      forbidden: ["not published in either store yet", "The zip contains a versioned extension folder."],
-    },
-    {
-      path: "src/chromium/README.zh-CN.md",
-      required: [
-        "chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd",
-        "microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai",
-        "zip 根目录直接包含 `manifest.json`",
-        "不发送标签页/窗口 ID、采集时间或事件原因",
-      ],
-      forbidden: ["当前扩展尚未发布到这两个商店", "zip 内包含一个带版本号的扩展目录"],
-    },
-    {
-      path: "src/firefox/README.md",
-      required: [
         "addons.mozilla.org/firefox/addon/patina-web-sync/", "public listed AMO `.xpi`",
+        "about:addons", "Install Add-on From File",
         "The formal GitHub Release XPI is not signed locally.",
         "Tab/window id, timestamps, and event reason stay out of the payload.",
       ],
       forbidden: [
+        "not published in either store yet", "The zip contains a versioned extension folder.",
         "the extension is not listed on AMO yet",
         "user-facing GitHub Release package is a Mozilla AMO `unlisted` signed `.xpi`",
       ],
     },
     {
-      path: "src/firefox/README.zh-CN.md",
+      path: "README.zh-CN.md",
       required: [
+        "chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd",
+        "microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai",
+        "chrome://extensions", "edge://extensions", "加载已解压的扩展程序",
+        "zip 根目录直接包含 `manifest.json`",
         "addons.mozilla.org/zh-CN/firefox/addon/patina-web-sync/", "AMO 同版本公开 listed XPI",
+        "about:addons", "从文件安装附加组件",
         "正式 GitHub Release XPI 不在本地重新签名", "不发送标签页/窗口 ID、采集时间或事件原因",
       ],
       forbidden: [
+        "当前扩展尚未发布到这两个商店", "zip 内包含一个带版本号的扩展目录",
         "当前扩展尚未 listed on AMO",
         "GitHub Release 用户安装包是经 Mozilla AMO `unlisted` 签名的 `.xpi`",
       ],

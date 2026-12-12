@@ -1,8 +1,8 @@
 # Patina Web Sync Store Listing Source
 
-This file is the single source for reusable Chrome Web Store, Firefox AMO, and Microsoft Edge Add-ons listing fields. Copy the text inside the plain-text blocks into store dashboards. Keep this file aligned with `PRIVACY.md`, `docs/store-reviewer-test-instructions.md`, the manifests, and the submitted packages. Version dates, hashes, submission identifiers, and review results belong in `docs/store-releases/<version>.md`.
+This file is the single source for reusable Chrome Web Store, Firefox AMO, and Microsoft Edge Add-ons listing fields. Copy the text inside the plain-text blocks into store dashboards. Keep this file aligned with [privacy policy](PRIVACY.md), [reviewer guide](docs/reviewer-guide.md), the manifests, and the submitted packages. Version dates, hashes, submission identifiers, and review results belong in `docs/store-releases/<version>.md`.
 
-Check the text against the candidate package before submission. See [the 0.2.0 store record](docs/store-releases/0.2.0.md) for historical evidence.
+Before submission, verify that the public links resolve and that each field matches the candidate package and the [selected images](store-assets/README.md). Follow the [release procedure](docs/release.md). See the [0.2.0](docs/store-releases/0.2.0.md) and [0.2.1](docs/store-releases/0.2.1.md) store records for historical evidence.
 
 ## Platform Copy Isolation
 
@@ -25,9 +25,9 @@ Check the text against the candidate package before submission. See [the 0.2.0 s
 | Accounts and payment | No account, paid feature, subscription, advertisement, analytics service, or cloud sync. |
 | Category | Productivity |
 | Mature content | No |
-| Homepage | `https://github.com/Ceceliaee/patina-web-sync` |
-| Support | `https://github.com/Ceceliaee/patina-web-sync/issues` |
-| Privacy policy | `https://github.com/Ceceliaee/patina-web-sync/blob/main/PRIVACY.md` |
+| Homepage | `https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/README.md` |
+| Support | `https://github.com/Ceceliaee/patina/issues` |
+| Privacy policy | `https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/PRIVACY.md` |
 
 ## English (`en-US`)
 
@@ -153,7 +153,7 @@ The extension never sends tab ID, window ID, capture timestamp, or event reason.
 - Disclose: authentication information, browsing activity / web history, search terms, website content, and technical and interaction data where the platform exposes that category.
 - Search terms: Yes. The extension preserves complete URL queries for local export, and those queries may contain search terms.
 - Sale, advertising, analytics, profiling, or third-party sharing: No.
-- Privacy policy URL: `https://github.com/Ceceliaee/patina-web-sync/blob/main/PRIVACY.md`
+- Privacy policy URL: `https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/PRIVACY.md`
 
 ## Chrome Web Store Fields
 
@@ -166,7 +166,7 @@ The extension never sends tab ID, window ID, capture timestamp, or event reason.
 - Small promotional tile: `store-assets/chrome-web-store/small-promo-tile.png`
 - Marquee image and video: omit for the first submission unless the dashboard makes one mandatory.
 - Use the privacy answers above. Confirm pricing, distribution, certifications and publication settings against the existing item before submission.
-- Link the [reviewer instructions](docs/store-reviewer-test-instructions.md) for local Patina setup and the example page.
+- Link the [reviewer instructions](docs/reviewer-guide.md) for local Patina setup and the example page.
 
 ## Firefox AMO Fields
 
@@ -199,5 +199,5 @@ The extension never sends tab ID, window ID, capture timestamp, or event reason.
 ## Reviewer Note
 
 ```text
-Install the free Patina Windows app on the same computer. No account is required. Enable Web Sync in Patina Settings, copy the port and token into the extension options and save. Focus https://example.com/?review=test#full-url in a normal window. The extension automatically sends the full URL and available title and icon information to local Patina. To sync manually, select “Sync current page” from the popup. Leaving a regular page may send a fixed about:blank stop without private or internal page details. Technical fields follow the build's data permissions. Clear the port or token and save to disconnect. See https://github.com/Ceceliaee/patina-web-sync/blob/main/docs/store-reviewer-test-instructions.md for full steps.
+Install the free Patina Windows app on the same computer. No account is required. Enable Web Sync in Patina Settings, copy the port and token into the extension options and save. Focus https://example.com/?review=test#full-url in a normal window. The extension automatically sends the full URL and available title and icon information to local Patina. To sync manually, select “Sync current page” from the popup. Leaving a regular page may send a fixed about:blank stop without private or internal page details. Technical fields follow the build's data permissions. Clear the port or token and save to disconnect. See https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/docs/reviewer-guide.md for full steps.
 ```

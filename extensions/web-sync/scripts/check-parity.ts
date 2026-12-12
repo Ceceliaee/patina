@@ -9,8 +9,6 @@ const FIREFOX = join(REPO_ROOT, "src", "firefox");
 const ALLOWED_DIFFERENCES = new Map([
   ["background.js", "Browser event, favicon, and Firefox optional-consent APIs differ."],
   ["manifest.json", "Permissions and background entry declarations are target-specific."],
-  ["README.md", "Target installation and distribution instructions differ."],
-  ["README.zh-CN.md", "Target installation and distribution instructions differ."],
 ] as const);
 
 async function listFiles(root: string, prefix = ""): Promise<string[]> {

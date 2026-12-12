@@ -26,7 +26,7 @@ if (headingMatch) {
   const bodyStart = headingMatch.index + headingMatch[0].length;
   const nextVersionStart = changelog.indexOf("\n## [", bodyStart);
   releaseNotes = changelog.slice(bodyStart, nextVersionStart === -1 ? undefined : nextVersionStart).trim();
-  if (!releaseNotes.startsWith("Release:")) {
+  if (!/^Release:[ \t]*\S/.test(releaseNotes)) {
     fail(`The [${version}] version section must start with a Release: summary.`);
   }
 } else if (allowUnreleased) {

@@ -25,22 +25,9 @@ Send the current non-private website to local Patina to complete desktop time re
   </picture>
 </p>
 
-## Why Patina Web Sync
-
-Patina can automatically record foreground apps, but browser activity usually appears only as Chrome, Edge, or Firefox. Patina Web Sync adds the current page's complete URL, title, and site icon so browser time records do not stop at "using a browser."
-
-- Identifies the active webpage and syncs its complete URL, title, and site icon information to local Patina so the URL can be included in data exports.
-- Pairs with the local port and token shown in Patina Settings, without an account.
-- Connects only to `127.0.0.1` or `localhost`, not to a cloud service.
-- Shows connection and sync status in the extension popup and options page.
-- Skips Incognito/private/InPrivate tabs before sending.
-- Keeps the extension UI lightweight and limited to the browser companion role.
-
 ## Installation
 
-Patina Web Sync is designed to work with the Patina desktop app. Install and open Patina first.
-
-Choose your browser and install Patina Web Sync from its extension store:
+Install and open [Patina for Windows](../../README.md), then select your browser's store.
 
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"><img src=".github/assets/store-badges/chrome-web-store.png" alt="Available in the Chrome Web Store" height="36"></a>
@@ -48,125 +35,59 @@ Choose your browser and install Patina Web Sync from its extension store:
   <a href="https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"><img src=".github/assets/store-badges/edge-add-ons.png" alt="Get it from Microsoft Edge Add-ons" height="36"></a>
 </p>
 
-If you cannot use these stores, install manually from [GitHub Releases](https://github.com/Ceceliaee/patina-web-sync/releases/latest).
+### Manual installation
+
+The [v0.2.1 release](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v0.2.1) remains in the original repository. Compare downloads against the [recorded SHA-256 hashes](docs/store-releases/0.2.1.md). Use only the package for your browser.
+
+- **Chrome** — Extract the [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip). The zip root contains `manifest.json`. Open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the directory containing `manifest.json` and keep it in place.
+- **Edge** — Extract the same [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip). Open `edge://extensions`, enable **Developer mode**, choose **Load unpacked** and select the folder containing `manifest.json`. Keep the folder in place.
+- **Firefox 142+** — Download the [signed Firefox XPI](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-firefox-extension-v0.2.1.xpi). Open `about:addons`, select the gear menu, choose **Install Add-on From File** and open the XPI. Review the data permissions. The release mirrors the same-version public listed AMO `.xpi`. The formal GitHub Release XPI is not signed locally.
 
 ## Connect To Patina
 
-1. Open Patina.
-2. Enable Web Sync in Patina Settings.
-3. Copy the local port and token shown by Patina.
-4. Open the Patina Web Sync extension options page.
-5. Enter the port and token together. Choose **Save** or press Enter. The previous settings stay active until the save succeeds.
-6. Open a regular `http` or `https` webpage in the focused browser window. Sync runs automatically. To send the page manually, open the extension popup and select **Sync current page**.
+**If you installed 0.2.1**, enable Web Sync in Patina Settings and enter the local port and token in extension options. To stop requests, disable or uninstall the extension. Clearing the fields in that version can leave the old pairing active.
 
-In builds with explicit pairing, **Settings saved** confirms local storage. **Connected** means Patina received the page without reporting a change. **Synced** means Patina reported a change to your records. If the foreground browser does not match, keep the browser window in front. Open extension settings to check any unresolved connection error.
+**In the source build with a Save button**, follow these steps.
 
-To stop new requests, clear either field, save and check for **Disconnected**. An already sent request may still reach Patina. **On 0.2.1, disable or uninstall the extension to stop requests.** Clearing the fields in that version can leave the old pairing active. Turning off Web Sync in Patina stops the app from accepting new records.
+1. Enable Web Sync in Patina Settings. Copy the port and token to extension options. Keep the token private.
+2. Select **Save** or press Enter. **Settings saved** confirms local storage. Your previous settings remain active until saving succeeds.
+3. Focus a regular `http` or `https` page. Sync runs automatically. To send the page manually, choose **Sync current page** in the popup.
+4. To stop new requests, clear either field, save and check for **Disconnected**. Previously sent requests may still arrive. Turning off Web Sync in Patina stops it from accepting new records.
 
-The source version includes Simplified Chinese, English, Russian and Spanish. The language menu saves your choice immediately without submitting any connection edits. The browser uses its own language for the extension description.
+### Troubleshooting
 
-## Core Capabilities
+- **Connected** means Patina received the page without reporting a change. **Synced** means it reported a change. If you see **No matching foreground browser**, keep the browser in front and try again.
+- If a connection fails, check that Patina is open and Web Sync is on. Compare the saved port with Patina Settings. For a token error, copy the current token again, save and return to a regular page. The last unresolved error stays in options.
+- The source build offers Simplified Chinese, English, Russian and Spanish. Changing the language saves that preference immediately and keeps connection edits separate. Browser extension descriptions follow the browser language.
 
-### Active Webpage Sync
+## Privacy
 
-- Checks the focused window's active tab on startup, tab and focus changes, page updates, saved pairing changes and periodic refreshes.
-- Sends the complete URL, including any search terms in the query, and available title and icon information. Patina can export the URL of a named record. Anonymous records omit page details.
-- Chromium sends a local browser client identifier, browser kind, and extension version for compatibility and diagnostics. Firefox sends these fields only after optional technical-data consent.
-- Syncs only normal `http` / `https` pages; browser internal pages are not synced as webpage activity.
+- Patina Web Sync sends the focused window's regular active page to local Patina only (`127.0.0.1` or `localhost`). The full URL can include search terms and appear in named record exports. Anonymous records omit page details. Tab/window id, timestamps, and event reason stay out of the payload.
+- The report includes the available title and site icon information. Chrome and Edge use the local favicon cache. Firefox uses tab metadata. Firefox sends the browser client identifier, browser kind and extension version only with optional technical-data consent. Chromium includes these fields by default.
+- The extension skips private, InPrivate and internal pages. When leaving a regular page, it may send a fixed `about:blank` stop with no actual page details. If Patina cannot verify the source, for example when Firefox omits the identifier, the prior page can count until the next eligible observation, the foreground session ends or [45 seconds after the last observation](../../docs/web-sync-protocol.md#活动资格与有效截止), whichever comes first.
 
-### Local Pairing
-
-- Uses the local port and bearer token generated by Patina Settings.
-- Sends requests only to `127.0.0.1` or `localhost`.
-- Keeps the saved pair, local client identifier, language, recent sync status and a pending stop flag in extension storage. Patina stores activity records on the computer.
-
-### Private Browsing Protection
-
-- Incognito/private/InPrivate tabs are skipped in the extension before sending.
-- When skipped, the extension does not send that tab's webpage URL, title, or site icon information to Patina.
-- When the browser loses focus or switches to a private or internal page, the extension may send a fixed `about:blank` notification to stop a previous page. It contains no actual page details.
-- Patina checks the source before ending a record. If the source cannot be matched, for example when Firefox omits the client identifier, the prior page may count until the next eligible observation or foreground session end, up to [45 seconds from the last observation](docs/web-sync-protocol.md#活动资格与有效截止).
-
-### Browser Targets
-
-- The Chromium-family target supports Chrome, Edge, and other Manifest V3 browsers, and uses the browser's local favicon cache.
-- The Firefox target requires Firefox 142 or later, keeps its stable Gecko id, uses built-in data consent, and does not request the Chromium-only `favicon` permission.
-
-## Reliability And Privacy
-
-Patina Web Sync has a narrow boundary: it only performs browser-side local webpage activity sync.
-
-- **Local communication**: the extension sends requests only to local Patina.
-- **Purpose-limited data**: it syncs the complete URL, title, site icon information, and the minimum local compatibility metadata needed for non-private active tabs and URL export.
-- **No page collection**: it does not read page body content, form values, passwords, screenshots, clipboard contents, cookies, download history, or the browser history database.
-- **No remote service**: it does not provide accounts, cloud sync, team workspace, analytics, or remote collection.
-- The [response rules](docs/web-sync-protocol.md#response-body) explain which local Patina responses produce each status.
-
-See [PRIVACY.md](./PRIVACY.md) for the full privacy policy.
-
-## Current Scope
-
-Patina Web Sync currently focuses on Patina's browser companion sync:
-
-- Chromium-family browser extension target
-- Firefox-family browser extension target
-- Local Patina Web Sync pairing and sync
-- Distribution through the Chrome Web Store, Firefox Add-ons, and Microsoft Edge Add-ons
-
-It does not own the Patina desktop runtime, SQLite storage, backup/restore, History, Data, Settings, or Classification read models. Those capabilities are maintained in the Patina main repository.
+See the [privacy policy](PRIVACY.md) for data handling, local storage and controls.
 
 ## Run From Source
 
-### Requirements
-
-- [Node.js](https://nodejs.org/) 24.23.0
-- npm 11.21.3
-
-### Install Dependencies
+Use [Node.js](https://nodejs.org/) 24.23.0 and npm 11.21.3 for extension work.
 
 ```bash
-git clone https://github.com/Ceceliaee/patina-web-sync.git
-cd patina-web-sync
-npm install
-```
-
-### Local Check
-
-```bash
+git clone https://github.com/Ceceliaee/patina.git
+cd patina/extensions/web-sync
+npm ci
 npm run check
-```
-
-### Build Unpacked Extensions
-
-```bash
 npm run extension:chromium:build
 npm run extension:firefox:build
 ```
 
-### Create Local Packages
+Load the unpacked Chromium directory as above. For a temporary Firefox test, open `about:debugging`, select **This Firefox** → **Load Temporary Add-on** and choose the built `manifest.json`. Restarting Firefox removes a temporary installation. The unsigned development zip is for testing only.
 
-```bash
-npm run extension:chromium:package
-npm run extension:firefox:package
-```
-
-The Chromium package is generated under:
-
-```text
-dist/extensions/chromium/
-```
-
-The Firefox package is generated under:
-
-```text
-dist/extensions/firefox/
-```
+See [development and validation](docs/development.md) for build paths, Firefox permissions and checks, or [packaging and releases](docs/release.md) for distribution.
 
 ## Feedback
 
-If you run into an issue or notice abnormal webpage sync behavior, use GitHub Issues:
-
-- <https://github.com/Ceceliaee/patina-web-sync/issues>
+Report the browser and extension version in [Patina Issues](https://github.com/Ceceliaee/patina/issues). Remove tokens and private URLs from examples and screenshots.
 
 ## License
 
