@@ -295,6 +295,33 @@ fn verification_binds_exact_repo_revision_attempt_and_jobs() -> Result<()> {
 }
 
 #[test]
+fn desktop_release_reads_only_its_own_version_and_notes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let web = root.path().join("extensions/web-sync");
+    fs::create_dir_all(&web)?;
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace.package]\nversion = '3.1.0'\n",
+    )?;
+    fs::write(
+        root.path().join("CHANGELOG.md"),
+        "## [3.1.0] - 2026-01-01\nRelease: Desktop\nApp note: 桌面\n### Added\n- Desktop change\n",
+    )?;
+    fs::write(web.join("package.json"), r#"{"version":"0.4.1"}"#)?;
+    fs::write(
+        web.join("CHANGELOG.md"),
+        "## [0.4.1] - 2026-01-01\nRelease: Browser\n### Added\n- Browser change\n",
+    )?;
+    let desktop = version::current(root.path())?;
+    assert_eq!(desktop, version("3.1.0")?);
+    let notes = changelog::read(root.path(), &desktop)?;
+    assert_eq!(notes.app(), "桌面");
+    assert!(notes.public(&desktop)?.starts_with("**Desktop**"));
+    assert!(changelog::read(root.path(), &version("0.4.1")?).is_err());
+    Ok(())
+}
+
+#[test]
 fn application_and_version_bound_crates_follow_the_product_version() -> Result<()> {
     let root = tempfile::tempdir()?;
     fs::write(
