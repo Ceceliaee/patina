@@ -21,7 +21,7 @@ Choose the path for your task:
 | --- | --- |
 | Run the app locally for the first time | [Environment and first run](#34-install-dependencies) |
 | Prepare a fix or feature | [Scope and coordination](#3-before-you-start-a-change), then [implementation owners](#5-implementation-boundaries) |
-| Choose checks, including a prose-only edit | [Validation](#6-validation-requirements) |
+| Choose checks, including a documentation-only edit | [Validation](#6-validation-requirements) |
 | Commit or request review | [Commit preparation](#43-write-clear-commits), then [PR submission](#7-open-a-pull-request) |
 | Review or merge a contribution | [Intake](#33-pull-request-intake-gate), then [review](#9-review-process) and [merge](#10-merge-rules) |
 
@@ -182,7 +182,7 @@ scope approval before marking the pull request ready for review.
 
 Install Microsoft C++ Build Tools with Desktop development with C++ and Rust for the Windows MSVC host. The [desktop toolchain](rust-toolchain.toml) pins Rust.
 
-From the repository root, start the development app. Cargo builds the host, window and probe programs together.
+Check [local restrictions](docs/quality.md#验证范围) before choosing commands. On a machine that can run the repository tools, start the development app from the repository root. One executable serves the host, window and probe processes.
 
 ```sh
 cargo xtask dev
@@ -303,7 +303,7 @@ Choose the owner before choosing a file. Use the [placement map](docs/architectu
 
 ### 5.2 Desktop Window Rules
 
-Keep page behavior with its UI owner, shared controls in QuietPro, and SQLite access in Recorder. See the [placement map](docs/architecture.md#代码落点).
+Keep page behavior in the window and shared controls in QuietPro. Windows request data through the host. See the [placement map](docs/architecture.md#代码落点) for activity queries, writes and SQLite storage.
 
 ### 5.3 Rust Rules
 
@@ -332,7 +332,7 @@ or remote access is a separate product and security decision.
 
 ## 6. Validation Requirements
 
-For prose-only work, go directly to [documentation checks](#64-documentation-only-changes).
+For documentation-only work, go directly to [documentation checks](#64-documentation-only-changes). For UI text, follow [localization checks](docs/quality.md#本地化验证).
 
 Run focused checks while implementing, then run the required validation before
 requesting review. Validation requirements are owned by
@@ -361,7 +361,7 @@ test target and named case through the
 [desktop test guide](docs/quality.md#桌面测试文件与定向入口).
 Recorder data contracts do not require launching a window.
 
-From the repository root, run `cargo test-headless --locked` for the native workspace. Use cargo xtask check from the root when the change also affects shared tooling or the build chain. Select additional native and performance checks through the [desktop validation guide](docs/quality.md#桌面测试文件与定向入口).
+For changes affecting multiple modules, use the [cross-module checks and local restrictions](docs/quality.md#验证范围). Add native and performance cases for the affected behavior. A local Rust change alone does not require a full workspace run.
 
 ### 6.3 Release Validation
 
@@ -375,9 +375,12 @@ in CI on the exact commit pushed to `main`.
 
 ### 6.4 Documentation-Only Changes
 
-Documentation-only pull requests use documentation checks and any validation required by changed policies or operational claims under
-[`docs/quality.md`](docs/quality.md#验证范围).
-For a documentation-only PR that touches a governed path, intake also checks for the docs tests or a covering tool suite. The [intake implementation](xtask/src/ci/intake/body.rs) defines these paths and accepted commands.
+Choose local checks by [what changed and what the machine can run](docs/quality.md#验证范围). See [documentation checks](docs/documentation.md#验证文档) for links and archive moves. Policy changes and operational claims need evidence for the decisions or behavior they affect.
+
+For a documentation-only PR, check only the commands you ran under [Validation](.github/pull_request_template.md#validation). The [intake check](xtask/src/ci/intake/body.rs) accepts a completed `cargo xtask check` on its own as command evidence. With focused checks, the paths determine what to report.
+
+- A typo in a working plan alone needs `cargo xtask docs check`.
+- Even a typo in a path listed in `GOVERNANCE`, such as `docs/quality.md`, needs both `cargo xtask docs check` and the docs tests or a covering suite. Checking only `cargo xtask check tools` leaves the first entry missing.
 
 Check:
 
@@ -792,7 +795,7 @@ Draft PR 不运行准入 job。请先完成模板并获得范围批准，再将 
 
 在 Windows 安装含“使用 C++ 的桌面开发”的 Microsoft C++ Build Tools 与 MSVC Rust 工具链。桌面工具链由 [rust-toolchain.toml](rust-toolchain.toml) 固定。
 
-从仓库根目录启动开发版。Cargo 一起构建宿主、窗口与探测程序。
+选命令前先查[本机限制](docs/quality.md#验证范围)。在能运行仓库工具的环境中，从仓库根目录启动开发版。宿主、窗口与探测进程共用一个可执行文件。
 
 ```sh
 cargo xtask dev
@@ -901,7 +904,7 @@ Refs #4
 
 #### 5.2 桌面窗口规则
 
-页面行为归对应页面，共享控件归 QuietPro，SQLite 访问归 Recorder。参见[落点表](docs/architecture.md#代码落点)。
+页面行为归对应窗口，共享控件归 QuietPro。窗口通过宿主请求数据。活动查询、写入和 SQLite 存储各自的职责见[落点表](docs/architecture.md#代码落点)。
 
 #### 5.3 Rust 规则
 
@@ -928,7 +931,7 @@ Refs #4
 
 ### 6. 验证要求
 
-纯文案工作可直接进入[文档检查](#64-仅文档改动)。
+仅修改文档时可直接进入[文档检查](#64-仅文档改动)。界面文案按[本地化验证](docs/quality.md#本地化验证)处理。
 
 实现和请求 review 时，按实际影响范围运行相关验证。验证要求由
 [`docs/quality.md`](docs/quality.md#验证范围) 拥有；
@@ -948,14 +951,9 @@ cargo xtask check tools
 
 #### 6.2 Rust 与架构验证
 
-当[验证范围](docs/quality.md#验证范围)
-要求本次实际改动运行完整验证时，执行：
+从仓库根使用固定的 Rust 工具链，按[桌面测试入口](docs/quality.md#桌面测试文件与定向入口)选择 crate、测试目标和具名用例。活动契约测试无需启动窗口。
 
-```bash
-cargo xtask check
-```
-
-原生与性能追加检查按[风险追加与桌面验收](docs/quality.md#风险追加与桌面验收)选择。
+影响多个模块时按[跨模块检查及本机限制](docs/quality.md#验证范围)验收。按受影响的行为追加原生与性能用例。局部 Rust 改动本身不要求运行整个工作区的测试。
 
 #### 6.3 发布验证
 
@@ -965,7 +963,14 @@ cargo xtask check
 
 #### 6.4 仅文档改动
 
-仅文档改动按 [`docs/quality.md`](docs/quality.md#验证范围) 运行文档检查，并验证改动涉及的政策或操作说明。纯文档 PR 触及治理文件时，准入还核对文档专项测试或覆盖它的工具检查；适用路径和命令由[准入实现](xtask/src/ci/intake/body.rs)定义。另请检查：
+按[改动影响及本机限制](docs/quality.md#验证范围)选择本地检查。链接和归档移动见[验证文档](docs/documentation.md#验证文档)。政策或操作说明变化时，还须验证受影响的判断或行为。
+
+纯文档 PR 在 [Validation](.github/pull_request_template.md#validation) 中只勾选实际执行的命令。已完成 `cargo xtask check` 时，单独勾选该项即可满足[准入检查](xtask/src/ci/intake/body.rs)对命令证据的要求。选用局部检查时，按改动路径填写。
+
+- 只改工作计划中的错字，勾选 `cargo xtask docs check` 即可。
+- 改动 `GOVERNANCE` 所列路径时，即使只改 `docs/quality.md` 的错字，也要勾选 `cargo xtask docs check`，并提供文档专项测试或覆盖该测试的检查证据。只勾选 `cargo xtask check tools` 会缺少前一项。
+
+另请检查以下内容。
 
 - 链接；
 - 命令名称；

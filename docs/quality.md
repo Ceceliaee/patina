@@ -6,25 +6,25 @@
 
 本地按实际改动选择覆盖行为、消费者和失败路径的检查。任务收尾、提交、推送或准备版本本身都不触发本地全量测试。正式发布以同一候选提交的 CI 全量结果验收。定向入口见[测试分层](#测试分层)。
 
-本机遇到火绒拦截时，保留检测名、文件路径和未完成的检查。同一目标即使重编译后文件名中的哈希改变，也停止本机重试，包括会构建或执行它的聚合命令。更新窗口按[本机 UI Automation 验收](#本机更新窗口验收)检查。
+**本机限制。** 选命令前先排除本机已被安全软件拦截的目标，以及会构建或运行它们的聚合命令。保留检测名、路径和未完成的检查。同一目标即使重编译后文件名中的哈希改变，也停止本机重试。
 
-自 2026-11-24 起，开发机已有 `Trojan/ShellLoader.gx` 隔离记录，涉及 `xtask.exe`、部分桌面窗口测试和 `patina-updater` 库测试。执行下表前先排除这些目标及包含它们的聚合命令。在这台机器上，`cargo xtask …`、`cargo test -p patina-updater --lib`、已被拦截的具名测试和 `cargo test-headless` 均交给 CI。准备新版本也沿用这项约定，无需再次触发隔离。
+在已有火绒 `Trojan/ShellLoader.gx` 隔离记录的开发机上，跳过 `cargo xtask …`、`cargo test -p patina-updater --lib`、`cargo test -p patina-updater --test manual_review`、已被拦截的具名窗口测试和 `cargo test-headless`。准备版本时同样适用。更新窗口按[本机 UI Automation 验收](#本机更新窗口验收)检查。
 
-2026-12-10 火绒以同一检测名隔离了 `target/debug/build/patina-updater/382a431a3ee8b21b/out/manual_review-382a431a3ee8b21b.exe`。`cargo test -p patina-updater --test manual_review` 的检查、下载和安装交接回归由 CI 运行。
+继续可用的定向检查。对照[工作流](../.github/workflows/verify.yml)和[实际检查入口](../xtask/src/check.rs)，把覆盖的项目交给 CI，另列需要其他环境的操作，如生成翻译资源、[核对归档差量](documentation.md#验证文档)。待执行的检查不能记为通过。
 
 | 实际改动 | 本地验收范围 |
 | --- | --- |
 | 纯文档 | `cargo xtask docs check`，核对事实、UTF-8、链接和义务；治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
 | 局部窗口、QuietPro 控件或选项持久化 | 所属 Rust 模块或活动数据契约、受影响的具名原生交互用例，以及相关格式、编译或本地化检查；不运行无关页面与资源长测 |
 | 局部 Rust、tracking、SQLite 或桌面 runtime 行为 | 受影响模块及真实消费者的测试、相关 Rust 静态检查和命中风险的原生/数据专项；不因涉及 Rust 或持久化就运行全仓测试 |
-| 跨模块改动 | 桌面工作区 运行 `cargo test-headless --locked` 及受影响 crate 的格式、编译和 Clippy 检查，并补命中风险的原生专项；仓库工具或公共构建链变化追加 `cargo xtask check tools`。 |
+| 跨模块改动 | 桌面工作区运行 `cargo test-headless --locked` 及受影响 crate 的格式、编译和 Clippy 检查，补充涉及的原生专项。仓库工具或公共构建链变化追加 `cargo xtask check tools` |
 | 准备发布版本 | 核对版本文件、更新日志和改动对应的定向检查，注明交由 CI 的项目。正式发布所需的双架构全量结果见[发布验收](release.md#发布前的最低验证门槛)。 |
 
 按行为影响判断跨模块，不按文件数量判断：一个功能的组件、存储 helper 和测试可以属于局部改动；公共 API、共享状态、全局样式、schema、权限或依赖变化若影响多个消费者，则覆盖这些消费者并使用跨模块门槛。影响范围不明时先追踪调用与数据流，再扩大到能覆盖影响的范围。
 
 涉及 changelog、更新器或发布的改动，在可运行仓库工具的环境使用 `cargo xtask release validate-changelog`。
 
-检查器、模板或操作说明变化还须验证真实使用路径，扩展名不能豁免风险。纯文档默认使用文档检查。[仓库检查入口](../xtask/src/check.rs)定义命令的执行顺序，`Cargo.toml` 与各 crate manifest、Cargo module tree 拥有 桌面测试入口；长期 prose 不复制执行图。顶层门禁不得静默移除既有检查、测试、coverage include 或阈值。
+检查器、模板或操作说明变化还须验证真实使用路径。外部 PR 另有[按路径核对验证证据的准入要求](../CONTRIBUTING.md#64-仅文档改动)。[仓库检查入口](../xtask/src/check.rs)定义执行顺序，各 crate 的 manifest 和 Rust 模块树决定哪些测试会运行。顶层门禁不得静默移除既有检查、测试、覆盖范围或阈值。
 
 `cargo xtask check` 覆盖仓库工具、原生 Rust、格式、编译、测试、clippy 与依赖安全。依赖审计只允许经 Windows target 依赖树证明不可达的精确 advisory；受控离线模式仍须运行本地快照和例外可达性校验，但不能替代发布 CI 的联网新鲜度。
 
@@ -83,9 +83,7 @@ Windows E2E 工作流通过[具名测试入口](../.github/scripts/native-test.p
 
 验收真实前台焦点、系统托盘、物理鼠标或交互会话资源基线时，使用专用 Windows 虚拟机或独立交互登录会话。在该环境的 PowerShell 中设置进程级 `$env:PATINA_DEDICATED_TEST_SESSION = '1'`，再运行对应的具名用例或 `native-lifecycle` 示例。这个变量声明运行环境已经专用，设置它本身不会创建会话。日常桌面保持未设置；显式选中这类用例时，测试会在启动窗口前报告缺少专用会话。
 
-编辑时运行命中 owner 的最小有效检查；完成时确认相关检查覆盖实际消费者及故障路径，局部改动即可结束本地验证。跨模块改动按[验证范围](#验证范围)覆盖相关消费者，已知受拦截的目标交由 CI。修复失败后只重验失效范围；共享状态、执行顺序或聚合编排改变时重验对应组合。数据安全、权限和跨进程风险应在实现过程中验证。
-
-本地按实际影响范围验收；CI 负责可信候选的完整集合、双架构与独立 runtime，发布另按[发布政策](release.md)验收。局部任务完成不以本地全量或等待 CI 为前提；合并仍需同一候选的必需 CI 检查成功。报告已验证的范围，不能把局部通过表述为全量或 CI 通过。
+在实现过程中验证数据安全、权限和跨进程风险。共享状态、执行顺序或聚合编排改变时，重验对应组合。局部改动覆盖[实际影响范围](#验证范围)后即可结束本地验证，无需等待 CI。CI 负责可信候选的完整集合、双架构与独立运行环境。合并仍需同一候选的必需 CI 检查成功，发布另按[发布政策](release.md)验收。
 
 ### 本机更新窗口验收
 
@@ -116,12 +114,9 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 ## 性能与资源生命周期
 
-性能优化须提供可比较的场景与证据：
+性能优化须说明场景，提供前后可比的测量，证明收益值得引入的复杂度。
 
-- 必须说明场景
-- 必须给出前后可比依据
 - 高频路径除平均值外，应尽量记录 `p50`、`p95`、`max`，避免平均值掩盖体感尖刺
-- 必须证明收益大于复杂度
 - 默认先做无感优化，再做体验取舍；不得为了降低任务管理器数字牺牲启动、切页、mini 唤出与 tracking 可信度
 - Windows 平台 owned resource 应优先使用 RAII guard 表达释放责任，包括 process handle、snapshot handle、GDI bitmap/DC、owned icon、COM 初始化和事件钩子
 - 高频平台查询应优先考虑短 TTL 缓存、negative cache、in-flight 合并和退避，避免后台采样对同一资源重复开销
@@ -158,6 +153,8 @@ cargo test --locked -p patina --features native-tests --test pages foreground_re
 ## 工程表述
 
 文档、注释、评审、变更日志和贡献者说明应准确表达可验证的工程事实。
+
+检查公开说明时，先看读者会据此预期什么，再用实现和证据核对。涉及数据传输时，读者应能从相应专题查到传输内容、接收方、触发条件、默认状态、关闭方式及关闭后仍有效的行为。示例、日志和审查材料使用可公开或合成的数据，避免泄露个人身份、本机路径、真实活动记录或凭据。[公开署名与路径](../AGENTS.md#public-identity)同样适用。
 
 - 保留 actor、触发条件、义务、禁止、例外、失败行为、原因和验证证据；
 - 不把 `must` 弱化成 `should`，不把 scoped default 改写成绝对规则；

@@ -72,13 +72,13 @@ Call out changes to tracking, local data, privacy, security, migrations, backup,
 
 <!--
 Check the commands that were run. Select required validation under [validation scope](../docs/quality.md#验证范围) and [contributor checks](../CONTRIBUTING.md#6-validation-requirements).
-Documentation-only changes still require checks for changed governance, operational claims, or other affected risks.
+For a documentation-only PR, a completed cargo xtask check satisfies the command requirement. With focused checks, select cargo xtask docs check and, for a governed path, the docs tests or a covering suite. See [documentation checks](../CONTRIBUTING.md#64-documentation-only-changes). Validate changed policies and operational claims with relevant cases.
 Follow docs/release.md for version, tag, updater, packaging, and formal release acceptance.
 Focused tests must match the changed risk area; unrelated tests do not satisfy the intake gate.
 -->
 
 - [ ] `cargo xtask docs check` for documentation-only changes
-- [ ] `cargo test -p xtask docs::` for documentation-governance or validation-policy changes
+- [ ] `cargo test -p xtask docs::` for governed documentation paths or changes to governance or validation policy
 - [ ] `cargo xtask check tools` for repository tooling changes
 - [ ] `cargo xtask check` when required by the [validation scope](../docs/quality.md#验证范围)
 - [ ] Named native Windows tests for window, process, desktop integration, or installer changes
@@ -110,7 +110,7 @@ Write `N/A` if the change has no visible UI impact.
 - [ ] New behavior is placed under the correct owner and does not bypass architecture boundaries.
 - [ ] I did not add standalone CSS or hardcoded visual styles outside the design system.
 - [ ] I did not weaken package validation scripts or change quality gate scripts, CI workflows, bundle budgets, or hotspot budgets unless the maintainer explicitly requested that maintenance work.
-- [ ] User-facing copy is owned by the relevant copy domain, not hardcoded inline in JSX.
+- [ ] User-facing copy uses the relevant localization resources.
 - [ ] Risk-bearing behavior has focused tests that match the changed risk area.
 - [ ] I did not commit screenshots, GIFs, videos, or other review-evidence media to the repository.
 - [ ] I rebased onto the latest `main`, or confirmed that the branch is compatible with it.
