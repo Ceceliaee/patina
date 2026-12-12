@@ -128,6 +128,18 @@ pub(crate) struct MainWindow {
 }
 
 impl MainWindow {
+    pub(super) fn foreground_for_updates(win: &Window) -> bool {
+        win.is_window_active() && win.is_visible()
+    }
+
+    fn report_foreground(&mut self, win: &Window) {
+        let foreground = Self::foreground_for_updates(win);
+        self.client.main_active(foreground);
+        if !foreground {
+            self.pressed = None;
+        }
+    }
+
     pub(super) fn can_background_install(&self, cx: &App) -> bool {
         !self.awaiting_first_frame
             && self.pending.is_none()
@@ -356,14 +368,12 @@ impl MainWindow {
                 client,
             });
             view.update(cx, |_, cx| {
-                cx.observe_window_activation(window, |main, win, _| {
-                    let active = win.is_window_active();
-                    main.client.main_active(active);
-                    if !active {
-                        main.pressed = None;
-                    }
-                })
-                .detach();
+                // A minimized window can stay active when there is no other
+                // window to activate. Windows then reports only a visibility change.
+                cx.observe_window_activation(window, |main, win, _| main.report_foreground(win))
+                    .detach();
+                cx.observe_window_visibility(window, |main, _, win, _| main.report_foreground(win))
+                    .detach();
             });
             let close = view.downgrade();
             window.on_window_should_close(cx, move |window, cx| {

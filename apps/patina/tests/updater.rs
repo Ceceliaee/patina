@@ -158,22 +158,40 @@ fn native_update_download_confirmation_and_navigation() -> Result<(), Error> {
         || button(hwnd, "Download now"),
     )?;
     click(hwnd, "Later")?;
+    wait("dismissed offer before minimizing", || {
+        button(hwnd, "Check updates").filter(|_| button(hwnd, "Later").is_none())
+    })?;
     unsafe {
         let _ = ShowWindow(hwnd, SW_MINIMIZE);
     }
+    wait("minimized main window", || unsafe {
+        IsIconic(hwnd).as_bool().then_some(())
+    })?;
     let payload_size = fs::metadata(fixture.join("payload.bin"))?.len();
-    wait("background download finished", || {
-        fs::read_dir(dir.join("updates"))
-            .ok()?
+    desktop::wait_observed("background download finished", || {
+        let finished = fs::read_dir(dir.join("updates"))
+            .map_err(|error| error.to_string())?
             .flatten()
-            .find(|entry| {
+            .any(|entry| {
                 fs::metadata(entry.path().join("Patina-setup.exe"))
                     .is_ok_and(|file| file.len() == payload_size)
-            })
+            });
+        if finished {
+            Ok(())
+        } else {
+            Err(format!(
+                "installer not ready, minimized={}, foreground={}",
+                unsafe { IsIconic(hwnd).as_bool() },
+                unsafe { GetForegroundWindow() == hwnd },
+            ))
+        }
     })?;
     unsafe {
         let _ = ShowWindow(hwnd, SW_RESTORE);
     }
+    wait("restored main window", || unsafe {
+        (!IsIconic(hwnd).as_bool()).then_some(())
+    })?;
     click(hwnd, "Check updates")?;
     wait("downloaded notes after returning to foreground", || {
         button(hwnd, "Restart to install")

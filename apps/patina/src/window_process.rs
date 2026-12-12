@@ -33,9 +33,15 @@ enum Event {
 }
 
 fn foreground_belongs_to(ui_pid: Option<u32>) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+    };
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() || unsafe { IsIconic(hwnd).as_bool() } {
+        return false;
+    }
     let mut foreground = 0;
-    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground)) };
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut foreground)) };
     Some(foreground) == ui_pid
 }
 

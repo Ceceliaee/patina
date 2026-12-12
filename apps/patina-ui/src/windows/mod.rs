@@ -47,7 +47,7 @@ impl AppWindows {
             if let Some((_, main)) = self.main.as_ref().filter(|(h, _)| *h == handle) {
                 let quiet = handle
                     .update(cx, |_, win, cx| {
-                        !win.is_window_active()
+                        !MainWindow::foreground_for_updates(win)
                             && main
                                 .upgrade()
                                 .is_some_and(|m| m.read(cx).can_background_install(cx))
