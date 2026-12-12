@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const EXPECTED_WORKFLOWS = [
-  ".github/workflows/check.yml",
-  ".github/workflows/release.yml",
+  ".github/workflows/verify.yml",
+  ".github/workflows/web-sync-release.yml",
 ] as const;
 
 function fail(message: string): never {
@@ -63,12 +63,29 @@ for (const [name, command] of Object.entries(packageJson.scripts ?? {})) {
 }
 
 for (const workflow of EXPECTED_WORKFLOWS) {
-  const content = await readFile(join(REPO_ROOT, workflow), "utf8");
-  if (!content.includes("node-version-file: .node-version")) {
-    fail(`${workflow} must use node-version-file: .node-version.`);
+  const content = (await readFile(join(REPO_ROOT, "../..", workflow), "utf8")).replaceAll("\r\n", "\n");
+  const setup = content.split(/\n      - name:/).filter((step) => step.includes("uses: actions/setup-node@"));
+  const verify = workflow.endsWith("/verify.yml");
+  if (setup.length !== (verify ? 1 : 2)) fail(`${workflow} must set up Node for every Web Sync job.`);
+  for (const step of setup) {
+    if (!step.includes("uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020")
+      || !step.includes("node-version-file: extensions/web-sync/.node-version") || /node-version:/.test(step)) {
+      fail(`${workflow} must use pinned setup-node and the Web Sync .node-version file.`);
+    }
   }
-  if (/node-version:\s*\d/.test(content)) {
-    fail(`${workflow} must not hardcode another Node version.`);
+  if (!setup[0].includes("cache-dependency-path: extensions/web-sync/package-lock.json")
+    || !setup[0].includes(verify ? "cache: ${{ github.event_name == 'push' && 'npm' || '' }}" : "cache: npm")
+    || !setup.at(-1)?.includes("package-manager-cache: false")) {
+    fail(`${workflow} must isolate the extension lockfile and avoid implicit caching.`);
+  }
+  if (verify) {
+    for (const command of ["npm ci", "npm run check"]) {
+      if (!content.includes(`working-directory: extensions/web-sync\n        run: ${command}\n`)) {
+        fail(`${workflow} must run ${command} inside extensions/web-sync.`);
+      }
+    }
+  } else if (!content.includes("defaults:\n  run:\n    working-directory: extensions/web-sync\n")) {
+    fail(`${workflow} must run shell steps inside extensions/web-sync.`);
   }
 }
 

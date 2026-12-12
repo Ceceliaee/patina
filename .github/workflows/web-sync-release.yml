@@ -1,12 +1,17 @@
-name: Publish Release
+name: Publish Web Sync Release
 
 on:
   push:
     tags:
-      - "v[0-9]*.[0-9]*.[0-9]*"
+      - "web-sync-v[0-9]+.[0-9]+.[0-9]+"
+      - "web-sync-v[0-9]+.[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: extensions/web-sync
 
 concurrency:
   group: patina-web-sync-release-${{ github.ref }}
@@ -23,28 +28,29 @@ jobs:
 
     steps:
       - name: Checkout tagged source
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          ref: ${{ github.ref }}
+          persist-credentials: false
 
-      - name: Resolve version
-        id: release
+      - name: Verify fixed tag commit
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-            echo "Invalid browser extension version: $VERSION" >&2
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
 
       - name: Set up Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version-file: .node-version
+          node-version-file: extensions/web-sync/.node-version
           cache: npm
+          cache-dependency-path: extensions/web-sync/package-lock.json
+
+      - name: Resolve version
+        id: release
+        run: node scripts/release/github-release.ts version >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm ci
@@ -115,10 +121,10 @@ jobs:
           npm run release:verify-assets -- dist-release "$VERSION"
 
       - name: Upload verified release inputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: patina-web-sync-release-${{ steps.release.outputs.version }}
-          path: dist-release/
+          path: extensions/web-sync/dist-release/
           if-no-files-found: error
           retention-days: 14
 
@@ -130,123 +136,71 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      artifact-metadata: write
 
     steps:
       - name: Checkout tagged source
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify fixed tag commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
 
       - name: Set up Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version-file: .node-version
+          node-version-file: extensions/web-sync/.node-version
+          package-manager-cache: false
 
       - name: Download verified release inputs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: patina-web-sync-release-${{ needs.build.outputs.version }}
-          path: dist-release
+          path: extensions/web-sync/dist-release
 
       - name: Verify downloaded workflow artifact
         run: npm run release:verify-assets -- dist-release ${{ needs.build.outputs.version }}
 
       - name: Preflight existing release assets
         id: preflight
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          TAG="v${VERSION}"
-          EXPECTED=(
-            "patina-chromium-extension-v${VERSION}.zip"
-            "patina-firefox-extension-v${VERSION}.xpi"
-            "SHA256SUMS"
-          )
-          mkdir -p remote-existing
-          : > missing-assets.txt
-          NEW_RELEASE=false
-          SHOULD_PUBLISH=false
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == "true" ]]; then
-              SHOULD_PUBLISH=true
-            fi
-            REMOTE_ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)"
-            mapfile -t REMOTE_NAMES < <(jq -r '.assets[].name' <<< "$REMOTE_ASSETS")
-            for REMOTE_NAME in "${REMOTE_NAMES[@]}"; do
-              if ! printf '%s\n' "${EXPECTED[@]}" | grep -Fxq "$REMOTE_NAME"; then
-                echo "unexpected release asset: $REMOTE_NAME" >&2
-                exit 1
-              fi
-            done
-            for FILE in "${EXPECTED[@]}"; do
-              if printf '%s\n' "${REMOTE_NAMES[@]}" | grep -Fxq "$FILE"; then
-                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --dir remote-existing
-                LOCAL_HASH="$(sha256sum "dist-release/$FILE" | cut -d' ' -f1)"
-                REMOTE_HASH="$(sha256sum "remote-existing/$FILE" | cut -d' ' -f1)"
-                if [[ "$LOCAL_HASH" != "$REMOTE_HASH" ]]; then
-                  echo "same-name asset hash conflict: $FILE local=$LOCAL_HASH remote=$REMOTE_HASH" >&2
-                  exit 1
-                fi
-              else
-                echo "$FILE" >> missing-assets.txt
-              fi
-            done
-          else
-            NEW_RELEASE=true
-            SHOULD_PUBLISH=true
-            printf '%s\n' "${EXPECTED[@]}" > missing-assets.txt
-          fi
-          echo "new_release=$NEW_RELEASE" >> "$GITHUB_OUTPUT"
-          echo "should_publish=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
+        run: node scripts/release/github-release.ts preflight >> "$GITHUB_OUTPUT"
 
       - name: Attest Chromium ZIP
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: dist-release/patina-chromium-extension-v${{ needs.build.outputs.version }}.zip
+          subject-path: extensions/web-sync/dist-release/patina-chromium-extension-v${{ needs.build.outputs.version }}.zip
 
       - name: Attest Firefox XPI
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: dist-release/patina-firefox-extension-v${{ needs.build.outputs.version }}.xpi
+          subject-path: extensions/web-sync/dist-release/patina-firefox-extension-v${{ needs.build.outputs.version }}.xpi
 
       - name: Verify asset attestations
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh attestation verify "dist-release/patina-chromium-extension-v${VERSION}.zip" --repo "$GITHUB_REPOSITORY"
-          gh attestation verify "dist-release/patina-firefox-extension-v${VERSION}.xpi" --repo "$GITHUB_REPOSITORY"
+          set -euo pipefail
+          for FILE in "patina-chromium-extension-v${VERSION}.zip" "patina-firefox-extension-v${VERSION}.xpi"; do
+            gh attestation verify "dist-release/$FILE" --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/web-sync-release.yml"
+          done
 
-      - name: Create or update conflict-free release metadata
-        shell: bash
+      - name: Create or update metadata and upload only missing verified assets
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          TAG="v${VERSION}"
-          if [[ "${{ steps.preflight.outputs.new_release }}" == "true" ]]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "Patina Web Sync v${VERSION}" --notes-file dist-release/release-notes.md
-          else
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Patina Web Sync v${VERSION}" --notes-file dist-release/release-notes.md
-          fi
-
-      - name: Upload only missing verified assets
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r FILE; do
-            [[ -z "$FILE" ]] && continue
-            gh release upload "v${VERSION}" "dist-release/$FILE" --repo "$GITHUB_REPOSITORY"
-          done < missing-assets.txt
+          DESKTOP_TAG: ${{ steps.preflight.outputs.desktop_tag }}
+        run: node scripts/release/github-release.ts upload
 
       - name: Verify published release assets
         shell: bash
@@ -255,7 +209,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="v${VERSION}"
+          TAG="$GITHUB_REF_NAME"
           EXPECTED_NAMES="SHA256SUMS
           patina-chromium-extension-v${VERSION}.zip
           patina-firefox-extension-v${VERSION}.xpi"
@@ -271,7 +225,7 @@ jobs:
             echo "Release tag or title mismatch." >&2
             exit 1
           fi
-          if [[ "$(git rev-parse "${TAG}^{commit}")" != "$GITHUB_SHA" ]]; then
+          if [[ "$(git rev-parse "${GITHUB_REF}^{commit}")" != "$GITHUB_SHA" ]]; then
             echo "Release tag commit does not match the workflow commit." >&2
             exit 1
           fi
@@ -289,8 +243,8 @@ jobs:
           if (firefox.browser_specific_settings?.gecko?.id !== "web-sync@patina.local") throw new Error("Remote Gecko id mismatch.");
           NODE
 
-      - name: Publish verified draft
-        if: steps.preflight.outputs.should_publish == 'true'
+      - name: Publish verified draft and confirm desktop Latest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "v${{ needs.build.outputs.version }}" --repo "$GITHUB_REPOSITORY" --draft=false
+          DESKTOP_TAG: ${{ steps.preflight.outputs.desktop_tag }}
+        run: node scripts/release/github-release.ts publish

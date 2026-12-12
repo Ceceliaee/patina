@@ -369,6 +369,39 @@ fn verify(root: &Path, candidate: &Candidate, repo: &str) -> Result<()> {
     Ok(())
 }
 
+fn web_sync_changed(root: &Path, candidate: &Candidate, before: Option<&str>) -> Result<bool> {
+    // Use the trusted full checkout. Match intake's merge base for PRs and the
+    // entire push for main, even when the last commit only touches desktop code.
+    let range = if let Some(pr) = &candidate.pull {
+        format!("{}...{}", pr.base, candidate.head)
+    } else if let Some(sha) = before.filter(|s| valid_sha(s) && !s.bytes().all(|b| b == b'0')) {
+        format!("{sha}..{}", candidate.head)
+    } else {
+        return Ok(true);
+    };
+    let diff = Command::new("git")
+        .current_dir(root)
+        .args([
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-renames",
+            &range,
+            "--",
+            "extensions/web-sync",
+            "docs/web-sync-protocol.md",
+            ".github/workflows/verify.yml",
+            ".github/workflows/web-sync-release.yml",
+            ".github/workflows/web-sync-packages.yml",
+        ])
+        .output()?;
+    // A force push can leave the old tip unreachable. Only skip on a clean diff.
+    if !matches!(diff.status.code(), Some(0 | 1)) {
+        eprintln!("Cannot compare {range}. Running Web Sync checks.");
+    }
+    Ok(!diff.status.success())
+}
+
 pub(super) fn run(root: &Path) -> Result<()> {
     let get = env::var;
     let event: Value = serde_json::from_slice(&fs::read(get("GITHUB_EVENT_PATH")?)?)?;
@@ -399,6 +432,7 @@ pub(super) fn run(root: &Path) -> Result<()> {
         ))?)?)
     })?;
     verify(root, &candidate, &ctx.repo.full_name)?;
+    let web_sync = web_sync_changed(root, &candidate, event["before"].as_str())?;
     let pr = candidate.pull.as_ref();
     let digest = Sha256::digest(pr.map_or("N/A", |p| &p.body).as_bytes());
     let mut summary = OpenOptions::new()
@@ -406,7 +440,7 @@ pub(super) fn run(root: &Path) -> Result<()> {
         .open(get("GITHUB_STEP_SUMMARY")?)?;
     writeln!(
         summary,
-        "Verified candidate `{}`\n\nTrusted base `{}`\n\nPR body SHA-256 `{digest:x}`",
+        "Verified candidate `{}`\n\nTrusted base `{}`\n\nPR body SHA-256 `{digest:x}`\n\nWeb Sync checks: {web_sync}",
         candidate.head,
         pr.map_or("push event", |p| &p.base)
     )?;
@@ -415,7 +449,7 @@ pub(super) fn run(root: &Path) -> Result<()> {
         .open(get("GITHUB_OUTPUT")?)?;
     writeln!(
         outputs,
-        "head_sha={}\nbase_sha={}\npr_number={}",
+        "head_sha={}\nbase_sha={}\npr_number={}\nweb_sync={web_sync}",
         candidate.head,
         pr.map_or("", |p| &p.base),
         pr.map(|p| p.number.to_string()).unwrap_or_default()

@@ -1,29 +1,82 @@
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalChecksumText, compareAssetDigests } from "./release/release-policy.ts";
+import { runRelease, versionForTag } from "./release/github-release.ts";
 
-const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const workflow = await readFile(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const workspace = join(ROOT, "../..");
+const workflow = (await readFile(join(workspace, ".github/workflows/web-sync-release.yml"), "utf8")).replaceAll("\r\n", "\n");
+const desktop = await readFile(join(workspace, ".github/workflows/release.yml"), "utf8");
+const updater = JSON.parse(await readFile(join(workspace, "crates/updater/config.json"), "utf8"));
+const helper = await readFile(join(ROOT, "scripts/release/github-release.ts"), "utf8");
 const errors: string[] = [];
 for (const required of [
   "permissions:\n  contents: read", "concurrency:", "cancel-in-progress: false",
-  "node-version-file: .node-version", "actions/upload-artifact@v4", "actions/download-artifact@v4",
-  "attestations: write", "id-token: write", "actions/attest-build-provenance@v3",
-  "SHA256SUMS", "gh release download", "gh release upload", "npm run release:verify-assets", "gh attestation verify",
-  "same-name asset hash conflict", "unexpected release asset", "Verify published release assets",
-  "Release tag or title mismatch", "git rev-parse", "npm run check:i18n:release",
-]) {
-  if (!workflow.includes(required)) errors.push(`release.yml is missing required contract: ${required}`);
-}
-for (const forbidden of ["overwrite_files: true", "--clobber", "extension:firefox:sign", "workflow_dispatch:", "gh release delete", "artifact-metadata: write", "releases/tags/"]) {
-  if (workflow.includes(forbidden)) errors.push(`release.yml contains forbidden release behavior: ${forbidden}`);
-}
-for (const draftQuery of [
-  'REMOTE_ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)"',
+  "defaults:\n  run:\n    working-directory: extensions/web-sync\n",
+  "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+  "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+  "path: extensions/web-sync/dist-release/\n", "path: extensions/web-sync/dist-release\n",
+  "subject-path: extensions/web-sync/dist-release/patina-chromium-extension-v${{ needs.build.outputs.version }}.zip",
+  "subject-path: extensions/web-sync/dist-release/patina-firefox-extension-v${{ needs.build.outputs.version }}.xpi",
+  "SHA256SUMS", "gh release download", "npm run release:verify-assets", "gh attestation verify",
+  '--source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"',
+  '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/web-sync-release.yml"',
+  'TAG="$GITHUB_REF_NAME"', "Release tag or title mismatch", "npm run check:i18n:release",
+  "node scripts/release/github-release.ts version", "npm run check:versions -- ${{ steps.release.outputs.version }}",
+  "metadata.channel !== \"listed\"", "metadata.file?.status !== \"public\"", "sha256sum --check --strict",
+  "AMO XPI manifest version mismatch", "AMO XPI Gecko id mismatch", "Remote manifest version mismatch", "Remote Gecko id mismatch",
   'ACTUAL_NAMES="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq',
 ]) {
-  if (!workflow.includes(draftQuery)) errors.push("Release asset queries must support drafts and propagate lookup failures.");
+  if (!workflow.includes(required)) errors.push(`web-sync-release.yml is missing required contract: ${required}`);
+}
+for (const forbidden of ["overwrite_files: true", "--clobber", "extension:firefox:sign", "workflow_dispatch:", "gh release delete", "releases/tags/", "--latest=true"]) {
+  if (workflow.includes(forbidden) || helper.includes(forbidden)) errors.push(`Forbidden release behavior: ${forbidden}`);
+}
+const [build, publish] = workflow.split("\n  publish:\n");
+for (const job of [build, publish]) {
+  for (const required of [
+    "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "ref: ${{ github.sha }}", "fetch-depth: 0", "persist-credentials: false",
+    'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', 'test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"',
+    "node-version-file: extensions/web-sync/.node-version",
+  ]) assert.ok(job.includes(required), `Missing job guard: ${required}`);
+}
+assert.doesNotMatch(build, /: write\b/);
+assert.deepEqual(publish.match(/[\w-]+: write\b/g), ["contents: write", "id-token: write", "attestations: write", "artifact-metadata: write"]);
+assert.equal(publish.split("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6").length - 1, 2);
+assert.equal(publish.split("DESKTOP_TAG: ${{ steps.preflight.outputs.desktop_tag }}").length - 1, 2);
+let previous = -1;
+for (const step of [
+  "npm run release:verify-assets -- dist-release", "node scripts/release/github-release.ts preflight",
+  "Attest Chromium ZIP", "Attest Firefox XPI", "gh attestation verify", "node scripts/release/github-release.ts upload",
+  "Verify published release assets", "npm run release:verify-assets -- remote-verify", "node scripts/release/github-release.ts publish",
+]) {
+  const index = publish.indexOf(step);
+  assert.ok(index > previous, `Missing or out-of-order release step: ${step}`);
+  previous = index;
+}
+
+// This small matcher covers the two workflows' numeric tag globs only.
+function tags(text: string) {
+  const patterns = text.match(/    tags:\r?\n((?:      - "[^"]+"\r?\n)+)/)?.[1] ?? "";
+  const globs = [...patterns.matchAll(/"([^"]+)"/g)].map((m) =>
+    new RegExp(`^${m[1].replaceAll(".", "\\.").replaceAll("*", ".*")}$`));
+  return (tag: string) => globs.some((pattern) => pattern.test(tag));
+}
+const extensionTag = tags(workflow);
+const desktopTag = tags(desktop);
+for (const version of ["0.2.1", "11.22.33.44"]) {
+  const tag = `web-sync-v${version}`;
+  assert.ok(extensionTag(tag) && !desktopTag(tag));
+  assert.equal(versionForTag(tag), version);
+}
+for (const tag of ["v2.1.0", "v2.1.0-beta.1"]) assert.ok(desktopTag(tag) && !extensionTag(tag));
+for (const tag of ["v0.2.1", "sync-v1.2.3", "web-sync-1.2.3", "web-sync-v1.2", "web-sync-v1.2.3.4.5",
+  "web-sync-v1.2.x", "web-sync-v1.2.3-rc.1", "web-sync-v1.2.3+build", "web-sync-v1.2.3/other"]) {
+  assert.ok(!extensionTag(tag), tag);
+  assert.throws(() => versionForTag(tag));
 }
 
 const expected = new Map([["same.zip", "aaa"], ["missing.xpi", "bbb"], ["conflict.zip", "ccc"]]);
@@ -54,16 +107,151 @@ for (const invalid of [
   if (invalid === canonical) errors.push("Checksum negative fixture unexpectedly matched canonical content.");
 }
 
-const preflightIndex = workflow.indexOf("Preflight existing release assets");
-const attestIndex = workflow.indexOf("Attest Chromium ZIP");
-const editIndex = workflow.indexOf('gh release edit "$TAG"');
-const conflictIndex = workflow.indexOf("same-name asset hash conflict");
-if (!(preflightIndex >= 0 && attestIndex > preflightIndex)) errors.push("Read-only release preflight must run before attestations.");
-if (!(editIndex > conflictIndex)) errors.push("Release metadata must not change before asset conflict checks pass.");
+// Exercise the same preflight, recovery and publish commands as CI without any network or filesystem writes.
+const repo = "Ceceliaee/patina";
+const tag = "web-sync-v1.2.3";
+const sha = "a".repeat(40);
+const desktopVersion = "2.1.0";
+const desktopTagName = `v${desktopVersion}`;
+const desktopUrl = `https://github.com/${repo}/releases/download/${desktopTagName}/`;
+assert.equal(updater.endpoints[0], `https://github.com/${repo}/releases/latest/download/latest.json`);
+const binaries = ["patina-chromium-extension-v1.2.3.zip", "patina-firefox-extension-v1.2.3.xpi", "SHA256SUMS"];
+const installers = ["Patina_2.1.0_x64-setup.exe", "Patina_2.1.0_arm64-setup.exe"];
+const json = (value: unknown) => Buffer.from(JSON.stringify(value));
+const readAsset = (name: string) => {
+  assert.ok(binaries.includes(name));
+  return Buffer.from(`fixture ${name}`);
+};
+
+function simulate(start: "new" | "draft" | "public", fault = "") {
+  const writes: string[] = [];
+  const assets = new Map<string, Buffer>();
+  if (start === "draft") assets.set(binaries[0], readAsset(binaries[0]));
+  if (start === "public") for (const name of binaries) assets.set(name, readAsset(name));
+  if (fault === "hash") assets.set(binaries[0], Buffer.from("different"));
+  if (fault === "extra") assets.set("latest.json", Buffer.alloc(1));
+  if (fault === "version") assets.set("patina-firefox-extension-v1.2.4.xpi", Buffer.alloc(1));
+  let state = start;
+  let latest = desktopTagName;
+  function gh(...args: string[]) {
+    const [command, action, target] = args;
+    if (command === "api") {
+      if (action === `repos/${repo}/releases/latest`) {
+        const names = [...installers, "latest.json", "SHA256SUMS.txt"];
+        if (fault === "mixed") names.push(binaries[0]);
+        return json({ tag_name: latest, draft: false, prerelease: false, assets: names.map((name) => ({ name })) });
+      }
+      if (action === `repos/${repo}/commits/refs/tags/${tag}`) return json({ sha: fault === "sha" ? "b".repeat(40) : sha });
+      assert.equal(action, `repos/${repo}/releases?per_page=100`);
+      assert.ok(args.includes("--paginate") && args.includes("--slurp"));
+      if (fault === "listing") throw new Error("listing unavailable");
+      if (fault === "malformed") return json({ message: "error" });
+      if (fault === "empty") return json([[]]);
+      const entry = { tag_name: tag, draft: state === "draft" };
+      return json([[{ tag_name: desktopTagName, draft: false }], state === "new" ? [] : fault === "duplicate" ? [entry, entry] : [entry]]);
+    }
+    assert.equal(command, "release");
+    assert.equal(args[args.indexOf("--repo") + 1], repo);
+    assert.ok(!args.includes("--clobber"));
+    if (target === desktopTagName) {
+      assert.equal(action, "download");
+      assert.equal(args[args.indexOf("--pattern") + 1], "latest.json");
+      return json({
+        application: updater.application,
+        version: desktopVersion,
+        platforms: {
+          "windows-x86_64": { url: desktopUrl + (fault === "url" ? binaries[0] : installers[0]) },
+          "windows-aarch64": { url: desktopUrl + installers[1] },
+        },
+      });
+    }
+    assert.equal(target, tag);
+    if (action === "view") {
+      if (fault === "view") throw new Error("draft lookup failed");
+      assert.notEqual(state, "new");
+      return json({ tagName: tag, isDraft: state === "draft", isPrerelease: false, assets: [...assets.keys()].map((name) => ({ name })) });
+    }
+    if (action === "download") {
+      if (fault === "download") throw new Error("download failed");
+      return assets.get(args[args.indexOf("--pattern") + 1])!;
+    }
+    if (action === "upload") {
+      assert.notEqual(state, "new");
+      const name = args[3].replace(/^dist-release\//, "");
+      assert.ok(!assets.has(name));
+      assets.set(name, readAsset(name));
+      writes.push("upload");
+    } else {
+      assert.ok(args.includes("--latest=false"));
+      if (action === "create") {
+        assert.equal(state, "new");
+        assert.ok(args.includes("--draft") && args.includes("--verify-tag"));
+        state = "draft";
+        writes.push("create");
+      } else {
+        assert.equal(action, "edit");
+        assert.notEqual(state, "new");
+        if (args.includes("--draft=false")) {
+          assert.equal(state, "draft");
+          assert.equal(assets.size, binaries.length);
+          state = "public";
+          writes.push("publish");
+        } else {
+          writes.push("edit");
+        }
+      }
+      if (fault === `latest-${writes.at(-1)}`) latest = tag;
+    }
+    return Buffer.alloc(0);
+  }
+  const ctx = { repo, tag, sha, gh, readAsset };
+  const preflight = () => runRelease(ctx, "preflight");
+  const full = () => {
+    const baseline = preflight();
+    assert.equal(writes.length, 0);
+    assert.equal(baseline, desktopTagName);
+    runRelease(ctx, "upload", baseline);
+    assert.equal(runRelease(ctx, "publish", baseline), desktopTagName);
+    assert.equal(state, "public");
+    assert.equal(latest, desktopTagName);
+  };
+  return { full, preflight, writes, ctx };
+}
+
+for (const [start, operations] of [
+  ["new", ["create", "upload", "upload", "upload", "publish"]],
+  ["draft", ["edit", "upload", "upload", "publish"]],
+  ["public", ["edit"]],
+] as const) {
+  const mock = simulate(start);
+  mock.full();
+  assert.deepEqual(mock.writes, operations);
+  mock.writes.length = 0;
+  mock.full();
+  assert.deepEqual(mock.writes, ["edit"]);
+}
+for (const [fault, reason] of [
+  ["mixed", /desktop release assets/], ["url", /desktop update manifest/], ["extra", /unexpected release asset/],
+  ["version", /unexpected release asset/], ["hash", /same-name asset hash conflict/], ["sha", /workflow commit/],
+  ["listing", /listing unavailable/], ["malformed", /Invalid GitHub release listing/], ["duplicate", /Ambiguous release tag/],
+  ["view", /draft lookup failed/], ["download", /download failed/], ["empty", /Incomplete GitHub release listing/],
+] as const) {
+  const mock = simulate("draft", fault);
+  assert.throws(mock.full, reason);
+  assert.deepEqual(mock.writes, []);
+}
+for (const [start, phase] of [["new", "create"], ["draft", "edit"], ["draft", "publish"], ["public", "edit"]] as const) {
+  const mock = simulate(start, `latest-${phase}`);
+  assert.throws(mock.full, /GitHub Latest/);
+  assert.equal(mock.writes.at(-1), phase);
+}
+const incomplete = simulate("draft");
+assert.throws(() => runRelease(incomplete.ctx, "publish", incomplete.preflight()), /incomplete release/);
+assert.deepEqual(incomplete.writes, []);
 
 if (errors.length > 0) {
   console.error("Release workflow check failed:");
   for (const error of errors) console.error(`- ${error}`);
   process.exit(1);
 }
-console.log("Release workflow immutability and recovery checks passed.");
+console.log("Web Sync release isolation, immutability and recovery checks passed.");

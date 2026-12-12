@@ -142,6 +142,62 @@ fn associated_pull_request_must_match_both_snapshots() {
 }
 
 #[test]
+fn web_sync_checks_follow_the_whole_verified_diff() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| {
+        let bytes = output(Command::new("git").current_dir(root).args(args)).unwrap();
+        String::from_utf8(bytes).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let commit = |path: &str| {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "fixture").unwrap();
+        git(&["add", "--", path]);
+        git(&[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+        Candidate {
+            head: git(&["rev-parse", "HEAD"]),
+            pull: None,
+        }
+    };
+    let base = commit("README.md");
+    let desktop = commit("apps/patina-ui/button.rs");
+    assert!(!web_sync_changed(root, &desktop, Some(&base.head)).unwrap());
+    let zero = "0".repeat(40);
+    for before in [None, Some(HEAD), Some(zero.as_str())] {
+        assert!(web_sync_changed(root, &desktop, before).unwrap());
+    }
+    let extension = commit("extensions/web-sync/src/firefox/background.js");
+    assert!(web_sync_changed(root, &extension, Some(&desktop.head)).unwrap());
+    let another = commit("extensions/web-sync-copy/package.json");
+    assert!(!web_sync_changed(root, &another, Some(&extension.head)).unwrap());
+    assert!(web_sync_changed(root, &another, Some(&desktop.head)).unwrap());
+    let mut mixed = commit("docs/web-sync-protocol.md");
+    assert!(web_sync_changed(root, &mixed, Some(&another.head)).unwrap());
+    mixed.pull = Some(Pull {
+        number: 4,
+        base: extension.head.clone(),
+        body: String::new(),
+    });
+    assert!(web_sync_changed(root, &mixed, Some(&mixed.head)).unwrap());
+    // A PR started before the protocol change must not inherit it from main.
+    mixed.head = another.head;
+    mixed.pull.as_mut().unwrap().base = git(&["rev-parse", "HEAD"]);
+    assert!(!web_sync_changed(root, &mixed, Some(&desktop.head)).unwrap());
+}
+
+#[test]
 fn moved_checkout_cannot_publish_push() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
