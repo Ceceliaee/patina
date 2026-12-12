@@ -8,7 +8,7 @@
 | 准备一个正式版本 | [发布流程](#默认发布流程)，按步骤查[SemVer](#版本升级策略)、[验收](#发布前的最低验证门槛)与[授权](#授权与事项引用) |
 | 处理失败发布 | [不可变规则](#已发布版本的不可变规则)和[补跑限制](#默认发布流程) |
 | 修改备份或存储升级路径 | [旧备份窗口](#旧备份读取器的丢弃窗口)、[存储升级](#存储位置配置的升级边界) |
-| 查附件、证明、镜像或伴生扩展 | [资产](#附件命名)、[跨仓签收](#patina-web-sync-跨仓签收契约)、[镜像](#更新源与镜像规则) |
+| 查附件、证明、镜像或伴生扩展 | [资产](#附件命名)、[扩展签收](#patina-web-sync-发布签收)、[镜像](#更新源与镜像规则) |
 
 ## 默认发布流程
 
@@ -22,7 +22,7 @@
 
 目标 tag 包含 `release.yml` 时，用 `gh workflow run release.yml --ref v<version> -f version=<version>` 补跑。对于仅含 `prepare-release.yml` 的历史 tag，若原发布运行仍可重试，用 `gh run rerun <run-id> --failed` 从原提交重试失败任务。[GitHub 运行重试说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
-默认协作在 tag 推送并确认发布 workflow 已触发后即可结束；只有用户要求或正在排查失败时才持续监看。浏览器扩展商店与扩展 Release 由 `patina-web-sync` 仓库负责，不进入 Patina 主应用发布流程。
+默认协作在 tag 推送并确认发布 workflow 已触发后即可结束；只有用户要求或正在排查失败时才持续监看。扩展通过[独立工作流](../.github/workflows/web-sync-release.yml)发布。
 
 ## 稳定发布线
 
@@ -241,8 +241,8 @@ App note en: Summarize the main changes in a short paragraph.
 
 默认流程：
 
-1. 先确认最近一个已发布 tag，例如 `v1.4.2`。
-2. 查看完整 commit 范围：`git log v1.4.2..HEAD`。
+1. 先确认最近一个已发布的桌面标签，例如 `v1.4.2`。排除 `web-sync-v*` 扩展标签。
+2. 查看完整提交范围 `git log v1.4.2..HEAD`。合并扩展历史时用 `git log --first-parent v1.4.2..HEAD` 区分导入点与旧扩展提交。仅纳入桌面实际交付的变化。
 3. 查看完整文件范围：`git diff --stat v1.4.2..HEAD` 与必要的关键文件 diff。
 4. 用这段范围的最终交付结果整理 `Added / Changed / Fixed / Removed / Internal`。
 5. 再检查当前未提交的发布准备改动，例如版本号、文案和资源文件，确认是否也应计入本版本说明。
@@ -328,29 +328,23 @@ GitHub Release 中的 Windows 安装包附件统一使用无空格文件名，�
 - attestation 必须在独立发布资产校验通过后、GitHub Release 对外发布前生成；生成失败必须阻断 Release。
 - attestation 用于把安装包摘要与 Patina 仓库、源码引用和发布工作流关联，不替代 Minisign 更新签名或 Windows Authenticode。当前发布流程不使用 Windows Authenticode。
 
-Patina Web Sync 浏览器扩展由独立公开仓库 [`patina-web-sync`](https://github.com/Ceceliaee/patina-web-sync) 发布，不再作为 Patina Release 的必备附件。
+桌面安装包与更新清单只由[桌面工作流](../.github/workflows/release.yml)发布。
 
-Patina Release 发布 x64 与 ARM64 两个主应用安装包、`SHA256SUMS.txt` 和更新清单 `latest.json`。浏览器扩展的安装来源、版本号、商店素材、三店提交、AMO 公开 listed XPI 与扩展 release asset 由 `patina-web-sync` 仓库负责。
+Patina Release 发布 x64 与 ARM64 两个主应用安装包、`SHA256SUMS.txt` 和更新清单 `latest.json`。不附带浏览器扩展。
 
-浏览器扩展的用户配置说明由 Patina README 与 Patina 设置页承载。Patina 设置页应指向 `patina-web-sync` 的发布页或商店入口，并继续说明本机端口与 token 配置步骤。
+浏览器扩展的用户配置说明由 Patina README 与 Patina 设置页承载。Patina 设置页应指向可访问的扩展专属下载页或商店入口，保留旧客户端使用的下载页，禁止将手动安装指向桌面 Latest，并继续说明本机端口与 token 配置步骤。
 
 双架构使用同一版本和源码引用，分别构建 `x86_64-pc-windows-msvc` 与 `aarch64-pc-windows-msvc`。一份 `latest.json` 同时包含 `windows-x86_64` 与 `windows-aarch64`，任一路构建、验证或证明失败均阻断公开发布。应用自动更新按已安装应用架构选包；ARM 设备上的 x64 应用继续取得 x64 更新，不自动迁移架构。
 
 发布说明通过 Windows 下载表提供两个安装包的直链与架构标签，不重复展示校验步骤；`SHA256SUMS.txt` 和 GitHub Artifact Attestation 仍由发布资产与工作流承载。ARM64 以原生 CI、自动化测试和资产验证为发布门槛，不以实体设备人工验收作为发布前置，也不将自动化覆盖之外的真实桌面行为描述为已验证。
 
-#### Patina Web Sync 跨仓签收契约
+<a id="patina-web-sync-跨仓签收契约"></a>
 
-一个 Patina Web Sync 版本只有同时满足以下条件，才视为完成跨仓发布签收：
+#### Patina Web Sync 发布签收
 
-1. 发布候选源码已经固定，`package.json` 与两个 manifest 使用同一版本。
-2. 同一版本已在 Chrome Web Store、Firefox Add-ons 和 Microsoft Edge Add-ons 全部审核通过并公开。
-3. 维护者确认三店状态后，为对应发布候选提交创建并推送 `vX.Y.Z` tag。
-4. Tag 自动工作流已经发布完整的 Patina Web Sync GitHub Release，tag、Release 标题与附件版本一致。
-5. Firefox Release 附件来自 AMO 的同版本公开 listed XPI，并已校验 AMO SHA-256、manifest version 与稳定 Gecko id。
-6. Chromium ZIP 与 Firefox XPI 已由 `SHA256SUMS` 和 GitHub Artifact Attestation 绑定；同 tag 重跑只可复用字节相同的既有资产或补齐缺失资产，同名哈希冲突必须失败，发布后必须回读远端资产验证。
-7. 若版本改变 Web Activity 协议，Patina 接收端兼容必须先落地，两仓的 `docs/web-sync-protocol.md` 必须保持一致。
+桌面用 `vX.Y.Z`，扩展用 `web-sync-vX.Y.Z`，两端无需同日发布。变更[本机协议](web-sync-protocol.md)时先公开兼容的桌面接收端，再用同一候选包联调。普通扩展发布不能依赖尚未公开的接收端行为。
 
-完成签收不绑定两个项目的版本号，也不要求 Patina 与 Patina Web Sync 同日发布。Patina Release 不携带扩展附件；Patina 只消费稳定商店入口、扩展 Release 和双方已对齐的本机协议。普通扩展发布不得依赖尚未发布的 Patina 接收端行为。
+按[扩展发布与签收](../extensions/web-sync/docs/release.md#发布扩展附件)核实候选提交、三店同版本公开、维护者确认、AMO 来源、附件、证明与远端回读。扩展发布必须保留桌面 Latest 及其更新清单。扩展验收不属于桌面安装包的发布步骤。
 
 ### 更新源与镜像规则
 
@@ -362,7 +356,7 @@ GitHub Release 继续作为正式发布源、主下载入口和主更新清单�
 - R2 版 `latest.json` 中的安装包 URL 指向 `desktop/releases/v<version>/` 下的镜像对象
 - R2 只接收稳定版；同步串行执行，拒绝用较低版本覆盖当前清单，也拒绝替换同版本的不同资产。
 - 两个安装包上传并回读成功后，将镜像清单写入根路径的 `latest.json`。清单回读成功后，才清理 `desktop/releases/` 下旧版本的安装包。历史 `releases/` 对象继续保留。
-- R2 不同步浏览器扩展包；浏览器扩展由 `patina-web-sync` 独立发布
+- R2 不同步浏览器扩展包
 - GitHub Releases 继续保留完整历史版本
 - R2 未配置、同步失败或被停用时，不改变 GitHub Release 的主发布事实
 
@@ -420,7 +414,7 @@ cargo xtask release package --target arm64 --output target/bundles/arm64 --maken
 `cargo xtask release` 的 `write-release-notes`、`package` 和 `prepare` 子命令
 默认属于 GitHub Actions 工作流 [`release.yml`](../.github/workflows/release.yml)
 中的 `Publish Release` 流程，只有在明确需要排查发布流水线问题时才例外。
-浏览器商店提交、AMO 公开 listed XPI 获取与扩展 GitHub Release 不属于 Patina 主应用发布流程；它们由 `patina-web-sync` 仓库负责。
+浏览器商店提交、AMO 公开 listed XPI 获取与扩展 GitHub Release 不属于 Patina 主应用发布流程。
 
 如果改动触及 [`architecture.md`](./architecture.md) 中的高风险区、tracking 主链、读模型边界或运行时契约，不应跳过这些最低门槛。
 

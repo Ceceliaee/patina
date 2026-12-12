@@ -11,8 +11,8 @@ Start with the decision at hand. Before running checks, consult [validation scop
 - Fixes and review evidence follow [quality](docs/quality.md). Cargo manifests and xtask define the executable checks.
 - UI work follows [Quiet Pro](docs/ui.md). A new visual direction requires an explicit user decision.
 - Translation and product copy follow [localization](docs/localization.md).
-- Versions, changelogs, releases, and cross-repository acceptance follow [release](docs/release.md).
-- Changes to the desktop and browser exchange follow the [Web Sync protocol](docs/web-sync-protocol.md).
+- Versions, changelogs, releases, and desktop and extension compatibility follow [release](docs/release.md).
+- Changes to the desktop and browser exchange follow the [Web Sync protocol](docs/web-sync-protocol.md). For work inside the extension, also read its [local guidance](extensions/web-sync/AGENTS.md).
 - Documentation ownership, plans and archives follow [documentation governance](docs/documentation.md).
 
 ## Task Scope And Continuation

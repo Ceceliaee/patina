@@ -84,7 +84,7 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 采样、提交和展示进度分别观察；普通心跳与旧前台回退不计为成功采样。tracker panic 后保持停止并报告，不能在尚未对账已交给 SQLite 工作线程的操作时启动另一个写侧。
 
-[网页活动引擎](../crates/activity/src/engine/web_activity)根据原生追踪资格处理网页观察，跨仓契约见 [Web Sync 本机协议](web-sync-protocol.md)。活动详情只读取有效事实。各工具自行决定计时规则。
+[网页活动引擎](../crates/activity/src/engine/web_activity)根据原生追踪资格处理网页观察，跨端契约见 [Web Sync 本机协议](web-sync-protocol.md)。活动详情只读取有效事实。各工具自行决定计时规则。
 
 匿名活动由 `data/repositories/anonymous_activity.rs` 保存独立 UUID、时间边界与网页子集标记，不保存具名外键或身份。具名封口与匿名开始共享事务；暂停、空闲和恢复沿用追踪边界。匿名心跳只推进有效观察，关闭区间进入既有小时投影脏区维护。读侧使用 `activity:anonymous` 作为派生展示键，不能把该键当作可配置应用、域名或图标查询目标。备份合并按 UUID 幂等，恢复追踪不反向识别匿名事实；身份删除不触碰匿名时间，按时间清理与全量清理覆盖匿名记录。
 
@@ -216,7 +216,7 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 Patina 与浏览器扩展通过 [Web Sync 本机协议](web-sync-protocol.md)协作。桌面端负责本机 HTTP 接收、令牌校验、网页活动写入、备份恢复、历史清理、历史与分类查询及设置说明。
 
-Chromium 和 Firefox 扩展的源码、构建脚本、清单版本、商店素材、三店提交、AMO 公开上架的 XPI 和扩展发布附件都留在 Patina Web Sync 独立仓库。桌面发布不捆绑扩展，也不绑定扩展版本号。
+[浏览器扩展](../extensions/web-sync/README.zh-CN.md)在 `extensions/web-sync/` 内独立维护 Chromium 与 Firefox 的源码、清单、npm 锁文件、打包脚本和商店素材。扩展不加入 Cargo 工作区。桌面构建无需 Node，不捆绑扩展，两端版本独立。三店提交、AMO 公开 XPI 与扩展附件由[扩展发布流程](../extensions/web-sync/docs/release.md)负责。
 
 ### 远程状态推送
 

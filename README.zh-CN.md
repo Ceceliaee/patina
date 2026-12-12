@@ -36,7 +36,7 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 
 ### 浏览器扩展
 
-如需按网站查看浏览时间，可安装浏览器扩展 [Patina Web Sync](https://github.com/Ceceliaee/patina-web-sync) 并连接桌面端。
+如需按网站查看浏览时间，可安装浏览器扩展 [Patina Web Sync](extensions/web-sync/README.zh-CN.md) 并连接桌面端。
 
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"><img src=".github/assets/store-badges/chrome-web-store.png" height="36" alt="前往 Chrome 应用商店安装 Patina Web Sync"></a>

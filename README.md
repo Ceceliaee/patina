@@ -36,7 +36,7 @@ Patina runs on Windows 10 and 11. For a first install, choose **x64** for a 64-b
 
 ### Browser Extension
 
-To see browsing time by website, install the [Patina Web Sync](https://github.com/Ceceliaee/patina-web-sync) browser extension and connect it to the desktop app.
+To see browsing time by website, install the [Patina Web Sync](extensions/web-sync/README.md) browser extension and connect it to the desktop app.
 
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"><img src=".github/assets/store-badges/chrome-web-store.png" height="36" alt="Install Patina Web Sync from the Chrome Web Store"></a>

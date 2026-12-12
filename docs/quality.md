@@ -15,6 +15,7 @@
 | 实际改动 | 本地验收范围 |
 | --- | --- |
 | 纯文档 | `cargo xtask docs check`，核对事实、UTF-8、链接和义务；治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
+| Web Sync 扩展 | 按[浏览器端验证](../extensions/web-sync/docs/development.md#验证)在扩展目录执行 npm 检查。跨端协议变化还要核对[接收端](../crates/activity/src/engine/web_activity)测试。普通桌面改动无需安装扩展工具链 |
 | 局部窗口、QuietPro 控件或选项持久化 | 所属 Rust 模块或活动数据契约、受影响的具名原生交互用例，以及相关格式、编译或本地化检查；不运行无关页面与资源长测 |
 | 局部 Rust、tracking、SQLite 或桌面 runtime 行为 | 受影响模块及真实消费者的测试、相关 Rust 静态检查和命中风险的原生/数据专项；不因涉及 Rust 或持久化就运行全仓测试 |
 | 跨模块改动 | 桌面工作区运行 `cargo test-headless --locked` 及受影响 crate 的格式、编译和 Clippy 检查，补充涉及的原生专项。仓库工具或公共构建链变化追加 `cargo xtask check tools` |
