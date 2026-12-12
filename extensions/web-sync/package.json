@@ -1,0 +1,72 @@
+{
+  "name": "patina-web-sync",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "Browser extension companion for Patina local-first desktop time tracking.",
+  "engines": {
+    "node": "24.23.0",
+    "npm": "11.21.3"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.23.0",
+      "onFail": "error"
+    },
+    "packageManager": {
+      "name": "npm",
+      "version": "11.21.3",
+      "onFail": "error"
+    }
+  },
+  "scripts": {
+    "i18n:generate": "node scripts/i18n/generate.ts --write",
+    "extension:chromium:check": "node scripts/chromium-extension.ts check",
+    "extension:chromium:build": "node scripts/chromium-extension.ts build",
+    "extension:chromium:package": "node scripts/chromium-extension.ts package",
+    "extension:firefox:check": "node scripts/firefox-extension.ts check",
+    "extension:firefox:lint": "node scripts/firefox-extension.ts lint",
+    "extension:firefox:build": "node scripts/firefox-extension.ts build",
+    "extension:firefox:package": "node scripts/firefox-extension.ts package",
+    "extension:firefox:sign": "node scripts/firefox-extension.ts sign",
+    "check:toolchain": "node scripts/check-toolchain.ts",
+    "check:versions": "node scripts/check-version-consistency.ts",
+    "check:i18n:self-test": "node scripts/i18n/self-test.ts",
+    "check:i18n": "node scripts/i18n/check.ts && node scripts/i18n/check-hardcoded.ts",
+    "check:i18n:release": "node scripts/i18n/check-release.ts",
+    "check:parity": "node scripts/check-parity.ts",
+    "check:ui-accessibility": "node scripts/check-ui-accessibility.ts",
+    "check:runtime-privacy": "node scripts/check-runtime-privacy.ts",
+    "check:store-assets": "node scripts/check-store-assets.ts",
+    "check:release-workflow": "node scripts/check-release-workflow.ts",
+    "check:package-determinism": "node scripts/check-package-determinism.ts",
+    "check": "npm run check:toolchain && npm run check:versions && npm run check:i18n:self-test && npm run check:i18n && npm run check:parity && npm run check:ui-accessibility && npm run extension:chromium:check && npm run extension:firefox:check && npm run extension:firefox:lint && npm run check:runtime-privacy && npm run check:store-assets && npm run check:release-workflow",
+    "release:notes": "node scripts/write-release-notes.ts",
+    "release:notes:candidate": "node scripts/write-release-notes.ts --allow-unreleased",
+    "release:checksums": "node scripts/release-assets.ts checksums",
+    "release:verify-assets": "node scripts/release-assets.ts verify",
+    "release:check": "node scripts/release-check.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ceceliaee/patina-web-sync.git"
+  },
+  "keywords": [
+    "patina",
+    "browser-extension",
+    "time-tracking",
+    "local-first"
+  ],
+  "author": "Ceceliaee",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/Ceceliaee/patina-web-sync/issues"
+  },
+  "homepage": "https://github.com/Ceceliaee/patina-web-sync#readme",
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "jsdom": "^30.0.1",
+    "web-ext": "^10.8.0"
+  }
+}
