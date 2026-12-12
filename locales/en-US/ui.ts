@@ -1,9 +1,13 @@
 import type { UiMessages } from "../schema.ts";
 
 export const ui = {
-  "options.headerDescription": "Sync the active webpage to local Patina to complete desktop time records.",
+  "options.headerDescription": "Sync the active webpage with Patina on this computer to track browsing time.",
   "options.serviceTitle": "Web Sync", "options.portLabel": "Port", "options.tokenLabel": "Token",
-  "options.syncButton": "Sync current page", "options.saveButton": "Save",
+  "options.saveButton": "Save", "options.reload": "Reload",
+  "options.pairingHelp": "Enter the port and Token from Patina Settings and save. To disconnect, clear either field and save.",
+  "options.unsaved": "Unsaved changes", "options.saved": "Settings saved", "options.unpaired": "Disconnected",
+  "options.conflict": "Connection settings changed in another tab. Reload and check them before editing.",
+  "options.manualSync": "To sync manually, return to a regular webpage, open the extension popup and select “Sync current page”.",
   "options.syncContentTitle": "Synced data",
   "options.syncContentText": "Syncs the active website address, title, and site icon.",
   "options.languageMenuLabel": "Language", "options.showToken": "Show Token", "options.hideToken": "Hide Token",
@@ -15,6 +19,10 @@ export const ui = {
   "status.foregroundMismatch": "No matching foreground browser", "status.connecting": "Syncing",
   "status.needsConfig": "Needs setup", "status.configured": "Pending",
   "status.private": "Private windows are not synced", "status.saving": "Saving", "status.error": "Not synced",
+  "error.invalidPort": "The port must be a whole number from 1024 to 65535. The previous settings still apply.",
+  "error.saveFailed": "Could not save. The previous settings still apply. Try again.",
+  "error.loadFailed": "Could not load settings. Reload this page.",
+  "error.languageFailed": "Could not save the language. Try again.",
   "error.invalidToken": "The Token is invalid. Copy it again from Patina Settings.",
   "error.missingToken": "Enter a Token.", "error.webRecordingDisabled": "Patina Web Sync is off.",
   "error.httpError": "Patina could not complete the sync (HTTP {httpStatus}).",

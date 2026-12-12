@@ -109,6 +109,7 @@
       }
 
       .tab-card {
+        min-width: 0;
         display: grid;
         gap: 4px;
       }
@@ -162,7 +163,7 @@
       button.primary {
         border-color: var(--accent);
         background: var(--accent);
-        color: white;
+        color: var(--panel);
       }
 
       button.primary:hover {
@@ -211,7 +212,7 @@
       </section>
 
       <div class="actions">
-        <button id="send-tab" class="primary" type="button">完成配置</button>
+        <button id="send-tab" class="primary" type="button" disabled>完成配置</button>
         <button id="options" type="button">设置</button>
       </div>
     </main>

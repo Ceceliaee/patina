@@ -1,7 +1,5 @@
 // Target copies are generated from this shared source.
 const DEFAULT_PORT = "12345";
-const PORT_PATTERN = /^\d{1,5}$/;
-const SETTINGS_DEFAULTS = { port: DEFAULT_PORT, token: "", language: "zh-CN" };
 const platform = globalThis.PatinaPlatform;
 const i18n = globalThis.PatinaI18n;
 const statusModel = globalThis.PatinaStatus;
@@ -10,43 +8,27 @@ const form = document.querySelector("#options-form");
 const portInput = document.querySelector("#port");
 const tokenInput = document.querySelector("#token");
 const statusText = document.querySelector("#status");
-const testButton = document.querySelector("#test");
+const saveButton = form.querySelector('button[type="submit"]');
+const saveStatus = document.querySelector("#save-status");
+const reloadButton = document.querySelector("#reload");
 const toggleTokenButton = document.querySelector("#toggle-token");
 const languageButton = document.querySelector("#language-button");
 const languageMenu = document.querySelector("#language-menu");
 const languageOptions = Array.from(document.querySelectorAll("[data-language-option]"));
 
 let currentLanguage = "zh-CN";
-let currentSettings = { ...SETTINGS_DEFAULTS, ...statusModel.DEFAULT_STATUS_STATE };
-let saveTimer = null;
+let currentSettings = null;
+let pendingPair = null;
+let edits = 0;
+let notice = "";
 
-function normalizePort(rawPort, fallback = DEFAULT_PORT) {
-  const value = String(rawPort || "").trim();
-  if (!PORT_PATTERN.test(value)) return fallback;
-  const port = Number(value);
-  return Number.isInteger(port) && port >= 1024 && port <= 65535 ? String(port) : fallback;
-}
-
-function isValidPort(rawPort) {
-  return normalizePort(rawPort, "") !== "";
-}
-
-async function readSettings() {
-  const stored = await platform.storageGet(null);
-  const raw = { ...SETTINGS_DEFAULTS, ...statusModel.DEFAULT_STATUS_STATE, ...stored };
-  const migration = statusModel.normalizeStoredState(raw);
-  const language = i18n.normalizeLocale(raw.language);
-  const port = normalizePort(raw.port);
-  const patch = { ...migration.patch };
-  if (language !== raw.language) patch.language = language;
-  if (port !== raw.port) patch.port = port;
-  if (Object.keys(patch).length > 0) await platform.storageSet(patch);
-  if (migration.removeKeys.length > 0) await platform.storageRemove(migration.removeKeys);
-  return { ...migration.state, language, port, token: String(raw.token || "") };
+function samePair(left, right) {
+  return statusModel.normalizePort(left.port) === statusModel.normalizePort(right.port)
+    && statusModel.normalizeToken(left.token) === statusModel.normalizeToken(right.token);
 }
 
 function setStatus(label, tone = "neutral", state = "") {
-  statusText.textContent = label;
+  if (statusText.textContent !== label) statusText.textContent = label;
   statusText.dataset.tone = tone;
   statusText.dataset.state = state;
 }
@@ -63,6 +45,9 @@ const errorMessageKeys = {
 };
 
 function statusView(settings) {
+  if (!statusModel.normalizePort(settings.port) || !statusModel.normalizeToken(settings.token)) {
+    return { label: i18n.message(currentLanguage, "status.needsConfig"), tone: "neutral", code: "needs-config" };
+  }
   const errorKey = errorMessageKeys[settings.lastErrorCode];
   if (errorKey) {
     const params = settings.lastErrorCode === "http-error"
@@ -79,7 +64,7 @@ function statusView(settings) {
     connected: ["status.connected", "neutral"],
     "foreground-mismatch": ["status.foregroundMismatch", "neutral"],
     connecting: ["status.connecting", "neutral"],
-    configured: ["status.configured", "success"],
+    configured: ["status.configured", "neutral"],
     "needs-config": ["status.needsConfig", "danger"],
     disconnected: ["status.disconnected", "neutral"],
     private: ["status.private", "neutral"],
@@ -90,10 +75,20 @@ function statusView(settings) {
   return { label: i18n.message(currentLanguage, key), tone, code: settings.lastStatus };
 }
 
-function configView(port, token) {
-  return isValidPort(port) && String(token || "").trim()
-    ? { label: i18n.message(currentLanguage, "status.configured"), tone: "success", code: "configured" }
-    : { label: i18n.message(currentLanguage, "status.needsConfig"), tone: "danger", code: "needs-config" };
+function renderStatus() {
+  if (!currentSettings) return;
+  const view = statusView(currentSettings);
+  setStatus(view.label, view.tone, view.code);
+}
+
+function showNotice(key) {
+  notice = key;
+  const blocked = key === "options.conflict" || key === "error.loadFailed";
+  reloadButton.hidden = !blocked;
+  saveButton.disabled = blocked || !currentSettings || Boolean(pendingPair);
+  saveStatus.dataset.tone = blocked || key.startsWith("error.") ? "danger" : "neutral";
+  const label = key ? i18n.message(currentLanguage, key) : "";
+  if (saveStatus.textContent !== label) saveStatus.textContent = label;
 }
 
 function setTokenVisibility(visible) {
@@ -112,59 +107,82 @@ function applyLanguage() {
     option.tabIndex = selected ? 0 : -1;
   });
   setTokenVisibility(tokenInput.type === "text");
+  renderStatus();
+  showNotice(notice);
 }
 
-function syncFormState({ updateStatus = true } = {}) {
-  const validPort = isValidPort(portInput.value);
-  const hasToken = tokenInput.value.trim().length > 0;
-  testButton.disabled = !validPort || !hasToken;
-  if (updateStatus && !["saving", "syncing"].includes(statusText.dataset.state)) {
-    const view = configView(portInput.value, tokenInput.value);
-    setStatus(view.label, view.tone, view.code);
-  }
+function fillForm() {
+  const { port, token } = currentSettings;
+  const firstRun = port === undefined && token === undefined;
+  portInput.value = firstRun ? DEFAULT_PORT : statusModel.normalizePort(port);
+  tokenInput.value = portInput.value ? statusModel.normalizeToken(token) : "";
+  portInput.disabled = tokenInput.disabled = false;
+  setTokenVisibility(false);
+  edits = 0;
 }
 
-async function load({ resetStatus = true } = {}) {
-  currentSettings = await readSettings();
-  currentLanguage = currentSettings.language;
-  applyLanguage();
-  portInput.value = currentSettings.port;
-  tokenInput.value = currentSettings.token;
-  if (resetStatus) {
-    const view = statusView(currentSettings);
-    setStatus(view.label, view.tone, view.code);
+async function loadSettings() {
+  try {
+    const stored = await platform.storageGet(null);
+    const migration = statusModel.normalizeStoredState(stored);
+    currentSettings = migration.state;
+    currentLanguage = i18n.normalizeLocale(stored.language);
+    fillForm();
+    applyLanguage();
+    const patch = migration.removeKeys.length ? migration.patch : {};
+    if (stored.language !== undefined && currentLanguage !== stored.language) patch.language = currentLanguage;
+    if (Object.keys(patch).length) await platform.storageSet(patch);
+    if (migration.removeKeys.length) await platform.storageRemove(migration.removeKeys);
+  } catch {
+    showNotice("error.loadFailed");
   }
-  syncFormState({ updateStatus: false });
 }
 
 async function save() {
-  const port = normalizePort(portInput.value, "");
-  const token = tokenInput.value.trim();
-  if (!port || !token) {
-    const view = configView(portInput.value, token);
-    setStatus(view.label, view.tone, view.code);
-    syncFormState();
-    return false;
+  if (saveButton.disabled) return;
+  const port = statusModel.normalizePort(portInput.value);
+  const token = statusModel.normalizeToken(tokenInput.value);
+  if (token && portInput.value.trim() && !port) {
+    showNotice("error.invalidPort");
+    portInput.focus();
+    return;
   }
-  const connectionChanged = port !== currentSettings.port || token !== currentSettings.token;
-  const patch = { port, token, language: currentLanguage };
-  if (connectionChanged) Object.assign(patch, statusModel.statusPatch("configured"));
-  await platform.storageSet(patch);
-  currentSettings = { ...currentSettings, ...patch };
-  const view = connectionChanged ? statusView(currentSettings) : configView(port, token);
-  setStatus(view.label, view.tone, view.code);
-  syncFormState({ updateStatus: false });
-  return true;
-}
-
-function queueSave() {
-  if (saveTimer) clearTimeout(saveTimer);
-  syncFormState();
-  setStatus(i18n.message(currentLanguage, "status.saving"), "neutral", "saving");
-  saveTimer = window.setTimeout(() => {
-    saveTimer = null;
-    void save();
-  }, 250);
+  const disconnect = !port || !token;
+  const pair = disconnect ? { port: "", token: "" } : { port, token };
+  const submittedEdits = edits;
+  pendingPair = pair;
+  showNotice("status.saving");
+  try {
+    const committed = await statusModel.withPairingLock(async () => {
+      const stored = await platform.storageGet(["port", "token"]);
+      if (!samePair(stored, currentSettings) || notice === "options.conflict") {
+        showNotice("options.conflict");
+        return;
+      }
+      if (disconnect || !samePair(pair, stored)) {
+        const patch = {
+          ...pair, webActivityPublished: false,
+          ...statusModel.statusPatch(disconnect ? "needs-config" : "configured"),
+        };
+        await platform.storageSet(patch);
+        if (notice === "options.conflict") return;
+        // onChanged may already have delivered the new pair and a newer status.
+        if (disconnect || !samePair(currentSettings, pair)) Object.assign(currentSettings, patch);
+      }
+      return true;
+    });
+    if (!committed) return;
+    if (edits === submittedEdits) {
+      fillForm();
+      showNotice(disconnect ? "options.unpaired" : "options.saved");
+    }
+    renderStatus();
+  } catch {
+    if (notice !== "options.conflict") showNotice("error.saveFailed");
+  } finally {
+    pendingPair = null;
+    showNotice(notice);
+  }
 }
 
 function focusedLanguageOption() {
@@ -189,18 +207,23 @@ function setLanguageMenuOpen(open, { restoreFocus = false } = {}) {
 }
 
 async function selectLanguage(option) {
-  currentLanguage = i18n.normalizeLocale(option.dataset.languageOption);
-  await platform.storageSet({ language: currentLanguage });
-  currentSettings.language = currentLanguage;
-  applyLanguage();
+  const language = i18n.normalizeLocale(option.dataset.languageOption);
   setLanguageMenuOpen(false, { restoreFocus: true });
-  const view = statusView(currentSettings);
-  setStatus(view.label, view.tone, view.code);
+  try {
+    await platform.storageSet({ language });
+    currentLanguage = language;
+    applyLanguage();
+  } catch {
+    if (reloadButton.hidden) showNotice("error.languageFailed");
+  }
 }
 
 form.addEventListener("submit", (event) => { event.preventDefault(); void save(); });
-portInput.addEventListener("input", queueSave);
-tokenInput.addEventListener("input", queueSave);
+form.addEventListener("input", () => {
+  edits += 1;
+  if (reloadButton.hidden) showNotice("options.unsaved");
+});
+reloadButton.addEventListener("click", () => window.location.reload());
 toggleTokenButton.addEventListener("click", () => setTokenVisibility(tokenInput.type === "password"));
 languageButton.addEventListener("click", () => setLanguageMenuOpen(languageMenu.hidden));
 languageMenu.addEventListener("click", (event) => {
@@ -223,21 +246,25 @@ document.addEventListener("click", (event) => {
   if (!languageMenu.hidden && !event.target.closest(".language-control")) setLanguageMenuOpen(false);
 });
 
-testButton.addEventListener("click", async () => {
-  if (!await save()) return;
-  setStatus(i18n.message(currentLanguage, "status.connecting"), "neutral", "syncing");
-  try {
-    await platform.sendMessage({ type: "patina-connect-now" });
-    window.setTimeout(() => void load({ resetStatus: true }), 600);
-  } catch {
-    setStatus(i18n.message(currentLanguage, "error.requestFailed"), "danger", "error");
+platform.onStorageChanged((changes, areaName) => {
+  if (areaName !== "local" || !currentSettings) return;
+  const previous = currentSettings;
+  const updated = { ...previous };
+  for (const [key, change] of Object.entries(changes)) updated[key] = change.newValue;
+  currentSettings = statusModel.normalizeStoredState(updated).state;
+  if (!samePair(previous, currentSettings) && !(pendingPair && samePair(pendingPair, currentSettings))) {
+    if (edits || pendingPair) showNotice("options.conflict");
+    else {
+      fillForm();
+      showNotice("");
+    }
+  }
+  if (changes.language) {
+    currentLanguage = i18n.normalizeLocale(currentSettings.language);
+    applyLanguage();
+  } else {
+    renderStatus();
   }
 });
 
-platform.onStorageChanged((changes, areaName) => {
-  if (areaName !== "local") return;
-  if (["port", "token", "language", "lastStatus", "lastErrorCode", "lastErrorParams", "statusSchemaVersion"]
-    .some((key) => changes[key])) void load({ resetStatus: true });
-});
-
-void load();
+void statusModel.withPairingLock(loadSettings).catch(() => showNotice("error.loadFailed"));

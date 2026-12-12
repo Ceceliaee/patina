@@ -1,5 +1,4 @@
 // Target copies are generated from this shared source.
-const SETTINGS_DEFAULTS = { port: "12345", token: "", language: "zh-CN" };
 const platform = globalThis.PatinaPlatform;
 const i18n = globalThis.PatinaI18n;
 const statusModel = globalThis.PatinaStatus;
@@ -9,21 +8,21 @@ const tabTitle = document.querySelector("#tab-title");
 const tabUrl = document.querySelector("#tab-url");
 const optionsButton = document.querySelector("#options");
 const sendTabButton = document.querySelector("#send-tab");
+let renderVersion = 0;
 
 async function readSettings() {
   const stored = await platform.storageGet(null);
-  const raw = { ...SETTINGS_DEFAULTS, ...statusModel.DEFAULT_STATUS_STATE, ...stored };
-  const migration = statusModel.normalizeStoredState(raw);
-  const language = i18n.normalizeLocale(raw.language);
-  const patch = { ...migration.patch };
-  if (language !== raw.language) patch.language = language;
+  const migration = statusModel.normalizeStoredState(stored);
+  const language = i18n.normalizeLocale(stored.language);
+  const patch = migration.removeKeys.length ? migration.patch : {};
+  if (stored.language !== undefined && language !== stored.language) patch.language = language;
   if (Object.keys(patch).length > 0) await platform.storageSet(patch);
   if (migration.removeKeys.length > 0) await platform.storageRemove(migration.removeKeys);
-  return { ...migration.state, language, port: String(raw.port || ""), token: String(raw.token || "") };
+  return { ...migration.state, language };
 }
 
 function hasConfig(settings) {
-  return Boolean(settings.port.trim() && settings.token.trim());
+  return Boolean(statusModel.normalizePort(settings.port) && statusModel.normalizeToken(settings.token));
 }
 
 function isTrackableUrl(url) {
@@ -50,9 +49,11 @@ function statusView(settings, locale) {
 }
 
 async function render() {
-  const settings = await readSettings();
-  const locale = i18n.applyDocument(settings.language);
+  const version = ++renderVersion;
+  const settings = await statusModel.withPairingLock(readSettings);
   const [activeTab] = await platform.queryTabs({ active: true, lastFocusedWindow: true });
+  if (version !== renderVersion) return;
+  const locale = i18n.applyDocument(settings.language);
   const view = statusView(settings, locale);
   const privateTab = activeTab?.incognito === true;
   const trackable = !privateTab && isTrackableUrl(activeTab?.url);
@@ -77,13 +78,13 @@ async function render() {
 optionsButton.addEventListener("click", () => { void platform.openOptionsPage(); });
 sendTabButton.addEventListener("click", async () => {
   if (sendTabButton.dataset.mode === "options") { void platform.openOptionsPage(); return; }
-  const settings = await readSettings();
+  const settings = await statusModel.withPairingLock(readSettings);
   const locale = i18n.normalizeLocale(settings.language);
   statusBadge.textContent = i18n.message(locale, "status.connecting");
   statusBadge.dataset.tone = "neutral";
   try {
     await platform.sendMessage({ type: "patina-send-active-tab" });
-    window.setTimeout(() => void render(), 500);
+    await render();
   } catch {
     statusBadge.textContent = i18n.message(locale, "status.error");
     statusBadge.dataset.tone = "danger";

@@ -1,6 +1,9 @@
 export const UI_MESSAGE_KEYS = [
   "options.headerDescription", "options.serviceTitle", "options.portLabel", "options.tokenLabel",
-  "options.syncButton", "options.saveButton", "options.syncContentTitle", "options.syncContentText",
+  "options.saveButton", "options.pairingHelp", "options.reload", "options.manualSync",
+  "options.syncContentTitle", "options.syncContentText",
+  "options.unsaved", "options.saved", "options.unpaired", "options.conflict",
+  "error.invalidPort", "error.saveFailed", "error.loadFailed", "error.languageFailed",
   "options.languageMenuLabel", "options.showToken", "options.hideToken", "popup.currentPageLabel",
   "popup.loading", "popup.loadingTitle", "popup.noActivePage", "popup.httpOnly", "popup.settings",
   "popup.completeSetup", "popup.syncCurrentPage", "popup.privateBadge", "popup.privateHelp",

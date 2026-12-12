@@ -23,7 +23,6 @@
       }
       body {
         margin: 0;
-        min-width: 360px;
         background: var(--bg);
         color: var(--text);
       }
@@ -108,7 +107,7 @@
         position: absolute;
         z-index: 10;
         top: calc(100% + 8px);
-        left: 50%;
+        right: 0;
         display: grid;
         width: 96px;
         border: 1px solid var(--border);
@@ -116,7 +115,6 @@
         background: var(--panel);
         padding: 5px;
         box-shadow: 0 10px 24px color-mix(in srgb, var(--text) 10%, transparent);
-        transform: translateX(-50%);
       }
 
       .language-menu[hidden] {
@@ -268,6 +266,15 @@
         gap: 8px;
       }
 
+      #save-status {
+        flex: 1 1 12rem;
+        overflow-wrap: anywhere;
+      }
+
+      #save-status[data-tone="danger"] {
+        color: var(--danger);
+      }
+
       button {
         min-height: 36px;
         border: 1px solid var(--border);
@@ -294,7 +301,7 @@
       button.primary {
         border-color: var(--accent);
         background: var(--accent);
-        color: white;
+        color: var(--panel);
       }
 
       button.primary:hover {
@@ -307,18 +314,20 @@
       }
 
       #status {
+        box-sizing: border-box;
+        max-width: 60%;
         display: inline-flex;
         align-items: center;
         margin-left: auto;
         min-height: 24px;
         border: 1px solid var(--border);
-        border-radius: 999px;
+        border-radius: 12px;
         background: var(--panel-subtle);
         padding: 2px 9px;
         color: var(--text-secondary);
         font-size: 12px;
         font-weight: 700;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
       }
 
       #status:empty {
@@ -375,8 +384,6 @@
           align-self: flex-start;
           max-width: 100%;
           margin-left: 0;
-          overflow-wrap: anywhere;
-          white-space: normal;
         }
       }
 
@@ -440,12 +447,12 @@
         <div class="fields">
           <label>
             <span data-i18n="options.portLabel">{{options.portLabel}}</span>
-            <input id="port" type="text" inputmode="numeric" spellcheck="false" autocomplete="off">
+            <input id="port" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" aria-describedby="pairing-help" disabled>
           </label>
           <label>
             <span data-i18n="options.tokenLabel">{{options.tokenLabel}}</span>
             <span class="token-input">
-              <input id="token" type="password" spellcheck="false" autocomplete="off">
+              <input id="token" type="password" spellcheck="false" autocomplete="off" aria-describedby="pairing-help" disabled>
               <button id="toggle-token" class="token-visibility-button" type="button" data-i18n-aria-label="options.showToken" aria-label="{{options.showToken}}" aria-pressed="false">
                 <svg class="icon-eye" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
@@ -462,15 +469,18 @@
           </label>
         </div>
 
+        <p id="pairing-help" data-i18n="options.pairingHelp">{{options.pairingHelp}}</p>
         <div class="actions">
-          <button id="test" type="button" data-i18n="options.syncButton">{{options.syncButton}}</button>
-          <button class="primary" type="submit" data-i18n="options.saveButton">{{options.saveButton}}</button>
+          <p id="save-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <button id="reload" type="button" data-i18n="options.reload" hidden>{{options.reload}}</button>
+          <button class="primary" type="submit" data-i18n="options.saveButton" disabled>{{options.saveButton}}</button>
         </div>
       </form>
 
       <section class="note">
         <strong data-i18n="options.syncContentTitle">{{options.syncContentTitle}}</strong>
         <p data-i18n="options.syncContentText">{{options.syncContentText}}</p>
+        <p data-i18n="options.manualSync">{{options.manualSync}}</p>
       </section>
     </main>
     <script src="background-status.js"></script>
