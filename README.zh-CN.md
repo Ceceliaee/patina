@@ -114,8 +114,8 @@ Patina Web Sync 当前专注于 Patina 的浏览器伴生同步：
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 24.21.0
-- npm 11.19.0
+- [Node.js](https://nodejs.org/) 24.23.0
+- npm 11.21.3
 
 ### 安装依赖
 

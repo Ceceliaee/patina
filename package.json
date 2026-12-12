@@ -5,18 +5,18 @@
   "type": "module",
   "description": "Browser extension companion for Patina local-first desktop time tracking.",
   "engines": {
-    "node": "24.21.0",
-    "npm": "11.19.0"
+    "node": "24.23.0",
+    "npm": "11.21.3"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "24.21.0",
+      "version": "24.23.0",
       "onFail": "error"
     },
     "packageManager": {
       "name": "npm",
-      "version": "11.19.0",
+      "version": "11.21.3",
       "onFail": "error"
     }
   },
@@ -67,6 +67,6 @@
   "devDependencies": {
     "@types/node": "^24.13.3",
     "jsdom": "^30.0.1",
-    "web-ext": "^10.6.0"
+    "web-ext": "^10.8.0"
   }
 }
