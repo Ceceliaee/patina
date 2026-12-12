@@ -99,7 +99,7 @@ impl ActivityBridges {
                         this.web.expiry_changed.notify_one();
                         this.host.notify();
                     }
-                    web_activity_request::recording_response(change.changed(), now)
+                    web_activity_request::recording_response(&change, now)
                 }
                 Err(_) => web_activity_request::error_response(
                     400,

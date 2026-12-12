@@ -1,5 +1,8 @@
 use super::web_activity_bridge::{WebActivityBridgeHttpRequest, WebActivityBridgeHttpResponse};
-use crate::domain::{settings::WebActivitySettings, web_activity::BrowserActiveTabPayload};
+use crate::domain::{
+    settings::WebActivitySettings,
+    web_activity::{BrowserActiveTabPayload, WebActivityChange},
+};
 use serde_json::json;
 
 pub(crate) fn authorize_and_parse(
@@ -69,16 +72,20 @@ pub(crate) fn authorize_and_parse(
     Ok((settings, payload))
 }
 
-pub(crate) fn recording_response(changed: bool, now_ms: i64) -> WebActivityBridgeHttpResponse {
-    WebActivityBridgeHttpResponse::json(
-        200,
-        json!({
-            "ok": true,
-            "enabled": true,
-            "changed": changed,
-            "serverTimeMs": now_ms,
-        }),
-    )
+pub(crate) fn recording_response(
+    change: &WebActivityChange,
+    now_ms: i64,
+) -> WebActivityBridgeHttpResponse {
+    let mut body = json!({
+        "ok": true,
+        "enabled": true,
+        "changed": change.changed(),
+        "serverTimeMs": now_ms,
+    });
+    if matches!(change, WebActivityChange::ForegroundMismatch) {
+        body["reason"] = json!("foreground-browser-mismatch");
+    }
+    WebActivityBridgeHttpResponse::json(200, body)
 }
 
 fn bearer_token(authorization: Option<&str>) -> Option<String> {
@@ -109,4 +116,29 @@ pub(crate) fn error_response(
             "message": message,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_foreground_mismatch_adds_a_reason_to_the_v1_reply() {
+        for (change, changed, reason) in [
+            (
+                WebActivityChange::ForegroundMismatch,
+                false,
+                Some("foreground-browser-mismatch"),
+            ),
+            (WebActivityChange::None, false, None),
+            (WebActivityChange::Updated, true, None),
+        ] {
+            let reply = recording_response(&change, 100);
+            let body: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+            assert_eq!(reply.status, 200);
+            assert_eq!(body["ok"], true);
+            assert_eq!(body["changed"], changed);
+            assert_eq!(body.get("reason").and_then(|r| r.as_str()), reason);
+        }
+    }
 }

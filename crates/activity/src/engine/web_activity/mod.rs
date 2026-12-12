@@ -73,7 +73,6 @@ pub async fn record_active_tab(
         .and_then(|value| value.active_session)
         .map(|value| value.id)
         != native.map(|session| session.id)
-        || !accepts_browser_observation(&snapshot, payload.browser_kind.as_deref(), processed_at)
         || !settings.enabled
     {
         return Ok(WebActivityChange::None);
@@ -87,6 +86,15 @@ pub async fn record_active_tab(
         || now_ms.saturating_sub(observed_at) > 5_000
     {
         return Ok(WebActivityChange::None);
+    }
+    if !has_current_native_activity(&snapshot, processed_at) {
+        return Ok(WebActivityChange::None);
+    }
+    if !browser_kind_matches_foreground(
+        payload.browser_kind.as_deref(),
+        &snapshot.source_window().exe_name,
+    ) {
+        return Ok(WebActivityChange::ForegroundMismatch);
     }
     let client = sanitize_browser_client_id(payload.browser_client_id.as_deref());
     let Some(mut sanitized) = sanitize_active_tab_payload(payload)? else {
@@ -157,9 +165,8 @@ pub async fn record_active_tab(
     store.upsert_active_segment(&input, observed_at).await
 }
 
-fn accepts_browser_observation(
+fn has_current_native_activity(
     snapshot: &crate::engine::tracking::runtime_snapshot::TrackingRuntimeSnapshot,
-    kind: Option<&str>,
     now_ms: i64,
 ) -> bool {
     use crate::engine::tracking::runtime_snapshot::TrackingRuntimeProbeStatus;
@@ -173,7 +180,6 @@ fn accepts_browser_observation(
         && now_ms >= snapshot.sampled_at_ms
         && now_ms - snapshot.sampled_at_ms <= 8_000
         && (native_valid || snapshot.anonymous)
-        && browser_kind_matches_foreground(kind, &window.exe_name)
 }
 
 fn browser_kind_matches_foreground(kind: Option<&str>, exe: &str) -> bool {
@@ -266,34 +272,29 @@ mod tests {
     fn browser_eligibility_requires_coherent_fresh_native_facts_and_available_source_evidence() {
         use crate::engine::tracking::runtime_snapshot::TrackingRuntimeProbeStatus;
         let mut snapshot = edge_snapshot(2_000);
-        assert!(accepts_browser_observation(&snapshot, Some("edge"), 3_000));
-        assert!(!accepts_browser_observation(
-            &snapshot,
-            Some("chrome"),
-            3_000
-        ));
-        assert!(!accepts_browser_observation(
-            &snapshot,
+        assert!(has_current_native_activity(&snapshot, 3_000));
+        assert!(browser_kind_matches_foreground(
             Some("edge"),
-            10_001
+            &snapshot.source_window().exe_name
         ));
-        assert!(!accepts_browser_observation(&snapshot, Some("edge"), 1_999));
+        assert!(!browser_kind_matches_foreground(
+            Some("chrome"),
+            &snapshot.source_window().exe_name
+        ));
+        assert!(!has_current_native_activity(&snapshot, 10_001));
+        assert!(!has_current_native_activity(&snapshot, 1_999));
         snapshot.probe_status = TrackingRuntimeProbeStatus::TimeoutFallback;
-        assert!(!accepts_browser_observation(&snapshot, Some("edge"), 3_000));
+        assert!(!has_current_native_activity(&snapshot, 3_000));
         snapshot.probe_status = TrackingRuntimeProbeStatus::Ok;
         snapshot.window.exe_name = "chrome.exe".into();
-        assert!(!accepts_browser_observation(
-            &snapshot,
-            Some("chrome"),
-            3_000
-        ));
+        assert!(!has_current_native_activity(&snapshot, 3_000));
         snapshot.active_session = None;
-        assert!(!accepts_browser_observation(&snapshot, None, 3_000));
+        assert!(!has_current_native_activity(&snapshot, 3_000));
         snapshot.redact_anonymous();
-        assert!(accepts_browser_observation(
-            &snapshot,
+        assert!(has_current_native_activity(&snapshot, 3_000));
+        assert!(browser_kind_matches_foreground(
             Some("chrome"),
-            3_000
+            &snapshot.source_window().exe_name
         ));
         let public = serde_json::to_string(&snapshot).unwrap();
         assert!(!public.contains("chrome.exe") && !public.contains("Page"));
@@ -301,6 +302,74 @@ mod tests {
         assert!(browser_kind_matches_foreground(None, "firefox.exe"));
         assert!(!browser_kind_matches_foreground(Some("edge"), "chrome.exe"));
         assert!(!browser_kind_matches_foreground(None, "code.exe"));
+    }
+
+    #[tokio::test]
+    async fn ego_web_activity_follows_the_foreground_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::open_database(&dir.path().join("records.db"))
+            .await
+            .unwrap();
+        let store = SqliteWebActivityStore::new(pool.clone());
+        let tracking = TrackingRuntimeSnapshotState::default();
+        let runtime = WebActivityRuntimeState::default();
+        for (exe, kind, change) in [
+            (
+                "ego.exe",
+                "chrome",
+                WebActivityChange::TargetChanged {
+                    normalized_domain: Some("example.org".into()),
+                },
+            ),
+            ("notes.exe", "chrome", WebActivityChange::ForegroundMismatch),
+            ("ego.exe", "edge", WebActivityChange::ForegroundMismatch),
+        ] {
+            let now = crate::platform::clock::unix_timestamp_millis_i64();
+            let id =
+                crate::data::repositories::sessions::start_session(&pool, exe, exe, "", now, now)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let mut snapshot = edge_snapshot(now);
+            snapshot.window.exe_name = exe.into();
+            let native = snapshot.active_session.as_mut().unwrap();
+            native.id = id;
+            native.exe_name = exe.into();
+            native.start_time = now;
+            tracking.replace(snapshot);
+            let payload = serde_json::from_value(serde_json::json!({
+                "browserKind": kind, "url": "https://example.org/page"
+            }))
+            .unwrap();
+            let result = record_active_tab(
+                WebActivityContext {
+                    runtime: &runtime,
+                    tracking: &tracking,
+                    titles: None,
+                },
+                &store,
+                &WebActivitySettings {
+                    enabled: true,
+                    token: String::new(),
+                },
+                payload,
+                now,
+                0,
+            )
+            .await
+            .unwrap();
+            assert_eq!(result, change);
+        }
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT browser_exe_name,url FROM web_activity_segments")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            [("ego.exe".into(), "https://example.org/page".into())]
+        );
+        pool.close().await;
     }
 
     #[tokio::test]

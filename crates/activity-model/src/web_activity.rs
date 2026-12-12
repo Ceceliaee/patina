@@ -10,13 +10,14 @@ pub const WEB_ACTIVITY_OBSERVATION_TTL_MS: i64 = 45_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebActivityChange {
     None,
+    ForegroundMismatch,
     Updated,
     TargetChanged { normalized_domain: Option<String> },
 }
 
 impl WebActivityChange {
     pub fn changed(&self) -> bool {
-        *self != Self::None
+        matches!(self, Self::Updated | Self::TargetChanged { .. })
     }
 
     pub fn from_transition(changed: bool) -> Self {
@@ -43,6 +44,7 @@ const WEB_ACTIVITY_CHROMIUM_BROWSER_EXES: &[&str] = &[
     "vivaldi.exe",
     "arc.exe",
     "chromium.exe",
+    "ego.exe",
     "qqbrowser.exe",
     "360chromex.exe",
     "360se.exe",
@@ -336,6 +338,7 @@ mod tests {
             "vivaldi.exe",
             "arc.exe",
             "chromium.exe",
+            "ego.exe",
             "qqbrowser.exe",
             "360chromex.exe",
             "360se.exe",

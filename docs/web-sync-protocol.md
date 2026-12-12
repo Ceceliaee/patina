@@ -110,7 +110,7 @@ Web Sync disabled 使用 HTTP `409`，response body：
 
 Error response body 使用 `ok: false`、稳定的 `code` 和人类可读的 `message`。
 
-扩展客户端只有在 HTTP status 成功且 JSON response body 显式包含 `ok: true` 时，才应把本次同步视为成功。任意非 JSON `2xx` 响应、缺少 `ok: true` 的响应或 `ok: false` 响应都不得显示为已同步。
+HTTP 成功且 JSON 响应包含 `ok: true` 表示 Patina 已收到观察。`changed: true` 表示网页记录有变化，扩展显示「已同步」。若 `changed: false` 且 `reason` 为 `foreground-browser-mismatch`，扩展显示「未匹配到前台浏览器」。该原因只在原生前台采样有效且与上报浏览器不匹配时返回，响应中不包含前台应用名称。其余成功响应显示「已连接」，包括重复观察和旧接收端未提供原因的响应。旧扩展可忽略可选的 `reason` 字段。
 
 有效网页请求收到成功响应但 `changed: false` 时，扩展在 1 秒后最多补一次重新确认的观察，以处理聚焦通知早于原生采样的情况。新页面事件取消该次重试，持续拒绝不触发快速重试循环。
 
