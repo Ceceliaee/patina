@@ -263,6 +263,11 @@ fn verification_binds_exact_repo_revision_attempt_and_jobs() -> Result<()> {
         })
     };
     assert!(inspect(run.clone(), json!(jobs), 6)?.ends_with("/7/attempts/2"));
+    for outcome in ["failure", "skipped"] {
+        let mut bad = json!(jobs);
+        bad[1]["conclusion"] = json!(outcome);
+        assert!(inspect(run.clone(), bad, 6).is_err());
+    }
     for field in [
         "head_sha",
         "status",
