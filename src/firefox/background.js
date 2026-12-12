@@ -183,14 +183,14 @@ async function sendObservation(eventReason, generation) {
     }
     const result = statusModel.classifyBridgeResponse(response, data, jsonParsed);
     if (generation !== observationGeneration) return;
-    if (!tab && result.lastStatus === "connected") {
+    if (!tab && result.acknowledged) {
       hasPublishedActivity = false;
       await browser.storage.local.set({ webActivityPublished: false });
     }
     await setStatus(tab ? result.lastStatus : inactiveStatus, tab ? result.lastErrorCode : "none", tab ? result.lastErrorParams : {});
     // A focus notification can precede the desktop's next native sample.
     // Retry one fresh observation, without extending or replaying the old one.
-    if (generation === observationGeneration && tab && result.lastStatus === "connected" && data?.changed === false && eventReason !== "native-retry") {
+    if (generation === observationGeneration && tab && result.acknowledged && data?.changed === false && eventReason !== "native-retry") {
       if (pendingActiveTabTimer) clearTimeout(pendingActiveTabTimer);
       pendingActiveTabTimer = setTimeout(() => {
         pendingActiveTabTimer = null;

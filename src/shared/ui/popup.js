@@ -39,7 +39,8 @@ function statusView(settings, locale) {
     return { badge: i18n.message(locale, "status.needsConfig"), tone: "danger", canSync: false };
   }
   const views = {
-    connected: ["status.connected", "success"], connecting: ["status.connecting", "neutral"],
+    synced: ["status.synced", "success"], connected: ["status.connected", "neutral"],
+    "foreground-mismatch": ["status.foregroundMismatch", "neutral"], connecting: ["status.connecting", "neutral"],
     configured: ["status.configured", "neutral"], disabled: ["status.disabled", "neutral"],
     disconnected: ["status.disconnected", "neutral"], private: ["popup.privateBadge", "neutral"],
     error: ["status.error", "danger"],

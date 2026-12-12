@@ -200,6 +200,10 @@ for (const target of ["chromium", "firefox"] as const) {
 for (const target of ["chromium", "firefox"] as const) {
   const cases = [
     ["success", {}, "connected", "none"],
+    ["recorded", { body: { ok: true, changed: true } }, "synced", "none"],
+    ["legacy no change", { body: { ok: true, changed: false } }, "connected", "none"],
+    ["foreground mismatch", { body: { ok: true, changed: false, reason: "foreground-browser-mismatch" } }, "foreground-mismatch", "none"],
+    ["unknown reason", { body: { ok: true, changed: false, reason: "future-code" } }, "connected", "none"],
     ["disabled 409", { ok: false, status: 409, body: { enabled: false, ok: false, code: "web-recording-disabled" } }, "disabled", "web-recording-disabled"],
     ["known rejection", { body: { ok: false, code: "invalid-web-activity-token" } }, "error", "invalid-token"],
     ["unknown rejection", { body: { ok: false, code: "future-code", message: "DO NOT DISPLAY" } }, "error", "service-rejected"],
@@ -242,13 +246,14 @@ for (const target of ["chromium", "firefox"] as const) {
 const localeContext = vm.createContext({ console });
 vm.runInContext(await readFile(join(REPO_ROOT, "src/chromium/generated/messages.js"), "utf8"), localeContext);
 vm.runInContext(await readFile(join(REPO_ROOT, "src/chromium/i18n.js"), "utf8"), localeContext);
-assert(vm.runInContext('PatinaI18n.message("zh-CN", "status.connected")', localeContext) === "已同步", "Chinese status must resolve.");
-assert(vm.runInContext('PatinaI18n.message("en-US", "status.connected")', localeContext) === "Synced", "English status must resolve.");
+assert(vm.runInContext('PatinaI18n.message("zh-CN", "status.synced")', localeContext) === "已同步", "Chinese status must resolve.");
+assert(vm.runInContext('PatinaI18n.message("en-US", "status.synced")', localeContext) === "Synced", "English status must resolve.");
 assert(vm.runInContext('PatinaI18n.normalizeLocale("en")', localeContext) === "en-US", "Legacy en locale must migrate.");
 assert(vm.runInContext('PatinaI18n.normalizeLocale("future")', localeContext) === "zh-CN", "Unknown locales must fail closed to zh-CN.");
 for (const locale of ["zh-CN", "en-US", "ru-RU", "es"]) {
   for (const key of [
     "status.disabled", "status.disconnected", "status.connected", "status.connecting", "status.needsConfig",
+    "status.synced", "status.foregroundMismatch",
     "status.configured", "status.private", "status.saving", "status.error", "error.invalidToken",
     "error.missingToken", "error.webRecordingDisabled", "error.invalidResponse", "error.serviceRejected",
     "error.requestFailed", "error.unknownService",
@@ -362,11 +367,17 @@ for (const target of ["chromium", "firefox"] as const) {
 }
 
 for (const target of ["chromium", "firefox"] as const) {
-  const response = { body: { enabled: true, ok: true, changed: false } };
+  const response: ResponseCase = { body: { enabled: true, ok: true, changed: false, reason: "foreground-browser-mismatch" } };
   const retry = await runTarget(target, { ...regularTab }, response);
+  assert(retry.state.lastStatus === "foreground-mismatch", "a foreground mismatch must be visible");
   assert(await retry.fireTimer(1_000), "native-sample race must schedule a prompt retry");
   assert(retry.requests.length === 2, "native-sample retry sends a new observation");
   assert(!(await retry.fireTimer(1_000)), "continued rejection must not create a retry loop");
+  const recovering = await runTarget(target, { ...regularTab }, response);
+  response.body = { enabled: true, ok: true, changed: true };
+  assert(await recovering.fireTimer(1_000), "a foreground mismatch must schedule a fresh observation");
+  assert(recovering.state.lastStatus === "synced", "a recorded retry must clear the mismatch");
+  response.body = { enabled: true, ok: true, changed: false };
   const tab = { ...regularTab };
   const invalidated = await runTarget(target, tab, response);
   tab.incognito = true; tab.url = "https://private.test/";

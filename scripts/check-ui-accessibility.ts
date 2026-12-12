@@ -95,7 +95,7 @@ function key(window: JSDOM["window"], element: Element, value: string) {
 
 for (const target of TARGETS) {
   const options = await loadPage(target, "options", {
-    port: "12345", token: "test-token", language: "zh-CN", lastStatus: "connected",
+    port: "12345", token: "test-token", language: "zh-CN", lastStatus: "synced",
     lastErrorCode: "none", lastErrorParams: {}, lastSeenAt: 1, statusSchemaVersion: 1,
   });
   const document = options.dom.window.document;
@@ -166,17 +166,25 @@ for (const target of TARGETS) {
   const popupDocument = popup.dom.window.document;
   const badge = popupDocument.querySelector<HTMLElement>("#status-badge")!;
   assert(popupDocument.documentElement.lang === "en-US" && popup.mock.state.language === "en-US", `${target} Popup must migrate legacy en to en-US.`);
-  assert(badge.textContent === "Synced", `${target} Popup must render the localized runtime status.`);
+  assert(badge.textContent === "Connected", `${target} Popup must not claim an older connected status was recorded.`);
   assert(badge.getAttribute("role") === "status" && badge.getAttribute("aria-live") === "polite" && badge.getAttribute("aria-atomic") === "true", `${target} Popup status live-region contract is incomplete.`);
   assert(popupDocument.querySelector<HTMLButtonElement>("#send-tab")?.disabled === false, `${target} Popup sync action must remain operable for a trackable page.`);
   popup.dom.window.close();
   const spanishPopup = await loadPage(target, "popup", {
-    port: "12345", token: "test-token", language: "es", lastStatus: "connected",
+    port: "12345", token: "test-token", language: "es", lastStatus: "synced",
     lastErrorCode: "none", lastErrorParams: {}, lastSeenAt: 1, statusSchemaVersion: 1,
   });
   assert(spanishPopup.dom.window.document.documentElement.lang === "es", `${target} Popup must restore Spanish.`);
   assert(spanishPopup.dom.window.document.querySelector("#status-badge")?.textContent === "Sincronizada", `${target} Spanish Popup must render stored status.`);
   spanishPopup.dom.window.close();
+  for (const page of ["popup", "options"] as const) {
+    const mismatch = await loadPage(target, page, {
+      port: "12345", token: "test-token", language: "zh-CN", lastStatus: "foreground-mismatch",
+    });
+    const status = mismatch.dom.window.document.querySelector<HTMLElement>(page === "popup" ? "#status-badge" : "#status")!;
+    assert(status.textContent === "未匹配到前台浏览器" && status.dataset.tone === "neutral", `${target} ${page} must explain the unmatched foreground.`);
+    mismatch.dom.window.close();
+  }
 }
 
 const sharedOptionsHtml = await readFile(join(REPO_ROOT, "src/shared/ui/options.html"), "utf8");

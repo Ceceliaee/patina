@@ -5,6 +5,7 @@ export const UI_MESSAGE_KEYS = [
   "popup.loading", "popup.loadingTitle", "popup.noActivePage", "popup.httpOnly", "popup.settings",
   "popup.completeSetup", "popup.syncCurrentPage", "popup.privateBadge", "popup.privateHelp",
   "status.disabled", "status.disconnected", "status.connected", "status.connecting",
+  "status.synced", "status.foregroundMismatch",
   "status.needsConfig", "status.configured", "status.private", "status.saving", "status.error",
   "error.invalidToken", "error.missingToken", "error.webRecordingDisabled", "error.httpError",
   "error.invalidResponse", "error.serviceRejected", "error.requestFailed", "error.unknownService",

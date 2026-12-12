@@ -7,7 +7,7 @@
   ]);
   const STATUS_CODES = new Set([
     "disabled", "configured", "connecting", "connected", "disconnected", "private",
-    "needs-config", "error",
+    "needs-config", "error", "synced", "foreground-mismatch",
   ]);
   const DEFAULT_STATUS_STATE = Object.freeze({
     lastStatus: "disabled",
@@ -109,7 +109,10 @@
     if (data.ok !== true) {
       return { lastStatus: "error", lastErrorCode: mapServiceErrorCode(data.code), lastErrorParams: {} };
     }
-    return { lastStatus: "connected", lastErrorCode: "none", lastErrorParams: {} };
+    let lastStatus = "connected";
+    if (data.changed === true) lastStatus = "synced";
+    else if (data.changed === false && data.reason === "foreground-browser-mismatch") lastStatus = "foreground-mismatch";
+    return { acknowledged: true, lastStatus, lastErrorCode: "none", lastErrorParams: {} };
   }
 
   globalThis.PatinaStatus = Object.freeze({

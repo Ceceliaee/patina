@@ -75,7 +75,9 @@ function statusView(settings) {
     };
   }
   const views = {
-    connected: ["status.connected", "success"],
+    synced: ["status.synced", "success"],
+    connected: ["status.connected", "neutral"],
+    "foreground-mismatch": ["status.foregroundMismatch", "neutral"],
     connecting: ["status.connecting", "neutral"],
     configured: ["status.configured", "success"],
     "needs-config": ["status.needsConfig", "danger"],
