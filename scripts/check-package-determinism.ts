@@ -72,7 +72,8 @@ for (const target of ["chromium", "firefox"] as const) {
   }
   const expectedFiles = [
     "_locales/en/messages.json", "_locales/zh_CN/messages.json", "background-status.js", "background.js",
-    "generated/messages.js", "i18n.js", "icons/icon-128.png", "icons/icon-32.png", "icons/icon-64.png",
+    "generated/messages.js", "i18n.js",
+    ...[16, 20, 24, 32, 40, 48, 64, 128].map((size) => `icons/icon-${size}.png`),
     "manifest.json", "options.html", "options.js", "platform.js", "popup.html", "popup.js",
   ].sort((left, right) => left.localeCompare(right));
   if (files.join("\0") !== expectedFiles.join("\0")) {

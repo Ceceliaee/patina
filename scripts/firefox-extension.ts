@@ -9,7 +9,12 @@ const BUILD_DIR = join(REPO_ROOT, "dist", "extensions", "firefox", "unpacked");
 const PACKAGE_DIR = join(REPO_ROOT, "dist", "extensions", "firefox");
 const SIGNED_ARTIFACTS_DIR = join(PACKAGE_DIR, "signed");
 const REQUIRED_ICON_FILES = {
+  "16": "icons/icon-16.png",
+  "20": "icons/icon-20.png",
+  "24": "icons/icon-24.png",
   "32": "icons/icon-32.png",
+  "40": "icons/icon-40.png",
+  "48": "icons/icon-48.png",
   "64": "icons/icon-64.png",
   "128": "icons/icon-128.png",
 } as const;
