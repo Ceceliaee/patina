@@ -66,7 +66,9 @@ Patina Web Sync 的本地化必须保证：同一条用户可见消息只有一�
 | `disabled` | Patina 明确返回 `enabled: false` / `web-recording-disabled` | 开启网页同步后可重试 | neutral | 检查 Patina 设置 |
 | `configured` | 端口和 Token 已保存，但尚无同步结果 | 是 | neutral | 同步当前页 |
 | `connecting` | 本机 bridge 请求进行中 | 等待当前请求 | neutral | 无 |
-| `connected` | HTTP 成功且 JSON 明确包含 `ok: true` | 是 | success | 无 |
+| `synced` | Patina 确认收到观察且 `changed: true` | 是 | success | 无 |
+| `foreground-mismatch` | Patina 返回 `changed: false` 和 `reason: foreground-browser-mismatch` | 是 | neutral | 保持浏览器窗口在前台 |
+| `connected` | Patina 确认收到观察，未报告记录变化或前台不匹配 | 是 | neutral | 无 |
 | `disconnected` | 没有可同步的普通网页 | 切换页面后可重试 | neutral | 打开 http/https 页面 |
 | `private` | 当前标签页属于私密/无痕窗口 | 普通窗口可重试 | neutral | 切换到普通窗口 |
 | `needs-config` | Token 缺失或配置不完整 | 完成配置后可重试 | danger | 打开 Options |
