@@ -1,14 +1,14 @@
 use super::{AppUsage, Locale, TodaySnapshot};
 use crate::test_support::{
     click_and_settle,
-    fixtures::{RANKING_ICON_PNG, answer_empty_today, next_request, today_summary},
+    fixtures::{RANKING_ICON_PNG, answer_empty_today, history_day, next_request, today_summary},
 };
 use crate::{client::Client, windows::main::MainWindow};
 use gpui_kit::{
     AppContext, TestAppContext, px,
     test::{ClickOptions, TestWindowExt},
 };
-use patina_activity_model::HistoryDay;
+use patina_activity_model::HistoryRecord;
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
 use std::{collections::HashMap, time::Duration};
 
@@ -417,39 +417,79 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     client.test_reject(read, RequestError::Busy);
     cx.run_until_parked();
     assert_eq!(bounds(cx, false), initial);
-    cx.update_window(handle, |_, win, cx| win.click("detail-retry", cx))
-        .unwrap();
-    cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes(([0; 2], false)),
-    );
-    cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::History { .. })),
-        Reply::History(HistoryDay {
-            start: end - 86_400_000,
-            end,
-            records: vec![],
-            apps: vec![],
-            minimum_seconds: 60,
-            timeline_merge_gap_ms: 0,
-            colors: Default::default(),
-            custom_colors: Default::default(),
-            category_colors: Default::default(),
-            category_segments: Default::default(),
-            favicons: Default::default(),
-            hours: [0; 24],
-            category_hours: Default::default(),
-            categories: vec![],
-        }),
-    );
+    let pending_read = |cx: &mut TestAppContext| {
+        client.test_answer(
+            request(|r| matches!(r, WindowRequest::HistoryModes(None))),
+            Reply::HistoryModes(([0; 2], false)),
+        );
+        cx.run_until_parked();
+        requests
+            .try_iter()
+            .find_map(|message| match message {
+                FromWindow::Request(id, req) => match *req {
+                    WindowRequest::History { day, .. } => Some((id, day)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("expected a detail day request")
+    };
+    click_and_settle(cx, handle, "detail-retry");
+    let (retry_today, _) = pending_read(cx);
+    let mut day = history_day(end - 86_400_000);
+    day.records.push(HistoryRecord {
+        name: "Editor".into(),
+        key: "editor.exe".into(),
+        category: "work".into(),
+        start: end - 120_000,
+        end: end - 60_000,
+        group_duration: 60_000,
+        group_id: 7,
+        current: false,
+        titles: vec![],
+    });
+    client.test_answer(retry_today, Reply::History(day));
     cx.run_until_parked();
     assert_eq!(bounds(cx, true), initial);
-    cx.update_window(handle, |_, win, cx| win.click("prev-date", cx))
-        .unwrap();
-    assert_eq!(bounds(cx, false), initial);
+    let displayed = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            (
+                win.find("date-picker").label().unwrap().to_owned(),
+                win.try_find(("timeline-record", 7usize)).is_some(),
+            )
+        })
+        .unwrap()
+    };
+    let today = displayed(cx);
+    assert!(today.1);
+    click_and_settle(cx, handle, "prev-date");
+    let (yesterday, yesterday_ms) = pending_read(cx);
+    assert_eq!(bounds(cx, true), initial);
+    assert_eq!(displayed(cx), today);
+    click_and_settle(cx, handle, "prev-date");
+    let (earlier, earlier_ms) = pending_read(cx);
+    assert!(earlier_ms < yesterday_ms);
+    client.test_answer(yesterday, Reply::History(history_day(yesterday_ms)));
+    cx.run_until_parked();
+    assert_eq!(displayed(cx), today);
+    client.test_reject(earlier, RequestError::Busy);
+    cx.run_until_parked();
+    assert_eq!(displayed(cx), today);
+    click_and_settle(cx, handle, "detail-retry");
+    let (retry, retry_ms) = pending_read(cx);
+    assert_eq!(retry_ms, earlier_ms);
+    let earlier_date = chrono::DateTime::from_timestamp_millis(earlier_ms)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .date_naive()
+        .to_string();
+    client.test_answer(retry, Reply::History(history_day(earlier_ms)));
+    cx.run_until_parked();
+    assert_eq!(bounds(cx, true), initial);
+    assert_eq!(displayed(cx), (earlier_date, false));
     cx.update_window(handle, |_, win, cx| {
+        win.find("No activity for this item on this day");
         win.click("close-detail", cx);
         win.render_frame(cx);
         assert!(win.try_find("app-detail-popup").is_none());

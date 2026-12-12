@@ -385,13 +385,16 @@ impl History {
             .gap(px(RECORD_CARD_GAP));
         if self.error {
             let tr = |key| text(self.client.locale.get(), key);
+            let message = self
+                .requested_date_error()
+                .unwrap_or_else(|| tr("destinationDetail.dayError"));
             list = list.child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .child(label(tr("destinationDetail.dayError")))
+                    .child(label(message))
                     .child(
                         quietpro::text_button("detail-retry", tr("common.retry"), colors, true)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
@@ -415,7 +418,7 @@ impl History {
                     &[("minutes", (self.minimum.unwrap_or(60) / 60).to_string())],
                 )
             };
-            list = list.child(label(message).text_color(colors.secondary));
+            list = list.child(label(message).text_color(colors.secondary).test_support());
         } else {
             list = list.child(self.visible_records("detail-group-rows", groups, false, colors, cx));
         }

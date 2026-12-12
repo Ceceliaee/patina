@@ -103,6 +103,13 @@ pub(crate) struct History {
     detail_trigger: Option<FocusHandle>,
 }
 impl History {
+    pub(crate) fn can_background_install(&self) -> bool {
+        self.quick_edit.is_none()
+            && self.detail.is_none()
+            && self.drag.is_none()
+            && !self.writing_minimum
+    }
+
     fn title(&self) -> String {
         self.target.as_ref().map_or_else(
             || text(self.client.locale.get(), "history.title"),
@@ -570,6 +577,8 @@ impl History {
                                 .is_none_or(|previous| previous.start != day.start);
                             if new_day {
                                 this.cache_day();
+                                this.records_view.close_details();
+                                this.drag = None;
                                 this.offset = None;
                             }
                             if let Some(web_result) = web_result {
@@ -654,12 +663,9 @@ impl History {
         self.records_view.close_details();
         self.favicon_read = None;
         self.error = false;
-        if self.target.is_some() || self.web {
-            self.data = None;
-            self.web_data = None;
-            self.offset = None;
-            self.web_error = false;
-        } else if self.restore_day()
+        if self.target.is_none()
+            && !self.web
+            && self.restore_day()
             && self.overlay.as_ref().is_some_and(|o| o.0 == Overlay::Zoom)
             && self.timeline_data().is_some()
         {
