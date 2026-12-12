@@ -96,17 +96,36 @@ pub async fn record_active_tab(
     ) {
         return Ok(WebActivityChange::ForegroundMismatch);
     }
-    let client = sanitize_browser_client_id(payload.browser_client_id.as_deref());
-    let Some(mut sanitized) = sanitize_active_tab_payload(payload)? else {
-        if let Some(titles) = titles {
+    let client = payload
+        .browser_client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "unknown-browser-client")
+        .filter(|id| sanitize_browser_client_id(Some(id)) == *id);
+    if payload.url.as_deref() == Some("about:blank") && payload.incognito == Some(false) {
+        // A Firefox stop without technical consent is identical across profiles.
+        // The current foreground process alone cannot prove which profile sent it.
+        let Some(client) = client else {
+            return Ok(WebActivityChange::None);
+        };
+        let changed = if let Some(native) = native {
+            store.seal_source(client, native.id, observed_at).await?
+        } else if titles.is_some_and(|state| {
+            state.matches_anonymous_web(snapshot.source_window(), observed_at, Some(client))
+        }) {
+            store.seal_anonymous(observed_at).await?
+        } else {
+            false
+        };
+        if let Some(titles) = titles.filter(|_| changed) {
             titles.clear_browser_title();
             titles.clear_anonymous_web();
         }
-        return match native {
-            Some(native) => store.seal_source(&client, native.id, observed_at).await,
-            None => store.seal_anonymous(observed_at).await,
-        }
-        .map(WebActivityChange::from_transition);
+        return Ok(WebActivityChange::from_transition(changed));
+    }
+    let identified = client.is_some();
+    let Some(mut sanitized) = sanitize_active_tab_payload(payload)? else {
+        return Ok(WebActivityChange::None);
     };
     if !store
         .load_domain_recording_enabled(&sanitized.normalized_domain)
@@ -120,7 +139,11 @@ pub async fn record_active_tab(
         }
         let changed = store.record_anonymous(observed_at).await?;
         if let Some(titles) = titles {
-            titles.confirm_anonymous_web(snapshot.source_window(), observed_at);
+            titles.confirm_anonymous_web(
+                snapshot.source_window(),
+                observed_at,
+                identified.then_some(&sanitized.browser_client_id),
+            );
         }
         tracking.anonymize_activity();
         return Ok(WebActivityChange::from_transition(changed));
@@ -189,9 +212,9 @@ fn browser_kind_matches_foreground(kind: Option<&str>, exe: &str) -> bool {
     let exe = exe.trim().to_ascii_lowercase();
     let family = resolve_web_activity_browser_family(&exe);
     let Some(kind) = kind.map(str::trim).filter(|kind| !kind.is_empty()) else {
-        // Optional Firefox technical data cannot be made a tracking prerequisite.
-        // Without it, native eligibility and finite observation lifetime still apply.
-        return family.is_some();
+        // Only Firefox clients can omit the optional technical fields. During a
+        // switch the desktop can still be sampling the previous Chromium window.
+        return family == Some(WebActivityBrowserFamily::Firefox);
     };
     match kind.to_ascii_lowercase().as_str() {
         "edge" => exe == "msedge.exe",
@@ -233,6 +256,8 @@ mod tests {
     use crate::data::schema as db_schema;
     use crate::data::web_activity_store::SqliteWebActivityStore;
     use sqlx::{Executor, SqlitePool};
+
+    mod stops;
 
     fn edge_snapshot(
         sampled_at_ms: i64,

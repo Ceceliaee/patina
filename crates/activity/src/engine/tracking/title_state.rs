@@ -1,8 +1,16 @@
 use super::ports::{TrackingDataError, TrackingDataStore};
 use crate::domain::browser_title_privacy::{matches_observed_page_title, ConfirmedBrowserTitle};
 use crate::platform::windows::foreground::WindowInfo;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::{Mutex, MutexGuard};
+
+struct AnonymousWebGrant {
+    window: ConfirmedBrowserTitle,
+    // A fresh key per observation keeps the comparison local to this grant.
+    // Neither the client ID nor a reusable fingerprint belongs in anonymous records.
+    source: Option<(RandomState, u64)>,
+}
 
 pub struct TitleRecordingRuntimeState {
     pub(crate) aliases: std::sync::Arc<crate::platform::title_aliases::LocalTitleAliases>,
@@ -10,7 +18,7 @@ pub struct TitleRecordingRuntimeState {
     override_generation: AtomicU64,
     update_lock: Mutex<()>,
     browser_title: std::sync::Mutex<Option<ConfirmedBrowserTitle>>,
-    anonymous_web: std::sync::Mutex<Option<ConfirmedBrowserTitle>>,
+    anonymous_web: std::sync::Mutex<Option<AnonymousWebGrant>>,
 }
 
 impl Default for TitleRecordingRuntimeState {
@@ -69,35 +77,57 @@ impl TitleRecordingRuntimeState {
             .unwrap_or_else(|error| error.into_inner()) = None;
     }
 
-    pub fn confirm_anonymous_web(&self, window: &WindowInfo, now_ms: i64) {
+    pub fn confirm_anonymous_web(&self, window: &WindowInfo, now_ms: i64, client: Option<&str>) {
         self.clear_browser_title();
+        let source = client.map(|id| {
+            let key = RandomState::new();
+            let hash = key.hash_one(id);
+            (key, hash)
+        });
         *self
             .anonymous_web
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(ConfirmedBrowserTitle {
-            exe_name: window.exe_name.clone(),
-            hwnd: window.hwnd.clone(),
-            process_id: window.process_id,
-            native_title: window.title.clone(),
-            observed_at_ms: now_ms,
-            policy_generation: self.override_generation(),
+            .unwrap_or_else(|error| error.into_inner()) = Some(AnonymousWebGrant {
+            source,
+            window: ConfirmedBrowserTitle {
+                exe_name: window.exe_name.clone(),
+                hwnd: window.hwnd.clone(),
+                process_id: window.process_id,
+                native_title: window.title.clone(),
+                observed_at_ms: now_ms,
+                policy_generation: self.override_generation(),
+            },
         });
     }
 
     pub fn is_anonymous_web(&self, window: &WindowInfo, now_ms: i64) -> bool {
+        self.matches_anonymous_web(window, now_ms, None)
+    }
+
+    pub(crate) fn matches_anonymous_web(
+        &self,
+        window: &WindowInfo,
+        now_ms: i64,
+        client: Option<&str>,
+    ) -> bool {
         self.anonymous_web
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .as_ref()
             .is_some_and(|grant| {
-                grant.permits(
+                grant.window.permits(
                     &window.exe_name,
                     &window.hwnd,
                     window.process_id,
                     &window.title,
                     now_ms,
                     self.override_generation(),
-                )
+                ) && client.is_none_or(|id| {
+                    grant
+                        .source
+                        .as_ref()
+                        .is_some_and(|(key, hash)| key.hash_one(id) == *hash)
+                })
             })
     }
 
@@ -110,7 +140,7 @@ impl TitleRecordingRuntimeState {
             .anonymous_web
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let grant = guard.as_ref()?;
+        let grant = &guard.as_ref()?.window;
         if grant.permits(
             &window.exe_name,
             &window.hwnd,
@@ -182,7 +212,7 @@ mod tests {
             "is_afk":false, "idle_time_ms":0
         }))
         .unwrap();
-        state.confirm_anonymous_web(&window, 1000);
+        state.confirm_anonymous_web(&window, 1000, None);
         assert!(state.is_anonymous_web(&window, 45_999));
         assert_eq!(
             state.take_invalid_anonymous_web_cutoff(&window, 50_000),
@@ -193,7 +223,7 @@ mod tests {
         assert!(state.permits_browser_title(&window, 1001));
         state.invalidate_app_overrides();
         assert!(!state.permits_browser_title(&window, 1001));
-        state.confirm_anonymous_web(&window, 1000);
+        state.confirm_anonymous_web(&window, 1000, None);
         let mut changed = window.clone();
         changed.hwnd = "2".into();
         assert_eq!(
