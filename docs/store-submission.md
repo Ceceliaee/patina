@@ -63,7 +63,7 @@ https://github.com/Ceceliaee/patina-web-sync/issues
 
 ## 多语言规则
 
-Chromium 包必须包含 `default_locale: "en"`、`_locales/en/messages.json` 和 `_locales/zh_CN/messages.json`，manifest name / description 必须使用 `__MSG_...__`。这让 Chrome 和 Edge 后台能够建立英语与简体中文 localized listing。
+Chromium 包必须包含 `default_locale: "en"` 和 `_locales/{zh_CN,en,ru,es}/messages.json` 四份翻译。manifest name / description 使用 `__MSG_...__`。浏览器管理页跟随浏览器语言，扩展内语言由设置页单独选择。商店详情页按各后台实际填写的语言验收。
 
 Firefox 包也携带相同 manifest locale；AMO 商店页翻译仍需在 AMO 后台单独填写。包内 locale 不会自动替代 AMO listing 翻译。
 
@@ -101,7 +101,7 @@ Firefox Desktop 140 已支持内置同意，但 Firefox Android 到 142 才支�
 3. 确认上传版本严格高于 AMO 对稳定 Gecko ID 已接受的最高版本。
 4. 填写英语与简体中文 summary / description、MIT、No experimental、No payment，以及共用隐私政策和审核说明。分类优先选 `Productivity`；若 AMO 当前分类列表没有该项，则选择 `No suitable category` 并记录实际选择。
 5. 确认 Firefox 142+ built-in consent 显示 required / optional 数据类型。
-6. 当前源码不压缩、不混淆、不 bundle。AMO 要求源码时，提供仓库源码和 `npm ci`、`npm run extension:firefox:package` 可复现命令，不提交 secrets 或生成目录。
+6. 当前源码不压缩、不混淆、不 bundle。AMO 要求源码时，提供语言源、共享界面、生成和打包脚本、版本锁文件及对应目标源码。在源码根目录依次运行 `npm ci`、`npm run i18n:generate`、`npm run check:i18n`、`npm run check:parity`、`npm run extension:firefox:package`。不要提供密钥、依赖目录或本地发布产物。
 
 本仓库的 `extension:firefox:sign` 只用于明确的 unlisted 测试，不能代替 AMO listed submission，也不能用于生成正式 GitHub Release 附件。
 

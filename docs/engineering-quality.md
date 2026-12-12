@@ -58,13 +58,13 @@ npm run release:check
 - Firefox 保持 `strict_min_version: "142.0"`；required 数据类型精确为 `authenticationInfo`、`browsingActivity`、`searchTerms`、`websiteContent`，`technicalAndInteraction` 只能 optional。
 - Firefox 用户拒绝 optional 技术数据时，核心同步必须继续，payload 不得包含 browser client id、browser kind 或 extension version。
 - Firefox 不请求 `favicon` 等 Chromium-only 权限。
-- 两个目标的 manifest name 和 description 使用英语 / 简体中文 `_locales`，构建包必须包含对应 message 文件。
+- 两个目标的 manifest name 和 description 覆盖注册表中的全部语言。包检查须从语言源独立核对 ZIP 内 `_locales/{zh_CN,en,ru,es}/messages.json` 的路径和内容，拒绝缺失、内容不符及额外文件。
 - 两个目标都保留有效的 popup、options、icons 和 background 入口。
-- background 必须在构造 payload、解析 favicon 或发送本机 HTTP request 前跳过 incognito/private 标签页。
+- 后台在构造网页观察和解析图标前排除私密页。仅当同一配对可能已有观察时，才可发送[不含页面信息的停止通知](web-sync-protocol.md#无页面信息的停止通知)。断开配对后禁止补发。
 - 普通 `http` / `https` payload 可以继续携带协议 v1 的 `incognito: false` 字段，以保持 Patina 接收端兼容。
 - background 必须保留普通活动页面的完整 URL，使 path、query 和 fragment 可进入本机 Patina 数据导出。
 - 新 payload 不发送 tab/window ID、采集时间或事件原因。Patina 可以兼容旧字段，但不能依赖它们。
-- 本机 bridge 响应必须显式满足协议成功 shape：HTTP status 成功且 JSON response body 包含 `ok: true`，才可显示为已同步。
+- 只有普通网页请求的 HTTP 成功、JSON 包含 `ok: true`、服务未关闭且 `changed: true` 时才显示已同步。前台不匹配单独提示，其他成功结果只显示已连接。停止响应不能抹去普通页错误或产生同步成功提示。
 - background 与 storage 只保存稳定状态码、错误码及结构化参数，不保存扩展生成的本地化句子。
 - Popup、Options、manifest、ARIA 和状态文案只从 `locales/` 生成；目标生成文件不得手改。
 
@@ -76,7 +76,7 @@ npm run release:check
 
 完整 URL 是明确的产品与导出契约。扩展只对 scheme 做 `http` / `https` 验证，不裁剪 path、query 或 fragment；隐私边界由本机-only 目标、bearer token、私密窗口发送前过滤、公开披露和用户控制共同保证。测试必须证明完整 URL 原样进入 payload，并将查询参数可能包含的 search terms 纳入商店声明。
 
-incognito/private 标签页属于更高隐私等级的浏览器上下文。扩展读取到 `tab.incognito === true` 后，应只记录本地同步状态，不得把该标签页的 URL、title、favicon URL 或 favicon data 发送到 Patina bridge。Patina 接收端仍应保留忽略 incognito payload 的后备逻辑，以兼容旧扩展或异常客户端。
+私密窗口或标签的 URL、标题、图标以及私密状态均不得发送到本机服务。没有旧观察时，切入私密页的请求数须为零。接收端仍忽略带有私密标记的输入。
 
 本地连接 secret 是 Patina bearer token。不要记录、提交或发送到除本机 Patina bridge 请求以外的任何地方。
 
@@ -103,6 +103,8 @@ incognito/private 标签页属于更高隐私等级的浏览器上下文。扩�
 - 连续运行两次生成器必须得到零 diff。
 
 ## 运行时失败矩阵
+
+让设置页、弹窗和后台共享模拟存储，覆盖提交与断开、写入失败、跨页草稿冲突、后台重启及旧响应晚到。驱动实际注册的事件监听器，对照其他窗口静默与持续更新两种情况。覆盖图标和权限延迟、响应体挂起、取消与有限重试，确认无来源停止通知被确认后不会循环发送。
 
 Chromium 和 Firefox 都必须动态覆盖：成功、Web Sync 关闭、已知/未知 `ok:false`、空对象、`null`、非 JSON 2xx、401/403、其他 HTTP 错误、网络异常、缺 token、私密标签页、内部 URL 与完整 URL。Firefox 还要覆盖 optional technical data 有/无授权。
 

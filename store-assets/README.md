@@ -9,12 +9,12 @@
 - `edge-add-ons/`：Microsoft Edge Add-ons 当前上传候选。
 - `source/`：原图、历史图和未选择上传的素材；不直接上传。
 
-当前首发策略使用少量、可验证的图片：Chrome 与 Firefox 各上传一张 options 截图；Edge 在截图仍为可选时不上传截图。现有文件不等于必须全部上传，最终选择以 `STORE_LISTING.md` 为准。
+Chrome 与 Firefox 各选一张英文设置页截图。两张图均由独立测试资料加载本地包后直接捕获，使用虚构配对，画面显示已保存且等待普通网页同步。Edge 在截图仍为可选时不上传截图。提交前须与实际候选界面核对，最终选择以 `STORE_LISTING.md` 为准。
 
 ## Chrome Web Store
 
 - `chrome-web-store/extension-icon-128.png`：`128x128`，与 Chromium 包内 `icon-128.png` 同源。
-- `chrome-web-store/screenshots/01-options-ready-en-US-1280x800.png`：`1280x800`，首发上传截图。
+- `chrome-web-store/screenshots/01-options-ready-en-US-1280x800.png` 为 Chrome for Testing 的 `1280x800` 截图。
 - `chrome-web-store/small-promo-tile.png`：`440x280`。
 
 首发省略可选的 `1400x560` marquee image 和视频。
@@ -23,7 +23,7 @@
 
 - `firefox-amo/icon-32.png`：`32x32`。
 - `firefox-amo/icon-64.png`：`64x64`，首选 AMO icon。
-- `firefox-amo/screenshots/01-options-ready-en-US-1280x800.png`：`1280x800`，首发上传截图。
+- `firefox-amo/screenshots/01-options-ready-en-US-1280x800.png` 为 Firefox 的 `1280x800` 截图。
 
 Firefox 不使用 Chrome small promo tile 或 Edge `300x300` logo。
 

@@ -1,6 +1,6 @@
 # Store Reviewer Test Instructions
 
-Verified for candidate `0.2.1` on August 9, 2026.
+These steps cover the build with explicit pairing and popup-only manual sync. Check the version in the package manifest. The [store records](store-releases/0.2.1.md) document earlier builds.
 
 ## Product and Test Boundary
 
@@ -13,8 +13,8 @@ The extension connects only to `127.0.0.1` or `localhost`. Firefox requires vers
 ## Requirements
 
 - Windows and the Patina desktop app.
-- The submitted Patina Web Sync browser package.
-- A normal browser window and the public test page `https://example.com/`.
+- The Patina Web Sync package under review, in a fresh browser profile.
+- A normal browser window and the public test page `https://example.com/`. Keep tracking active and use named recording for the browser and test domain for the URL export check.
 
 Patina project and installation source:
 
@@ -33,14 +33,13 @@ https://github.com/Ceceliaee/patina-web-sync
 1. Install and open Patina.
 2. Open Patina Settings and enable Web Sync.
 3. Copy the local Web Sync port and token shown by Patina.
-4. Install the submitted extension package.
-5. Open the extension options page.
-6. Enter the Patina port and token and save them.
-7. Confirm the options page reports that the settings are saved. Do not send the token to the developer.
+4. Install the extension package and open its options. The default UI language is Simplified Chinese. Select English from the language menu to match these instructions.
+5. Enter the Patina port and token. Pause between fields, then choose **Save** or press Enter. Keep the token private.
+6. Confirm **Settings saved** appears. Reopen options to check the port and masked token.
 
 Expected result:
 
-- The port and token remain in browser extension local storage.
+- The extension stores the port and token together on Save. The options page has no manual sync button and never tests the connection using a background tab or a fabricated page.
 - The token is used only as the bearer credential for requests to local Patina.
 - No account or remote service is contacted.
 
@@ -54,13 +53,13 @@ Expected result:
 
 Expected result:
 
-- The popup reports a synced state.
-- Patina shows local website context for `example.com`.
-- The extension sends the complete URL `https://example.com/?review=test#full-url`, page title, website icon information, and `incognito: false`.
+- Check the popup using the response table below. Keep the window in front if Patina has not yet detected the active browser.
+- Patina shows local website context for `example.com` when recording is active for this browser and page.
+- The extension sends the complete URL `https://example.com/?review=test#full-url`, available page title and website icon information, and `incognito: false`.
 - A Patina data export that includes the `url` / “URL 地址” field contains that complete URL, including its query and fragment.
 - The extension does not send tab ID, window ID, capture timestamp, or event reason.
 
-Automatic sync can also run when the browser or extension starts, the active page changes, a local setting changes, or the 30-second lightweight refresh detects stale context.
+Automatic checks run on startup, active tab or page changes, window focus changes, changes to the saved pair and a scheduled 30-second refresh. With anonymous tracking enabled, the same page data reaches local Patina, but the anonymous time record omits the URL, title, icon and client identifier.
 
 ## Manual Sync
 
@@ -71,7 +70,19 @@ Automatic sync can also run when the browser or extension starts, the active pag
 Expected result:
 
 - The same local-only payload and privacy checks are used.
-- The popup reports success only after local Patina returns an HTTP success response whose JSON body explicitly contains `{ "ok": true }`.
+- The popup uses only the active regular tab in the focused window.
+
+### Response checks
+
+The table applies only to a regular page with a successful HTTP status and a JSON object containing `ok: true` without `enabled: false`.
+
+| Patina response | Expected popup status |
+| --- | --- |
+| `changed: true` | **Synced** |
+| `changed: false` with `reason: "foreground-browser-mismatch"` | **No matching foreground browser** |
+| Other accepted responses, including repeated reports with no change | **Connected** |
+
+For `changed: false`, the extension may check the active tab again once after one second. A stop notification never produces a **Synced** result.
 
 ## Network Verification
 
@@ -93,43 +104,37 @@ Negative success checks:
 
 ## Privacy and Failure Checks
 
-### Private Window
+### Private and browser-internal pages
 
-1. If the browser requires it, enable the extension for incognito/private windows.
-2. Open `https://example.com/` in an incognito, private, or InPrivate window.
-3. Open the popup.
+1. Start with a freshly paired test profile before syncing any ordinary webpage. If necessary, allow the extension in private windows.
+2. Open `https://example.com/` in a private window and inspect the popup. It hides the title and domain and indicates private browsing. Repeat on the browser's own extensions management page in a regular window. Manual sync is unavailable on both pages.
+3. Confirm no Web Sync request occurs when there is no prior page to stop. The extension skips private pages before resolving icons or constructing page reports.
+4. Sync a regular page first, then switch to a private or internal page. Also test closing the last regular tab and moving focus away from the browser.
 
 Expected result:
 
-- The popup says the private window is not synced.
-- It does not display the private page's title or domain.
-- The extension returns before favicon resolution or payload construction.
-- Patina receives no Web Sync request and stores no record for that private page.
+- The only eligible Web Sync request while no regular page is active is a stop notification with `protocolVersion: 1`, `url: "about:blank"` and `incognito: false`, plus technical fields where permitted. It contains no actual page URL, title, icon or stop reason. Neither the private page nor `about:blank` creates a webpage record.
+- A local pending flag lets the extension retry an undelivered stop after a background restart. An acknowledgement clears the flag. Patina checks the source separately before ending an active record.
 
-### Browser Internal Page
+### Changing or removing the saved pair
 
-1. Open `chrome://extensions`, `edge://extensions`, `about:addons`, or another browser-internal page.
-2. Open the popup.
+1. Change the port and token in either order. Change the UI language or wait for a status update. Verify the draft survives. Close options without saving, then reopen it. The previous pair should still be in effect.
+2. Clear either field and save. Confirm **Disconnected**, reopen options and verify both fields are empty. Return to a regular tab and wait for a periodic refresh. There should be no new Web Sync requests. A request already sent may still arrive.
+3. Restore the original pair and repeat with the other field. Changing or removing a pair must discard pending stops from that pair.
 
-Expected result: the page is unsupported or not synced, and no Web Sync request is sent.
+### Invalid Token
 
-### Missing Token
-
-Clear the token in the options page.
-
-Expected result: the extension reports that setup is needed and does not send a Web Sync request.
+Save a deliberately incorrect test token with the correct local port and return to the regular test page. After a 401 or 403, open options. The invalid Token message should remain visible when changing language or processing a stop. Save the correct credentials, return to the regular page and verify a normal response.
 
 ### Wrong Port
 
-Enter a local port where Patina is not listening.
-
-Expected result: the extension reports an error or not-synced state and never reports success.
+Try saving port `65536`. The input error should leave the previous settings in effect. To test an unreachable port, use a confirmed unused local port and a dummy token, save and return to the test page. Expect a connection error. Restore the original settings.
 
 ### Web Sync Disabled in Patina
 
 Disable Web Sync in Patina while the extension remains configured.
 
-Expected result: the extension reports that Patina Web Sync is disabled and does not treat the request as successful.
+Return to a regular page. An explicit disabled response should show that Web Sync is off. If Patina has stopped listening, expect a connection error. Re-enable Web Sync to continue.
 
 ## Firefox 142+ Data Consent
 
@@ -144,14 +149,11 @@ Firefox declares `technicalAndInteraction` as optional. To test both paths:
 
 1. Install the extension on Firefox 142 or later and review the built-in data consent information.
 2. Decline or remove optional technical and interaction data access in **Permissions and Data**.
-3. Repeat Automatic Sync.
+3. Repeat Automatic Sync and the transition from a regular page to an internal page.
 
-Expected result: core website sync still succeeds, but the Firefox payload omits the browser client identifier, browser kind, and extension version.
+Core website sync remains available. Both page reports and stop notifications omit the browser client identifier, browser kind and extension version. Without a matching source, a stop may leave the earlier page counting until another eligible observation, the end of the foreground session or the 45-second expiry measured from receipt of the last page report.
 
-4. Grant optional technical and interaction data access.
-5. Repeat Automatic Sync.
-
-Expected result: core sync still succeeds and those three local diagnostic fields may be sent to Patina.
+Grant optional technical and interaction data access. Repeat both checks. The three local diagnostic fields can now appear on both kinds of requests.
 
 The extension does not display a duplicate custom consent page.
 
@@ -159,7 +161,11 @@ The extension does not display a duplicate custom consent page.
 
 - Chrome and Edge use the `favicon` permission to read the browser's local favicon cache; this avoids fetching a website icon from a remote server.
 - Firefox does not request Chromium's `favicon` permission and uses active-tab icon metadata supplied by Firefox.
-- Edge uses the validated Chromium-family package. Store screenshots, if supplied later, must be captured in Edge rather than presenting Chrome browser chrome as Edge.
+- Chrome and Edge use the same Chromium-family package.
+
+## Language checks
+
+Choose Simplified Chinese, English, Russian and Spanish in options. Confirm the popup and options follow this choice and retain the saved connection. The browser uses its own locale for the extension name and description from the packaged `_locales` files. Store listing translations are independent.
 
 ## Data Not Read
 

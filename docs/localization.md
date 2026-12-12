@@ -61,10 +61,12 @@ Patina Web Sync 的本地化必须保证：同一条用户可见消息只有一�
 
 ## 状态与错误语义
 
+设置页单独显示保存结果。当前页面不可同步时，最近一次普通网页请求留下的错误仍须可见。只有更换配对、断开或同一配对的普通网页请求成功才能解除旧错误。停止通知只处理待停止标记。
+
 | 状态码 | 产生条件 | 可重试 | tone | 默认动作 |
 | --- | --- | --- | --- | --- |
 | `disabled` | Patina 明确返回 `enabled: false` / `web-recording-disabled` | 开启网页同步后可重试 | neutral | 检查 Patina 设置 |
-| `configured` | 端口和 Token 已保存，但尚无同步结果 | 是 | neutral | 同步当前页 |
+| `configured` | 端口和 Token 已保存，但尚无同步结果 | 是 | neutral | 打开普通网页，可在弹窗手动同步 |
 | `connecting` | 本机 bridge 请求进行中 | 等待当前请求 | neutral | 无 |
 | `synced` | Patina 确认收到观察且 `changed: true` | 是 | success | 无 |
 | `foreground-mismatch` | Patina 返回 `changed: false` 和 `reason: foreground-browser-mismatch` | 是 | neutral | 保持浏览器窗口在前台 |

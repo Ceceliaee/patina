@@ -1,6 +1,6 @@
 # Patina Web Sync Privacy Policy
 
-Last updated: September 3, 2026
+Updated December 12, 2026
 
 English is the primary policy text. The Simplified Chinese section below is an equivalent convenience translation.
 
@@ -35,27 +35,29 @@ The extension also handles local configuration and state:
 
 ### Automatic and Manual Triggers
 
-After Web Sync is configured, synchronization can run automatically when the browser or extension starts, the active tab changes, the active page changes, a browser window regains focus, a local setting changes, or a lightweight periodic refresh runs. The user can also select the manual “Sync current page” action.
+After pairing, the extension checks the active tab in the focused browser window when the browser or extension starts, a tab, page or window changes, the saved connection changes, or a periodic refresh runs. The refresh is scheduled every 30 seconds. If Patina reports no change, the extension may check the current page again once after one second. You can also choose **Sync current page** from the extension popup on a regular webpage.
 
 Every trigger follows the same destination and private-browsing checks. Automatic synchronization does not expand the data fields described in this policy.
 
 ### Local Authentication and Transfer
 
-The port and bearer token are entered by the user from Patina Settings and stored in browser extension local storage. The port selects the local Patina endpoint. The bearer token is placed only in the `Authorization` header of a request to the user's local Patina app.
+Enter the port and bearer token from Patina Settings and choose **Save**. The extension stores them together in local extension storage. Until a save succeeds, the last saved settings remain in effect. Language changes take effect immediately and leave the connection unchanged. The port selects the local Patina endpoint. The extension sends the token only in the `Authorization` header of requests to local Patina.
 
-For a synced page, the extension sends one JSON payload to `http://127.0.0.1:<port>/web-activity` or the equivalent `localhost` address. This is a transfer from the browser to another application on the same computer; it is not described as “no transfer.” The developer, cloud services, and third-party servers do not receive the synced webpage data.
+The extension transfers JSON to the desktop app on the same computer at `http://127.0.0.1:<port>/web-activity`. Its permissions also allow the equivalent `localhost` address. The developer, cloud services, and third-party servers do not receive the synced webpage data.
 
 ### Storage and Retention
 
-The extension stores the port, token, generated client identifier, language preference, and recent sync status in browser extension local storage. Those settings remain until the user clears them or uninstalls the extension.
+The extension stores the port, token, generated client identifier, language preference, recent sync status and pending stop flag in browser extension local storage. Disconnecting removes the saved pair and resets its status and pending stop flag. The client identifier and language preference remain until you clear extension storage or uninstall the extension.
 
-Website activity records, including the complete URL, are stored separately by the Patina desktop app on the user's computer. Patina uses the full URL for the optional `url` / “URL 地址” data-export field and derives domain fields for classification and statistics. Retention, editing, deletion, backup, and restore of those records are controlled by Patina and the user. Uninstalling the extension removes extension storage but does not automatically delete existing Patina records. Disabling Web Sync stops new extension records from being accepted.
+The desktop app applies your local recording rules after it receives the page data. For named records, Patina stores the full URL for the optional `url` export field and derives the domain for classification and statistics. Title retention depends on your settings. When anonymous tracking applies, Patina records time without retaining the page URL, title, icon or browser client identifier in the anonymous record. You control retention, editing, deletion, backup and restore in Patina. Uninstalling the extension leaves existing desktop records in place.
 
 ### Private Browsing and Unsupported Pages
 
 Incognito, private, and InPrivate tabs are detected and skipped before website icon resolution or payload construction. Their complete URL, title, icon, and sync payload are not sent to Patina. Browser internal pages, extension pages, and other non-`http`/`https` pages are also skipped.
 
-If an earlier regular page may still be counted, losing focus or moving to an unsupported or private page can send a fixed stop notification using `url: "about:blank"` and `incognito: false`. It contains no new page URL, title, icon, or stop reason. Optional technical fields follow the same consent rules. The local boolean is cleared after a successful stop; it contains no browsing history.
+If an earlier regular page may still be counted, losing focus, closing the last eligible tab or moving to an unsupported or private page can trigger a stop notification with `url: "about:blank"` and `incognito: false`. It contains no actual page URL, title, icon or stop reason. The same consent rules apply to technical fields. A local flag allows a later retry if delivery fails, including after a background restart. It contains no browsing history and clears when Patina acknowledges the notification or you change or remove the saved pair.
+
+Patina checks the source before ending a record. For example, Firefox can omit the browser client identifier. If Patina cannot match the source, the earlier page may still count until the next eligible page, the end of the foreground session or expiry of the last observation. The [local protocol](docs/web-sync-protocol.md) limits each observation to 45 seconds from receipt.
 
 Patina retains receiver-side private-payload rejection as a compatibility safeguard for older or abnormal local clients. It is not a substitute for the extension's pre-send filtering.
 
@@ -75,7 +77,9 @@ Patina Web Sync does not sell user data. It does not use synced webpage data for
 
 ### User Controls
 
-Users can stop new synchronization by disabling Web Sync in Patina, clearing the port or token in the extension, disabling the extension, or uninstalling it. Users can clear extension-local configuration through browser extension storage controls or by reinstalling the extension. Patina controls are used to manage records already stored by Patina.
+To stop new requests, clear either the port or the token in the extension options, choose **Save**, then check for **Disconnected**. A request already sent may still reach Patina. If saving fails or your build lacks this confirmation, disable or uninstall the extension. In version 0.2.1, clearing the fields can leave the old connection active.
+
+Turning off Web Sync in Patina stops the desktop app from accepting new records. A configured extension may still try to connect to the local port.
 
 ### Changes and Contact
 
@@ -109,25 +113,27 @@ Patina Web Sync 不提供账号、云同步、广告、分析或远程采集服�
 
 ### 自动与手动触发
 
-配置 Web Sync 后，浏览器或扩展启动、活动标签页切换、活动页面变化、浏览器窗口重新获得焦点、本机设置变化或轻量定时刷新时，扩展可能自动同步。用户也可以手动选择“同步当前页”。所有触发方式都使用相同的目标限制和私密窗口检查，不会增加本政策之外的数据字段。
+配对后，浏览器或扩展启动、标签页或窗口切换、网页变化、保存的配对发生变化时，扩展会检查当前聚焦窗口中的活动标签页。定时刷新间隔为 30 秒。若 Patina 返回记录未变化，扩展可能在 1 秒后再检查一次当前网页。你也可以在普通网页打开扩展弹窗，选择「同步当前页」。所有触发方式都遵守相同的本机连接和私密窗口限制。
 
 ### 本机鉴权与传输
 
-用户从 Patina Settings 取得端口和 bearer Token，并将其保存在浏览器扩展本地 storage。端口用于选择本机 Patina endpoint；Token 只会放入发往用户本机 Patina 请求的 `Authorization` header。
+从 Patina 设置中取得端口和 Token，填入扩展设置页后选择「保存」。扩展会将两项一起写入浏览器的扩展本地存储。保存成功前，原设置继续生效。语言选择即时保存，不改变连接。端口决定本机 Patina 的连接地址。扩展只在发给本机 Patina 的请求头 `Authorization` 中发送 Token。
 
-同步普通网页时，扩展会向 `http://127.0.0.1:<port>/web-activity` 或等价的 `localhost` 地址发送一个 JSON payload。这是从浏览器向同一台电脑上另一应用的传输，因此不会被表述为“没有传输”。开发者、云服务和第三方服务器不会收到同步的网页数据。
+扩展通过 `http://127.0.0.1:<port>/web-activity` 将 JSON 数据传给同一台电脑上的桌面应用，权限也允许使用等价的 `localhost` 地址。开发者、云服务和第三方服务器不会收到同步的网页数据。
 
 ### 存储与保留
 
-端口、Token、生成的客户端标识、语言偏好和最近同步状态保存在浏览器扩展本地 storage，直到用户清除或卸载扩展。
+端口、Token、生成的客户端标识、语言偏好、最近同步状态和待停止标记保存在浏览器的扩展本地存储中。断开连接会移除保存的端口和 Token，并重置对应的状态和待停止标记。客户端标识和语言偏好保留到你清除扩展存储或卸载扩展。
 
-网页活动记录（包括完整 URL）由 Patina 桌面应用另行保存在用户电脑上。Patina 将完整 URL 用于可选的 `url` /“URL 地址”数据导出字段，并从中提取域名用于分类和统计。记录的保留、编辑、删除、备份与恢复由 Patina 和用户控制。卸载扩展会清除扩展 storage，但不会自动删除 Patina 中已有的记录；在 Patina 中关闭 Web Sync 会阻止接收新的扩展记录。
+Patina 桌面应用收到网页数据后，按你的本机规则处理。具名记录保留完整 URL，供可选的「URL 地址」字段导出，并提取域名用于分类和统计。标题是否保留取决于你的设置。适用匿名统计时，Patina 记录时长，匿名记录中不保留网页 URL、标题、图标或浏览器客户端标识。你可以在 Patina 中管理记录的保留、编辑、删除、备份与恢复。卸载扩展不会自动删除已有的桌面记录。
 
 ### 私密窗口和不支持页面
 
 扩展会在读取网站图标或构造 payload 之前识别并跳过无痕、私密和 InPrivate 标签页，不会向 Patina 发送其完整 URL、标题、图标或同步 payload。浏览器内部页面、扩展页面和其他非 `http`/`https` 页面也会被跳过。
 
-若此前普通网页可能仍在计时，失焦或进入不支持页面、私密页面时，扩展可以发送固定停止通知：`url: "about:blank"`、`incognito: false`。通知不含新页面 URL、标题、图标或停止原因；可选技术字段仍遵循原有同意规则。本地布尔值在停止成功后清除，不包含浏览历史。
+此前的普通网页可能仍在计时时，浏览器失焦、关闭最后一个可同步标签或切到不支持的页面、私密页面，都可能触发停止通知。通知使用固定的 `url: "about:blank"` 和 `incognito: false`，不含真实网页地址、标题、图标或停止原因。技术字段遵循相同的授权规则。若发送失败，扩展可根据本地标记稍后重试，后台重启后也能重试。标记不含浏览历史，在 Patina 确认收到通知或用户更换、移除配对后清除。
+
+Patina 会核对来源再结束记录。例如，Firefox 可能省略浏览器客户端标识。若 Patina 无法确认来源，旧网页可能持续计时，直到收到下一条有效网页信息、前台会话结束或上次观察到期。[本机协议](docs/web-sync-protocol.md)规定每次观察从接收起最多有效 45 秒。
 
 Patina 接收端继续保留拒绝私密 payload 的兼容保护，用于应对旧客户端或异常本机客户端；它不替代扩展发送前的过滤。
 
@@ -147,7 +153,9 @@ Patina Web Sync 不出售用户数据，不把同步的网页数据用于广告�
 
 ### 用户控制
 
-用户可以在 Patina 中关闭 Web Sync、清除扩展中的端口或 Token、停用扩展或卸载扩展，从而停止新的同步。用户可以通过浏览器扩展 storage 控制或重新安装清除扩展本地配置；已经由 Patina 保存的记录需通过 Patina 控制管理。
+要停止新请求，请在扩展设置页清空端口或 Token，选择「保存」，并确认显示「已断开连接」。已经发出的请求仍可能到达 Patina。如果保存失败，或所用版本没有断开确认，请在浏览器中停用或卸载扩展。0.2.1 版清空输入框后仍可能沿用旧配对。
+
+在 Patina 中关闭网页同步后，桌面端停止接收新记录。已配对的扩展仍可能尝试连接本机端口。
 
 ### 变更与联系
 

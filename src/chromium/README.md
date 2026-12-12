@@ -56,8 +56,9 @@ The zip root contains `manifest.json`. For manual installation, extract the zip,
 ## Scope
 
 - Sends the non-private active page's complete URL, title, favicon information, protocol `incognito: false` flag, local browser client id, browser kind, and extension version to local Patina. Tab/window id, timestamps, and event reason stay out of the payload.
-- Filters incognito/private tabs in the extension before any local Web Sync request is sent.
-- Uses one local HTTP POST when the active tab changes; Patina handles timing from its foreground app tracker.
+- Automatic checks and popup sync use the active regular page in the focused window. The options page saves or removes the pair. See [connection instructions](../../README.md#connect-to-patina).
+- Leaving a regular page can trigger a fixed `about:blank` stop notification. Private or internal page URLs, titles and icons are never sent. A local flag lets the extension retry an undelivered stop with the same pairing.
+- Patina checks the source before ending a record. If Patina cannot match the source, the previous observation may remain valid until the foreground session ends or the [45-second limit](../../docs/web-sync-protocol.md#活动资格与有效截止) expires.
 - Uses the browser's local favicon cache to turn active-tab icons into local data for icon colors.
 - Does not read page DOM, form values, screenshots, clipboard, history database, or page content.
 - Stores extension configuration in the browser's local extension storage.
