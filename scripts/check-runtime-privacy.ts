@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
+import { localeRegistry } from "../locales/registry.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const FORBIDDEN_PAYLOAD_FIELDS = ["tabId", "windowId", "capturedAtMs", "eventReason"] as const;
@@ -18,8 +20,13 @@ type TestTab = {
 };
 type ResponseCase = {
   body?: unknown; jsonError?: boolean; networkError?: boolean; ok?: boolean; status?: number;
+  hangBody?: boolean; hangFavicon?: boolean;
+  route?: (request: RequestRecord) => ResponseCase;
 };
-type RequestRecord = { body?: string; headers?: Record<string, string>; method?: string; url: string };
+type RequestRecord = {
+  body?: string; headers?: Record<string, string>; method?: string; url: string;
+  at: number; signal?: AbortSignal;
+};
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Runtime privacy check failed. ${message}`);
@@ -29,32 +36,64 @@ function listenerTarget(listeners?: Function[]) {
   return { addListener(listener: Function) { listeners?.push(listener); } };
 }
 
+// Web Locks serialize requests of the same name across an extension's contexts.
+function extensionLocks() {
+  const pending = new Map<string, Promise<void>>();
+  return {
+    request<T>(name: string, callback: () => T | Promise<T>) {
+      const previous = pending.get(name) ?? Promise.resolve();
+      const result = previous.then(() => callback());
+      pending.set(name, result.then(() => {}, () => {}));
+      return result;
+    },
+  };
+}
+
 function storageApi(initial: Record<string, unknown>) {
   const state = { ...initial };
   const writes: Record<string, unknown>[] = [];
+  const listeners: Function[] = [];
+  function change(values: Record<string, unknown>) {
+    const changes: Record<string, { oldValue: unknown; newValue: unknown }> = {};
+    for (const [key, newValue] of Object.entries(values)) {
+      const oldValue = state[key];
+      if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
+      changes[key] = { oldValue, newValue };
+      if (newValue === undefined) delete state[key];
+      else state[key] = newValue;
+    }
+    if (Object.keys(changes).length) for (const listener of listeners) listener(changes, "local");
+  }
   return {
-    state,
-    writes,
+    state, writes, change, onChanged: listenerTarget(listeners),
     api: {
-      async get(defaults: Record<string, unknown> | null) {
-        return defaults === null ? { ...state } : { ...(defaults || {}), ...state };
+      async get(keys: Record<string, unknown> | string[] | null) {
+        if (keys === null) return { ...state };
+        const values: Record<string, unknown> = Array.isArray(keys) ? {} : { ...keys };
+        for (const key of Array.isArray(keys) ? keys : Object.keys(keys)) {
+          if (Object.hasOwn(state, key)) values[key] = state[key];
+        }
+        return values;
       },
       async remove(keys: string | string[]) {
-        for (const key of Array.isArray(keys) ? keys : [keys]) delete state[key];
+        change(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map((key) => [key, undefined])));
       },
       async set(values: Record<string, unknown>) {
-        Object.assign(state, values);
         writes.push({ ...values });
+        change(values);
       },
     },
   };
 }
 
-function bridgeResponse(testCase: ResponseCase) {
+function bridgeResponse(testCase: ResponseCase, signal?: AbortSignal) {
   return {
     ok: testCase.ok ?? true,
     status: testCase.status ?? ((testCase.ok ?? true) ? 200 : 500),
     async json() {
+      if (testCase.hangBody) await new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+      });
       if (testCase.jsonError) throw new Error("invalid json");
       return Object.hasOwn(testCase, "body") ? testCase.body : { enabled: true, ok: true };
     },
@@ -68,48 +107,60 @@ async function runTarget(
   { allowTechnicalData = true, storage = {} as Record<string, unknown>, viaMessage = false, focused = true, skipInitialSend = false } = {},
 ) {
   const requests: RequestRecord[] = [];
-  const timers = new Map<number, { callback: () => unknown; delay: number }>();
+  const timers = new Map<number, { callback: () => unknown; delay: number; due: number }>();
+  let now = 0;
   let nextTimer = 0;
   let requestHold: { entered: () => void; release: Promise<void> } | null = null;
   let faviconHold: { entered: () => void; release: Promise<void> } | null = null;
   const messageListeners: Function[] = [];
+  const activated: Function[] = [], updated: Function[] = [], removed: Function[] = [];
+  const focusChanged: Function[] = [], windowRemoved: Function[] = [];
+  const alarms: Function[] = [], revoked: Function[] = [];
+  let permissionQuery = async () => ({ data_collection: allowTechnicalData ? ["technicalAndInteraction"] : [] });
   const localStorage = storageApi({ clientId: "test-client-id", port: "12345", token: "test-token", ...storage });
   const fetchImpl = async (rawUrl: unknown, options: unknown = {}) => {
     const url = String(rawUrl);
     if (url.includes("/_favicon/")) {
+      if (responseCase.hangFavicon) await new Promise((_, reject) => {
+        const signal = (options as RequestRecord).signal!;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
       if (faviconHold) { const held = faviconHold; faviconHold = null; held.entered(); await held.release; }
       return { ok: false, status: 404 };
     }
-    requests.push({ url, ...(options as Omit<RequestRecord, "url">) });
+    const request = { url, at: now, ...(options as Omit<RequestRecord, "url" | "at">) };
+    requests.push(request);
     if (requestHold) { const held = requestHold; requestHold = null; held.entered(); await held.release; }
-    if (responseCase.networkError) throw new Error("network unavailable");
-    return bridgeResponse(responseCase);
+    const result = responseCase.route?.(request) ?? responseCase;
+    if (result.networkError) throw new Error("network unavailable");
+    return bridgeResponse(result, request.signal);
   };
   const common = {
     URL, Uint8Array, AbortController, AbortSignal, clearTimeout(id: number) { timers.delete(id); }, console, crypto: globalThis.crypto, fetch: fetchImpl,
-    importScripts() {}, navigator: { userAgent: target === "firefox" ? "Mozilla/5.0 Firefox" : "Mozilla/5.0 Chrome" },
-    setTimeout(callback: () => unknown, delay: number) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
+    importScripts() {}, navigator: { locks: extensionLocks(), userAgent: target === "firefox" ? "Mozilla/5.0 Firefox" : "Mozilla/5.0 Chrome" },
+    setTimeout(callback: () => unknown, delay: number) { const id = ++nextTimer; timers.set(id, { callback, delay, due: now + delay }); return id; },
   };
   const api = {
-    alarms: { create() {}, onAlarm: listenerTarget() },
+    alarms: { create() {}, onAlarm: listenerTarget(alarms) },
     runtime: {
       getManifest: () => ({ version: manifests[target].version }),
       getURL: (path: string) => `${target}-extension://test${path}`,
       onInstalled: listenerTarget(), onMessage: listenerTarget(messageListeners), onStartup: listenerTarget(),
     },
-    storage: { local: localStorage.api, onChanged: listenerTarget() },
+    storage: { local: localStorage.api, onChanged: localStorage.onChanged },
     tabs: {
-      onActivated: listenerTarget(), onRemoved: listenerTarget(), onUpdated: listenerTarget(),
-      async query() { return [tab]; },
+      onActivated: listenerTarget(activated), onRemoved: listenerTarget(removed), onUpdated: listenerTarget(updated),
+      async query({ windowId, lastFocusedWindow }: { windowId?: number; lastFocusedWindow?: boolean }) {
+        return windowId === tab.windowId || lastFocusedWindow ? [{ ...tab }] : [];
+      },
     },
-    windows: { async getLastFocused() { return { id: tab.windowId, focused, incognito: tab.incognito }; }, onRemoved: listenerTarget(), onFocusChanged: listenerTarget(), WINDOW_ID_NONE: -1 },
+    windows: { async getLastFocused() { return { id: tab.windowId, focused, incognito: tab.incognito }; }, onRemoved: listenerTarget(windowRemoved), onFocusChanged: listenerTarget(focusChanged), WINDOW_ID_NONE: -1 },
   };
   if (target === "firefox") {
     Object.assign(api, {
       permissions: {
-        async getAll() {
-          return { data_collection: allowTechnicalData ? ["technicalAndInteraction"] : [] };
-        },
+        onRemoved: listenerTarget(revoked),
+        getAll() { return permissionQuery(); },
       },
     });
   }
@@ -134,9 +185,45 @@ async function runTarget(
   } else if (!skipInitialSend) {
     await vm.runInContext('sendActiveTab("manual")', context);
   }
+  const messages: string[] = [];
+  const uiApi = {
+    storage: api.storage,
+    tabs: api.tabs,
+    runtime: {
+      async openOptionsPage() { messages.push("open-options"); },
+      sendMessage(message: { type: string }, callback?: (response: unknown) => void) {
+        messages.push(message.type);
+        if (target === "firefox") return messageListeners[0](message);
+        assert(callback && messageListeners[0](message, {}, callback) === true, "Chrome must use a live reply channel");
+      },
+    },
+  };
   return {
-    requests, state: localStorage.state, writes: localStorage.writes, context,
+    requests, state: localStorage.state, writes: localStorage.writes, context, uiApi, messages,
+    setTimeout: common.setTimeout, clearTimeout: common.clearTimeout, locks: common.navigator.locks,
     setFocused(value: boolean) { focused = value; },
+    setPermissions(query: typeof permissionQuery) { permissionQuery = query; },
+    revoke() { allowTechnicalData = false; revoked[0]({ data_collection: ["technicalAndInteraction"] }); },
+    activate() { activated[0]({ tabId: tab.id, windowId: tab.windowId }); },
+    update(change: Partial<TestTab>, source = tab) { updated[0](source.id, change, { ...source }); },
+    closeTab(id: number) { removed[0](id, { windowId: tab.windowId }); },
+    closeWindow() { focused = false; windowRemoved[0](tab.windowId); },
+    focus(value: boolean) { focused = value; focusChanged[0](value ? tab.windowId : -1); },
+    alarm() { alarms[0]({ name: "patina-active-tab-sync" }); },
+    save: localStorage.change,
+    async advance(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        const entry = [...timers.entries()].filter(([, t]) => t.due <= until).sort((a, b) => a[1].due - b[1].due)[0];
+        if (!entry) break;
+        now = entry[1].due;
+        timers.delete(entry[0]);
+        entry[1].callback();
+        // Drain the API promises, without blocking on a deliberately suspended operation.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      now = until;
+    },
     holdRequest(entered: () => void, release: Promise<void>) { requestHold = { entered, release }; },
     holdFavicon(entered: () => void, release: Promise<void>) { faviconHold = { entered, release }; },
     async fireTimer(delay: number) {
@@ -385,6 +472,10 @@ for (const target of ["chromium", "firefox"] as const) {
   assert(!(await invalidated.fireTimer(1_000)), "a new observation must cancel the pending retry");
   await invalidated.fireTimer(200);
   assert(invalidated.requests.length === 2 && JSON.parse(invalidated.requests[1].body!).url === "about:blank", "private transition revokes instead of retrying prior metadata");
+  await invalidated.advance(1_000);
+  invalidated.alarm();
+  await invalidated.advance(200);
+  assert(invalidated.requests.length === 2 && invalidated.state.webActivityPublished === false, "A stop acknowledged with changed:false must not trigger native or periodic retries.");
 }
 
 for (const target of ["chromium","firefox"] as const) {
@@ -392,3 +483,392 @@ for (const target of ["chromium","firefox"] as const) {
   assert(runtime.requests.length === 1 && JSON.parse(runtime.requests[0].body!).url === "about:blank", "worker restart must revoke an earlier observation without private metadata");
   assert(runtime.state.webActivityPublished === false, "successful revocation clears persisted publication state");
 }
+
+// A selected tab in another window is not the foreground tab. Drive real
+// listeners and compare timelines with and without background title churn.
+for (const target of ["chromium", "firefox"] as const) {
+  for (const next of ["page", "internal", "private"] as const) {
+    for (const noisy of [false, true]) {
+      const tab = { ...regularTab };
+      const run = await runTarget(target, tab, {}, { skipInitialSend: true });
+      await run.advance(200);
+      const start = run.requests[0].at;
+      tab.id++;
+      tab.url = next === "internal" ? "about:blank" : "https://next.test/";
+      tab.incognito = next === "private";
+      run.activate();
+      const other = { ...regularTab, windowId: tab.windowId + 1 };
+      for (let ms = 100; ms <= 50_000; ms += 100) {
+        await run.advance(100);
+        if (noisy) run.update({ title: String(ms) }, other);
+        if (ms === 30_000) run.alarm();
+      }
+      const label = target + "/" + next + (noisy ? " noisy" : " quiet");
+      assert(run.requests.length === (next === "page" ? 3 : 2), label + " must handle the switch and alarm without extra sends");
+      assert(run.requests[1].at - start <= 200, label + " must not defer foreground work more than 200 ms");
+      if (next === "page") assert(run.requests[2].at - start >= 30_000 && run.requests[2].at - start <= 30_200, label + " must renew on alarm");
+      for (const request of run.requests.slice(1)) {
+        const payload = JSON.parse(request.body!);
+        assert(payload.url === (next === "page" ? tab.url : "about:blank"), label + " must never replay the old page");
+        if (next !== "page") assert(!("title" in payload) && !("favIconUrl" in payload), label + " must not expose a private page");
+      }
+    }
+  }
+
+  const tab = { ...regularTab };
+  const run = await runTarget(target, tab, {}, { skipInitialSend: true });
+  await run.advance(200);
+  for (let i = 1; i <= 60; i++) {
+    tab.title = String(i);
+    run.update({ title: tab.title });
+    await run.advance(20);
+  }
+  assert(run.requests.length > 1 && run.requests.length <= 7, target + " must coalesce foreground metadata without starving it");
+  assert(JSON.parse(run.requests.at(-1)!.body!).title === tab.title, target + " must use the latest title");
+  tab.id++; tab.url = "https://switch-b.test/"; run.activate();
+  await run.advance(100);
+  tab.id++; tab.url = "https://switch-c.test/"; run.activate();
+  await run.advance(100);
+  assert(JSON.parse(run.requests.at(-1)!.body!).url === tab.url, target + " must not extend the scheduling deadline on rapid switches");
+  const removed = tab.id;
+  tab.id++; tab.url = "https://after-close.test/"; run.closeTab(removed);
+  await run.advance(200);
+  assert(JSON.parse(run.requests.at(-1)!.body!).url === tab.url, target + " must recheck the remaining page");
+  run.closeWindow();
+  await run.advance(200);
+  assert(JSON.parse(run.requests.at(-1)!.body!).url === "about:blank", target + " window removal must stop");
+}
+console.log("Foreground deadlines, noisy windows, metadata and closure passed.");
+
+for (const target of ["chromium", "firefox"] as const) {
+  for (const storage of [
+    { port: undefined }, { port: "" }, { port: 1023 }, { port: "65536" }, { port: ["12345"] },
+    { port: "bad" }, { token: true }, { token: [] }, { token: "  " },
+  ]) {
+    const run = await runTarget(target, { ...regularTab }, {}, { storage: { ...storage, webActivityPublished: true }, viaMessage: true });
+    run.alarm();
+    await run.advance(200);
+    assert(!run.requests.length && run.state.lastStatus === "needs-config", target + " must reject incomplete or corrupt pairs");
+    assert(run.state.webActivityPublished === false, target + " must forget revocation for an invalid pair");
+  }
+  const disconnected = { port: "", token: "", webActivityPublished: false, lastStatus: "needs-config", lastErrorCode: "none" };
+  const replacement = { port: "23456", token: "replacement", webActivityPublished: false, lastStatus: "configured", lastErrorCode: "none" };
+  const tab = { ...regularTab };
+  const response: ResponseCase = { body: { ok: true, changed: false } };
+  const run = await runTarget(target, tab, response);
+  run.save(disconnected);
+  run.alarm();
+  await run.advance(2_000);
+  assert(run.requests.length === 1, target + " disconnect must cancel pending retry and prevent periodic activity");
+  tab.url = "about:blank";
+  run.save(replacement);
+  await run.advance(200);
+  assert(run.requests.length === 1 && run.state.lastStatus === "configured", target + " new pair must not inherit a stop");
+  tab.url = "https://new-pair.test/";
+  run.update({ url: tab.url });
+  await run.advance(200);
+  const latest = run.requests.at(-1)!;
+  assert(latest.url === "http://127.0.0.1:23456/web-activity" && latest.headers?.Authorization === "Bearer replacement"
+    && JSON.parse(latest.body!).url === tab.url, target + " replacement must use only the new pair and current page");
+
+  // The stored pair may change before its event, or while reading a response.
+  for (const notify of [false, true]) {
+    const held = await runTarget(target, { ...regularTab }, { body: { ok: true, changed: true } }, { skipInitialSend: true });
+    const gate = Promise.withResolvers<void>();
+    held.holdRequest(() => {}, gate.promise);
+    await held.advance(200);
+    assert(held.requests.length === 1, "must have a request in flight before replacing settings");
+    if (notify) held.save(disconnected);
+    else Object.assign(held.state, replacement);
+    if (notify) assert(held.requests[0].signal?.aborted, target + " must abort an in-flight request on disconnect");
+    gate.resolve();
+    await vm.runInContext("syncPromise", held.context);
+    assert(held.state.lastStatus === (notify ? "needs-config" : "configured") && held.state.webActivityPublished === false,
+      target + " late response must not replace status or pending state");
+  }
+
+  const offline: ResponseCase = {};
+  const revoked = await runTarget(target, { ...regularTab }, offline, { allowTechnicalData: false });
+  offline.networkError = true;
+  revoked.focus(false);
+  await revoked.advance(200);
+  assert(revoked.requests.length === 2 && JSON.parse(revoked.requests[1].body!).url === "about:blank"
+    && revoked.state.webActivityPublished === true, target + " failed stop must stay pending");
+  const resumed = await runTarget(target, { ...regularTab }, {}, {
+    storage: revoked.state, allowTechnicalData: false, focused: false, skipInitialSend: true,
+  });
+  resumed.alarm();
+  await resumed.advance(200);
+  resumed.alarm();
+  await resumed.advance(200);
+  const stop = parsePayload(resumed.requests);
+  assert(stop.url === "about:blank" && resumed.state.webActivityPublished === false, target + " must retry a failed stop exactly once after restart");
+  if (target === "firefox") assert(Object.keys(stop).length === 3, "Firefox stop after restart must still respect consent");
+
+  const hang: ResponseCase = { hangBody: true };
+  const waiting = await runTarget(target, { ...regularTab }, hang, { skipInitialSend: true });
+  await waiting.advance(200 + 4_999);
+  assert(waiting.state.lastStatus === "connecting", target + " must not prematurely timeout the body");
+  await waiting.advance(1);
+  assert(waiting.requests[0].signal?.aborted && waiting.state.lastErrorCode === "request-failed", target + " must abort a hanging body at 5 s");
+  waiting.alarm();
+  await waiting.advance(200);
+  hang.hangBody = false;
+  waiting.activate();
+  assert(waiting.requests[1].signal?.aborted, target + " navigation must immediately cancel body reads");
+  await waiting.advance(200);
+  assert(String(waiting.state.lastErrorCode) === "none" && waiting.requests.length === 3, target + " fresh observation must recover after abort");
+
+  const delayed = await runTarget(target, { ...regularTab }, { hangFavicon: true }, { skipInitialSend: true });
+  if (target === "firefox") delayed.setPermissions(() => new Promise(() => {}));
+  await delayed.advance(200 + 1_999);
+  assert(!delayed.requests.length, target + " must allow time for a normal lookup");
+  await delayed.advance(1);
+  const fallback = parsePayload(delayed.requests);
+  if (target === "firefox") assert(!("browserClientId" in fallback), "a timed out permission query must not grant consent");
+
+  for (const stopFails of [false, true]) {
+    const errors: ResponseCase = { ok: false, status: 401 };
+    const page = { ...regularTab };
+    const failed = await runTarget(target, page, errors);
+    assert(failed.state.lastErrorCode === "invalid-token", "expected initial authentication failure");
+    page.url = "about:blank";
+    errors.ok = !stopFails;
+    errors.status = stopFails ? 401 : 200;
+    failed.update({ url: page.url });
+    await failed.advance(200);
+    failed.save({ language: "es" });
+    await failed.advance(1_000);
+    assert(failed.requests.length === 2 && failed.state.lastErrorCode === "invalid-token" && failed.state.lastStatus === "disconnected",
+      target + " stop or locale change must not erase the last page error");
+    errors.ok = true; errors.status = 200;
+    page.url = regularTab.url;
+    failed.update({ url: page.url });
+    await failed.advance(200);
+    assert(String(failed.state.lastErrorCode) === "none", target + " successful page must clear the previous error");
+  }
+  const legacy = await runTarget(target, { ...regularTab, url: "about:blank" }, {}, {
+    storage: { lastStatus: "error", lastMessage: "Invalid token" },
+  });
+  assert(legacy.state.lastErrorCode === "invalid-token" && !("lastMessage" in legacy.state), target + " real worker must migrate legacy errors before applying defaults");
+}
+
+{
+  const tab = { ...regularTab };
+  const run = await runTarget("firefox", tab);
+  run.revoke();
+  tab.url = "about:blank";
+  run.activate();
+  await run.advance(200);
+  assert(Object.keys(JSON.parse(run.requests[1].body!)).length === 3, "revocation must remove technical fields even for a stop");
+  run.setPermissions(async () => { throw new Error("permission unavailable"); });
+  tab.url = regularTab.url;
+  run.activate();
+  await run.advance(200);
+  assert(!("browserKind" in JSON.parse(run.requests[2].body!)), "failed permission read must not grant consent");
+  const delayed = Promise.withResolvers<{ data_collection: string[] }>();
+  run.setPermissions(() => delayed.promise);
+  run.activate();
+  await run.advance(200);
+  tab.id++; tab.url = "https://newer.test/";
+  run.setPermissions(async () => ({ data_collection: [] }));
+  run.activate();
+  await run.advance(200);
+  delayed.resolve({ data_collection: ["technicalAndInteraction"] });
+  await run.advance(2_000);
+  assert(run.requests.length === 4 && JSON.parse(run.requests[3].body!).url === tab.url
+    && !("browserKind" in JSON.parse(run.requests[3].body!)), "stale permissions cannot authorize or delay the new page");
+}
+console.log("Pairing, stale responses, timeout, restart, consent and connection-error regressions passed.");
+
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function loadSharedPage(target: Target, run: Awaited<ReturnType<typeof runTarget>>, page: "options" | "popup") {
+  const root = join(REPO_ROOT, "src", target);
+  const dom = new JSDOM(await readFile(join(root, page + ".html"), "utf8"), {
+    runScripts: "outside-only", pretendToBeVisual: true, url: "https://extension.invalid/" + page + ".html",
+  });
+  Object.defineProperty(dom.window, target === "firefox" ? "browser" : "chrome", { value: run.uiApi });
+  Object.defineProperty(dom.window.navigator, "locks", { value: run.locks });
+  Object.assign(dom.window, { setTimeout: run.setTimeout, clearTimeout: run.clearTimeout });
+  for (const script of ["background-status.js", "generated/messages.js", "platform.js", "i18n.js", page + ".js"]) {
+    dom.window.eval(await readFile(join(root, script), "utf8"));
+  }
+  await flush();
+  return dom.window;
+}
+
+function editField(options: JSDOM["window"], id: string, value: string) {
+  const input = options.document.querySelector<HTMLInputElement>(id)!;
+  input.focus();
+  input.value = value;
+  input.dispatchEvent(new options.Event("input", { bubbles: true }));
+}
+
+async function checkPairingRoundTrip(target: Target, cleared: "#port" | "#token") {
+  const first = { port: "14567", token: "fixture-a" };
+  const second = { port: "25678", token: "fixture-b" };
+  const calls: { at: number; receiver: string; paired: boolean; kind: string }[] = [];
+  const tab = { ...regularTab };
+  const run = await runTarget(target, tab, {
+    route(request) {
+      const receiver = request.url === `http://127.0.0.1:${first.port}/web-activity` ? "A"
+        : request.url === `http://127.0.0.1:${second.port}/web-activity` ? "B" : "unexpected";
+      const expected = receiver === "A" ? first : second;
+      const paired = request.headers?.Authorization === `Bearer ${expected.token}`;
+      const kind = JSON.parse(request.body!).url === "about:blank" ? "stop" : "page";
+      calls.push({ at: request.at, receiver, paired, kind });
+      // A rejects its formerly saved credential. B records only its own pair.
+      return receiver === "B" && paired ? { body: { ok: true, changed: true } } : { ok: false, status: 401 };
+    },
+  }, { storage: first, skipInitialSend: true });
+
+  await run.advance(200);
+  const options = await loadSharedPage(target, run, "options");
+  const popup = await loadSharedPage(target, run, "popup");
+  try {
+    const field = (id: string) => options.document.querySelector<HTMLInputElement>(id)!;
+    const edit = (id: string, value: string) => editField(options, id, value);
+    const status = () => options.document.querySelector("#status")!.textContent;
+    const badge = () => popup.document.querySelector("#status-badge")!.textContent;
+    const pendingStop = () => run.state.webActivityPublished === true;
+    const send = popup.document.querySelector<HTMLButtonElement>("#send-tab")!;
+    const form = options.document.querySelector<HTMLFormElement>("#options-form")!;
+    const zh = localeRegistry["zh-CN"].ui;
+    const es = localeRegistry.es.ui;
+    const checkCalls = (expected: string) => {
+      assert(calls.every((call) => call.paired) && calls.map((call) => call.receiver + ":" + call.kind).join(" ") === expected,
+        target + " unexpected pairing sequence " + JSON.stringify(calls));
+    };
+
+    checkCalls("A:page");
+    assert(status() === zh["error.invalidToken"] && badge() === zh["status.error"], target + " must surface the 401");
+    tab.url = target === "firefox" ? "moz-extension://fixture/options.html" : "chrome-extension://fixture/options.html";
+    run.activate();
+    await run.advance(200);
+    checkCalls("A:page A:stop");
+    assert(status() === zh["error.invalidToken"] && pendingStop(), target + " failed stop must retain error and pending state");
+
+    edit("#port", second.port);
+    const optionsUrl = tab.url;
+    tab.url = regularTab.url;
+    run.activate();
+    run.alarm();
+    await run.advance(350);
+    assert(options.document.activeElement === field("#port") && field("#port").value === second.port,
+      target + " a background status change must not overwrite the focused draft");
+    edit("#token", second.token);
+    tab.url = optionsUrl;
+    run.activate();
+    await run.advance(200);
+    const beforeSave = "A:page A:stop A:page A:stop";
+    checkCalls(beforeSave);
+    options.document.querySelector<HTMLButtonElement>("#language-button")!.click();
+    options.document.querySelector<HTMLButtonElement>('[data-language-option="es"]')!.click();
+    await flush();
+    await run.advance(350);
+    checkCalls(beforeSave);
+    assert(status() === es["error.invalidToken"] && popup.document.documentElement.lang === "es", target + " language must refresh both pages without a POST");
+    assert(field("#port").value === second.port && field("#token").value === second.token
+      && run.state.port === first.port && run.state.token === first.token, target + " status and language must not mix draft with saved settings");
+
+    form.requestSubmit();
+    await flush();
+    run.alarm();
+    await run.advance(1_000);
+    checkCalls(beforeSave);
+    assert(status() === es["status.configured"] && !pendingStop(), target + " B must not receive a stop owned by A");
+    tab.url = "https://saved.test/";
+    run.activate();
+    await run.advance(200);
+    checkCalls(beforeSave + " B:page");
+    assert(status() === es["status.synced"] && badge() === es["status.synced"] && !send.disabled, target + " B must recover both views");
+    send.click();
+    await flush();
+    const delivered = beforeSave + " B:page B:page";
+    checkCalls(delivered);
+    assert(run.messages.join() === "patina-send-active-tab", target + " popup must call the actual worker");
+
+    edit(cleared, "");
+    if (cleared === "#port") form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    else form.requestSubmit();
+    await flush();
+    run.activate();
+    run.alarm();
+    await run.advance(30_000);
+    send.click();
+    await flush();
+    assert(run.messages.at(-1) === "open-options" && status() === es["status.needsConfig"], target + " disconnected popup must offer setup");
+    // Even a message from a still-open old popup cannot use the removed credentials.
+    await run.uiApi.runtime.sendMessage({ type: "patina-send-active-tab" }, () => {});
+    await vm.runInContext("syncPromise", run.context);
+    checkCalls(delivered);
+    assert(run.state.port === "" && run.state.token === "" && !pendingStop(), target + " must persist a complete disconnect");
+    const restarted = await runTarget(target, { ...regularTab }, {}, { storage: run.state, skipInitialSend: true });
+    await restarted.advance(200);
+    restarted.activate();
+    restarted.alarm();
+    await restarted.advance(30_000);
+    await restarted.uiApi.runtime.sendMessage({ type: "patina-send-active-tab" }, () => {});
+    await vm.runInContext("syncPromise", restarted.context);
+    assert(restarted.requests.length === 0, target + " must stay disconnected across restart after clearing " + cleared);
+  } finally {
+    popup.close();
+    options.close();
+  }
+}
+
+async function checkPairingWriteRace(target: Target, phase: "connecting" | "synced") {
+  const label = target + "/" + phase;
+  const tab = { ...regularTab };
+  const run = await runTarget(target, tab, { body: { ok: true, changed: true } }, { skipInitialSend: true });
+  const options = await loadSharedPage(target, run, "options");
+  const local = run.uiApi.storage.local;
+  const set = local.set;
+  const gate = Promise.withResolvers<void>();
+  let blocked = false;
+  // Suspend a write that has already passed the worker's pairing check.
+  local.set = async (values) => {
+    if (!blocked && values.lastStatus === phase) {
+      blocked = true;
+      await gate.promise;
+    }
+    await set(values);
+  };
+  try {
+    await run.advance(200);
+    assert(blocked, label + " must reach the worker write");
+    tab.url = target === "firefox" ? "moz-extension://fixture/options.html" : "chrome-extension://fixture/options.html";
+    run.activate();
+    editField(options, "#token", "fixture-b");
+    editField(options, "#port", "25678");
+    options.document.querySelector<HTMLFormElement>("#options-form")!.requestSubmit();
+    await flush();
+    const savedWhileBlocked = run.state.port === "25678";
+    gate.resolve();
+    await flush();
+    await run.advance(200);
+    run.alarm();
+    await run.advance(200);
+    const expectedRequests = phase === "connecting" ? 0 : 1;
+    assert(run.requests.length === expectedRequests && run.requests.every((request) =>
+      request.url === "http://127.0.0.1:12345/web-activity" && JSON.parse(request.body!).url === regularTab.url),
+      label + " must not transfer a pending stop to the new pair");
+    assert(run.state.lastStatus === "configured" && run.state.webActivityPublished === false
+      && options.document.querySelector("#status")!.textContent === localeRegistry["zh-CN"].ui["status.configured"],
+      label + " must not let a delayed worker write replace the new status");
+    assert(!savedWhileBlocked && run.state.port === "25678" && run.state.token === "fixture-b",
+      label + " must serialize the new pair behind the earlier status write");
+  } finally {
+    gate.resolve();
+    options.close();
+  }
+}
+
+for (const target of ["chromium", "firefox"] as const) {
+  await checkPairingRoundTrip(target, "#port");
+  await checkPairingRoundTrip(target, "#token");
+  await checkPairingWriteRace(target, "connecting");
+  await checkPairingWriteRace(target, "synced");
+}
+console.log("Generated options, popup and background shared-storage round trips and write races passed.");
