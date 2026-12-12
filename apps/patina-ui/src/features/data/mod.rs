@@ -80,6 +80,13 @@ pub(crate) struct DataPage {
 impl EventEmitter<OpenHistoryDay> for DataPage {}
 
 impl DataPage {
+    pub(crate) fn can_background_install(&self) -> bool {
+        self.quick_edit.is_none()
+            && self.detail.is_none()
+            && self.range_picker.is_none()
+            && self.titles.rules.can_background_install()
+    }
+
     fn displayed_view(&self) -> DataView {
         self.presented
             .unwrap_or(self.client.navigation.get().data_view)

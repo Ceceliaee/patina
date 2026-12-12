@@ -144,6 +144,10 @@ pub(super) struct StorageCard {
     schedule_poll: Option<Task<()>>,
 }
 impl StorageCard {
+    pub(super) fn can_background_install(&self) -> bool {
+        matches!(self.view, View::Home) && !self.busy && self.confirmation.is_none()
+    }
+
     pub(super) fn new(client: Rc<Client>, win: &mut Window, cx: &mut Context<Self>) -> Self {
         let retention = cx.new(|_| {
             SliderState::new()

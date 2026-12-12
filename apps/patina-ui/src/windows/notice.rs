@@ -21,6 +21,10 @@ pub(crate) struct ToolNotice {
 }
 
 impl ToolNotice {
+    pub(super) fn is_presented(&self) -> bool {
+        self.item.is_some() || self.error.is_some() || self.busy
+    }
+
     pub fn open(client: Rc<Client>, cx: &mut App) -> Result<(AnyWindowHandle, WeakEntity<Self>)> {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

@@ -84,6 +84,10 @@ impl PressedToday {
 }
 
 impl Today {
+    pub(crate) fn can_background_install(&self) -> bool {
+        !self.writing && self.popup.is_none()
+    }
+
     pub(crate) fn prepare_on_press(
         client: Rc<crate::client::Client>,
         snapshot: Option<&TodaySnapshot>,

@@ -35,6 +35,10 @@ pub(super) struct RuleControls {
 }
 
 impl RuleControls {
+    pub(super) fn can_background_install(&self) -> bool {
+        self.screen.is_none() && !self.saving
+    }
+
     pub(super) fn block_failed(&self) -> bool {
         self.failed && self.screen.is_none()
     }

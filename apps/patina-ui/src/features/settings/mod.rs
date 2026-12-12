@@ -69,6 +69,13 @@ pub(crate) struct Settings {
     services: ServiceFields,
 }
 impl Settings {
+    pub(crate) fn can_background_install(&self, cx: &App) -> bool {
+        !self.dirty()
+            && self.picker.is_none()
+            && !self.scale_pointer
+            && self.storage.read(cx).can_background_install()
+    }
+
     fn set_slider_draft(&mut self, state: &Entity<SliderState>, value: f32) {
         if let Some(p) = &mut self.draft {
             if state == &self.scale_slider {

@@ -337,6 +337,7 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         win.render_frame(cx);
         let input = page.read(cx).inputs["draft"].clone();
         input.update(cx, |input, cx| input.set_value("unfinished", win, cx));
+        assert!(!page.read(cx).can_background_install());
         win.click("tool-manager", cx);
     })
     .unwrap();

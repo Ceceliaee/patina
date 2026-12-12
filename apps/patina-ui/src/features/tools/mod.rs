@@ -95,6 +95,21 @@ pub(crate) struct Tools {
 }
 
 impl Tools {
+    pub(crate) fn can_background_install(&self) -> bool {
+        !self.busy
+            && self.settings.is_none()
+            && self.pending.is_none()
+            && self.inputs.is_empty()
+            && self.choices.is_empty()
+            && self.panel.picker.is_none()
+            && self.panel.target_picker.is_none()
+            && self
+                .controls
+                .as_deref()
+                .and_then(panel::layout)
+                .is_none_or(|page| page.dialog.is_none())
+    }
+
     pub fn new(
         client: Rc<Client>,
         target: Option<patina_activity_model::ToolTarget>,
