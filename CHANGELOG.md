@@ -26,6 +26,28 @@ App note en: TBD.
 
 ### Internal
 
+## [2.1.5] - 2026-12-12
+
+Release: Mini 可调整并记住窗口大小和透明度，网页同步新增对 ego lite 的支持。手动检查更新时可先查看更新说明，开启自动更新后切到后台会继续更新。修复了应用名过长导致整批分类修改无法保存、详情页切换日期时闪白的问题。
+App note: Mini 可调整并记住窗口大小和透明度，网页同步新增对 ego lite 的支持。手动检查更新时可先查看更新说明，开启自动更新后切到后台会继续更新。修复了应用名过长导致整批分类修改无法保存、详情页切换日期时闪白的问题。
+App note en: You can now resize Mini and adjust its transparency. Mini remembers both settings. Web Sync now supports ego lite. Manual update checks show the release notes first. If automatic updates are on, the update continues when Patina moves to the background. Long app names no longer block saving category changes, and switching dates in the details view no longer causes a white flash.
+
+### Added
+
+- 点击 Mini 标题栏图钉左侧的「Mini 外观」按钮，可调整窗口大小（50%–150%）和透明度（0%–60%）。文字和图标随窗口一起缩放。两项设置立即生效并自动保存。Refs [#87](https://github.com/Ceceliaee/patina/issues/87#issuecomment-6795598776)
+- 网页同步新增对 ego lite 浏览器的支持。Refs [#93](https://github.com/Ceceliaee/patina/issues/93)
+
+### Changed
+
+- 在「关于」页点击「检查更新」，发现新版本后可先在弹窗里查看更新说明，再决定是否下载或重启安装。开启自动更新后，即使点了「稍后」，Patina 切到后台也会继续更新。
+- 「分类」页保存失败时，页头会显示提示，筛选栏和应用列表保持原位。再次点击「保存」即可重新提交当前修改。只有读取数据失败时，页头才会显示「重试」按钮。
+
+### Fixed
+
+- 修复了自动识别的应用名过长导致整批分类修改无法保存的问题。现在可保留完整原名，直接更改分类。
+- 修复了在应用和网页详情页切换日期时的闪白问题。数据加载完成后，日期、时间轴和活动记录一起切换。
+- 修复了贴边的 Mini 在鼠标从未移入时无法自动收起的问题。未固定时，打开 Mini 后在窗口外移动鼠标或点击，Mini 就会自动收起。
+
 ## [2.1.4] - 2026-12-09
 
 Release: 「数据」新增时段筛选，「分类」新增五种网页排序方式。已分类网站的浏览用时现在计入网站分类。修复了迷你窗持续记录时指示条不变色的问题。
