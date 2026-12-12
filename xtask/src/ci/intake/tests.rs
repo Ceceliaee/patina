@@ -106,6 +106,117 @@ fn docs_only_and_governance_evidence_match_actual_file_types() {
     }
 }
 #[test]
+fn web_sync_validation_cannot_replace_desktop_or_documentation_checks() {
+    let npm = "npm --prefix extensions/web-sync run check";
+    let web = "extensions/web-sync/src/firefox/background.js";
+    let desktop = "apps/patina/src/main.rs";
+    let protocol = "docs/web-sync-protocol.md";
+    let code = BODY.replace("cargo xtask check", npm);
+    let docs = BODY.replace("cargo xtask check", "cargo xtask docs check");
+    let both = BODY.replace("## Screenshots", &format!("- [x] `{npm}`\n## Screenshots"));
+    assert!(!body_fails(&code, &[change(web)]));
+    assert!(!body_fails(
+        &code.replace(npm, "npm run check"),
+        &[change(web)]
+    ));
+    for invalid in [BODY, &docs, &code.replace(npm, "npm run check -- --help")] {
+        assert!(body_fails(invalid, &[change(web)]));
+    }
+    assert!(body_fails(&code, &[change(desktop)]));
+    assert!(body_fails(&code, &[change(web), change(desktop)]));
+    assert!(body_fails(BODY, &[change(web), change(desktop)]));
+    assert!(!body_fails(&both, &[change(web), change(desktop)]));
+    assert!(body_fails(&code, &[change(web), change(protocol)]));
+    let guidance = "extensions/web-sync/AGENTS.md";
+    assert!(body_fails(&code, &[change(web), change(guidance)]));
+    assert!(body_fails(
+        &both.replace("cargo xtask check", "cargo xtask docs check"),
+        &[change(web), change(guidance)]
+    ));
+    assert!(!body_fails(&both, &[change(web), change(guidance)]));
+    assert!(!body_fails(
+        &both.replace("cargo xtask check", "cargo xtask docs check"),
+        &[change(web), change(protocol)]
+    ));
+    assert!(!body_fails(
+        &docs,
+        &[change("extensions/web-sync/PRIVACY.md")]
+    ));
+    assert!(body_fails(
+        &docs,
+        &[change("extensions/web-sync/AGENTS.md")]
+    ));
+    assert!(body_fails(
+        &docs,
+        &[change("extensions/web-sync/scripts/fake.md")]
+    ));
+    for path in [
+        "extensions/web-sync/src/shared/ui/options.html",
+        "extensions/web-sync/src/chromium/popup.js",
+    ] {
+        let ui = code.replace(
+            "cargo test -p patina-ui",
+            "Browser test: tab through the popup",
+        );
+        assert!(!body_fails(&ui, &[change(path)]));
+        assert!(body_fails(
+            &ui.replace("[x] Screenshots", "[ ] Screenshots"),
+            &[change(path)]
+        ));
+    }
+}
+
+#[test]
+fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
+    let check = |path: &str| {
+        let mut errors = vec![];
+        rules(
+            &[Change {
+                status: b'A',
+                ..change(path)
+            }],
+            &mut errors,
+        );
+        errors
+    };
+    for path in [
+        "extensions/web-sync/locales/en-US/ui.ts",
+        "extensions/web-sync/src/chromium/icons/icon-48.png",
+        "extensions/web-sync/store-assets/source/screenshot-options-en-dark-960x600.png",
+        "extensions/web-sync/store-assets/firefox-amo/screenshots/01-options-ready-en-US-1280x800.png",
+        "extensions/web-sync/store-assets/edge-add-ons/extension-logo-300.png",
+    ] {
+        assert!(check(path).is_empty(), "{path}");
+    }
+    for path in [
+        "extensions/web-sync/src/chromium/code.ts",
+        "extensions/web-sync/locales/style.css",
+        "extensions/web-sync/locales/ui.tsx",
+        "extensions/web-sync-copy/locales/a.ts",
+        "extensions/web-sync/src/firefox/icons/review.png",
+        "extensions/web-sync/store-assets/source/before-1280x800.png",
+        "extensions/web-sync/store-assets/evidence.png",
+        "extensions/web-sync/store-assets/firefox-amo/screenshots/01-test-1280x800.gif",
+        "extensions/other/src/chromium/icons/icon-48.png",
+    ] {
+        assert!(!check(path).is_empty(), "{path}");
+    }
+    for path in [
+        ".github/workflows/web-sync-release.yml",
+        "extensions/web-sync/package.json",
+        "extensions/web-sync/package-lock.json",
+        "extensions/web-sync/.node-version",
+        "extensions/web-sync/.npmrc",
+        "extensions/web-sync/scripts/check-release-workflow.ts",
+    ] {
+        assert_eq!(
+            check(path),
+            [format!("quality-gate-modified: {path} is maintainer-owned")]
+        );
+    }
+}
+
+#[test]
 fn metadata_keeps_unusual_paths_and_fails_closed_on_malformed_counts() {
     let files = git::metadata(
         b"A\0docs/a\t.md\0M\0img\n.bin\0",

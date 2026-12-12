@@ -9,6 +9,8 @@ use super::Result;
 use regex::Regex;
 use std::{collections::BTreeSet, env, path::Path};
 
+const WEB_SYNC: &str = "extensions/web-sync/";
+
 #[derive(Debug, Default)]
 struct Change {
     path: String,
@@ -48,6 +50,21 @@ fn ui(path: &str) -> bool {
         || path.starts_with("crates/quietpro/src/"))
         && !risk::test_path(path)
 }
+fn web_sync_ui(path: &str) -> bool {
+    let Some((browser, file)) = path
+        .strip_prefix(WEB_SYNC)
+        .and_then(|p| p.strip_prefix("src/"))
+        .and_then(|p| p.split_once('/'))
+    else {
+        return false;
+    };
+    (browser == "shared" && file.starts_with("ui/"))
+        || (matches!(browser, "chromium" | "firefox")
+            && matches!(
+                file,
+                "options.html" | "options.js" | "popup.html" | "popup.js"
+            ))
+}
 fn owner(p: &str) -> Option<String> {
     let (kind, rest) = p.split_once('/')?;
     if !matches!(kind, "apps" | "crates") {
@@ -61,8 +78,25 @@ fn governance(p: &str) -> bool {
         || p.starts_with("xtask/")
         || p.starts_with(".cargo/")
         || p == "rust-toolchain.toml"
+        || p.strip_prefix(WEB_SYNC).is_some_and(|path| {
+            path.starts_with("scripts/")
+                || matches!(
+                    path,
+                    ".node-version"
+                        | ".npmrc"
+                        | "package.json"
+                        | "package-lock.json"
+                        | "npm-shrinkwrap.json"
+                )
+        })
 }
 fn rules(files: &[Change], errors: &mut Vec<String>) {
+    let web_asset = Regex::new(concat!(
+        r"^extensions/web-sync/(?:src/(?:chromium|firefox)/icons/icon-[0-9]+",
+        r"|store-assets/(?:chrome-web-store|firefox-amo|edge-add-ons)/",
+        r"(?:icon-[0-9]+|extension-(?:icon|logo)-[0-9]+|small-promo-tile|screenshots/[A-Za-z0-9_-]+-[0-9]+x[0-9]+)",
+        r"|store-assets/source/(?:unselected/)?[A-Za-z0-9_-]+-[0-9]+x[0-9]+)\.png$"
+    )).unwrap();
     let media=Regex::new(r"(?i)\.(?:png|apng|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|heif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpe?g)$").unwrap();
     let review=Regex::new(r"(?i)(?:^|[/_.-])(?:review|evidence|before|after|demo|screenshot|screen[-_]?recording)(?:$|[/_.-])").unwrap();
     let colored=Regex::new(r#"(?i)(?:\b(?:rgb|rgba|hsla?)\s*\(\s*(?:0x|\d)|["']#[0-9a-f]{3,8}\b|\.rounded\s*\(\s*px\s*\(\s*\d)"#).unwrap();
@@ -75,7 +109,10 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
         if f.status != b'D'
             && (p.starts_with("src/")
                 || p.starts_with("desktop/")
-                || p.ends_with(".ts")
+                || (p.ends_with(".ts")
+                    && !p.strip_prefix(WEB_SYNC).is_some_and(|path| {
+                        path.starts_with("locales/") || path.starts_with("scripts/")
+                    }))
                 || p.ends_with(".tsx")
                 || p.ends_with(".css"))
         {
@@ -83,10 +120,13 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
         }
         if f.status == b'A'
             && media.is_match(p)
-            && (review.is_match(p)
-                || !(p.starts_with("apps/patina/assets/")
-                    || p.starts_with("apps/patina-ui/assets/")
-                    || p.starts_with("crates/quietpro/assets/")))
+            && (review.is_match(
+                p.strip_prefix("extensions/web-sync/store-assets/source/screenshot-")
+                    .unwrap_or(p),
+            ) || !(p.starts_with("apps/patina/assets/")
+                || p.starts_with("apps/patina-ui/assets/")
+                || p.starts_with("crates/quietpro/assets/")
+                || web_asset.is_match(p)))
         {
             errors.push(format!(
                 "repository-review-media-added: attach {p} outside the repository"

@@ -81,6 +81,7 @@ Focused tests must match the changed risk area; unrelated tests do not satisfy t
 - [ ] `cargo test -p xtask docs::` for governed documentation paths or changes to governance or validation policy
 - [ ] `cargo xtask check tools` for repository tooling changes
 - [ ] `cargo xtask check` when required by the [validation scope](../docs/quality.md#验证范围)
+- [ ] `npm --prefix extensions/web-sync run check` for Web Sync extension code or assets. For mixed changes, also select the relevant desktop or documentation checks.
 - [ ] Named native Windows tests for window, process, desktop integration, or installer changes
 - [ ] Related performance benchmarks for affected read-model, SQLite-query, or navigation behavior (list actual commands below)
 - [ ] `cargo xtask release validate-changelog` for release, changelog, or updater changes

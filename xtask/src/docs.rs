@@ -20,17 +20,35 @@ fn top_document(file: &str) -> bool {
         .is_some_and(|name| !name.contains('/') && name.ends_with(".md"))
 }
 
+pub(crate) fn web_sync_document(file: &str) -> bool {
+    let Some(path) = file.strip_prefix("extensions/web-sync/") else {
+        return false;
+    };
+    matches!(
+        path,
+        "AGENTS.md"
+            | "README.md"
+            | "README.zh-CN.md"
+            | "CHANGELOG.md"
+            | "PRIVACY.md"
+            | "STORE_LISTING.md"
+            | "store-assets/README.md"
+    ) || path.starts_with("docs/") && path.ends_with(".md")
+}
+
 fn selected(file: &str, archives: bool) -> bool {
-    if archives {
-        return file.starts_with("docs/archive/");
+    if file.starts_with("docs/archive/") || file.starts_with("extensions/web-sync/docs/archive/") {
+        return archives;
     }
-    ENTRY.contains(&file)
-        || file == "CHANGELOG.md"
-        || file.starts_with("docs/") && !file.starts_with("docs/archive/")
-        || (file.starts_with("examples/")
-            || file.starts_with("plugins/")
-            || file.starts_with("vendor/gpui-platform/"))
-            && file.ends_with("/README.md")
+    !archives
+        && (ENTRY.contains(&file)
+            || file == "CHANGELOG.md"
+            || file.starts_with("docs/")
+            || web_sync_document(file)
+            || (file.starts_with("examples/")
+                || file.starts_with("plugins/")
+                || file.starts_with("vendor/gpui-platform/"))
+                && file.ends_with("/README.md"))
 }
 
 struct Markup {
@@ -193,15 +211,19 @@ impl Syntax {
             .collect();
         for tag in self.tags.find_iter(text) {
             for m in self.attributes.captures_iter(tag.as_str()) {
-                let raw = m.get(2).unwrap().as_str();
+                let value = m.get(2).unwrap();
+                let raw = value.as_str();
+                let mut offset = tag.start() + value.start();
                 if m[1].eq_ignore_ascii_case("srcset") && !raw.starts_with("data:") {
-                    out.extend(
-                        raw.split(',')
-                            .filter_map(|entry| entry.split_whitespace().next())
-                            .map(|s| (tag.start(), s)),
-                    );
+                    for entry in raw.split_inclusive(',') {
+                        let trimmed = entry.trim_start();
+                        if let Some(url) = trimmed.trim_end_matches(',').split_whitespace().next() {
+                            out.push((offset + entry.len() - trimmed.len(), url));
+                        }
+                        offset += entry.len();
+                    }
                 } else {
-                    out.push((tag.start(), raw));
+                    out.push((offset, raw));
                 }
             }
         }
@@ -250,7 +272,8 @@ fn validate(
         let source = fs::read_to_string(&path)?;
         let visible = markup(&source);
         let mut occurrences = HashMap::new();
-        let policy = ENTRY.contains(&file.as_str()) || top_document(file);
+        let local = file.strip_prefix("extensions/web-sync/").unwrap_or(file);
+        let policy = ENTRY.contains(&local) || top_document(local);
         if policy && grammar.prohibited.is_match(&source) {
             errors.push(format!("{file}: local plugin in repository policy"));
         }
@@ -451,6 +474,68 @@ mod tests {
         assert_eq!(decoded("a%20b").unwrap(), "a b");
         assert!(decoded("%fg").is_err());
     }
+    #[test]
+    fn web_sync_documents_keep_archives_and_dependencies_separate() {
+        for path in [
+            "AGENTS.md",
+            "README.md",
+            "README.zh-CN.md",
+            "CHANGELOG.md",
+            "PRIVACY.md",
+            "STORE_LISTING.md",
+            "store-assets/README.md",
+            "docs/development.md",
+            "docs/release.md",
+            "docs/reviewer-guide.md",
+            "docs/store-releases/0.2.1.md",
+        ] {
+            let file = format!("extensions/web-sync/{path}");
+            assert!(selected(&file, false), "{file}");
+            assert!(!selected(&file, true) && !top_document(&file), "{file}");
+        }
+        for file in [
+            "docs/archive/web-sync/history.md",
+            "extensions/web-sync/docs/archive/old.md",
+        ] {
+            assert!(selected(file, true) && !selected(file, false), "{file}");
+        }
+        for file in [
+            "extensions/web-sync/node_modules/example/README.md",
+            "extensions/web-sync/dist/README.md",
+            "extensions/web-sync-copy/README.md",
+        ] {
+            assert!(!selected(file, false), "{file}");
+        }
+    }
+
+    #[test]
+    fn web_sync_links_report_each_broken_target_at_its_source_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = "extensions/web-sync/README.md";
+        let files = BTreeSet::from([file.to_owned()]);
+        fs::create_dir_all(root.join("extensions/web-sync/store-assets")).unwrap();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::write(root.join("docs/web-sync-protocol.md"), "# Pairing").unwrap();
+        fs::write(root.join("extensions/web-sync/store-assets/a.png"), []).unwrap();
+        let source = "# Web Sync\n[protocol](../../docs/web-sync-protocol.md#pairing)\n[desktop](../../docs/)\n![preview](store-assets/a.png)\n<img srcset='store-assets/a.png 1x,\n store-assets/a.png 2x'>";
+        let check = |text: &str| {
+            fs::write(root.join(file), text).unwrap();
+            validate(root, &files, false, None)
+        };
+        check(source).unwrap();
+        for (old, new, diagnostic) in [
+            ("#pairing", "#gone", "2: missing fragment"),
+            ("../../docs/)", "../../gone/)", "3: missing target"),
+            ("a.png)", "gone.png)", "4: missing target"),
+            ("a.png 2x", "gone.png 2x", "6: missing target"),
+        ] {
+            let err = check(&source.replace(old, new)).unwrap_err().to_string();
+            assert!(err.contains(&format!("{file}:{diagnostic}")), "{err}");
+        }
+        check(source).unwrap();
+    }
+
     #[test]
     fn release_policy_keeps_the_version_in_the_workspace_manifest() {
         let dir = tempfile::tempdir().unwrap();

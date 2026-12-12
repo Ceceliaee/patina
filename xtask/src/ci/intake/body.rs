@@ -1,10 +1,11 @@
-use super::{Change, ui};
+use super::{Change, WEB_SYNC, ui, web_sync_ui};
 use regex::Regex;
 use std::collections::BTreeMap;
 use url::Url;
 
-const GOVERNANCE: [&str; 5] = [
+const GOVERNANCE: [&str; 6] = [
     "AGENTS.md",
+    "extensions/web-sync/AGENTS.md",
     "CONTRIBUTING.md",
     "docs/quality.md",
     "docs/documentation.md",
@@ -13,7 +14,7 @@ const GOVERNANCE: [&str; 5] = [
 fn is_documentation_path(path: &str) -> bool {
     GOVERNANCE.contains(&path)
         || matches!(path, "README.md" | "README.zh-CN.md" | "CHANGELOG.md")
-        || (path.starts_with("docs/")
+        || ((path.starts_with("docs/") || crate::docs::web_sync_document(path))
             && path.ends_with(".md")
             && path
                 .split('/')
@@ -81,6 +82,7 @@ fn test_command(s: &str, files: &[Change]) -> bool {
             ["check", "native"] => true,
             ["check", "tools"] => files.iter().all(|f| {
                 is_documentation_path(&f.path)
+                    || f.path.starts_with(WEB_SYNC)
                     || f.path.starts_with("xtask/")
                     || f.path.starts_with("locales/")
                     || f.path.starts_with("examples/")
@@ -169,13 +171,29 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
                 .map(|(cmd, _)| cmd)
         })
         .collect();
-    if !commands.contains(&"cargo xtask check") {
+    let document = |f: &Change| {
+        !f.binary && matches!(f.status, b'A' | b'D' | b'M') && is_documentation_path(&f.path)
+    };
+    let web = files
+        .iter()
+        .any(|f| f.path.starts_with(WEB_SYNC) && !document(f));
+    if web
+        && !commands.contains(&"npm --prefix extensions/web-sync run check")
+        && !commands.contains(&"npm run check")
+    {
+        errors.push(
+            "incomplete-pr-sections: confirm npm --prefix extensions/web-sync run check".into(),
+        );
+    }
+    let web_only = web
+        && files
+            .iter()
+            .all(|f| f.path.starts_with(WEB_SYNC) && !document(f));
+    if !web_only && !commands.contains(&"cargo xtask check") {
         let docs_only = !files.is_empty()
-            && files.iter().all(|f| {
-                !f.binary
-                    && matches!(f.status, b'A' | b'D' | b'M')
-                    && is_documentation_path(&f.path)
-            });
+            && files
+                .iter()
+                .all(|f| document(f) || (web && f.path.starts_with(WEB_SYNC)));
         if docs_only {
             if !commands.contains(&"cargo xtask docs check") {
                 errors.push("incomplete-pr-sections: confirm cargo xtask docs check".into())
@@ -198,7 +216,7 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
             errors.push("incomplete-pr-sections: confirm the focused test command".into())
         }
     }
-    if files.iter().any(|f| ui(&f.path)) {
+    if files.iter().any(|f| ui(&f.path) || web_sync_ui(&f.path)) {
         let section = get("ui review");
         let checked: Vec<_> = checked(section).collect();
         let repeat=field(section,"Repeatable test or existing owner test").is_some_and(|s|{
