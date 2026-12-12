@@ -1,4 +1,7 @@
 {
+  "miniWindow.appearance": "Mini appearance",
+  "miniWindow.size": "Window size",
+  "miniWindow.transparency": "Transparency",
   "miniWindow.today": "Today",
   "miniWindow.activity": "Activity",
   "miniWindow.tools": "Tools",

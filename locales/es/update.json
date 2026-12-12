@@ -1,6 +1,10 @@
 {
   "update.appUpdate": "Actualizaciones de la app",
   "update.automatic": "Actualizaciones automáticas",
+  "update.backgroundAvailableDetail": "Consulta las notas de la versión o descarga la actualización ahora. Patina la descargará e instalará cuando pase a segundo plano.",
+  "update.backgroundDownloadOnlyDetail": "Consulta las notas de la versión o descarga la actualización ahora. Patina descargará el paquete en segundo plano y podrás instalarlo cuando esté listo.",
+  "update.backgroundDownloadingDetail": "La actualización se está descargando. Cuando esté lista, reinicia para instalarla o deja Patina en segundo plano para que se instale automáticamente.",
+  "update.backgroundReadyDetail": "La actualización está lista. Reinicia para instalarla ahora o deja Patina en segundo plano para que se instale automáticamente.",
   "update.checkAgain": "Comprobar de nuevo",
   "update.checkErrorDetail": "No se pudo acceder al manifiesto de actualización. Puede que tu red no permita acceder a GitHub. Inténtalo más tarde o descarga manualmente.",
   "update.checkFailed": "No se pudieron comprobar las actualizaciones",

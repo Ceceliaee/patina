@@ -1,6 +1,10 @@
 {
   "update.appUpdate": "应用更新",
   "update.automatic": "自动更新",
+  "update.backgroundAvailableDetail": "你可以先查看更新说明。切到后台后，Patina 会自动下载并安装更新。",
+  "update.backgroundDownloadOnlyDetail": "你可以先查看更新说明。切到后台后，Patina 会自动下载安装包，下载完成后可手动安装。",
+  "update.backgroundDownloadingDetail": "正在下载更新包。下载完成后，你可以重启安装，也可以切到后台让 Patina 自动安装。",
+  "update.backgroundReadyDetail": "更新包已下载。你可以立即重启安装，也可以切到后台让 Patina 自动安装。",
   "update.checkAgain": "重新检查",
   "update.checkErrorDetail": "无法访问更新清单。当前网络可能无法连接 GitHub，可稍后重试或手动下载。",
   "update.checkFailed": "无法检查更新",

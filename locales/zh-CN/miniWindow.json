@@ -1,4 +1,7 @@
 {
+  "miniWindow.appearance": "Mini 外观",
+  "miniWindow.size": "窗口大小",
+  "miniWindow.transparency": "透明度",
   "miniWindow.today": "今日",
   "miniWindow.activity": "活动",
   "miniWindow.tools": "工具",

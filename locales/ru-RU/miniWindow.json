@@ -1,4 +1,7 @@
 {
+  "miniWindow.appearance": "Вид мини-окна",
+  "miniWindow.size": "Размер окна",
+  "miniWindow.transparency": "Прозрачность",
   "miniWindow.today": "Сегодня",
   "miniWindow.activity": "Активность",
   "miniWindow.tools": "Таймеры",

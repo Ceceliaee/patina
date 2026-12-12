@@ -1,6 +1,10 @@
 {
   "update.appUpdate": "App updates",
   "update.automatic": "Automatic updates",
+  "update.backgroundAvailableDetail": "Read the release notes or download now. Patina will download and install the update when you switch away.",
+  "update.backgroundDownloadOnlyDetail": "Read the release notes or download now. Patina will download the package in the background. You can install it when it is ready.",
+  "update.backgroundDownloadingDetail": "The update is downloading. When it is ready, restart to install it or switch away for automatic installation.",
+  "update.backgroundReadyDetail": "The update is ready. Restart now to install it or switch away for automatic installation.",
   "update.checkAgain": "Check again",
   "update.checkErrorDetail": "Could not access the update manifest. Your current network may not be able to reach GitHub. Try again later or download manually.",
   "update.checkFailed": "Could not check updates",

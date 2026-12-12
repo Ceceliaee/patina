@@ -1,4 +1,7 @@
 {
+  "miniWindow.appearance": "Aspecto de Mini",
+  "miniWindow.size": "Tamaño de ventana",
+  "miniWindow.transparency": "Transparencia",
   "miniWindow.today": "Hoy",
   "miniWindow.activity": "Actividad",
   "miniWindow.tools": "Herramientas",

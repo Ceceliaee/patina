@@ -425,6 +425,7 @@ pub fn mapping_web_links(locale: Locale) -> String { super::format_text(locale, 
 pub fn mapping_web_search_placeholder(locale: Locale) -> String { super::format_text(locale, "mapping.webSearchPlaceholder", &[]) }
 pub fn mapping_web_sort(locale: Locale) -> String { super::format_text(locale, "mapping.webSort", &[]) }
 pub fn mini_window_activity(locale: Locale) -> String { super::format_text(locale, "miniWindow.activity", &[]) }
+pub fn mini_window_appearance(locale: Locale) -> String { super::format_text(locale, "miniWindow.appearance", &[]) }
 pub fn mini_window_failed(locale: Locale) -> String { super::format_text(locale, "miniWindow.failed", &[]) }
 pub fn mini_window_hold(locale: Locale) -> String { super::format_text(locale, "miniWindow.hold", &[]) }
 pub fn mini_window_idle(locale: Locale) -> String { super::format_text(locale, "miniWindow.idle", &[]) }
@@ -433,9 +434,11 @@ pub fn mini_window_open(locale: Locale) -> String { super::format_text(locale, "
 pub fn mini_window_paused(locale: Locale) -> String { super::format_text(locale, "miniWindow.paused", &[]) }
 pub fn mini_window_previous_page(locale: Locale) -> String { super::format_text(locale, "miniWindow.previousPage", &[]) }
 pub fn mini_window_recent_hour(locale: Locale) -> String { super::format_text(locale, "miniWindow.recentHour", &[]) }
+pub fn mini_window_size(locale: Locale) -> String { super::format_text(locale, "miniWindow.size", &[]) }
 pub fn mini_window_sustained_tracking(locale: Locale) -> String { super::format_text(locale, "miniWindow.sustainedTracking", &[]) }
 pub fn mini_window_title(locale: Locale) -> String { super::format_text(locale, "miniWindow.title", &[]) }
 pub fn mini_window_tracking(locale: Locale) -> String { super::format_text(locale, "miniWindow.tracking", &[]) }
+pub fn mini_window_transparency(locale: Locale) -> String { super::format_text(locale, "miniWindow.transparency", &[]) }
 pub fn native_category_ai(locale: Locale) -> String { super::format_text(locale, "native.category.ai", &[]) }
 pub fn native_category_browser(locale: Locale) -> String { super::format_text(locale, "native.category.browser", &[]) }
 pub fn native_category_communication(locale: Locale) -> String { super::format_text(locale, "native.category.communication", &[]) }
@@ -715,6 +718,10 @@ pub fn tools_uninstall(locale: Locale) -> String { super::format_text(locale, "t
 pub fn tools_uninstall_deletes_data(locale: Locale) -> String { super::format_text(locale, "tools.uninstallDeletesData", &[]) }
 pub fn update_app_update(locale: Locale) -> String { super::format_text(locale, "update.appUpdate", &[]) }
 pub fn update_automatic(locale: Locale) -> String { super::format_text(locale, "update.automatic", &[]) }
+pub fn update_background_available_detail(locale: Locale) -> String { super::format_text(locale, "update.backgroundAvailableDetail", &[]) }
+pub fn update_background_download_only_detail(locale: Locale) -> String { super::format_text(locale, "update.backgroundDownloadOnlyDetail", &[]) }
+pub fn update_background_downloading_detail(locale: Locale) -> String { super::format_text(locale, "update.backgroundDownloadingDetail", &[]) }
+pub fn update_background_ready_detail(locale: Locale) -> String { super::format_text(locale, "update.backgroundReadyDetail", &[]) }
 pub fn update_check_again(locale: Locale) -> String { super::format_text(locale, "update.checkAgain", &[]) }
 pub fn update_check_error_detail(locale: Locale) -> String { super::format_text(locale, "update.checkErrorDetail", &[]) }
 pub fn update_check_failed(locale: Locale) -> String { super::format_text(locale, "update.checkFailed", &[]) }
