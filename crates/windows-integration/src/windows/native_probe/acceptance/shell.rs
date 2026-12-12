@@ -91,6 +91,24 @@ pub(super) fn verify_exception_context(executable: &std::path::Path) -> Result<(
 pub(super) fn verify_shell_lifetime(executable: &std::path::Path) -> Result<(), String> {
     const SETTINGS: &str =
         "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    // A fresh Windows session may initialize the package catalog on first use.
+    // Check that lookup in its own one-shot Shell process before timing the
+    // Icon owner's uncached calls. The owner still starts with an empty cache.
+    let started = Instant::now();
+    let first: Option<String> = Lane::default()
+        .call(
+            executable,
+            ProbeKind::Shell,
+            RequestBody::Shell {
+                app_user_model_id: SETTINGS.into(),
+                icon: true,
+            },
+            Duration::from_secs(10),
+        )
+        .map_err(|error| format!("initial Settings icon lookup: {error}"))?;
+    assert!(first.is_some(), "missing Settings icon on initial lookup");
+    println!("SHELL_INITIAL_LOOKUP_MS {}", started.elapsed().as_millis());
+
     let mut lane = Lane::default();
     let mut last_exit = None;
     let mut timings = Vec::new();
@@ -98,20 +116,22 @@ pub(super) fn verify_shell_lifetime(executable: &std::path::Path) -> Result<(), 
         let missing = index % 4 == 3;
         let icon = index % 4 != 2;
         let started = Instant::now();
-        let value: Option<String> = lane.call(
-            executable,
-            ProbeKind::Icon,
-            RequestBody::Test(TestAction::ShellUncached {
-                app_user_model_id: if missing {
-                    "Patina.Missing!Test"
-                } else {
-                    SETTINGS
-                }
-                .into(),
-                icon,
-            }),
-            CALL_BUDGET,
-        )?;
+        let value: Option<String> = lane
+            .call(
+                executable,
+                ProbeKind::Icon,
+                RequestBody::Test(TestAction::ShellUncached {
+                    app_user_model_id: if missing {
+                        "Patina.Missing!Test"
+                    } else {
+                        SETTINGS
+                    }
+                    .into(),
+                    icon,
+                }),
+                CALL_BUDGET,
+            )
+            .map_err(|error| format!("uncached Shell lookup {}: {error}", index + 1))?;
         timings.push(started.elapsed().as_millis());
         assert_eq!(value.is_some(), !missing);
         let shell = counters()[ProbeKind::Icon as usize]
