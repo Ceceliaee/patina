@@ -17,6 +17,24 @@
     statusSchemaVersion: STATUS_SCHEMA_VERSION,
   });
 
+  // The worker, popup and settings pages share the same extension origin.
+  // Serialize only storage transactions. Never hold the lock for a network response.
+  function withPairingLock(operation) {
+    return navigator.locks.request("patina-web-sync-pairing", operation);
+  }
+
+  function normalizePort(value) {
+    if (typeof value !== "string" && typeof value !== "number") return "";
+    const raw = String(value).trim();
+    if (!/^\d{1,5}$/.test(raw)) return "";
+    const port = Number(raw);
+    return port >= 1024 && port <= 65535 ? String(port) : "";
+  }
+
+  function normalizeToken(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+
   function safeParams(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     const httpStatus = Number(value.httpStatus);
@@ -116,6 +134,7 @@
   }
 
   globalThis.PatinaStatus = Object.freeze({
-    DEFAULT_STATUS_STATE, STATUS_SCHEMA_VERSION, classifyBridgeResponse, normalizeStoredState, statusPatch,
+    DEFAULT_STATUS_STATE, STATUS_SCHEMA_VERSION, classifyBridgeResponse, normalizePort, normalizeToken,
+    normalizeStoredState, statusPatch, withPairingLock,
   });
 })();
