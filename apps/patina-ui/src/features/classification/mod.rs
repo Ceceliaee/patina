@@ -24,6 +24,7 @@ use gpui_kit::{
     *,
 };
 use patina_activity_model::{ClassificationRules, text};
+use patina_desktop_protocol::RequestError;
 use quietpro::{ButtonSizeExt, ControlSize, Icon, text_button};
 use std::{collections::BTreeMap, rc::Rc};
 pub(crate) struct Classification {
@@ -76,7 +77,8 @@ pub(crate) struct Classification {
     filter: usize,
     filter_focus: [FocusHandle; 4],
     busy: bool,
-    error: bool,
+    load_failed: bool,
+    save_error: Option<RequestError>,
     deleting: Option<Card>,
     delete_failed: bool,
     delete_impact: Option<patina_activity_model::DeletionImpact>,
@@ -207,7 +209,8 @@ impl Classification {
             filter: 0,
             filter_focus: std::array::from_fn(|_| cx.focus_handle()),
             busy: false,
-            error: false,
+            load_failed: false,
+            save_error: None,
             deleting: None,
             delete_failed: false,
             delete_impact: None,
@@ -266,6 +269,14 @@ impl Classification {
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.has_unsaved_changes(cx) || (self.busy && !self.saved_reload)
     }
+    pub(crate) fn can_background_install(&self, cx: &App) -> bool {
+        !self.dirty(cx)
+            && self.editing_name.is_none()
+            && !self.category_manager
+            && self.color_picker.is_none()
+            && self.deleting.is_none()
+            && !self.adding_link
+    }
     pub(crate) fn saving(&self) -> bool {
         self.busy && !self.saved_reload
     }
@@ -278,6 +289,9 @@ impl Classification {
         self.category_edits.clear();
         self.editing_name = None;
         self.color_picker = None;
+        if self.save_error.take().is_some() {
+            self.reload(cx);
+        }
         cx.notify();
     }
     pub(crate) fn has_unsaved_changes(&self, cx: &App) -> bool {
@@ -328,7 +342,7 @@ impl Classification {
             })
     }
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        if self.saved_reload && self.error {
+        if self.saved_reload && self.load_failed && self.read.is_none() {
             self.reload(cx);
             return;
         }
@@ -351,14 +365,15 @@ impl Classification {
         cx.spawn(async move |view, cx| {
             let res = write.await;
             let _ = view.update(cx, |this, cx| {
-                this.error = res.is_err();
-                if res.is_ok() {
+                if let Err(error) = res {
+                    this.busy = false;
+                    this.save_error = Some(error);
+                } else {
+                    this.save_error = None;
                     this.preparing = None;
                     this.saved_reload = true;
                     this.reload(cx);
                     cx.emit(crate::windows::main::Saved { show_toast: true });
-                } else {
-                    this.busy = false;
                 }
                 cx.notify();
             });
@@ -436,10 +451,24 @@ impl Render for Classification {
         let dirty = self.dirty(cx);
         let can_apply = dirty && !self.busy;
         let actions = page_actions()
-            .when(
-                self.rules.is_some() && self.busy && !self.saved_reload && !self.error,
-                |row| row.child(save_status(tr("common.saving"), c)),
-            )
+            .when(self.load_failed || self.sorting(self.web).failed, |row| {
+                row.child(
+                    text_button("retry", tr("common.retry"), c, self.read.is_none())
+                        .control_size(ControlSize::Large)
+                        .on_click(cx.listener(|t, _, _, cx| {
+                            t.sorting_mut(t.web).failed = false;
+                            if t.load_failed {
+                                t.reload(cx);
+                            } else {
+                                t.prepare_panel(cx);
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(self.rules.is_some() && self.saving(), |row| {
+                row.child(save_status(tr("common.saving"), c))
+            })
             .child(
                 text_button("cancel", tr("common.cancel"), c, can_apply)
                     .control_size(ControlSize::Large)
@@ -476,22 +505,24 @@ impl Render for Classification {
         )
         .absolute()
         .inset_0();
-        let mut body = page(c)
-            .child(pointer_events)
-            .child(page_title_row(tr("mapping.title"), Icon::Shapes, c).child(actions));
-        if self.error || self.sorting(self.web).failed {
-            body = body.child(text_button("retry", tr("common.retry"), c, true).on_click(
-                cx.listener(|t, _, _, cx| {
-                    t.sorting_mut(t.web).failed = false;
-                    if t.error {
-                        t.reload(cx);
-                    } else {
-                        t.prepare_panel(cx);
-                    }
-                    cx.notify();
-                }),
-            ));
-        }
+        let title = page_title_row(tr("mapping.title"), Icon::Shapes, c)
+            .when_some(
+                self.save_error.as_ref().filter(|_| can_apply),
+                |row, error| {
+                    let message = tr(match error {
+                        RequestError::Conflict(_) => "settings.saveConflict",
+                        _ => "mapping.quickSaveFailed",
+                    });
+                    let status = save_status(message.clone(), c)
+                        .test_support()
+                        .max_w(relative(0.5))
+                        .min_w_0()
+                        .truncate();
+                    row.child(quietpro::with_text_tooltip(status, message, c))
+                },
+            )
+            .child(actions);
+        let mut body = page(c).child(pointer_events).child(title);
         if self.search_web != Some(self.web) {
             self.search_web = Some(self.web);
             let hint = tr(if self.web {

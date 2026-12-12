@@ -363,6 +363,7 @@ fn finished_title_ranges_refresh_only_after_changes(cx: &mut TestAppContext) {
                 vec![AppRule {
                     exe: "app0.exe".into(),
                     name: "Reader".into(),
+                    original_name: Some("Reader".into()),
                     category: "other".into(),
                     color: String::new(),
                     track: false,

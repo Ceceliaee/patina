@@ -196,6 +196,72 @@ fn detail_preferences_and_current_activity() -> Result<(), Error> {
 }
 
 #[tokio::test]
+async fn classification_saves_a_batch_with_a_long_recorded_app_name() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let pool = patina_activity::open_database(&root.path().join("patina.db")).await?;
+    let recorded_name = format!("Desktop Runtime {}", "🧭".repeat(40));
+    sqlx::query(
+        "INSERT INTO sessions(exe_name,app_name,start_time,end_time,duration) VALUES
+         ('editor.exe','Editor',1000,2000,1000),('runtime.exe',?,2000,3000,1000)",
+    )
+    .bind(&recorded_name)
+    .execute(&pool)
+    .await?;
+    let service = patina_activity::Classification::new(pool);
+    let mut rules = service.load_classification_rules().await?;
+    assert_eq!(rules.apps.len(), 2);
+    assert_eq!(rules.apps[1].name, recorded_name);
+    for app in &mut rules.apps {
+        app.category = "office".into();
+    }
+    service
+        .save_classification_rules(rules.apps, Some(rules.websites), vec![], vec![])
+        .await?;
+    let saved = service.load_classification_rules().await?;
+    assert_eq!(saved.apps.len(), 2);
+    for app in &saved.apps {
+        assert_eq!(app.category, "office");
+        let stored: serde_json::Value = serde_json::from_str(app.original.as_ref().unwrap())?;
+        assert!(stored.get("displayName").is_none());
+    }
+    assert_eq!(saved.apps[1].name, recorded_name);
+
+    let mut edits = saved.apps;
+    edits[0].category = "game".into();
+    edits[1].name = format!("{}x", "🧭".repeat(40));
+    assert!(service
+        .save_classification_rules(edits, None, vec![], vec![])
+        .await
+        .is_err());
+    let mut saved = service.load_classification_rules().await?;
+    assert_eq!(saved.apps[0].category, "office");
+    assert_eq!(saved.apps[1].name, recorded_name);
+
+    let mut runtime = saved.apps.pop().unwrap();
+    let alias = "🧭".repeat(40);
+    runtime.name.clone_from(&alias);
+    service
+        .save_classification_rules(vec![runtime], None, vec![], vec![])
+        .await?;
+    let mut runtime = service
+        .load_classification_rules()
+        .await?
+        .apps
+        .pop()
+        .unwrap();
+    assert_eq!(runtime.name, alias);
+    runtime.name.clear();
+    service
+        .save_classification_rules(vec![runtime], None, vec![], vec![])
+        .await?;
+    assert_eq!(
+        service.load_classification_rules().await?.apps[1].name,
+        recorded_name
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn classification_saves_and_unlinks_observed_helper_executables() -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let pool = patina_activity::open_database(&root.path().join("patina.db")).await?;

@@ -36,6 +36,7 @@ fn catalog() -> Reply {
     .map(|(exe, name, category)| AppRule {
         exe: exe.into(),
         name: name.into(),
+        original_name: Some(name.into()),
         category: category.into(),
         ..sample.clone()
     })

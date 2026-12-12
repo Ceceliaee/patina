@@ -110,14 +110,14 @@ pub(super) async fn load_classification_rules(
             serde_json::from_str(original.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
         let resolved_category = classification.resolve_session_category(&exe);
         let (name, color) = classification.app_appearance(&exe);
+        let name = name.unwrap_or(if fallback.is_empty() {
+            exe.trim_end_matches(".exe")
+        } else {
+            &fallback
+        });
         apps.push(AppRule {
-            name: name
-                .unwrap_or(if fallback.is_empty() {
-                    exe.trim_end_matches(".exe")
-                } else {
-                    &fallback
-                })
-                .to_owned(),
+            name: name.to_owned(),
+            original_name: Some(name.to_owned()),
             category: classification
                 .stored_app_category(raw["category"].as_str().unwrap_or(
                     if app_links.contains_key(&exe) {
@@ -189,9 +189,10 @@ pub(super) async fn save_classification_rules(
         });
     }
     for app in apps {
+        let rename = (app.original_name.as_deref() != Some(&app.name)).then(|| app.name.trim());
         if app.exe.is_empty()
             || app.exe == "activity:anonymous"
-            || app.name.trim().encode_utf16().count() > 80
+            || rename.is_some_and(|name| name.encode_utf16().count() > 80)
             || !labels.contains_key(&app.category)
         {
             return Err("invalid application change".into());
@@ -216,11 +217,14 @@ pub(super) async fn save_classification_rules(
         }
         let mut raw: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(old.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
-        for (field, v) in [
-            ("displayName", app.name.trim()),
-            ("category", &app.category),
-            ("color", &app.color),
-        ] {
+        let fields = [
+            ("category", app.category.as_str()),
+            ("color", app.color.as_str()),
+        ];
+        for (field, v) in fields
+            .into_iter()
+            .chain(rename.map(|name| ("displayName", name)))
+        {
             if v.is_empty() {
                 raw.remove(field);
             } else {

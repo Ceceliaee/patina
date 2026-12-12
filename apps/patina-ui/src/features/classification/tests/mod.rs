@@ -73,6 +73,7 @@ fn rules(web: bool) -> Reply {
         apps: vec![AppRule {
             exe: "Editor.EXE".into(),
             name: "Editor".into(),
+            original_name: Some("Editor".into()),
             category: "other".into(),
             color: String::new(),
             track: true,
@@ -294,7 +295,16 @@ fn saved_name_icon_and_category_stay_visible_until_the_complete_catalog_arrives(
     client.test_answer(save, Reply::Done);
     cx.run_until_parked();
     assert_eq!(state(cx, "Bravo"), original);
+    client.test_reject(read(), RequestError::Busy);
+    cx.run_until_parked();
+    assert_eq!(state(cx, "Bravo"), original);
+    cx.update_window(window, |_, win, _| {
+        assert_eq!(win.find("save").disabled(), Some(true));
+    })
+    .unwrap();
+    click_and_settle(cx, window, "retry");
     client.test_answer(read(), catalog("Bravo", true));
+    assert!(requests.try_recv().is_err());
     cx.run_until_parked();
     assert_eq!(state(cx, "Bravo"), original);
     client.test_answer(read_icons(), icons());
@@ -540,6 +550,73 @@ fn first_visit_reuses_only_fresh_rules_and_still_waits_for_icons(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn failed_save_keeps_the_list_and_retries_the_same_draft(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, window, "mapping.title");
+    let read = || request(&requests, |r| matches!(r, WindowRequest::Rules));
+    client.test_answer(read(), rules(false));
+    cx.run_until_parked();
+    client.test_answer(
+        request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
+        icons(),
+    );
+    cx.run_until_parked();
+    click_and_settle(cx, window, "title-policy");
+
+    let layout = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            ["save", "cancel", "manage-categories", "app:Editor.EXE"]
+                .map(|id| win.find(id).bounds())
+        })
+        .unwrap()
+    };
+    let original_layout = layout(cx);
+    for (error, message) in [
+        (RequestError::Busy, "mapping.quickSaveFailed"),
+        (
+            RequestError::Conflict("changed".into()),
+            "settings.saveConflict",
+        ),
+    ] {
+        click_and_settle(cx, window, "save");
+        let write = request(&requests, |r| {
+            matches!(r, WindowRequest::SaveRules(apps, ..)
+            if apps.len() == 1 && apps[0].exe == "Editor.EXE" && !apps[0].titles)
+        });
+        click_and_settle(cx, window, "save");
+        assert!(requests.try_recv().is_err());
+        client.test_reject(write, error);
+        cx.run_until_parked();
+        assert_eq!(layout(cx), original_layout);
+        cx.update_window(window, |_, win, _| {
+            assert!(win.try_find("retry").is_none());
+            assert_ne!(win.find("save").disabled(), Some(true));
+            let status = win.find("save-status");
+            assert!(status.bounds().right() <= win.find("cancel").bounds().left());
+            assert_eq!(
+                status.label(),
+                Some(patina_i18n::text(client.locale.get(), message).as_str())
+            );
+        })
+        .unwrap();
+        assert!(requests.try_recv().is_err());
+    }
+    click_and_settle(cx, window, "cancel");
+    client.test_answer(read(), rules(false));
+    cx.run_until_parked();
+    assert_eq!(layout(cx), original_layout);
+    cx.update_window(window, |_, win, _| {
+        assert!(win.try_find("save-status").is_none());
+        assert_eq!(win.find("save").disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn editing_during_navigation_preserves_the_card_until_save_succeeds(cx: &mut TestAppContext) {
     use patina_updater::{Request as UpdateRequest, Snapshot};
     cx.update(gpui_kit::init);
@@ -714,6 +791,7 @@ fn app_and_website_cards_fill_two_aligned_columns(cx: &mut TestAppContext) {
         .map(|name| AppRule {
             exe: format!("{name}.exe"),
             name: name.into(),
+            original_name: Some(name.into()),
             ..example.clone()
         })
         .into();
@@ -962,9 +1040,15 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
     click_and_settle(cx, window, "dashboard.title");
     click_and_settle(cx, window, "mapping.title");
     assert!(has(cx, "manage-categories"));
+    let tool_position = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, win, _| win.find("manage-categories").bounds())
+            .unwrap()
+    };
+    let before_refresh = tool_position(cx);
     client.test_reject(rules_read(), RequestError::Busy);
     cx.run_until_parked();
     assert!(has(cx, "manage-categories") && has(cx, "retry"));
+    assert_eq!(tool_position(cx), before_refresh);
     click_and_settle(cx, window, "retry");
     client.test_answer(rules_read(), rules(false));
     cx.run_until_parked();

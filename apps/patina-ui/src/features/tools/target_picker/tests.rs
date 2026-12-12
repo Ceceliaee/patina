@@ -61,6 +61,7 @@ fn filtered_reminder_targets_require_a_catalog_entry_and_stay_anchored(cx: &mut 
     let make_app = |name: &str, track| AppRule {
         exe: format!("{name}.exe"),
         name: name.into(),
+        original_name: Some(name.into()),
         category: "other".into(),
         color: String::new(),
         track,

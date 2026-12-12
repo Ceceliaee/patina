@@ -13,6 +13,8 @@ pub struct ClassificationUsage {
 pub struct AppRule {
     pub exe: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_name: Option<String>,
     pub category: String,
     pub color: String,
     pub track: bool,

@@ -49,7 +49,7 @@ impl PressedClassification {
         (self.started.elapsed() < FIRST_READ_AGE
             && self.version == version(client)
             && page.viewport_height == win.viewport_size().height
-            && !page.error)
+            && !page.load_failed)
             .then_some(self.view)
     }
 }
@@ -108,7 +108,7 @@ impl ClassificationCache {
 
 impl Classification {
     pub(crate) fn ready_to_present(&self) -> bool {
-        self.rules.is_some() || self.error
+        self.rules.is_some() || self.load_failed
     }
 
     pub(crate) fn take_cache(&mut self) -> ClassificationCache {
@@ -207,12 +207,11 @@ impl Classification {
                         this.cache.version = Some(stamp);
                         this.cache.rules = Some(Rc::new(rules));
                         this.web_sorting = Default::default();
-                        this.error = false;
+                        this.load_failed = false;
                         this.prepare_panel(cx);
                     }
                     Err(_) => {
-                        this.error = true;
-                        this.busy = this.saved_reload;
+                        this.load_failed = true;
                         cx.notify();
                     }
                 }
