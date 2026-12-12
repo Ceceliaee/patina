@@ -30,6 +30,9 @@ impl Mini {
             // new layout scale after that update so painting and hit testing see it too.
             native::configure_scale(window)?;
         }
+        if self.interaction.opening_input.is_some() {
+            self.pointer_inside = None;
+        }
         self.dock = Some((monitor, layout));
         self.clipped = None;
         cx.notify();

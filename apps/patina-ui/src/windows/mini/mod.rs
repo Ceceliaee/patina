@@ -8,7 +8,7 @@ mod interaction;
 mod native;
 use geometry::{CORNER_RADIUS, Layout, Monitor, initial_bounds};
 use gpui_kit::{prelude::*, *};
-use interaction::{INPUT_INTERVAL, Interaction, LEAVE_GRACE, motion_progress};
+use interaction::{INPUT_INTERVAL, Interaction, OpeningPath, motion_progress};
 use patina_activity_model::CurrentActivity;
 use patina_activity_model::views::mini::{Edge, MiniPreferences};
 use quietpro::{Icon, IconControl, Palette};
@@ -226,7 +226,7 @@ impl Mini {
         } else {
             next.expanded = false;
             next.require_leave = true;
-            next.leave_since = None;
+            next.leave_deadline = None;
         }
         self.apply(next, cx);
     }
@@ -274,6 +274,10 @@ impl Mini {
     }
 
     fn sync_pointer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, layout)) = &self.dock else {
+            return;
+        };
+        let panel = layout.panel;
         if self.drag.is_some() {
             return;
         }
@@ -294,26 +298,30 @@ impl Mini {
         next.protected = protected;
         next.observe_pointer(inside, Instant::now());
         let opening = next.opening_input;
-        let deadline = next.leave_since.map(|t| t + LEAVE_GRACE);
+        let deadline = next.leave_deadline;
         self.apply(next, cx);
         if opening.is_some() || deadline.is_some() {
             self.leave = Some(cx.spawn_in(window, async move |view, cx| {
-                if let Some(opened) = opening {
-                    // An explicit open outside Mini produces no mouse-leave event.
-                    // Wait for new input without redrawing or polling after entry.
+                let elapsed_deadline = if let Some(opened) = opening {
+                    let mut path = OpeningPath::new(opened);
                     loop {
                         cx.background_executor().timer(INPUT_INTERVAL).await;
-                        if native::input_sample().changed_since(opened) {
-                            break;
+                        if let Some(end) =
+                            path.observe(native::input_sample(), panel, Instant::now())
+                        {
+                            break end;
                         }
                     }
-                } else if let Some(deadline) = deadline {
+                } else {
+                    let Some(deadline) = deadline else { return };
                     cx.background_executor()
                         .timer(deadline.saturating_duration_since(Instant::now()))
                         .await;
-                }
+                    deadline
+                };
                 let _ = view.update_in(cx, |v, window, cx| {
                     v.interaction.opening_input = None;
+                    v.interaction.leave_deadline = Some(elapsed_deadline);
                     v.pointer_inside = None;
                     v.sync_pointer(window, cx)
                 });
