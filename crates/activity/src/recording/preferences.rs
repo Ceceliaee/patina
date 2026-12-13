@@ -48,6 +48,7 @@ async fn load_preferences_in_tx(
             .unwrap_or(default)
     };
     Ok(AppPreferences {
+        cli_enabled: false,
         web: crate::WebActivityBridgeSettings::from_storage_values(
             value("web_activity_port"),
             value("web_activity_enabled"),

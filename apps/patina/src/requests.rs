@@ -1,3 +1,4 @@
+mod cli;
 mod settings;
 
 use crate::{login::LoginEntry, tool_service::ToolService, tray::Tray};
@@ -39,6 +40,7 @@ impl BackgroundQueries {
 }
 
 pub(super) struct DesktopRequests {
+    pub cli: crate::cli::Service,
     pub queries: BackgroundQueries,
     pub classification: Classification,
     pub preferences: Preferences,
@@ -263,7 +265,9 @@ impl DesktopRequests {
                 Reply::Deletion(impact)
             }
             WindowRequest::Preferences => {
-                Reply::Preferences(prefs.preferences().await.map_err(activity_error)?)
+                let mut view = prefs.preferences().await.map_err(activity_error)?;
+                view.cli_enabled = self.cli.enabled();
+                Reply::Preferences(view)
             }
             WindowRequest::LoginStatus => Reply::Login(self.login.desktop_status()),
             WindowRequest::RepairLogin => {
@@ -279,7 +283,18 @@ impl DesktopRequests {
                 }
                 Reply::Login(self.login.desktop_status())
             }
-            WindowRequest::SavePreferences(old, next) => {
+            WindowRequest::SavePreferences(mut old, mut next) => {
+                let before = self.cli.enabled();
+                let changed = old.cli_enabled != next.cli_enabled;
+                if changed && before != old.cli_enabled {
+                    return Err(RequestError::Conflict("Reload CLI settings".into()));
+                }
+                if changed {
+                    self.cli.change(next.cli_enabled).map_err(|_| RequestError::Rejected(
+                        "Check patina.com and user PATH permissions, then retry CLI registration".into()))?;
+                }
+                old.cli_enabled = false;
+                next.cli_enabled = false;
                 let desired = settings::save(
                     self.tray.behavior.get(),
                     old.desktop,
@@ -298,7 +313,15 @@ impl DesktopRequests {
                     },
                     prefs.save_preferences(old, next),
                 )
-                .await?;
+                .await
+                .map_err(|error| {
+                    if changed && self.cli.change(before).is_err() {
+                        return RequestError::Rejected(
+                            "Restart Patina and re-save CLI settings to repair user PATH".into(),
+                        );
+                    }
+                    error
+                })?;
                 self.tray.behavior.set(desired);
                 Reply::Done
             }

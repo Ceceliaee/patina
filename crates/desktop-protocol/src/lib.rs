@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "26";
+pub const WIRE_VERSION: &str = "27";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -114,6 +114,7 @@ pub enum LoginStatus {
 
 #[derive(Serialize, Deserialize)]
 pub enum ToWindow {
+    ClassificationChanged,
     InspectBackgroundWindows,
     UpdateChanged(Box<patina_updater::Snapshot>),
     ToolChanged {

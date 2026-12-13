@@ -278,6 +278,13 @@ impl MainWindow {
             eprintln!("Request first main window frame: {error}");
         }
     }
+    pub(crate) fn classification_changed(&self, cx: &mut App) {
+        if let Page::Classification(view) = &self.page {
+            view.update(cx, |v, cx| v.external_change(cx));
+        } else {
+            self.refresh(cx);
+        }
+    }
     pub(crate) fn refresh(&self, cx: &mut App) {
         match &self.page {
             Page::Opening(_) => (),

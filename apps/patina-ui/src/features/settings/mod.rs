@@ -567,7 +567,17 @@ impl Render for Settings {
                 );
             }
             Some(Failure::Save) => {
-                shell = shell.child(label(tr("settings.saveFailed"))).child(
+                let cli_changed = self
+                    .saved
+                    .as_ref()
+                    .zip(self.draft.as_ref())
+                    .is_some_and(|(old, next)| old.cli_enabled != next.cli_enabled);
+                let message = if cli_changed {
+                    "settings.cliFailed"
+                } else {
+                    "settings.saveFailed"
+                };
+                shell = shell.child(label(tr(message))).child(
                     text_button("retry", tr("common.retry"), c, can_apply)
                         .on_click(cx.listener(|t, _, _, cx| t.save(cx))),
                 );

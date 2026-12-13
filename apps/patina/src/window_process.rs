@@ -25,7 +25,9 @@ use patina_desktop_protocol::{
     read_messages, writer,
 };
 
-enum Event {
+pub(super) enum Event {
+    Cli(crate::cli::Call),
+    ClassificationChanged,
     Action(Action),
     InspectUpdate,
     Message(u64, FromWindow),
@@ -194,6 +196,7 @@ pub(super) async fn serve(
     let tools = &requests.tools;
     let mut exit = ExitAction::Quit;
     let (events, inbox) = async_channel::unbounded();
+    requests.cli.start(events.clone());
     let schedule = |delay, event| {
         let events = events.clone();
         executor.spawn(async move {
@@ -241,6 +244,37 @@ pub(super) async fn serve(
             let mut background = None;
             let target = match event {
                 Event::Action(Action::Exit) => break,
+                Event::Cli(call) => {
+                    use patina_cli_protocol::{Error, Reply, Request};
+                    active.retain(|task| !task.is_finished());
+                    if !requests.cli.accepts(call.generation) || call.result.is_closed() {
+                        let _ = call.result.send(Reply::fail(Error::Unavailable));
+                    } else if active.len() >= patina_desktop_protocol::MAX_PENDING {
+                        let _ = call.result.send(Reply::fail(Error::Busy));
+                    } else if matches!(call.request, Request::Pause | Request::Resume) {
+                        let _ = call.result.send(requests.handle_cli(call.request).await);
+                    } else {
+                        let requests = Rc::clone(&requests);
+                        let notify =
+                            matches!(call.request, Request::Apply { .. }).then(|| events.clone());
+                        active.push(executor.spawn(async move {
+                            let reply = requests.handle_cli(call.request).await;
+                            if let Some(events) = notify
+                                && reply.data["changes_history"] == true
+                            {
+                                let _ = events.try_send(Event::ClassificationChanged);
+                            }
+                            let _ = call.result.send(reply);
+                        }));
+                    }
+                    None
+                }
+                Event::ClassificationChanged => {
+                    if let Some(w) = &worker {
+                        let _ = w.tx.send(ToWindow::ClassificationChanged);
+                    }
+                    None
+                }
                 Event::InspectUpdate => {
                     install_timer = None;
                     if foreground_belongs_to(worker.as_ref().map(|w| w.child.id())) {
@@ -398,7 +432,12 @@ pub(super) async fn serve(
                             }
                             let dispatch = Dispatch::for_request(&request);
                             if dispatch != Dispatch::Parallel {
-                                if dispatch == Dispatch::ReplaceDatabase {
+                                if matches!(dispatch, Dispatch::ReplaceDatabase | Dispatch::Install)
+                                    || matches!(
+                                        *request,
+                                        patina_desktop_protocol::WindowRequest::SavePreferences(..)
+                                    )
+                                {
                                     for task in active.drain(..) {
                                         task.await;
                                     }
@@ -550,6 +589,7 @@ pub(super) async fn serve(
         // A live UI writes its window placements before exiting.
         drop(worker);
         windows_open.store(false, Ordering::Release);
+        requests.cli.stop();
         for task in active {
             task.await;
         }

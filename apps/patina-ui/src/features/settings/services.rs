@@ -1,3 +1,5 @@
+mod skills;
+
 use super::*;
 use gpui_kit::base::input::{InputAccessibility, InputEvent, InputState};
 
@@ -93,6 +95,9 @@ pub(super) struct ServiceFields {
     guide_focus: FocusHandle,
     guide_title_focus: FocusHandle,
     guide_trigger: FocusHandle,
+    cli_guide: bool,
+    cli_trigger: FocusHandle,
+    skills: skills::SkillControls,
 }
 
 impl ServiceFields {
@@ -143,6 +148,9 @@ impl ServiceFields {
             guide_focus: cx.focus_handle(),
             guide_title_focus: cx.focus_handle(),
             guide_trigger: cx.focus_handle(),
+            cli_guide: false,
+            cli_trigger: cx.focus_handle(),
+            skills: skills::SkillControls::new(cx),
         }
     }
     pub(super) fn reset(
@@ -154,6 +162,7 @@ impl ServiceFields {
         self.invalid_port = false;
         self.revealed.fill(false);
         self.guide = false;
+        self.skills.reset();
         self.set_locale(p.locale, cx);
         for (field, value) in FIELDS.into_iter().zip([
             p.web.port.to_string(),
@@ -323,10 +332,13 @@ impl Settings {
                 tr("settings.servicesTitle"),
             ));
         let mut sections = div().flex().flex_col().gap(px(SECTION_GROUP_GAP));
-        for (web, enabled, title) in [
-            (true, p.web.enabled, "settings.webActivityTitle"),
-            (false, p.remote.enabled, "settings.remoteStatusBridgeTitle"),
+        for (enabled, title) in [
+            (p.web.enabled, "settings.webActivityTitle"),
+            (p.cli_enabled, "settings.cliTitle"),
+            (p.remote.enabled, "settings.remoteStatusBridgeTitle"),
         ] {
+            let web = title == "settings.webActivityTitle";
+            let cli = title == "settings.cliTitle";
             let view = cx.weak_entity();
             let switch = quietpro::switch_control(
                 title,
@@ -337,6 +349,12 @@ impl Settings {
                 move |on, _, win, cx| {
                     let _ = view.update(cx, |s, cx| {
                         let Some(p) = s.draft.as_mut() else { return };
+                        if cli {
+                            p.cli_enabled = on;
+                            s.services.skills.reset();
+                            cx.notify();
+                            return;
+                        }
                         let (field, empty) = if web {
                             p.web.enabled = on;
                             (WebToken, p.web.token.is_empty())
@@ -363,12 +381,26 @@ impl Settings {
                 .items_center()
                 .gap(px(8.))
                 .child(quietpro::group_heading(tr(title)).text_color(c.secondary));
-            if web && enabled {
+            if cli || (web && enabled) {
+                let trigger = if cli {
+                    &self.services.cli_trigger
+                } else {
+                    &self.services.guide_trigger
+                };
+                let badge = if cli {
+                    "cli-guide-badge"
+                } else {
+                    "sync-guide-badge"
+                };
                 header = header.child(
-                    gpui_kit::base::Button::new("sync-guide")
-                        .track_focus(&self.services.guide_trigger)
-                        .accessibility_label(tr("settings.webActivityHelpAction"))
-                        .group("sync-guide-badge")
+                    gpui_kit::base::Button::new(if cli { "cli-guide" } else { "sync-guide" })
+                        .track_focus(trigger)
+                        .accessibility_label(if cli {
+                            format!("{} {}", tr(title), tr("settings.webActivityHelpAction"))
+                        } else {
+                            tr("settings.webActivityHelpAction")
+                        })
+                        .group(badge)
                         .h(px(28.))
                         .flex_none()
                         .flex()
@@ -381,11 +413,17 @@ impl Settings {
                         .focus_visible(move |s| s.border_color(c.secondary))
                         .child(
                             quietpro::badge(tr("settings.webActivityHelpAction"), c)
-                                .id("sync-guide-badge-face")
-                                .group_hover("sync-guide-badge", move |s| s.bg(c.track))
-                                .group_active("sync-guide-badge", move |s| s.bg(c.track)),
+                                .id(if cli {
+                                    "cli-guide-badge-face"
+                                } else {
+                                    "sync-guide-badge-face"
+                                })
+                                .group_hover(badge, move |s| s.bg(c.track))
+                                .group_active(badge, move |s| s.bg(c.track)),
                         )
-                        .on_click(cx.listener(|s, _, win, cx| {
+                        .on_click(cx.listener(move |s, _, win, cx| {
+                            s.services.skills.reset();
+                            s.services.cli_guide = cli;
                             s.services.guide = true;
                             win.focus(&s.services.guide_title_focus, cx);
                             cx.notify();
@@ -397,7 +435,9 @@ impl Settings {
                 .flex_col()
                 .gap(px(SUBHEADING_GAP))
                 .child(header.child(div().flex_1()).child(switch));
-            if enabled {
+            if enabled && cli {
+                group = group.child(self.cli_skills_row(c, cx));
+            } else if enabled {
                 let left = self.service_field(if web { Port } else { Machine }, c, cx);
                 let right = self.service_field(if web { WebToken } else { RemoteToken }, c, cx);
                 let pair = if page_width >= px(680.) {
@@ -432,12 +472,23 @@ impl Settings {
 
     fn close_service_guide(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.services.guide = false;
-        win.focus(&self.services.guide_trigger, cx);
+        self.services.skills.reset();
+        win.focus(
+            if self.services.cli_guide {
+                &self.services.cli_trigger
+            } else {
+                &self.services.guide_trigger
+            },
+            cx,
+        );
         cx.notify();
     }
 
     fn service_guide_steps(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
         let tr = |k| text(self.client.locale.get(), k);
+        if self.services.cli_guide {
+            return self.cli_guide_steps(c, cx);
+        }
         let steps =
             patina_i18n::localized_data(self.client.locale.get(), "settings.webActivityHelpSteps")
                 .expect("validated web sync guide");
@@ -557,7 +608,16 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tr = |k| text(self.client.locale.get(), k);
-        let title = tr("settings.webActivityHelpTitle");
+        let title = tr(if self.services.cli_guide {
+            "settings.cliTitle"
+        } else {
+            "settings.webActivityHelpTitle"
+        });
+        let note = if self.services.cli_guide {
+            "settings.cliHelp"
+        } else {
+            "settings.webActivityHelpNote"
+        };
         let content = quietpro::dialog_surface(c, win.viewport_size())
             .id("web-sync-guide")
             .role(Role::Group)
@@ -606,15 +666,9 @@ impl Settings {
                             .flex_none()
                             .text_color(c.secondary)
                             .font_weight(FontWeight::NORMAL)
-                            .children(tr("settings.webActivityHelpNote").lines().enumerate().map(
-                                |(i, line)| {
-                                    label(line.to_owned()).text_size(px(if i == 0 {
-                                        14.
-                                    } else {
-                                        12.
-                                    }))
-                                },
-                            )),
+                            .children(tr(note).lines().enumerate().map(|(i, line)| {
+                                label(line.to_owned()).text_size(px(if i == 0 { 14. } else { 12. }))
+                            })),
                     ),
             );
         let view = cx.weak_entity();

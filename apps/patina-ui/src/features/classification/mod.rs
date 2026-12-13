@@ -38,6 +38,7 @@ pub(crate) struct Classification {
     preparing: Option<Task<()>>,
     icons: Rc<CardIcons>,
     saved_reload: bool,
+    external_pending: bool,
     pending: BTreeMap<String, Card>,
     search: Entity<InputState>,
     editing_name: Option<String>,
@@ -171,6 +172,7 @@ impl Classification {
             preparing: None,
             icons: Rc::default(),
             saved_reload: false,
+            external_pending: false,
             pending: BTreeMap::new(),
             search,
             editing_name: None,
@@ -266,6 +268,12 @@ impl Classification {
             self.search.update(cx, |input, cx| input.focus(win, cx));
         }
     }
+    pub(crate) fn external_change(&mut self, cx: &mut Context<Self>) {
+        self.external_pending = !self.can_background_install(cx);
+        if !self.external_pending {
+            self.reload(cx);
+        }
+    }
     pub(crate) fn dirty(&self, cx: &App) -> bool {
         self.has_unsaved_changes(cx) || (self.busy && !self.saved_reload)
     }
@@ -289,7 +297,8 @@ impl Classification {
         self.category_edits.clear();
         self.editing_name = None;
         self.color_picker = None;
-        if self.save_error.take().is_some() {
+        if self.save_error.take().is_some() || self.external_pending {
+            self.external_pending = false;
             self.reload(cx);
         }
         cx.notify();
@@ -372,6 +381,7 @@ impl Classification {
                     this.save_error = None;
                     this.preparing = None;
                     this.saved_reload = true;
+                    this.external_pending = false;
                     this.reload(cx);
                     cx.emit(crate::windows::main::Saved { show_toast: true });
                 }
