@@ -1,8 +1,8 @@
 use crate::data::repositories::{icon_cache, sessions, tracker_settings};
 use crate::domain::tracking::ActiveSessionSnapshot;
 use crate::engine::tracking::ports::{
-    IconCacheRead, SessionNameWrite, SharedTrackingDataStore, TrackingDataError,
-    TrackingDataFuture, TrackingDataStore,
+    AnonymousObservation, IconCacheRead, SessionNameWrite, SharedTrackingDataStore,
+    TrackingDataError, TrackingDataFuture, TrackingDataStore,
 };
 use futures_util::future::BoxFuture;
 use sqlx::{Pool, Sqlite};
@@ -219,6 +219,7 @@ impl TrackingDataStore for TrackingRuntimeDataStore {
             let pool = self.pool().await.map_err(tracking_data_error)?;
             crate::data::repositories::anonymous_activity::observe(&pool, now_ms, is_web)
                 .await
+                .map(|outcome| outcome == AnonymousObservation::Started)
                 .map_err(tracking_data_error)
         })
     }

@@ -1,3 +1,4 @@
+use crate::engine::tracking::ports::AnonymousObservation;
 use sqlx::{Pool, Row, Sqlite};
 
 #[cfg(test)]
@@ -13,7 +14,11 @@ pub struct AnonymousActivityRecord {
     pub is_web: bool,
 }
 
-pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<bool, sqlx::Error> {
+pub async fn observe(
+    pool: &Pool<Sqlite>,
+    now_ms: i64,
+    is_web: bool,
+) -> Result<AnonymousObservation, sqlx::Error> {
     let mut tx = pool.begin().await?;
     super::sessions::end_active_sessions_tx(&mut tx, now_ms).await?;
     let active: Option<(String, i64, bool)> = sqlx::query_as(
@@ -23,7 +28,7 @@ pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<b
     .await?;
     if let Some((id, observed_until, previous_web)) = active {
         if now_ms < observed_until {
-            return Ok(false);
+            return Ok(AnonymousObservation::Stale);
         }
         if previous_web == is_web {
             sqlx::query("UPDATE anonymous_activity SET observed_until = ? WHERE id = ?")
@@ -32,7 +37,7 @@ pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<b
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
-            return Ok(false);
+            return Ok(AnonymousObservation::Renewed);
         }
         sqlx::query("UPDATE anonymous_activity SET end_time = ?, observed_until = ? WHERE id = ?")
             .bind(now_ms)
@@ -50,7 +55,7 @@ pub async fn observe(pool: &Pool<Sqlite>, now_ms: i64, is_web: bool) -> Result<b
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(AnonymousObservation::Started)
 }
 
 pub async fn close_segment(
@@ -372,9 +377,13 @@ mod tests {
     #[tokio::test]
     async fn anonymous_sources_share_one_interval_without_retaining_identity() {
         let pool = setup().await;
-        assert!(observe(&pool, 1_000, false).await.unwrap());
-        assert!(!observe(&pool, 5_000, false).await.unwrap());
-        assert!(!observe(&pool, 4_000, false).await.unwrap());
+        for (at, expected) in [
+            (1_000, AnonymousObservation::Started),
+            (5_000, AnonymousObservation::Renewed),
+            (4_000, AnonymousObservation::Stale),
+        ] {
+            assert_eq!(observe(&pool, at, false).await.unwrap(), expected);
+        }
         seal(&pool, 10_000).await.unwrap();
         let records = read_range(&pool, 0, 20_000).await.unwrap();
         assert_eq!(records.len(), 1);

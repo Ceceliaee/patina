@@ -83,7 +83,7 @@ pub struct BrowserActiveTabPayload {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SanitizedWebActivityInput {
     pub browser_client_id: String,
-    pub browser_kind: String,
+    pub browser_kind: Option<String>,
     pub domain: String,
     pub normalized_domain: String,
     pub url: Option<String>,
@@ -113,7 +113,13 @@ impl WebActivitySegmentInput {
         Self {
             native_session_id,
             browser_client_id: input.browser_client_id,
-            browser_kind: input.browser_kind,
+            browser_kind: input.browser_kind.unwrap_or_else(|| {
+                match resolve_web_activity_browser_family(&browser_exe_name) {
+                    Some(WebActivityBrowserFamily::Firefox) => "firefox",
+                    _ => "unknown",
+                }
+                .into()
+            }),
             browser_exe_name,
             domain: input.domain,
             normalized_domain: input.normalized_domain,
@@ -139,15 +145,6 @@ pub fn sanitize_browser_client_id(value: Option<&str>) -> String {
             .unwrap_or("unknown-browser-client"),
         MAX_BROWSER_CLIENT_ID_CHARS,
     )
-}
-
-pub fn sanitize_browser_kind(value: Option<&str>) -> String {
-    let normalized = value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("chrome")
-        .to_ascii_lowercase();
-    truncate_chars(&normalized, MAX_BROWSER_KIND_CHARS)
 }
 
 pub fn sanitize_active_tab_payload(
@@ -180,7 +177,11 @@ pub fn sanitize_active_tab_payload(
     let domain = normalized_domain.clone();
     Ok(Some(SanitizedWebActivityInput {
         browser_client_id: sanitize_browser_client_id(payload.browser_client_id.as_deref()),
-        browser_kind: sanitize_browser_kind(payload.browser_kind.as_deref()),
+        browser_kind: sanitize_optional_text(
+            payload.browser_kind.as_deref(),
+            MAX_BROWSER_KIND_CHARS,
+        )
+        .map(|kind| kind.to_ascii_lowercase()),
         domain,
         normalized_domain,
         url: Some(raw_url.to_string()),
@@ -278,6 +279,26 @@ mod tests {
                         assert_eq!(input.title.as_deref(), Some("Issue #6"));
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn missing_browser_kind_defers_to_the_confirmed_family() {
+        for supplied in [None, Some("  ")] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "browserKind": supplied, "url": "https://example.org/"
+            }))
+            .unwrap();
+            let page = sanitize_active_tab_payload(payload).unwrap().unwrap();
+            assert_eq!(page.browser_kind, None);
+            for (exe, expected) in [
+                ("firefox.exe", "firefox"),
+                ("ZEN.EXE", "firefox"),
+                ("other.exe", "unknown"),
+            ] {
+                let segment = WebActivitySegmentInput::from_sanitized(page.clone(), exe.into(), 1);
+                assert_eq!(segment.browser_kind, expected);
             }
         }
     }

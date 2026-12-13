@@ -580,6 +580,40 @@ mod tests {
         tracker.stats(WebActivityBridgeRuntimeSnapshot::default())
     }
 
+    #[tokio::test]
+    async fn web_sync_body_limit_applies_to_encoded_bytes_including_json_framing() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        for size in [65_535, 65_536, 65_537] {
+            let mut sender = TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (mut receiver, _) = listener.accept().await.unwrap();
+            let header = format!("POST /web-activity HTTP/1.1\r\nContent-Length: {size}\r\n\r\n");
+            sender.write_all(header.as_bytes()).await.unwrap();
+            if size > 65_536 {
+                // No body is needed to reject an excessive declared length.
+                sender.shutdown().await.unwrap();
+                assert_eq!(
+                    read_http_request(&mut receiver).await.err().as_deref(),
+                    Some("http body is too large")
+                );
+                continue;
+            }
+            let prefix = r#"{"url":"https://example.org/","title":"页面\""#;
+            let suffix = r#""}"#;
+            let body = format!(
+                "{prefix}{}{suffix}",
+                "a".repeat(size - prefix.len() - suffix.len())
+            );
+            let (write, read) = tokio::join!(
+                sender.write_all(body.as_bytes()),
+                read_http_request(&mut receiver)
+            );
+            write.unwrap();
+            assert_eq!(read.unwrap().body, body.as_bytes());
+        }
+    }
+
     async fn wait_for_lifecycle_status(
         lifecycle: &Arc<Mutex<WebActivityBridgeLifecycle>>,
         expected: WebActivityBridgeRuntimeStatus,

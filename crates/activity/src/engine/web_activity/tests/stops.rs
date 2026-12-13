@@ -32,6 +32,15 @@ impl Receiver {
         if let Some(client) = client {
             payload["browserClientId"] = json!(client);
         }
+        self.submit(pool, at, payload).await.unwrap()
+    }
+
+    async fn submit(
+        &self,
+        pool: &SqlitePool,
+        at: i64,
+        payload: serde_json::Value,
+    ) -> Result<WebActivityChange, String> {
         record_active_tab(
             WebActivityContext {
                 runtime: &self.runtime,
@@ -48,7 +57,6 @@ impl Receiver {
             0,
         )
         .await
-        .unwrap()
     }
 
     async fn start(&self, exe: &str, anonymous: bool) -> (SqlitePool, i64) {
@@ -196,12 +204,39 @@ async fn foreign_stop_preserves_named_title_and_segment() {
 async fn firefox_without_technical_fields_waits_for_firefox_native_sample() {
     let host = Receiver::default();
     let (pool, start) = host.start("chrome.exe", false).await;
-    assert_eq!(
-        host.observe(&pool, start, None, None, PAGE).await,
-        WebActivityChange::ForegroundMismatch
-    );
-    host.focus(&pool, "firefox.exe", start + 500).await;
-    let retry = start + 1_000;
+    assert!(host
+        .observe(
+            &pool,
+            start,
+            Some("chrome"),
+            Some("current"),
+            "https://example.net/previous"
+        )
+        .await
+        .changed());
+    let mismatch = host.observe(&pool, start + 200, None, None, PAGE).await;
+    assert_eq!(mismatch, WebActivityChange::ForegroundMismatch);
+    let response =
+        crate::platform::web_activity_request::recording_response(&mismatch, start + 200);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["changed"], false);
+    assert_eq!(body["reason"], "foreground-browser-mismatch");
+    let active: (String, i64) = sqlx::query_as(
+        "SELECT browser_client_id,updated_at FROM web_activity_segments WHERE end_time IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(active, ("current".into(), start));
+    host.focus(&pool, "firefox.exe", start + 900).await;
+    // A focus change alone cannot replay the rejected page for a legacy client.
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM web_activity_segments WHERE end_time IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+    let retry = start + 1_200;
     assert!(host.observe(&pool, retry, None, None, PAGE).await.changed());
     for id in [None, Some("unknown-browser-client"), Some("  ")] {
         assert!(!host
@@ -216,12 +251,59 @@ async fn firefox_without_technical_fields_waits_for_firefox_native_sample() {
     let cutoff = retry + WEB_ACTIVITY_OBSERVATION_TTL_MS;
     assert!(!store.expire_active_segment(cutoff).await.unwrap());
     assert!(store.expire_active_segment(cutoff + 1).await.unwrap());
-    let rows: Vec<(String, i64, i64)> =
-        sqlx::query_as("SELECT browser_exe_name,start_time,end_time FROM web_activity_segments")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(rows, [("firefox.exe".into(), retry, cutoff)]);
+    let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT browser_kind,browser_exe_name,start_time,end_time FROM web_activity_segments ORDER BY start_time",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("chrome".into(), "chrome.exe".into(), start, start + 900),
+            ("firefox".into(), "firefox.exe".into(), retry, cutoff),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn firefox_kind_and_process_agree_in_exports_without_technical_consent() {
+    use crate::data::export::write::{write_export, ExportDataRequest};
+    let host = Receiver::default();
+    let (pool, start) = host.start("firefox.exe", false).await;
+    assert!(host.observe(&pool, start, None, None, PAGE).await.changed());
+    host.focus(&pool, "zen.exe", start + 100).await;
+    assert!(host
+        .observe(&pool, start + 200, Some("zen"), Some("owner"), PAGE)
+        .await
+        .changed());
+    assert!(host
+        .observe(&pool, start + 300, Some("zen"), Some("owner"), STOP)
+        .await
+        .changed());
+    let tmp = tempfile::tempdir().unwrap();
+    for (format, firefox, zen) in [
+        ("csv", "firefox,firefox.exe", "zen,zen.exe"),
+        ("markdown", "| firefox | firefox.exe |", "| zen | zen.exe |"),
+    ] {
+        let path = tmp.path().join(format);
+        write_export(
+            &pool,
+            &tmp.path().join("test.db"),
+            ExportDataRequest {
+                format: format.into(),
+                output_path: path.to_string_lossy().into_owned(),
+                start_time: None,
+                end_time: None,
+                selected_fields: Some(vec!["browser_kind".into(), "browser_exe_name".into()]),
+            },
+        )
+        .await
+        .unwrap();
+        let body = std::fs::read_to_string(path).unwrap();
+        assert!(body.lines().any(|line| line == firefox), "{body}");
+        assert!(body.lines().any(|line| line == zen), "{body}");
+    }
 }
 
 #[tokio::test]
@@ -269,4 +351,212 @@ async fn firefox_anonymous_stop_requires_the_latest_observations_client() {
         .await
         .unwrap();
     assert_eq!(named, 0);
+}
+
+#[tokio::test]
+async fn only_accepted_anonymous_observations_transfer_stop_ownership() {
+    let kind = Some("chrome");
+    for (received, captured, last, owner, rejected) in [
+        (250, Some(100), 200, "A", "B"),
+        (100, None, 200, "A", "B"), // received first, but processed after A
+        (250, Some(225), 225, "B", "A"),
+        (200, None, 200, "B", "A"), // equal observations follow ingestion order
+    ] {
+        let host = Receiver::default();
+        let (pool, start) = host.start("chrome.exe", true).await;
+        assert!(host
+            .observe(&pool, start + 200, kind, Some("A"), PAGE)
+            .await
+            .changed());
+        let mut payload = json!({"url": PAGE, "browserKind":"chrome", "browserClientId":"B"});
+        if let Some(offset) = captured {
+            payload["capturedAtMs"] = json!(start + offset);
+        }
+        assert_eq!(
+            host.submit(&pool, start + received, payload).await.unwrap(),
+            WebActivityChange::None
+        );
+        let until: i64 = sqlx::query_scalar(
+            "SELECT observed_until FROM anonymous_activity WHERE end_time IS NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(until, start + last);
+        let snapshot = host.tracking.snapshot().unwrap();
+        assert!(!host
+            .observe(&pool, start + 300, kind, Some(rejected), STOP)
+            .await
+            .changed());
+        assert!(host.titles.matches_anonymous_web(
+            snapshot.source_window(),
+            start + 310,
+            Some(owner)
+        ));
+        assert!(host
+            .observe(&pool, start + 350, kind, Some(owner), STOP)
+            .await
+            .changed());
+        let rows = anonymous_activity::read_range(&pool, start, start + 400)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].is_web);
+        assert_eq!(
+            (rows[0].start_time, rows[0].end_time),
+            (start + 200, Some(start + 350))
+        );
+        let native: i64 = sqlx::query_scalar("SELECT SUM(duration) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(native + rows[0].observed_until - rows[0].start_time, 350);
+    }
+}
+
+#[tokio::test]
+async fn late_named_page_cannot_clear_anonymous_stop_authority_or_reveal_a_title() {
+    let host = Receiver::default();
+    let (pool, start) = host.start("chrome.exe", true).await;
+    let kind = Some("chrome");
+    assert!(host
+        .observe(&pool, start + 200, kind, Some("A"), PAGE)
+        .await
+        .changed());
+    let snapshot = host.tracking.snapshot().unwrap();
+    let window = snapshot.source_window();
+    for title in [Some("Page"), None] {
+        let late = json!({
+            "url":"https://example.net/", "title":title, "browserKind":"chrome",
+            "browserClientId":"B", "capturedAtMs":start + 100
+        });
+        assert!(!host
+            .submit(&pool, start + 250, late)
+            .await
+            .unwrap()
+            .changed());
+        assert!(host
+            .titles
+            .matches_anonymous_web(window, start + 300, Some("A")));
+        assert!(!host.titles.permits_browser_title(window, start + 300));
+    }
+    assert!(host
+        .observe(&pool, start + 350, kind, Some("A"), STOP)
+        .await
+        .changed());
+}
+
+#[tokio::test]
+async fn late_anonymous_page_cannot_retroactively_close_a_named_session() {
+    let host = Receiver::default();
+    let (pool, start) = host.start("chrome.exe", true).await;
+    let kind = Some("chrome");
+    let page = json!({"url":"https://example.net/", "browserKind":"chrome", "browserClientId":"A"});
+    assert!(host
+        .submit(&pool, start + 200, page)
+        .await
+        .unwrap()
+        .changed());
+    // Received earlier without capturedAtMs, then processed after the ordinary page.
+    assert!(!host
+        .observe(&pool, start + 100, kind, Some("B"), PAGE)
+        .await
+        .changed());
+    assert!(!host.tracking.snapshot().unwrap().anonymous);
+    assert!(host
+        .observe(&pool, start + 350, kind, Some("A"), STOP)
+        .await
+        .changed());
+    let duration: i64 = sqlx::query_scalar("SELECT duration FROM web_activity_segments")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(duration, 150);
+}
+
+#[tokio::test]
+async fn current_named_page_can_revoke_anonymous_mode_before_the_next_native_sample() {
+    for offset in [200, 250] {
+        let host = Receiver::default();
+        let (pool, start) = host.start("chrome.exe", true).await;
+        let kind = Some("chrome");
+        assert!(host
+            .observe(&pool, start + 200, kind, Some("A"), PAGE)
+            .await
+            .changed());
+        let snapshot = host.tracking.snapshot().unwrap();
+        let window = snapshot.source_window();
+        assert!(!host
+            .observe(
+                &pool,
+                start + offset,
+                kind,
+                Some("B"),
+                "https://example.net/"
+            )
+            .await
+            .changed());
+        assert!(host.titles.permits_browser_title(window, start + 300));
+        assert!(!host.titles.is_anonymous_web(window, start + 300));
+        if offset > 200 {
+            assert!(!host
+                .observe(&pool, start + 225, kind, Some("A"), PAGE)
+                .await
+                .changed());
+            assert!(!host.titles.is_anonymous_web(window, start + 300));
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_named_write_cannot_grant_a_title_or_advance_the_observation_time() {
+    let host = Receiver::default();
+    let (pool, start) = host.start("chrome.exe", true).await;
+    pool.execute("CREATE TRIGGER reject_page BEFORE INSERT ON web_activity_segments BEGIN SELECT RAISE(ABORT, 'reject'); END").await.unwrap();
+    let page = json!({"url":"https://example.net/", "browserKind":"chrome", "title":"Page"});
+    let error = host.submit(&pool, start + 200, page).await.unwrap_err();
+    assert!(error.contains("reject"), "{error}");
+    let snapshot = host.tracking.snapshot().unwrap();
+    assert!(!host
+        .titles
+        .permits_browser_title(snapshot.source_window(), start + 250));
+    assert!(host
+        .observe(&pool, start + 100, Some("chrome"), Some("A"), PAGE)
+        .await
+        .changed());
+}
+
+#[tokio::test]
+async fn failed_or_paused_observation_cannot_extend_the_anonymous_grant() {
+    let host = Receiver::default();
+    let (pool, start) = host.start("chrome.exe", true).await;
+    let kind = Some("chrome");
+    assert!(host
+        .observe(&pool, start, kind, Some("A"), PAGE)
+        .await
+        .changed());
+    pool.execute("CREATE TRIGGER reject_web BEFORE UPDATE ON anonymous_activity BEGIN SELECT RAISE(ABORT, 'reject'); END").await.unwrap();
+    let payload = json!({"url": PAGE, "browserKind":"chrome", "browserClientId":"B"});
+    let error = host.submit(&pool, start + 100, payload).await.unwrap_err();
+    assert!(error.contains("reject"), "{error}");
+    pool.execute("DROP TRIGGER reject_web").await.unwrap();
+    let snapshot = host.tracking.snapshot().unwrap();
+    host.tracking.invalidate_activity();
+    assert!(!host
+        .observe(&pool, start + 200, kind, Some("B"), PAGE)
+        .await
+        .changed());
+    let until: i64 =
+        sqlx::query_scalar("SELECT observed_until FROM anonymous_activity WHERE end_time IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(until, start);
+    let window = snapshot.source_window();
+    assert!(host
+        .titles
+        .matches_anonymous_web(window, start + 250, Some("A")));
+    assert!(!host
+        .titles
+        .is_anonymous_web(window, start + WEB_ACTIVITY_OBSERVATION_TTL_MS));
 }

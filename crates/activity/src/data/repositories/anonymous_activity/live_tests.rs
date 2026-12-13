@@ -102,7 +102,10 @@ async fn browser_page_end_only_seals_web_and_preserves_pending_native_cutoff() {
     let web = SqliteWebActivityStore::new(pool.clone());
     observe(&pool, 0, false).await.unwrap();
     assert!(!web.seal_anonymous(2).await.unwrap());
-    assert!(web.record_anonymous(5).await.unwrap());
+    assert_eq!(
+        web.record_anonymous(5).await.unwrap(),
+        AnonymousObservation::Started
+    );
     assert!(web.seal_anonymous(7).await.unwrap());
     assert!(!web.seal_anonymous(8).await.unwrap());
     observe(&pool, 9, false).await.unwrap();

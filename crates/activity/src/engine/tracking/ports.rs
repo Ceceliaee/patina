@@ -12,6 +12,13 @@ pub type TrackingDataFuture<'a, T> =
 pub type SharedTrackingDataStore = Arc<dyn TrackingDataStore>;
 pub type SessionNameWrite = Box<dyn FnOnce(String) -> TrackingDataFuture<'static, bool> + Send>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnonymousObservation {
+    Stale,
+    Renewed,
+    Started,
+}
+
 pub struct IconCacheRead {
     /// Outer None means absent; inner None is an existing icon with unknown age.
     pub last_updated: Option<Option<i64>>,

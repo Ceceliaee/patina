@@ -3,12 +3,13 @@ use crate::domain::web_activity::{
     sanitize_active_tab_payload, sanitize_browser_client_id, BrowserActiveTabPayload,
     WebActivityChange, WebActivitySegmentInput,
 };
+use crate::engine::tracking::ports::AnonymousObservation;
 use crate::engine::tracking::runtime_snapshot::TrackingRuntimeSnapshotState;
 use crate::engine::tracking::title_state::TitleRecordingRuntimeState;
 
 pub trait WebActivityStore: Send + Sync {
     async fn seal_anonymous(&self, now_ms: i64) -> Result<bool, String>;
-    async fn record_anonymous(&self, now_ms: i64) -> Result<bool, String>;
+    async fn record_anonymous(&self, now_ms: i64) -> Result<AnonymousObservation, String>;
     async fn browser_recording_enabled(&self, exe_name: &str) -> Result<bool, String>;
     async fn expire_active_segment(&self, now_ms: i64) -> Result<bool, String>;
     async fn seal_source(
@@ -33,7 +34,9 @@ pub trait WebActivityStore: Send + Sync {
 #[derive(Debug, Default)]
 pub struct WebActivityRuntimeState {
     pub(crate) expiry_changed: tokio::sync::Notify,
-    ingest: tokio::sync::Mutex<()>,
+    // Named and anonymous activity use different tables. Serialize both against
+    // the last accepted (tracking generation, observation time), without page data.
+    ingest: tokio::sync::Mutex<Option<(u64, i64)>>,
 }
 
 pub struct WebActivityContext<'a> {
@@ -56,7 +59,7 @@ pub async fn record_active_tab(
         titles,
     } = context;
     let entry = tracking.snapshot();
-    let _ingest = runtime.ingest.lock().await;
+    let mut last_accepted = runtime.ingest.lock().await;
     let _transition = tracking.transition.lock().await;
     let processed_at = crate::platform::clock::unix_timestamp_millis_i64();
     if now_ms > processed_at || processed_at.saturating_sub(now_ms) > 5_000 {
@@ -96,6 +99,11 @@ pub async fn record_active_tab(
     ) {
         return Ok(WebActivityChange::ForegroundMismatch);
     }
+    if last_accepted
+        .is_some_and(|(epoch, at)| epoch == generation && observed_at < at && at <= processed_at)
+    {
+        return Ok(WebActivityChange::None);
+    }
     let client = payload
         .browser_client_id
         .as_deref()
@@ -117,9 +125,12 @@ pub async fn record_active_tab(
         } else {
             false
         };
-        if let Some(titles) = titles.filter(|_| changed) {
-            titles.clear_browser_title();
-            titles.clear_anonymous_web();
+        if changed {
+            *last_accepted = Some((generation, observed_at));
+            if let Some(titles) = titles {
+                titles.clear_browser_title();
+                titles.clear_anonymous_web();
+            }
         }
         return Ok(WebActivityChange::from_transition(changed));
     }
@@ -137,7 +148,13 @@ pub async fn record_active_tab(
         if !tracking.accepts_sample(generation) {
             return Ok(WebActivityChange::None);
         }
-        let changed = store.record_anonymous(observed_at).await?;
+        // A renewal may transfer stop authority even though the interval did not change.
+        let changed = match store.record_anonymous(observed_at).await? {
+            AnonymousObservation::Stale => return Ok(WebActivityChange::None),
+            AnonymousObservation::Renewed => false,
+            AnonymousObservation::Started => true,
+        };
+        *last_accepted = Some((generation, observed_at));
         if let Some(titles) = titles {
             titles.confirm_anonymous_web(
                 snapshot.source_window(),
@@ -162,6 +179,27 @@ pub async fn record_active_tab(
     if !tracking.accepts_sample(generation) {
         return Ok(WebActivityChange::None);
     }
+    let change = if let Some(native) = native {
+        let input = WebActivitySegmentInput::from_sanitized(
+            sanitized,
+            snapshot
+                .source_window()
+                .exe_name
+                .trim()
+                .to_ascii_lowercase(),
+            native.id,
+        );
+        let change = store.upsert_active_segment(&input, observed_at).await?;
+        if !change.changed() || !tracking.accepts_sample(generation) {
+            return Ok(change);
+        }
+        change
+    } else {
+        // A current ordinary page can end anonymous mode before the native
+        // sampler starts the next session. It cannot create a named row yet.
+        WebActivityChange::None
+    };
+    *last_accepted = Some((generation, observed_at));
     if let Some(titles) = titles {
         match confirmed_page_title.as_deref() {
             Some(title) => {
@@ -173,19 +211,7 @@ pub async fn record_active_tab(
             }
         }
     }
-    let Some(native) = native else {
-        return Ok(WebActivityChange::None);
-    };
-    let input = WebActivitySegmentInput::from_sanitized(
-        sanitized,
-        snapshot
-            .source_window()
-            .exe_name
-            .trim()
-            .to_ascii_lowercase(),
-        native.id,
-    );
-    store.upsert_active_segment(&input, observed_at).await
+    Ok(change)
 }
 
 fn has_current_native_activity(

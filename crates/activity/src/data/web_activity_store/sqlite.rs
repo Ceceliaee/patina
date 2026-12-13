@@ -1,5 +1,6 @@
 use crate::data::repositories::web_activity;
 use crate::domain::web_activity::{WebActivityChange, WebActivitySegmentInput};
+use crate::engine::tracking::ports::AnonymousObservation;
 use crate::engine::web_activity::WebActivityStore;
 use sqlx::{Pool, Sqlite};
 
@@ -28,7 +29,7 @@ impl WebActivityStore for SqliteWebActivityStore {
         tx.commit().await.map_err(|error| error.to_string())?;
         Ok(changed)
     }
-    async fn record_anonymous(&self, now_ms: i64) -> Result<bool, String> {
+    async fn record_anonymous(&self, now_ms: i64) -> Result<AnonymousObservation, String> {
         crate::data::repositories::anonymous_activity::observe(&self.pool, now_ms, true)
             .await
             .map_err(|error| error.to_string())
