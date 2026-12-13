@@ -4,7 +4,7 @@
 >
 > 创建日期：2026-07-10
 >
-> 适用仓库：`C:\Users\SYBao\Documents\Code\Patina-Web-Sync`
+> 适用仓库为当时的独立仓库 `patina-web-sync`，路径相对其根目录。
 >
 > 当前候选版本：`0.2.0`
 >

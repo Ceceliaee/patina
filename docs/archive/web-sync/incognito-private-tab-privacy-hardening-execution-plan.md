@@ -127,12 +127,12 @@ Get-Content -Raw docs/versioning-and-release-policy.md
 Get-Content -Raw docs/web-activity-protocol.md
 ```
 
-- [x] 如果需要确认 Patina 主仓库行为，检查主仓库中：
+- [x] 以当时的 Patina 主仓库根目录为起点，核对以下文件。
 
 ```text
-C:\Users\SYBao\Documents\Code\Patina\src-tauri\src\domain\web_activity.rs
-C:\Users\SYBao\Documents\Code\Patina\src-tauri\src\engine\web_activity\mod.rs
-C:\Users\SYBao\Documents\Code\Patina\docs\web-activity-protocol.md
+src-tauri/src/domain/web_activity.rs
+src-tauri/src/engine/web_activity/mod.rs
+docs/web-activity-protocol.md
 ```
 
 - [x] 确认主仓库现状仍是：接收端可忽略 `incognito: true` payload。
