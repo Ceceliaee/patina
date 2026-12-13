@@ -1,16 +1,22 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { localeRegistry } from "../locales/registry.ts";
+import { prepareTarget } from "./runtime.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const FORBIDDEN_PAYLOAD_FIELDS = ["tabId", "windowId", "capturedAtMs", "eventReason"] as const;
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
+const roots = {
+  chromium: await prepareTarget("chromium"),
+  firefox: await prepareTarget("firefox"),
+};
 const manifests = {
-  chromium: JSON.parse(await readFile(join(REPO_ROOT, "src/chromium/manifest.json"), "utf8")) as { version: string },
-  firefox: JSON.parse(await readFile(join(REPO_ROOT, "src/firefox/manifest.json"), "utf8")) as { version: string },
+  chromium: JSON.parse(await readFile(join(roots.chromium, "manifest.json"), "utf8")) as { version: string },
+  firefox: JSON.parse(await readFile(join(roots.firefox, "manifest.json"), "utf8")) as { version: string },
 };
 
 type Target = keyof typeof manifests;
@@ -20,7 +26,7 @@ type TestTab = {
 };
 type ResponseCase = {
   body?: unknown; jsonError?: boolean; networkError?: boolean; ok?: boolean; status?: number;
-  hangBody?: boolean; hangFavicon?: boolean;
+  hangBody?: boolean; hangFavicon?: boolean; faviconData?: boolean;
   route?: (request: RequestRecord) => ResponseCase;
 };
 type RequestRecord = {
@@ -32,9 +38,17 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Runtime privacy check failed. ${message}`);
 }
 
-function listenerTarget(listeners?: Function[]) {
-  return { addListener(listener: Function) { listeners?.push(listener); } };
+function listenerTarget<T extends (...args: never[]) => unknown>(listeners: T[] = []) {
+  return { addListener(listener: T) { listeners.push(listener); } };
 }
+
+// Preserve the SHA-256 result without a thread-pool callback escaping the simulated clock.
+const subtle = {
+  async digest(algorithm: string, input: Uint8Array) {
+    assert(algorithm === "SHA-256", "unexpected confirmation algorithm");
+    return createHash("sha256").update(input).digest().buffer;
+  },
+};
 
 // Web Locks serialize requests of the same name across an extension's contexts.
 function extensionLocks() {
@@ -52,9 +66,10 @@ function extensionLocks() {
 function storageApi(initial: Record<string, unknown>) {
   const state = { ...initial };
   const writes: Record<string, unknown>[] = [];
-  const listeners: Function[] = [];
+  type Changes = Record<string, { oldValue: unknown; newValue: unknown }>;
+  const listeners: ((changes: Changes, area: string) => void)[] = [];
   function change(values: Record<string, unknown>) {
-    const changes: Record<string, { oldValue: unknown; newValue: unknown }> = {};
+    const changes: Changes = {};
     for (const [key, newValue] of Object.entries(values)) {
       const oldValue = state[key];
       if (JSON.stringify(oldValue) === JSON.stringify(newValue)) continue;
@@ -107,25 +122,40 @@ async function runTarget(
   { allowTechnicalData = true, storage = {} as Record<string, unknown>, viaMessage = false, focused = true, skipInitialSend = false } = {},
 ) {
   const requests: RequestRecord[] = [];
+  let iconReads = 0;
+  const workerMaps: Map<unknown, unknown>[] = [];
+  class ObservedMap extends Map<unknown, unknown> {
+    constructor() { super(); workerMaps.push(this); }
+  }
   const timers = new Map<number, { callback: () => unknown; delay: number; due: number }>();
   let now = 0;
   let nextTimer = 0;
   let requestHold: { entered: () => void; release: Promise<void> } | null = null;
   let faviconHold: { entered: () => void; release: Promise<void> } | null = null;
-  const messageListeners: Function[] = [];
-  const activated: Function[] = [], updated: Function[] = [], removed: Function[] = [];
-  const focusChanged: Function[] = [], windowRemoved: Function[] = [];
-  const alarms: Function[] = [], revoked: Function[] = [];
+  type MessageListener = {
+    (message: { type: string }): Promise<{ ok: boolean }> | false;
+    (message: { type: string }, sender: object, respond: (response: unknown) => void): boolean;
+  };
+  const messageListeners: MessageListener[] = [];
+  const activated: ((info: { tabId: number; windowId: number }) => void)[] = [];
+  type TabChange = Partial<TestTab> & { status?: string };
+  const updated: ((id: number, change: TabChange, tab: TestTab) => void)[] = [];
+  const removed: ((id: number, info: { windowId: number }) => void)[] = [];
+  const focusChanged: ((id: number) => void)[] = [], windowRemoved: ((id: number) => void)[] = [];
+  const alarms: ((alarm: { name: string }) => void)[] = [];
+  const revoked: ((permissions: { data_collection: string[] }) => void)[] = [];
   let permissionQuery = async () => ({ data_collection: allowTechnicalData ? ["technicalAndInteraction"] : [] });
   const localStorage = storageApi({ clientId: "test-client-id", port: "12345", token: "test-token", ...storage });
   const fetchImpl = async (rawUrl: unknown, options: unknown = {}) => {
     const url = String(rawUrl);
-    if (url.includes("/_favicon/")) {
+    if (url.startsWith(target + "-extension://test/_favicon/")) {
+      iconReads++;
       if (responseCase.hangFavicon) await new Promise((_, reject) => {
         const signal = (options as RequestRecord).signal!;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
       if (faviconHold) { const held = faviconHold; faviconHold = null; held.entered(); await held.release; }
+      if (responseCase.faviconData) return { ok: true, blob: async () => new Blob(["icon"], { type: "image/png" }) };
       return { ok: false, status: 404 };
     }
     const request = { url, at: now, ...(options as Omit<RequestRecord, "url" | "at">) };
@@ -136,7 +166,9 @@ async function runTarget(
     return bridgeResponse(result, request.signal);
   };
   const common = {
-    URL, Uint8Array, AbortController, AbortSignal, clearTimeout(id: number) { timers.delete(id); }, console, crypto: globalThis.crypto, fetch: fetchImpl,
+    Map: ObservedMap, btoa, TextEncoder,
+    URL, Uint8Array, AbortController, AbortSignal, clearTimeout(id: number) { timers.delete(id); }, console,
+    crypto: { subtle, randomUUID: () => globalThis.crypto.randomUUID() }, fetch: fetchImpl,
     importScripts() {}, navigator: { locks: extensionLocks(), userAgent: target === "firefox" ? "Mozilla/5.0 Firefox" : "Mozilla/5.0 Chrome" },
     setTimeout(callback: () => unknown, delay: number) { const id = ++nextTimer; timers.set(id, { callback, delay, due: now + delay }); return id; },
   };
@@ -165,16 +197,16 @@ async function runTarget(
     });
   }
   const context = vm.createContext({ ...common, [target === "firefox" ? "browser" : "chrome"]: api });
-  const statusSource = await readFile(join(REPO_ROOT, "src", target, "background-status.js"), "utf8");
-  const backgroundSource = await readFile(join(REPO_ROOT, "src", target, "background.js"), "utf8");
-  vm.runInContext(statusSource, context, { filename: `src/${target}/background-status.js` });
-  vm.runInContext(backgroundSource, context, { filename: `src/${target}/background.js` });
+  for (const script of ["background-status.js", "background.js"]) {
+    const filename = join(roots[target], script);
+    vm.runInContext(await readFile(filename, "utf8"), context, { filename });
+  }
   if (!skipInitialSend && viaMessage) {
     const listener = messageListeners[0];
     assert(listener, `${target} must register a runtime message listener.`);
     if (target === "firefox") {
       const response = await listener({ type: "patina-send-active-tab" });
-      assert(response?.ok === true, `${target} manual message must resolve with ok:true.`);
+      assert(response && response.ok === true, `${target} manual message must resolve with ok:true.`);
     } else {
       const response = await new Promise<unknown>((resolve) => {
         const keepAlive = listener({ type: "patina-send-active-tab" }, {}, resolve);
@@ -200,12 +232,14 @@ async function runTarget(
   };
   return {
     requests, state: localStorage.state, writes: localStorage.writes, context, uiApi, messages,
+    iconReads: () => iconReads,
+    retainedPageKeys: () => workerMaps.flatMap((map) => [...map.keys()]).filter((key) => String(key).includes("track.example")).length,
     setTimeout: common.setTimeout, clearTimeout: common.clearTimeout, locks: common.navigator.locks,
     setFocused(value: boolean) { focused = value; },
     setPermissions(query: typeof permissionQuery) { permissionQuery = query; },
     revoke() { allowTechnicalData = false; revoked[0]({ data_collection: ["technicalAndInteraction"] }); },
-    activate() { activated[0]({ tabId: tab.id, windowId: tab.windowId }); },
-    update(change: Partial<TestTab>, source = tab) { updated[0](source.id, change, { ...source }); },
+    activate() { for (const listener of activated) listener({ tabId: tab.id, windowId: tab.windowId }); },
+    update(change: TabChange, source = tab) { for (const listener of updated) listener(source.id, change, { ...source }); },
     closeTab(id: number) { removed[0](id, { windowId: tab.windowId }); },
     closeWindow() { focused = false; windowRemoved[0](tab.windowId); },
     focus(value: boolean) { focused = value; focusChanged[0](value ? tab.windowId : -1); },
@@ -310,7 +344,11 @@ for (const target of ["chromium", "firefox"] as const) {
     assert(result.state.lastStatus === expectedStatus, `${target}/${name} status must be ${expectedStatus}.`);
     assert(result.state.lastErrorCode === expectedError, `${target}/${name} error must be ${expectedError}.`);
     if (name === "success") assert(JSON.stringify(result.state.lastErrorParams) === "{}", `${target}/success must clear stale error params.`);
-    if (name === "http error") assert(result.state.lastErrorParams?.httpStatus === 500, `${target}/http error must retain only the status parameter.`);
+    if (name === "http error") {
+      const params = result.state.lastErrorParams;
+      assert(params && typeof params === "object" && "httpStatus" in params && params.httpStatus === 500
+        && Object.keys(params).length === 1, `${target}/http error must retain only the status parameter.`);
+    }
     assert(!("lastMessage" in result.state), `${target}/${name} must not persist localized lastMessage.`);
     assert(!JSON.stringify(result.state).includes("DO NOT DISPLAY"), `${target}/${name} must not persist arbitrary service messages.`);
   }
@@ -331,8 +369,8 @@ for (const target of ["chromium", "firefox"] as const) {
 }
 
 const localeContext = vm.createContext({ console });
-vm.runInContext(await readFile(join(REPO_ROOT, "src/chromium/generated/messages.js"), "utf8"), localeContext);
-vm.runInContext(await readFile(join(REPO_ROOT, "src/chromium/i18n.js"), "utf8"), localeContext);
+vm.runInContext(await readFile(join(roots.chromium, "generated/messages.js"), "utf8"), localeContext);
+vm.runInContext(await readFile(join(roots.chromium, "i18n.js"), "utf8"), localeContext);
 assert(vm.runInContext('PatinaI18n.message("zh-CN", "status.synced")', localeContext) === "已同步", "Chinese status must resolve.");
 assert(vm.runInContext('PatinaI18n.message("en-US", "status.synced")', localeContext) === "Synced", "English status must resolve.");
 assert(vm.runInContext('PatinaI18n.normalizeLocale("en")', localeContext) === "en-US", "Legacy en locale must migrate.");
@@ -357,7 +395,7 @@ assert(missingParameterFailed, "Missing localization parameters must fail closed
 
 for (const target of ["chromium", "firefox"] as const) {
   const statusContext = vm.createContext({ console, Date });
-  vm.runInContext(await readFile(join(REPO_ROOT, "src", target, "background-status.js"), "utf8"), statusContext);
+  vm.runInContext(await readFile(join(roots[target], "background-status.js"), "utf8"), statusContext);
   const normalize = (value: Record<string, unknown>) => JSON.parse(JSON.stringify(
     vm.runInContext(`PatinaStatus.normalizeStoredState(${JSON.stringify(value)})`, statusContext),
   )) as { state: Record<string, unknown>; patch: Record<string, unknown>; removeKeys: string[] };
@@ -683,16 +721,150 @@ console.log("Pairing, stale responses, timeout, restart, consent and connection-
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+async function checkIconPrivacy() {
+  const tab = { ...regularTab };
+  const run = await runTarget("chromium", tab, { faviconData: true }, { skipInitialSend: true });
+  for (let i = 0; i < 130; i++) {
+    tab.url = "https://track.example/?q=" + i + "#fragment";
+    run.update({ url: tab.url });
+    await run.advance(200);
+    const page = parsePayload([run.requests[i]]);
+    assert(page.url === tab.url && page.favIconUrl === "data:image/png;base64,aWNvbg==", "local icon and complete current URL must be sent together");
+  }
+  run.focus(false);
+  await run.advance(200);
+  assert(!run.retainedPageKeys(), "losing focus must not leave visited URLs in the worker");
+  run.save({ token: "", port: "" });
+  await run.advance(200);
+  assert(run.iconReads() === 130 && run.requests.length === 131, "only normal pages may read icons; losing focus should send exactly one stop");
+  assert(!JSON.stringify(run.writes).includes("track.example"), "no icon URL keys may be persisted");
+  assert(!run.retainedPageKeys(), "worker retains complete page addresses as icon keys: " + run.retainedPageKeys());
+  for (const update of [{ token: "" }, { port: "" }, { port: "34567", token: "next" }]) {
+    const delayed = await runTarget("chromium", tab, { faviconData: true }, { skipInitialSend: true });
+    const entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+    delayed.holdFavicon(entered.resolve, gate.promise);
+    await delayed.advance(200);
+    await entered.promise;
+    delayed.save(update);
+    gate.resolve();
+    await flush();
+    assert(!delayed.retainedPageKeys() && !delayed.requests.length, "a late icon must not repopulate stale state or use a replaced pair");
+  }
+  const privateRun = await runTarget("chromium", { ...tab, incognito: true }, { faviconData: true });
+  assert(!privateRun.iconReads() && !privateRun.requests.length, "private pages must never reach the local icon API");
+}
+
+async function checkBodyBudget(target: Target) {
+  const tab = { ...regularTab, title: "界".repeat(22000), favIconUrl: "https://icon.example/" + "x".repeat(66030) };
+  const run = await runTarget(target, tab, {}, { allowTechnicalData: false });
+  const actual = parsePayload(run.requests);
+  assert(Buffer.byteLength(run.requests[0].body!) <= 65536, target + " must bound optional fields before POST, got bytes " + Buffer.byteLength(run.requests[0].body!));
+  assert(actual.url === tab.url && actual.title === "界".repeat(512) && !("favIconUrl" in actual), "long title or icon must not displace the page");
+  assert((target === "chromium") === ("browserKind" in actual), "budgeting must respect Firefox consent");
+  const escaped = await runTarget(target, { ...regularTab, title: "😀".repeat(511) + "\n\"end" });
+  assert(parsePayload(escaped.requests).title === "😀".repeat(511) + "\n", "title limit counts complete Unicode characters");
+  const base = { ...regularTab, url: "https://size.example/", title: "", favIconUrl: "" };
+  const { title, favIconUrl, ...required } = parsePayload((await runTarget(target, base)).requests);
+  const requiredBytes = Buffer.byteLength(JSON.stringify(required));
+  for (const size of [65535, 65536, 65537]) {
+    const url = base.url + "a".repeat(size - requiredBytes);
+    const page = { ...regularTab, url, title: "\n\"界".repeat(150) };
+    const measured = await runTarget(target, page, { body: { ok: true, changed: true } });
+    await measured.advance(1200);
+    if (size <= 65536) {
+      const payload = parsePayload(measured.requests);
+      assert(payload.url === url && Buffer.byteLength(measured.requests[0].body!) === size, target + " changed a valid boundary URL or byte size");
+      assert(measured.state.lastStatus === "synced", "accepted boundary body must reach the receiver");
+    } else {
+      assert(!measured.requests.length && measured.state.lastStatus === "error" && measured.state.lastErrorCode === "payload-too-large"
+        && !measured.state.webActivityPublished, target + " must fail locally before marking an oversized URL as published");
+    }
+  }
+}
+
+async function checkPageConfirmation(target: Target) {
+  const tab = { ...regularTab };
+  const response: ResponseCase = { body: { ok: true, changed: true } };
+  const run = await runTarget(target, tab, response);
+  const ui = localeRegistry["zh-CN"].ui;
+  const badge = (popup: JSDOM["window"]) => popup.document.querySelector("#status-badge")!.textContent;
+  const popup = await loadSharedPage(target, run, "popup");
+  assert(badge(popup) === ui["status.synced"], "confirmed A must show success");
+  const key = await vm.runInContext("confirmedPage", run.context);
+  assert(key && !JSON.stringify([run.writes, run.requests]).includes(key), "page proof must stay in memory and out of HTTP");
+  tab.url = "https://next.example/";
+  const navigating = await loadSharedPage(target, run, "popup");
+  assert(badge(navigating) !== ui["status.synced"], "same tab with a new URL before the event cannot inherit A's success");
+  run.update({ url: tab.url });
+  response.hangFavicon = true;
+  if (target === "firefox") run.setPermissions(() => new Promise(() => {}));
+  Object.assign(response, { ok: false, status: 401 });
+  await run.advance(199);
+  const early = await loadSharedPage(target, run, "popup");
+  assert(early.document.querySelector("#tab-title")!.textContent === "next.example" && badge(early) !== ui["status.synced"],
+    target + " popup must not apply A's success to B during coalescing");
+  assert(badge(popup) !== ui["status.synced"], "open popup must revoke A's confirmation on navigation");
+  await run.advance(2000);
+  const waiting = await loadSharedPage(target, run, "popup");
+  assert(run.requests.length === 1 && badge(waiting) !== ui["status.synced"], target + " last success must not survive a pending icon or consent lookup");
+  await run.advance(1);
+  assert(badge(waiting) === ui["status.error"], target + " B authentication failure must be shown");
+  response.ok = true; response.status = 200; response.hangFavicon = false;
+  run.setPermissions(async () => ({ data_collection: [] }));
+  response.body = { ok: true, changed: false, reason: "foreground-browser-mismatch" };
+  run.activate();
+  await run.advance(200);
+  assert(badge(early) === ui["status.foregroundMismatch"], "B mismatch must stay distinct from success");
+  response.body = { ok: true, changed: true };
+  await run.advance(1000);
+  assert(badge(early) === ui["status.synced"], "B must show its own success");
+  run.update({ status: "loading" });
+  await flush();
+  assert(badge(early) !== ui["status.synced"], "reloading the same URL must cancel the previous confirmation");
+  await run.advance(200);
+  assert(badge(early) === ui["status.synced"], "the reloaded page must obtain a fresh acknowledgement");
+  const restart = await runTarget(target, tab, {}, { storage: run.state, skipInitialSend: true });
+  const cold = await loadSharedPage(target, restart, "popup");
+  assert(badge(cold) !== ui["status.synced"], "a restarted worker cannot prove the persisted confirmation");
+  tab.id++;
+  const beforeEvent = await loadSharedPage(target, run, "popup");
+  assert(badge(beforeEvent) !== ui["status.synced"], "different active tab cannot inherit success before activation event");
+  tab.incognito = true;
+  run.activate();
+  await flush();
+  assert(badge(early) === ui["popup.privateBadge"], "private state takes precedence over all earlier acknowledgements");
+  for (const win of [popup, navigating, early, waiting, cold, beforeEvent]) win.close();
+
+  const oldTab = { ...regularTab };
+  const stale = await runTarget(target, oldTab, { body: { ok: true, changed: true } }, { skipInitialSend: true });
+  const gate = Promise.withResolvers<void>();
+  stale.holdRequest(() => {}, gate.promise);
+  await stale.advance(200);
+  oldTab.url = "https://late.example/";
+  stale.update({ url: oldTab.url });
+  gate.resolve();
+  await flush();
+  const delayed = await loadSharedPage(target, stale, "popup");
+  assert(stale.requests[0].signal?.aborted && badge(delayed) !== ui["status.synced"], "late A response must not confirm B");
+  await stale.advance(200);
+  assert(badge(delayed) === ui["status.synced"], "B's own response must remain usable after a late A response");
+  delayed.close();
+}
+
 async function loadSharedPage(target: Target, run: Awaited<ReturnType<typeof runTarget>>, page: "options" | "popup") {
-  const root = join(REPO_ROOT, "src", target);
+  const root = roots[target];
   const dom = new JSDOM(await readFile(join(root, page + ".html"), "utf8"), {
     runScripts: "outside-only", pretendToBeVisual: true, url: "https://extension.invalid/" + page + ".html",
   });
   Object.defineProperty(dom.window, target === "firefox" ? "browser" : "chrome", { value: run.uiApi });
   Object.defineProperty(dom.window.navigator, "locks", { value: run.locks });
+  Object.defineProperty(dom.window.crypto, "subtle", { value: subtle });
+  Object.assign(dom.window, { TextEncoder });
   Object.assign(dom.window, { setTimeout: run.setTimeout, clearTimeout: run.clearTimeout });
+  const context = dom.getInternalVMContext();
   for (const script of ["background-status.js", "generated/messages.js", "platform.js", "i18n.js", page + ".js"]) {
-    dom.window.eval(await readFile(join(root, script), "utf8"));
+    const filename = join(root, script);
+    vm.runInContext(await readFile(filename, "utf8"), context, { filename });
   }
   await flush();
   return dom.window;
@@ -787,7 +959,7 @@ async function checkPairingRoundTrip(target: Target, cleared: "#port" | "#token"
     await flush();
     const delivered = beforeSave + " B:page B:page";
     checkCalls(delivered);
-    assert(run.messages.join() === "patina-send-active-tab", target + " popup must call the actual worker");
+    assert(run.messages.filter((m) => m !== "patina-confirm-page").join() === "patina-send-active-tab", target + " popup must call the actual worker");
 
     edit(cleared, "");
     if (cleared === "#port") form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
@@ -872,3 +1044,9 @@ for (const target of ["chromium", "firefox"] as const) {
   await checkPairingWriteRace(target, "synced");
 }
 console.log("Generated options, popup and background shared-storage round trips and write races passed.");
+await checkIconPrivacy();
+for (const target of ["chromium", "firefox"] as const) {
+  await checkPageConfirmation(target);
+  await checkBodyBudget(target);
+}
+console.log("Local icon privacy, page-specific confirmation, and UTF-8 request boundaries passed.");

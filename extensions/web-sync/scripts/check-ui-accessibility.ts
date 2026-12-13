@@ -1,17 +1,25 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInContext } from "node:vm";
 import { JSDOM } from "jsdom";
 import { localeRegistry, SUPPORTED_LOCALES } from "../locales/registry.ts";
+import { prepareTarget } from "./runtime.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TARGETS = ["chromium", "firefox"] as const;
+const roots = {
+  chromium: await prepareTarget("chromium"),
+  firefox: await prepareTarget("firefox"),
+};
 
-function assert(condition: unknown, message: string): asserts condition {
+// DOM events and asynchronous storage writes can change a previously asserted value.
+function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(`UI accessibility check failed. ${message}`);
 }
 
-function staticContractErrors(optionsHtml: string, optionsJs: string, popupHtml: string) {
+function staticContractErrors(optionsHtml: string, optionsScript: string, popupHtml: string) {
   const errors: string[] = [];
   const requireText = (source: string, expected: string, message: string) => {
     if (!source.includes(expected)) errors.push(message);
@@ -27,9 +35,9 @@ function staticContractErrors(optionsHtml: string, optionsJs: string, popupHtml:
   requireText(popupHtml, 'aria-live="polite"', "Popup status must be a polite live region.");
   requireText(popupHtml, 'aria-atomic="true"', "Popup status must be atomic.");
   for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "Escape", "Enter", "Tab"]) {
-    requireText(optionsJs, `event.key === "${key}"`, `Language menu must handle ${key}.`);
+    requireText(optionsScript, `event.key === "${key}"`, `Language menu must handle ${key}.`);
   }
-  requireText(optionsJs, 'event.key === " "', "Language menu must handle Space.");
+  requireText(optionsScript, 'event.key === " "', "Language menu must handle Space.");
   requireText(optionsHtml, "button:focus-visible", "Options buttons must have visible keyboard focus.");
   requireText(optionsHtml, "overflow-wrap: anywhere", "Long localized status text must wrap in narrow reflow layouts.");
   requireText(popupHtml, "button:focus-visible", "Popup buttons must have visible keyboard focus.");
@@ -70,7 +78,10 @@ function makeBrowserMock(target: typeof TARGETS[number], initial: StorageValues)
     },
     onChanged: { addListener(listener: StorageListener) { listeners.push(listener); } },
   };
-  const tabs = { async query() { return [{ url: "https://example.com/path?q=1#part", title: "Example", incognito: false }]; } };
+  const tabs = {
+    onActivated: { addListener() {} }, onUpdated: { addListener() {} },
+    async query() { return [{ id: 1, windowId: 1, url: "https://example.com/path?q=1#part", title: "Example", incognito: false }]; },
+  };
   const runtimeBase = { async openOptionsPage() {} };
   const mock = { writes, state, control, change, messages: [] as unknown[] };
   if (target === "firefox") {
@@ -91,7 +102,7 @@ async function flush() {
 }
 
 async function loadPage(target: typeof TARGETS[number], page: "options" | "popup", initial: Record<string, unknown>) {
-  const root = join(REPO_ROOT, "src", target);
+  const root = roots[target];
   const html = await readFile(join(root, `${page}.html`), "utf8");
   const dom = new JSDOM(html, {
     pretendToBeVisual: true,
@@ -99,13 +110,26 @@ async function loadPage(target: typeof TARGETS[number], page: "options" | "popup
     url: `https://patina-extension.invalid/${page}.html`,
   });
   const mock = makeBrowserMock(target, initial);
+  Object.assign(dom.window, { TextEncoder });
+  Object.defineProperty(dom.window.crypto, "subtle", {
+    value: { async digest(algorithm: string, input: Uint8Array) { return createHash(algorithm).update(input).digest().buffer; } },
+  });
   Object.defineProperty(dom.window.navigator, "locks", {
     value: { request: (_name: string, operation: () => unknown) => Promise.resolve().then(operation) },
   });
-  if (mock.browser) Object.defineProperty(dom.window, "browser", { value: mock.browser });
-  if (mock.chrome) Object.defineProperty(dom.window, "chrome", { value: mock.chrome });
-  for (const script of ["background-status.js", "generated/messages.js", "platform.js", "i18n.js", `${page}.js`]) {
-    dom.window.eval(await readFile(join(root, script), "utf8"));
+  if ("browser" in mock) Object.defineProperty(dom.window, "browser", { value: mock.browser });
+  else Object.defineProperty(dom.window, "chrome", { value: mock.chrome });
+  const scripts = ["background-status.js", "generated/messages.js", "platform.js", "i18n.js", `${page}.js`];
+  const declared = Array.from(dom.window.document.scripts);
+  assert(
+    declared.length === scripts.length && declared.every((script, index) =>
+      script.getAttribute("src") === scripts[index] && !script.type && !script.hasAttribute("async")),
+    `${target}/${page} must load the generated classic scripts in order.`,
+  );
+  const context = dom.getInternalVMContext();
+  for (const script of scripts) {
+    const filename = join(root, script);
+    runInContext(await readFile(filename, "utf8"), context, { filename });
   }
   await flush();
   return { dom, mock };
@@ -237,6 +261,14 @@ async function checkErrorRetention(target: typeof TARGETS[number]) {
 for (const target of TARGETS) {
   await checkPairing(target);
   await checkErrorRetention(target);
+  for (const language of SUPPORTED_LOCALES) {
+    const large = await loadPage(target, "options", {
+      port: "12345", token: "fixture", language, lastStatus: "error", lastErrorCode: "payload-too-large",
+    });
+    assert(large.dom.window.document.querySelector("#status")?.textContent === localeRegistry[language].ui["error.payloadTooLarge"],
+      target + " must explain a local size rejection in " + language);
+    large.dom.window.close();
+  }
   const options = await loadPage(target, "options", {
     port: "12345", token: "test-token", language: "zh-CN", lastStatus: "synced",
     lastErrorCode: "none", lastErrorParams: {}, lastSeenAt: 1, statusSchemaVersion: 1,
@@ -334,11 +366,11 @@ for (const target of TARGETS) {
 }
 
 const sharedOptionsHtml = await readFile(join(REPO_ROOT, "src/shared/ui/options.html"), "utf8");
-const sharedOptionsJs = await readFile(join(REPO_ROOT, "src/shared/ui/options.js"), "utf8");
+const sharedOptionsScript = await readFile(join(REPO_ROOT, "src/shared/ui/options.ts"), "utf8");
 const sharedPopupHtml = await readFile(join(REPO_ROOT, "src/shared/ui/popup.html"), "utf8");
-const staticErrors = staticContractErrors(sharedOptionsHtml, sharedOptionsJs, sharedPopupHtml);
+const staticErrors = staticContractErrors(sharedOptionsHtml, sharedOptionsScript, sharedPopupHtml);
 assert(staticErrors.length === 0, staticErrors.join(" "));
-assert(staticContractErrors(sharedOptionsHtml, sharedOptionsJs.replace('event.key === "ArrowDown"', 'event.key === "BROKEN"'), sharedPopupHtml).some((error) => error.includes("ArrowDown")), "Keyboard mutation self-test must fail.");
-assert(staticContractErrors(sharedOptionsHtml, sharedOptionsJs, sharedPopupHtml.replace('aria-live="polite"', "")).some((error) => error.includes("Popup status")), "Live-region mutation self-test must fail.");
+assert(staticContractErrors(sharedOptionsHtml, sharedOptionsScript.replace('event.key === "ArrowDown"', 'event.key === "BROKEN"'), sharedPopupHtml).some((error) => error.includes("ArrowDown")), "Keyboard mutation self-test must fail.");
+assert(staticContractErrors(sharedOptionsHtml, sharedOptionsScript, sharedPopupHtml.replace('aria-live="polite"', "")).some((error) => error.includes("Popup status")), "Live-region mutation self-test must fail.");
 
 console.log("UI pairing, error retention, DOM and keyboard matrix passed for Chromium and Firefox.");
