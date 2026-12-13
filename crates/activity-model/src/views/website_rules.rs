@@ -133,6 +133,18 @@ impl WebsiteRuleDraft {
             .collect()
     }
 
+    pub fn assign_category(&mut self, rule: &WebsiteRule, category: &str) {
+        let group = group_domain(&rule.identity).is_some();
+        let prefix = if group { SETTING_PREFIX } else { DOMAIN_PREFIX };
+        let key = format!("{prefix}{}", rule.domain);
+        let mut raw = self.value(&key);
+        raw.insert("category".into(), category.into());
+        if group {
+            raw.insert("version".into(), 2.into());
+        }
+        self.values.insert(key, raw);
+    }
+
     pub fn assign(&mut self, edit: &WebsiteRule) {
         let Some(old) = self
             .cards()

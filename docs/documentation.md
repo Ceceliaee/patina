@@ -20,6 +20,7 @@
 | 版本选择、兼容窗口、签名、发布与恢复 | [版本与发布](release.md) |
 | 桌面接收端与扩展共同遵守的本机接口 | [Web Sync 本机协议](web-sync-protocol.md) |
 | 浏览器扩展开发、提交商店和审核复现 | [开发](../extensions/web-sync/docs/development.md) · [发布](../extensions/web-sync/docs/release.md) · [审核](../extensions/web-sync/docs/reviewer-guide.md) |
+| 启用命令行、在对话中整理分类、编写脚本与处理返回结果 | [命令行接口](cli.md) |
 | 贡献、提交与 PR 准入；Agent 的协作和操作授权 | [贡献指南](../CONTRIBUTING.md) · [Agent 指令](../AGENTS.md) |
 
 每条约定在负责它的专题维护一次。入口可以保留简短说明并链接到相应章节。字段、依赖和命令清单由 schema、manifest、源码或工具帮助维护。文档补足读者需要理解的行为、失败结果、兼容条件和必要理由。桌面端与浏览器扩展引用同一份本机协议。扩展工作计划与历史记录分别放在 `docs/working/web-sync/` 和 `docs/archive/web-sync/`。

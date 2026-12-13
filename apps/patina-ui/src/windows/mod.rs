@@ -234,6 +234,11 @@ impl AppWindows {
         });
     }
 
+    pub(crate) fn classification_changed(&self, cx: &mut App) {
+        if let Some((_, view)) = &self.main {
+            let _ = view.update(cx, |main, cx| main.classification_changed(cx));
+        }
+    }
     pub(crate) fn pause_changed(&self, cx: &mut App) {
         if let Some((handle, view)) = &self.main {
             let _ = handle.update(cx, |_, window, cx| {

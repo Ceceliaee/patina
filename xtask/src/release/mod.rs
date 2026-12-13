@@ -12,6 +12,8 @@ use std::{env, error::Error, fs, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const EXECUTABLE: &str = "patina.exe";
+const CLI: &str = "patina.com";
+const PROGRAM_HASHES: &str = "programs.sha256";
 const TARGETS: [Target; 2] = [Target::X64, Target::Arm64];
 const MANIFEST: &str = "latest.json";
 

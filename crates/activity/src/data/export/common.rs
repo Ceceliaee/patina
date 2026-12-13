@@ -149,6 +149,7 @@ pub fn validate_time_range(start_time: Option<i64>, end_time: Option<i64>) -> Re
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExportTimeFilter {
+    pub visible_only: bool,
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
     pub effective_now_ms: i64,
@@ -290,6 +291,7 @@ pub(super) struct WebRow {
 pub(super) async fn load_sessions(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
+    classification: &ExportClassification,
 ) -> Result<Vec<SessionRow>, String> {
     let (clause, params) = build_overlap_where_clause(filter);
     let sql = format!(
@@ -313,7 +315,7 @@ pub(super) async fn load_sessions(
         .await
         .map_err(|e| format!("failed to read sessions: {e}"))?;
 
-    Ok(rows
+    let mut sessions = rows
         .into_iter()
         .map(|row| SessionRow {
             id: row.get("id"),
@@ -325,12 +327,34 @@ pub(super) async fn load_sessions(
             duration: row.get("duration"),
             continuity_group_start_time: row.get("continuity_group_start_time"),
         })
-        .collect())
+        .collect::<Vec<_>>();
+    if filter.visible_only {
+        let blocked: Vec<(String, String)> =
+            sqlx::query_as("SELECT app,title FROM blocked_window_titles")
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        let blocked = blocked.into_iter().collect::<HashSet<_>>();
+        sessions.retain_mut(|session| {
+            let Some(owner) = classification.tracked_app_owner(&session.exe_name) else {
+                return false;
+            };
+            if session.window_title.as_deref().is_some_and(|raw| {
+                crate::domain::window_titles::title_prefixes(raw)
+                    .any(|t| blocked.contains(&(owner.clone(), t.to_owned())))
+            }) {
+                session.window_title = None;
+            }
+            true
+        });
+    }
+    Ok(sessions)
 }
 
 pub(super) async fn load_web_activity(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
+    classification: &ExportClassification,
 ) -> Result<Vec<WebRow>, String> {
     let (clause, params) = build_overlap_where_clause(filter);
     let sql = format!(
@@ -351,6 +375,10 @@ pub(super) async fn load_web_activity(
 
     Ok(rows
         .into_iter()
+        .filter(|row| {
+            !filter.visible_only
+                || classification.is_web_domain_enabled(row.get::<&str, _>("normalized_domain"))
+        })
         .map(|row| WebRow {
             id: row.get("id"),
             browser_client_id: row.get("browser_client_id"),
@@ -411,6 +439,7 @@ mod tests {
     #[test]
     fn overlap_clause_matches_existing_read_model_shape() {
         let filter = ExportTimeFilter {
+            visible_only: false,
             start_time: Some(100),
             end_time: Some(200),
             effective_now_ms: 180,

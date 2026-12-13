@@ -30,6 +30,9 @@ SetCompressor /SOLID lzma
 !ifndef RESOURCE_VERSION
   !error "RESOURCE_VERSION is required"
 !endif
+!ifndef CLI_BINARY
+  !error "CLI_BINARY is required"
+!endif
 !ifndef APP_BINARY
   !error "APP_BINARY is required"
 !endif
@@ -297,6 +300,7 @@ FunctionEnd
 !macro CleanOwned DIRECTORY
   Delete "$INSTDIR\${DIRECTORY}\Font-Licenses.txt"
   Delete "$INSTDIR\${DIRECTORY}\patina.exe"
+  Delete "$INSTDIR\${DIRECTORY}\patina.com"
   Delete "$INSTDIR\${DIRECTORY}\patina-ui.exe"
   Delete "$INSTDIR\${DIRECTORY}\patina-probe.exe"
   Delete "$INSTDIR\${DIRECTORY}\patina-gpui.exe"
@@ -311,6 +315,7 @@ Function ${NAME}
   IfFileExists "$INSTDIR\.patina-publishing" 0 backing
     !insertmacro RemoveCurrent "Font-Licenses.txt"
     !insertmacro RemoveCurrent "patina.exe"
+    !insertmacro RemoveCurrent "patina.com"
     !insertmacro RemoveCurrent "patina-ui.exe"
     !insertmacro RemoveCurrent "patina-probe.exe"
     !insertmacro RemoveCurrent "Uninstall.exe"
@@ -325,6 +330,7 @@ backing:
   !insertmacro Restore "patina-gpui.exe"
   !insertmacro Restore "patina-gpui-installation"
   !insertmacro Restore "patina.exe"
+  !insertmacro Restore "patina.com"
   !insertmacro Restore "patina-ui.exe"
   !insertmacro Restore "patina-probe.exe"
   !insertmacro Restore "Uninstall.exe"
@@ -410,6 +416,7 @@ Section "Patina"
   SetOutPath "$INSTDIR\.patina-staging"
   ClearErrors
   File /oname=patina.exe "${APP_BINARY}"
+  File /oname=patina.com "${CLI_BINARY}"
   File "..\..\crates\quietpro\assets\fonts\Font-Licenses.txt"
   WriteUninstaller "$INSTDIR\.patina-staging\Uninstall.exe"
   FileOpen $0 "$INSTDIR\.patina-staging\patina-installation" w
@@ -424,6 +431,7 @@ Section "Patina"
   !insertmacro Backup "patina-gpui-installation"
   !insertmacro Backup "Font-Licenses.txt"
   !insertmacro Backup "patina.exe"
+  !insertmacro Backup "patina.com"
   !insertmacro Backup "patina-ui.exe"
   !insertmacro Backup "patina-probe.exe"
   !insertmacro Backup "Uninstall.exe"
@@ -448,6 +456,7 @@ Section "Patina"
   !insertmacro Publish "Font-Licenses.txt"
   !insertmacro Publish "patina-installation"
   !insertmacro Publish "patina.exe"
+  !insertmacro Publish "patina.com"
   Delete "$INSTDIR\.patina-publishing"
   IfFileExists "$INSTDIR\.patina-publishing" rollback
   !insertmacro CleanOwned ".patina-previous"
@@ -556,8 +565,15 @@ Section "Uninstall"
   FileClose $0
   !insertmacro Backup "Font-Licenses.txt"
   !insertmacro Backup "patina.exe"
+  !insertmacro Backup "patina.com"
   !insertmacro Backup "patina-ui.exe"
   !insertmacro Backup "patina-probe.exe"
+  IfFileExists "$INSTDIR\.patina-previous\patina.exe" 0 cli_removed
+  nsExec::ExecToStack '"$INSTDIR\.patina-previous\patina.exe" --remove-cli'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" cli_removed rollback
+cli_removed:
   Delete "$INSTDIR\.patina-backing"
   IfFileExists "$INSTDIR\.patina-backing" rollback
   !insertmacro CleanOwned ".patina-previous"
@@ -576,6 +592,7 @@ Section "Uninstall"
 rollback:
   !insertmacro Restore "Font-Licenses.txt"
   !insertmacro Restore "patina.exe"
+  !insertmacro Restore "patina.com"
   !insertmacro Restore "patina-ui.exe"
   !insertmacro Restore "patina-probe.exe"
   Delete "$INSTDIR\.patina-backing"

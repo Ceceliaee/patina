@@ -1,6 +1,8 @@
 use super::desktop::{RecordingSignals, TrackingHost};
 #[cfg(test)]
 mod capacity_tests;
+#[cfg(test)]
+mod cli_tests;
 use crate::data::{
     backup, export, import, remote_backup::native::Dav, repositories::import_batches,
     user_data_maintenance as cleanup,
@@ -183,6 +185,23 @@ impl StorageOperations {
         });
     }
 
+    pub async fn export_new(
+        &self,
+        request: export::write::ExportDataRequest,
+    ) -> Result<u64, String> {
+        let storage = self.storage.clone();
+        let pool = self.pool.clone();
+        self.runtime
+            .spawn(async move {
+                let stopped = storage.operation.lock().await;
+                if *stopped {
+                    return Err("storage stopped".into());
+                }
+                storage.export_file(&pool, request, true).await
+            })
+            .await
+            .map_err(|e| e.to_string())?
+    }
     pub async fn request(
         &self,
         request: StorageRequest,
@@ -205,6 +224,44 @@ impl StorageOperations {
 }
 
 impl Storage {
+    async fn export_file(
+        &self,
+        pool: &SqlitePool,
+        request: export::write::ExportDataRequest,
+        external: bool,
+    ) -> Result<u64, String> {
+        let path = Path::new(&request.output_path);
+        self.protect(path)?;
+        if external
+            && (path.try_exists().map_err(|e| e.to_string())?
+                || crate::data::storage_path_safety::resolved_path_is_same_or_child(
+                    path,
+                    &self.profile,
+                )?)
+        {
+            return Err("Choose a new file outside Patina storage".into());
+        }
+        let tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("invalid output directory")?)
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
+        let count = export::write::write_scoped(
+            pool,
+            &self.database,
+            export::write::ExportDataRequest {
+                output_path: tmp.to_string_lossy().into_owned(),
+                ..request.clone()
+            },
+            external,
+        )
+        .await?;
+        if external {
+            tmp.persist_noclobber(path)
+        } else {
+            tmp.persist(path)
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(count)
+    }
     async fn execute(
         &self,
         pool: &SqlitePool,
@@ -323,26 +380,7 @@ impl Storage {
                 patina_storage::location::schedule_storage_move(&s.profile, directory.as_deref())?;
                 StorageReply::Done
             }
-            Export(r) => {
-                let path = Path::new(&r.output_path);
-                s.protect(path)?;
-                let tmp = tempfile::NamedTempFile::new_in(
-                    path.parent().ok_or("invalid output directory")?,
-                )
-                .map_err(|e| e.to_string())?
-                .into_temp_path();
-                let count = export::write::write_export(
-                    pool,
-                    &s.database,
-                    export::write::ExportDataRequest {
-                        output_path: tmp.to_string_lossy().into_owned(),
-                        ..r.clone()
-                    },
-                )
-                .await?;
-                tmp.persist(path).map_err(|e| e.to_string())?;
-                StorageReply::ExportCount(count)
-            }
+            Export(r) => StorageReply::ExportCount(s.export_file(pool, r, false).await?),
             Convert(path) => {
                 StorageReply::Converted(import::destructure::destructure_external_file(path).await?)
             }

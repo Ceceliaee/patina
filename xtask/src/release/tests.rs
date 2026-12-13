@@ -20,7 +20,7 @@ fn pe_bytes(t: Target) -> Vec<u8> {
     bytes
 }
 #[test]
-fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
+fn signed_bundles_require_both_programs_for_each_architecture() -> Result<()> {
     // v1.10.0 verifies both installers against the public key embedded in its executable.
     let bundled_key = String::from_utf8(STANDARD.decode(Config::bundled().public_key)?)?;
     assert_eq!(
@@ -43,6 +43,8 @@ fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(installer_name(&ver, t)), payload)?;
         fs::write(dir.join(EXECUTABLE), pe_bytes(t))?;
+        fs::write(dir.join(CLI), pe_bytes(t))?;
+        fs::write(dir.join(PROGRAM_HASHES), program_hashes(&dir)?)?;
         let entry = Artifact {
             url: asset_url(&ver, "example/patina", t)?,
             size: payload.len() as u64,
@@ -190,6 +192,16 @@ fn signed_bundles_require_one_program_for_each_architecture() -> Result<()> {
     fs::write(&file, pe_bytes(Target::X64))?;
     assert!(check().is_err());
     fs::write(file, pe_bytes(Target::Arm64))?;
+    let cli = input.join("arm64").join(CLI);
+    fs::remove_file(&cli)?;
+    assert!(check().is_err());
+    fs::write(&cli, pe_bytes(Target::X64))?;
+    assert!(check().is_err());
+    let mut replaced = pe_bytes(Target::Arm64);
+    replaced.push(1);
+    fs::write(&cli, replaced)?;
+    assert!(check().is_err());
+    fs::write(&cli, pe_bytes(Target::Arm64))?;
     let obsolete = input.join("arm64").join("patina-ui.exe");
     fs::write(&obsolete, pe_bytes(Target::Arm64))?;
     assert!(check().is_err());

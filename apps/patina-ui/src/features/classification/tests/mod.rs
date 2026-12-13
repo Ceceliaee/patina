@@ -550,6 +550,50 @@ fn first_visit_reuses_only_fresh_rules_and_still_waits_for_icons(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn cli_changes_refresh_clean_cards_and_wait_for_discard(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, page) = open_catalog(cx, &client);
+    let install = |cx: &mut TestAppContext, name: &str| {
+        cx.run_until_parked();
+        let Reply::Rules(mut data) = rules(false) else {
+            unreachable!()
+        };
+        data.apps[0].name = name.to_owned();
+        data.apps[0].original_name = Some(name.to_owned());
+        client.test_answer(
+            request(&requests, |r| matches!(r, WindowRequest::Rules)),
+            Reply::Rules(data),
+        );
+        cx.run_until_parked();
+        client.test_answer(
+            request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
+            icons(),
+        );
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                page.read(cx).name_rule("app:Editor.EXE").unwrap().name,
+                name
+            )
+        });
+    };
+    install(cx, "First");
+    page.update(cx, |v, cx| v.external_change(cx));
+    install(cx, "Second");
+    click_and_settle(cx, window, "title-policy");
+    page.update(cx, |v, cx| {
+        assert!(v.has_unsaved_changes(cx));
+        v.external_change(cx);
+        assert!(v.has_unsaved_changes(cx));
+    });
+    cx.run_until_parked();
+    assert!(!requests.try_iter().any(|msg| matches!(msg,FromWindow::Request(_,r) if matches!(*r,WindowRequest::Rules | WindowRequest::SaveRules(..)))));
+    page.update(cx, |v, cx| v.discard(cx));
+    install(cx, "After discard");
+}
+
+#[gpui_kit::test]
 fn failed_save_keeps_the_list_and_retries_the_same_draft(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();

@@ -53,6 +53,7 @@ pub use history::{HistoryDay, HistoryRecord};
 
 pub use analysis::{Series, SeriesKind, Trends};
 
+pub use recording::classification::batch;
 pub use recording::classification_rules::{
     AppLinkEdit, AppRule, CategoryEdit, ClassificationRules, WebsiteRule, WebsiteRuleDraft,
 };

@@ -18,6 +18,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut autostart = false;
     let mut resume = None;
     while let Some(arg) = args.next() {
+        if arg == "--remove-cli" && args.len() == 0 {
+            return Ok(patina::remove_cli_registration()?);
+        }
         if arg == "--handoff-tauri-login" {
             let [parent, previous] = args
                 .collect::<Vec<_>>()

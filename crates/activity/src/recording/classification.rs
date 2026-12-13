@@ -1,3 +1,4 @@
+pub mod batch;
 use super::desktop::{RecordingSignals, TrackingHost};
 use crate::ActivityError;
 use sqlx::SqlitePool;

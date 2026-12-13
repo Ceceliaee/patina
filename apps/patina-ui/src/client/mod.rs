@@ -525,6 +525,9 @@ fn run(
                                 }
                             });
                         }
+                        ToWindow::ClassificationChanged => {
+                            cx.update(|cx| windows.classification_changed(cx))
+                        }
                         ToWindow::Changed {
                             revision,
                             activity,

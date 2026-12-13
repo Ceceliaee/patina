@@ -223,6 +223,7 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
 
 fn preferences() -> AppPreferences {
     AppPreferences {
+        cli_enabled: false,
         web: Default::default(),
         remote: Default::default(),
         desktop: Default::default(),
@@ -251,6 +252,114 @@ fn storage_info() -> Reply {
         move_error: None,
         dav: None,
     }))
+}
+
+#[gpui_kit::test]
+fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    cx.simulate_window_resize(window, size(px(1080.), px(1800.)));
+    answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, window, "settings.title");
+    for msg in requests.try_iter() {
+        if let FromWindow::Request(id, request) = msg
+            && matches!(*request, WindowRequest::Preferences)
+        {
+            client.test_answer(id, Reply::Preferences(preferences()));
+        }
+    }
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        let top = win.find("settings.webActivityTitle").bounds().top();
+        let cli = win.find("settings.cliTitle").bounds().top();
+        let bottom = win.find("settings.remoteStatusBridgeTitle").bounds().top();
+        assert!(top < cli && cli < bottom);
+        assert!(win.try_find("cli-view-skill").is_none());
+        assert!(win.try_find("cli-copy-install").is_none());
+        win.click("cli-guide", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("cli-guide-view-skill").is_some());
+        assert!(win.try_find("cli-guide-install").is_none());
+        win.within("cli-install-method")
+            .click(("segment", 1usize), cx);
+    })
+    .unwrap();
+    let clipboard = |cx: &TestAppContext| cx.read_from_clipboard().and_then(|item| item.text());
+    let install = "npx skills add Ceceliaee/patina --skill patina-cli";
+    click_and_settle(cx, window, "cli-guide-install");
+    assert_eq!(clipboard(cx).as_deref(), Some(install));
+    click_and_settle(cx, window, "cli-guide-update");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("npx skills update patina-cli")
+    );
+    click_and_settle(cx, window, "close-sync-guide");
+    click_and_settle(cx, window, "settings.cliTitle");
+    click_and_settle(cx, window, "cli-view-skill");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/Ceceliaee/patina/tree/main/skills/patina-cli")
+    );
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        let top = win.find("settings.cliTitle").bounds().bottom();
+        let row = win.find("cli-copy-install").bounds();
+        let remote = win.find("settings.remoteStatusBridgeTitle").bounds().top();
+        assert!(top <= row.top() && row.bottom() <= remote);
+        win.click("cli-copy-install", cx);
+        win.render_frame(cx);
+        let copied = win.find("cli-copy-install").bounds();
+        assert!(f32::from(copied.size.width - row.size.width).abs() <= 1.);
+        assert_eq!(
+            remote,
+            win.find("settings.remoteStatusBridgeTitle").bounds().top()
+        );
+        assert!(win.try_find("cli-guide-update").is_none());
+    })
+    .unwrap();
+    assert_eq!(clipboard(cx).as_deref(), Some(install));
+    click_and_settle(cx, window, "cli-guide");
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("cli-guide-view-skill").is_some());
+        assert!(win.try_find("cli-guide-install").is_none());
+        win.click("close-sync-guide", cx);
+    })
+    .unwrap();
+    click_and_settle(cx, window, "settings.cliTitle");
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("cli-copy-install").is_none());
+    })
+    .unwrap();
+    click_and_settle(cx, window, "settings.cliTitle");
+    click_and_settle(cx, window, "cancel");
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("cli-view-skill").is_none());
+        assert!(win.try_find("cli-copy-install").is_none());
+    })
+    .unwrap();
+    assert!(!requests.try_iter().any(|msg| {
+        matches!(msg, FromWindow::Request(_, request) if matches!(*request, WindowRequest::SavePreferences(..)))
+    }));
+    click_and_settle(cx, window, "settings.cliTitle");
+    click_and_settle(cx, window, "save");
+    let (old, new) = requests
+        .try_iter()
+        .find_map(|msg| match msg {
+            FromWindow::Request(_, request) => match *request {
+                WindowRequest::SavePreferences(old, new) => Some((old, new)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("CLI change sent on Save");
+    assert!(!old.cli_enabled && new.cli_enabled);
+    assert!(old.web == new.web && old.remote == new.remote);
 }
 
 #[gpui_kit::test]

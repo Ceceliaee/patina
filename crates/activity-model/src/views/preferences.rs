@@ -81,6 +81,8 @@ impl Theme {
 }
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AppPreferences {
+    #[serde(default)]
+    pub cli_enabled: bool,
     pub web: crate::settings::WebActivityBridgeSettings,
     pub remote: crate::settings::RemoteStatusBridgeSettings,
     pub desktop: crate::settings::DesktopBehaviorSettings,

@@ -1,6 +1,8 @@
 mod bundled_tools;
+mod cli;
 #[cfg(debug_assertions)]
 mod dev_preview;
+pub use cli::remove_cli_registration;
 mod login;
 mod upgrade;
 pub use upgrade::{adopt_tauri_profile, handoff_tauri_login};
@@ -29,10 +31,9 @@ use std::{
 };
 pub use tray::Action;
 
+pub use patina_cli_protocol::profile::PROFILE_DIRECTORY;
+use patina_cli_protocol::profile::{PREVIOUS_DESKTOP_ID, PREVIOUS_PROFILE};
 pub use patina_desktop_protocol::APP_ID;
-pub const PROFILE_DIRECTORY: &str = "Patina";
-const PREVIOUS_DESKTOP_ID: &str = "Patina.Desktop";
-const PREVIOUS_PROFILE: &str = "Patina.GPUI.Experimental";
 
 /// Select a child role before acquiring the profile lock or starting the recorder.
 pub fn run_child_if_requested() -> Option<Result<(), Box<dyn std::error::Error>>> {
@@ -69,55 +70,15 @@ fn select_profile(
     previous_parent: Option<&Path>,
     usage: ProfileUse,
 ) -> io::Result<PathBuf> {
-    if !parent.is_absolute() || !parent.is_dir() {
-        return Err(io::Error::other(
-            "profile parent must be an existing absolute directory",
-        ));
-    }
-    let root = parent.join(PROFILE_DIRECTORY);
-    let previous_parent = previous_parent.filter(|p| p.is_absolute() && *p != parent);
-    for base in [Some(parent), previous_parent].into_iter().flatten() {
-        if let Some(profile) = existing_profile(base)? {
-            // A Tauri installation has its own production database. Older desktop
-            // identities keep their data when the installer first adopts that database.
-            if usage == ProfileUse::TauriUpgrade && !profile.ends_with(PROFILE_DIRECTORY) {
-                break;
-            }
-            return profile.canonicalize();
-        }
-        if base != parent && !root.join("patina.db").try_exists()? {
-            let local = base.join(PROFILE_DIRECTORY);
-            if local.join("patina.db").try_exists()? {
-                return local.canonicalize();
-            }
-        }
-    }
-    if usage != ProfileUse::Inspect {
+    let root = patina_cli_protocol::profile::select(
+        parent,
+        previous_parent,
+        usage == ProfileUse::TauriUpgrade,
+    )?;
+    if usage != ProfileUse::Inspect && !root.is_dir() {
         fs::create_dir_all(&root)?;
     }
     root.canonicalize()
-}
-
-fn existing_profile(parent: &Path) -> io::Result<Option<PathBuf>> {
-    let root = parent.join(PROFILE_DIRECTORY);
-    // A previous profile can store its database here while keeping the lock and settings elsewhere.
-    if root.is_dir()
-        && (root.join("instance.lock").try_exists()?
-            || root.join("database-location.json").try_exists()?)
-    {
-        return Ok(Some(root));
-    }
-    // Database locations and pending moves can contain absolute paths into the original profile.
-    for name in [PREVIOUS_DESKTOP_ID, PREVIOUS_PROFILE] {
-        let previous = parent.join(name);
-        if previous.try_exists()? {
-            if !previous.is_dir() {
-                return Err(io::Error::other("previous profile path is not a directory"));
-            }
-            return Ok(Some(previous));
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -395,6 +356,7 @@ pub fn launch(
             windows_open,
             revision,
             requests::DesktopRequests {
+                cli: cli::Service::new(&root),
                 queries,
                 classification,
                 preferences,
