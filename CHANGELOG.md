@@ -22,11 +22,21 @@ App note en: TBD.
 
 ### Fixed
 
-- 修复切换浏览器后，迟到的停止通知可能提前结束另一浏览器网页计时的问题。Firefox 未提供来源信息时，原记录最迟在上次网页上报后 45 秒截止。
-
 ### Removed
 
 ### Internal
+
+## [2.1.6] - 2026-12-13
+
+Release: 修复了切换浏览器后网页计时可能提前结束的问题。Firefox 的新网页记录在导出时不再误标为 Chrome。
+App note: 修复了切换浏览器后网页计时可能提前结束的问题。Firefox 的新网页记录在导出时不再误标为 Chrome。
+App note en: Fixed issues that could stop page timing too early when switching browsers and label new Firefox page records as Chrome in exports.
+
+### Fixed
+
+- 切换浏览器或浏览器配置后，迟到的停止通知不会再提前结束其他来源的网页计时。使用 Firefox 扩展 0.2.1 且未提供可选技术信息时，刚切回 Firefox 的短暂访问仍可能漏记。保持网页在前台，稍等片刻后可在扩展弹窗中选择「同步当前页」。
+- 在匿名统计与普通网页之间切换时，迟到的上报不会再中断当前网页的计时。
+- Firefox 未提供可选技术信息时，Patina 会根据前台浏览器识别新记录的浏览器类型，导出时不再误写为 Chrome。已有记录保持原样。
 
 ## [2.1.5] - 2026-12-12
 
