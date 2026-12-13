@@ -1,24 +1,24 @@
 export const reviewManifest = {
   "ru-RU": {
-    contentHash: "75e1afd93a754dc5c78f1176ddd165a1728bfa423220c1928687612195a6b31e", reviewedAt: "2026-12-12",
+    contentHash: "de7ba1d8485ad56c36e0221a552b7bfe358ab6151b2ad6baebb577944deed6bc", reviewedAt: "2026-12-13",
     reviewer: "Codex",
     reviewKind: "copy-review",
     status: "approved",
   },
   "es": {
-    contentHash: "ae54c07368ee3f4cc9aef90c0c7b2127a5e70f0b5ab53ed33327f741830d9091", reviewedAt: "2026-12-12",
+    contentHash: "6b0602d21623183a156a442cde1e66c3e5c29d1ea0426e71bbc6be277b8e1a77", reviewedAt: "2026-12-13",
     reviewer: "Codex",
     reviewKind: "copy-review",
     status: "approved",
   },
   "zh-CN": {
-    contentHash: "cc2920f8504481f2e21b139ad6b87078e36d89fdb19bb7e68e9598ab40560449", reviewedAt: "2026-12-12",
+    contentHash: "3b8098d9fea1c235492e423b339bf5ffb2f01fffc3faffd61cefbb38984ce42b", reviewedAt: "2026-12-13",
     reviewer: "Codex",
     reviewKind: "copy-review",
     status: "approved",
   },
   "en-US": {
-    contentHash: "d0aec50fa01fb7e9c0dded4e6315adf65b8e4b3d1445fe764a5853b7130e6d3a", reviewedAt: "2026-12-12",
+    contentHash: "4a4605648474138f7bc764d70da6ad52d6aa31bea1ac3db1d29101abf05acc38", reviewedAt: "2026-12-13",
     reviewer: "Codex",
     reviewKind: "copy-review",
     status: "approved",

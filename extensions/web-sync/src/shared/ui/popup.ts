@@ -2,42 +2,42 @@
 const platform = globalThis.PatinaPlatform;
 const i18n = globalThis.PatinaI18n;
 const statusModel = globalThis.PatinaStatus;
-const statusBadge = document.querySelector("#status-badge");
-const tabLabel = document.querySelector("#tab-label");
-const tabTitle = document.querySelector("#tab-title");
-const tabUrl = document.querySelector("#tab-url");
-const optionsButton = document.querySelector("#options");
-const sendTabButton = document.querySelector("#send-tab");
+const statusBadge = document.querySelector<HTMLElement>("#status-badge")!;
+const tabLabel = document.querySelector<HTMLElement>("#tab-label")!;
+const tabTitle = document.querySelector<HTMLElement>("#tab-title")!;
+const tabUrl = document.querySelector<HTMLElement>("#tab-url")!;
+const optionsButton = document.querySelector<HTMLButtonElement>("#options")!;
+const sendTabButton = document.querySelector<HTMLButtonElement>("#send-tab")!;
 let renderVersion = 0;
 
 async function readSettings() {
   const stored = await platform.storageGet(null);
   const migration = statusModel.normalizeStoredState(stored);
   const language = i18n.normalizeLocale(stored.language);
-  const patch = migration.removeKeys.length ? migration.patch : {};
+  const patch: SettingsPatch = migration.removeKeys.length ? migration.patch : {};
   if (stored.language !== undefined && language !== stored.language) patch.language = language;
   if (Object.keys(patch).length > 0) await platform.storageSet(patch);
   if (migration.removeKeys.length > 0) await platform.storageRemove(migration.removeKeys);
   return { ...migration.state, language };
 }
 
-function hasConfig(settings) {
+function hasConfig(settings: WebSyncPair) {
   return Boolean(statusModel.normalizePort(settings.port) && statusModel.normalizeToken(settings.token));
 }
 
-function isTrackableUrl(url) {
+function isTrackableUrl(url: string | undefined): url is string {
   return String(url || "").startsWith("http://") || String(url || "").startsWith("https://");
 }
 
-function formatDomain(url) {
+function formatDomain(url: string) {
   try { return new URL(url).hostname; } catch { return ""; }
 }
 
-function statusView(settings, locale) {
+function statusView(settings: StoredSettings, locale: WebSyncLocale) {
   if (!hasConfig(settings) || settings.lastStatus === "needs-config") {
     return { badge: i18n.message(locale, "status.needsConfig"), tone: "danger", canSync: false };
   }
-  const views = {
+  const views: Record<Exclude<StatusCode, "needs-config">, [MessageKey, string]> = {
     synced: ["status.synced", "success"], connected: ["status.connected", "neutral"],
     "foreground-mismatch": ["status.foregroundMismatch", "neutral"], connecting: ["status.connecting", "neutral"],
     configured: ["status.configured", "neutral"], disabled: ["status.disabled", "neutral"],
@@ -52,13 +52,26 @@ async function render() {
   const version = ++renderVersion;
   const settings = await statusModel.withPairingLock(readSettings);
   const [activeTab] = await platform.queryTabs({ active: true, lastFocusedWindow: true });
+  const privateTab = activeTab?.incognito === true;
+  const activeUrl = privateTab ? undefined : activeTab?.url;
+  const trackable = isTrackableUrl(activeUrl);
+  const configured = hasConfig(settings);
+  const blockedByPage = Boolean(configured && !trackable);
+  if (configured && trackable && settings.lastStatus === "synced") {
+    // Storage describes the last response. Only the live worker can confirm
+    // that it still applies to this page, including after a background restart.
+    try {
+      const key = await statusModel.pageKey(activeTab, settings.lastSeenAt);
+      if (!key || !(await platform.sendMessage({ type: "patina-confirm-page", key }))?.ok) {
+        settings.lastStatus = "configured";
+      }
+    } catch {
+      settings.lastStatus = "configured";
+    }
+  }
   if (version !== renderVersion) return;
   const locale = i18n.applyDocument(settings.language);
   const view = statusView(settings, locale);
-  const privateTab = activeTab?.incognito === true;
-  const trackable = !privateTab && isTrackableUrl(activeTab?.url);
-  const configured = hasConfig(settings);
-  const blockedByPage = Boolean(configured && !trackable);
 
   statusBadge.textContent = privateTab && configured
     ? i18n.message(locale, "popup.privateBadge")
@@ -66,7 +79,7 @@ async function render() {
   statusBadge.dataset.tone = blockedByPage ? "neutral" : view.tone;
   tabTitle.textContent = privateTab
     ? i18n.message(locale, "popup.privateHelp")
-    : trackable ? formatDomain(activeTab.url) : (activeTab?.title || i18n.message(locale, "popup.noActivePage"));
+    : trackable ? formatDomain(activeUrl) : (activeTab?.title || i18n.message(locale, "popup.noActivePage"));
   tabUrl.textContent = privateTab ? "" : trackable ? (activeTab?.title || "") : i18n.message(locale, "popup.httpOnly");
   sendTabButton.textContent = i18n.message(locale, view.canSync ? "popup.syncCurrentPage" : "popup.completeSetup");
   sendTabButton.disabled = Boolean(configured && !trackable);
@@ -90,9 +103,16 @@ sendTabButton.addEventListener("click", async () => {
     statusBadge.dataset.tone = "danger";
   }
 });
+platform.onPageChanged(() => {
+  if (statusBadge.dataset.tone === "success") {
+    statusBadge.textContent = i18n.message(i18n.normalizeLocale(document.documentElement.lang), "status.configured");
+    statusBadge.dataset.tone = "neutral";
+  }
+  void render();
+});
 platform.onStorageChanged((changes, areaName) => {
   if (areaName !== "local") return;
-  if (["port", "token", "language", "lastStatus", "lastErrorCode", "lastErrorParams", "statusSchemaVersion"]
+  if (["port", "token", "language", "lastStatus", "lastSeenAt", "lastErrorCode", "lastErrorParams", "statusSchemaVersion"]
     .some((key) => changes[key])) void render();
 });
 

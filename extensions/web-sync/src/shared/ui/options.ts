@@ -4,36 +4,36 @@ const platform = globalThis.PatinaPlatform;
 const i18n = globalThis.PatinaI18n;
 const statusModel = globalThis.PatinaStatus;
 
-const form = document.querySelector("#options-form");
-const portInput = document.querySelector("#port");
-const tokenInput = document.querySelector("#token");
-const statusText = document.querySelector("#status");
-const saveButton = form.querySelector('button[type="submit"]');
-const saveStatus = document.querySelector("#save-status");
-const reloadButton = document.querySelector("#reload");
-const toggleTokenButton = document.querySelector("#toggle-token");
-const languageButton = document.querySelector("#language-button");
-const languageMenu = document.querySelector("#language-menu");
-const languageOptions = Array.from(document.querySelectorAll("[data-language-option]"));
+const form = document.querySelector<HTMLFormElement>("#options-form")!;
+const portInput = document.querySelector<HTMLInputElement>("#port")!;
+const tokenInput = document.querySelector<HTMLInputElement>("#token")!;
+const statusText = document.querySelector<HTMLElement>("#status")!;
+const saveButton = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+const saveStatus = document.querySelector<HTMLElement>("#save-status")!;
+const reloadButton = document.querySelector<HTMLButtonElement>("#reload")!;
+const toggleTokenButton = document.querySelector<HTMLButtonElement>("#toggle-token")!;
+const languageButton = document.querySelector<HTMLButtonElement>("#language-button")!;
+const languageMenu = document.querySelector<HTMLElement>("#language-menu")!;
+const languageOptions = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-language-option]"));
 
-let currentLanguage = "zh-CN";
-let currentSettings = null;
-let pendingPair = null;
+let currentLanguage: WebSyncLocale = "zh-CN";
+let currentSettings: StoredSettings | null = null;
+let pendingPair: { port: string; token: string } | null = null;
 let edits = 0;
-let notice = "";
+let notice: MessageKey | "" = "";
 
-function samePair(left, right) {
+function samePair(left: WebSyncPair, right: WebSyncPair) {
   return statusModel.normalizePort(left.port) === statusModel.normalizePort(right.port)
     && statusModel.normalizeToken(left.token) === statusModel.normalizeToken(right.token);
 }
 
-function setStatus(label, tone = "neutral", state = "") {
+function setStatus(label: string, tone = "neutral", state = "") {
   if (statusText.textContent !== label) statusText.textContent = label;
   statusText.dataset.tone = tone;
   statusText.dataset.state = state;
 }
 
-const errorMessageKeys = {
+const errorMessageKeys: Record<Exclude<ErrorCode, "none">, MessageKey> = {
   "invalid-token": "error.invalidToken",
   "missing-token": "error.missingToken",
   "web-recording-disabled": "error.webRecordingDisabled",
@@ -41,14 +41,15 @@ const errorMessageKeys = {
   "invalid-response": "error.invalidResponse",
   "service-rejected": "error.serviceRejected",
   "request-failed": "error.requestFailed",
+  "payload-too-large": "error.payloadTooLarge",
   "unknown-service-error": "error.unknownService",
 };
 
-function statusView(settings) {
+function statusView(settings: StoredSettings) {
   if (!statusModel.normalizePort(settings.port) || !statusModel.normalizeToken(settings.token)) {
     return { label: i18n.message(currentLanguage, "status.needsConfig"), tone: "neutral", code: "needs-config" };
   }
-  const errorKey = errorMessageKeys[settings.lastErrorCode];
+  const errorKey = settings.lastErrorCode === "none" ? undefined : errorMessageKeys[settings.lastErrorCode];
   if (errorKey) {
     const params = settings.lastErrorCode === "http-error"
       ? { httpStatus: settings.lastErrorParams?.httpStatus || "?" }
@@ -59,7 +60,7 @@ function statusView(settings) {
       code: settings.lastStatus,
     };
   }
-  const views = {
+  const views: Record<StatusCode, [MessageKey, string]> = {
     synced: ["status.synced", "success"],
     connected: ["status.connected", "neutral"],
     "foreground-mismatch": ["status.foregroundMismatch", "neutral"],
@@ -81,7 +82,7 @@ function renderStatus() {
   setStatus(view.label, view.tone, view.code);
 }
 
-function showNotice(key) {
+function showNotice(key: MessageKey | "") {
   notice = key;
   const blocked = key === "options.conflict" || key === "error.loadFailed";
   reloadButton.hidden = !blocked;
@@ -91,7 +92,12 @@ function showNotice(key) {
   if (saveStatus.textContent !== label) saveStatus.textContent = label;
 }
 
-function setTokenVisibility(visible) {
+// A storage event can report another page's edit while an awaited write is pending.
+function hasPairingConflict() {
+  return notice === "options.conflict";
+}
+
+function setTokenVisibility(visible: boolean) {
   tokenInput.type = visible ? "text" : "password";
   toggleTokenButton.dataset.visible = String(visible);
   toggleTokenButton.setAttribute("aria-label", i18n.message(currentLanguage, visible ? "options.hideToken" : "options.showToken"));
@@ -112,6 +118,7 @@ function applyLanguage() {
 }
 
 function fillForm() {
+  if (!currentSettings) return;
   const { port, token } = currentSettings;
   const firstRun = port === undefined && token === undefined;
   portInput.value = firstRun ? DEFAULT_PORT : statusModel.normalizePort(port);
@@ -129,7 +136,7 @@ async function loadSettings() {
     currentLanguage = i18n.normalizeLocale(stored.language);
     fillForm();
     applyLanguage();
-    const patch = migration.removeKeys.length ? migration.patch : {};
+    const patch: SettingsPatch = migration.removeKeys.length ? migration.patch : {};
     if (stored.language !== undefined && currentLanguage !== stored.language) patch.language = currentLanguage;
     if (Object.keys(patch).length) await platform.storageSet(patch);
     if (migration.removeKeys.length) await platform.storageRemove(migration.removeKeys);
@@ -155,7 +162,7 @@ async function save() {
   try {
     const committed = await statusModel.withPairingLock(async () => {
       const stored = await platform.storageGet(["port", "token"]);
-      if (!samePair(stored, currentSettings) || notice === "options.conflict") {
+      if (!currentSettings || !samePair(stored, currentSettings) || hasPairingConflict()) {
         showNotice("options.conflict");
         return;
       }
@@ -165,7 +172,7 @@ async function save() {
           ...statusModel.statusPatch(disconnect ? "needs-config" : "configured"),
         };
         await platform.storageSet(patch);
-        if (notice === "options.conflict") return;
+        if (hasPairingConflict()) return;
         // onChanged may already have delivered the new pair and a newer status.
         if (disconnect || !samePair(currentSettings, pair)) Object.assign(currentSettings, patch);
       }
@@ -178,7 +185,7 @@ async function save() {
     }
     renderStatus();
   } catch {
-    if (notice !== "options.conflict") showNotice("error.saveFailed");
+    if (!hasPairingConflict()) showNotice("error.saveFailed");
   } finally {
     pendingPair = null;
     showNotice(notice);
@@ -189,13 +196,13 @@ function focusedLanguageOption() {
   return languageOptions.find((option) => option.tabIndex === 0) || languageOptions[0];
 }
 
-function focusLanguageOption(index) {
+function focusLanguageOption(index: number) {
   const normalizedIndex = (index + languageOptions.length) % languageOptions.length;
   languageOptions.forEach((option, optionIndex) => { option.tabIndex = optionIndex === normalizedIndex ? 0 : -1; });
   languageOptions[normalizedIndex].focus();
 }
 
-function setLanguageMenuOpen(open, { restoreFocus = false } = {}) {
+function setLanguageMenuOpen(open: boolean, { restoreFocus = false } = {}) {
   languageMenu.hidden = !open;
   languageButton.setAttribute("aria-expanded", String(open));
   if (open) {
@@ -206,7 +213,7 @@ function setLanguageMenuOpen(open, { restoreFocus = false } = {}) {
   }
 }
 
-async function selectLanguage(option) {
+async function selectLanguage(option: HTMLButtonElement) {
   const language = i18n.normalizeLocale(option.dataset.languageOption);
   setLanguageMenuOpen(false, { restoreFocus: true });
   try {
@@ -225,13 +232,13 @@ form.addEventListener("input", () => {
 });
 reloadButton.addEventListener("click", () => window.location.reload());
 toggleTokenButton.addEventListener("click", () => setTokenVisibility(tokenInput.type === "password"));
-languageButton.addEventListener("click", () => setLanguageMenuOpen(languageMenu.hidden));
+languageButton.addEventListener("click", () => setLanguageMenuOpen(Boolean(languageMenu.hidden)));
 languageMenu.addEventListener("click", (event) => {
-  const option = event.target.closest("[data-language-option]");
+  const option = event.target instanceof Element && event.target.closest<HTMLButtonElement>("[data-language-option]");
   if (option) void selectLanguage(option);
 });
 languageMenu.addEventListener("keydown", (event) => {
-  const index = Math.max(0, languageOptions.indexOf(document.activeElement));
+  const index = Math.max(0, languageOptions.findIndex((option) => option === document.activeElement));
   if (event.key === "ArrowDown") { event.preventDefault(); focusLanguageOption(index + 1); }
   else if (event.key === "ArrowUp") { event.preventDefault(); focusLanguageOption(index - 1); }
   else if (event.key === "Home") { event.preventDefault(); focusLanguageOption(0); }
@@ -243,7 +250,7 @@ languageMenu.addEventListener("keydown", (event) => {
   } else if (event.key === "Tab") setLanguageMenuOpen(false);
 });
 document.addEventListener("click", (event) => {
-  if (!languageMenu.hidden && !event.target.closest(".language-control")) setLanguageMenuOpen(false);
+  if (!languageMenu.hidden && event.target instanceof Element && !event.target.closest(".language-control")) setLanguageMenuOpen(false);
 });
 
 platform.onStorageChanged((changes, areaName) => {

@@ -5,18 +5,24 @@
   const api = promiseApi || callbackApi;
   if (!api) throw new Error("Patina Web Sync browser API is unavailable.");
 
-  function sendMessage(message) {
+  function sendMessage(message: WebSyncMessage): Promise<WebSyncReply> {
     if (promiseApi) return promiseApi.runtime.sendMessage(message);
-    return new Promise((resolve, reject) => {
-      callbackApi.runtime.sendMessage(message, (response) => {
-        const error = callbackApi.runtime.lastError;
+    return new Promise<WebSyncReply>((resolve, reject) => {
+      callbackApi!.runtime.sendMessage(message, (response) => {
+        const error = callbackApi!.runtime.lastError;
         if (error) reject(new Error(error.message));
         else resolve(response);
       });
     });
   }
 
-  globalThis.PatinaPlatform = Object.freeze({
+  globalThis.PatinaPlatform = Object.freeze<typeof globalThis.PatinaPlatform>({
+    onPageChanged(listener) {
+      api.tabs.onActivated.addListener(listener);
+      api.tabs.onUpdated.addListener((_id, change, tab) => {
+        if (tab.active && ("url" in change || change.status === "loading")) listener();
+      });
+    },
     onStorageChanged(listener) { api.storage.onChanged.addListener(listener); },
     openOptionsPage() { return api.runtime.openOptionsPage(); },
     queryTabs(query) { return api.tabs.query(query); },

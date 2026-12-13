@@ -12,6 +12,7 @@ export const UI_MESSAGE_KEYS = [
   "status.needsConfig", "status.configured", "status.private", "status.saving", "status.error",
   "error.invalidToken", "error.missingToken", "error.webRecordingDisabled", "error.httpError",
   "error.invalidResponse", "error.serviceRejected", "error.requestFailed", "error.unknownService",
+  "error.payloadTooLarge",
 ] as const;
 
 export const MANIFEST_MESSAGE_KEYS = ["extensionName", "extensionDescription", "storeShortDescription"] as const;

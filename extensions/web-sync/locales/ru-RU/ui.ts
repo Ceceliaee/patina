@@ -29,5 +29,6 @@ export const ui = {
   "error.invalidResponse": "Patina вернула ответ неизвестного формата.",
   "error.serviceRejected": "Patina отклонила синхронизацию.",
   "error.requestFailed": "Не удалось связаться с локальным приложением Patina. Проверьте приложение и порт.",
+  "error.payloadTooLarge": "Данные страницы слишком велики для отправки. Попробуйте открыть страницу с более коротким адресом.",
   "error.unknownService": "Сейчас синхронизация недоступна. Повторите чуть позже.",
 } satisfies UiMessages;

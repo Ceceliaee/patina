@@ -29,5 +29,6 @@ export const ui = {
   "error.invalidResponse": "Patina devolvió una respuesta no reconocida.",
   "error.serviceRejected": "Patina rechazó esta sincronización.",
   "error.requestFailed": "No se pudo conectar con Patina local. Comprueba la aplicación y el puerto.",
+  "error.payloadTooLarge": "No se enviaron los datos de la página porque eran demasiado grandes. Prueba con una URL más corta.",
   "error.unknownService": "No se pudo sincronizar. Inténtalo de nuevo en unos instantes.",
 } satisfies UiMessages;

@@ -28,5 +28,6 @@ export const ui = {
   "error.httpError": "Patina 暂时无法完成同步（HTTP {httpStatus}）。",
   "error.invalidResponse": "Patina 返回了无法识别的响应。", "error.serviceRejected": "Patina 拒绝了本次同步。",
   "error.requestFailed": "无法连接本机 Patina，请检查应用和端口。",
+  "error.payloadTooLarge": "页面数据过大，未发送。请尝试打开网址更短的页面。",
   "error.unknownService": "暂时无法同步，请稍后重试。",
 } satisfies UiMessages;

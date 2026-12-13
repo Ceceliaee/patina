@@ -29,5 +29,6 @@ export const ui = {
   "error.invalidResponse": "Patina returned an unrecognized response.",
   "error.serviceRejected": "Patina rejected this sync.",
   "error.requestFailed": "Could not reach local Patina. Check the app and port.",
+  "error.payloadTooLarge": "Page data was too large to send. Try a page with a shorter URL.",
   "error.unknownService": "Could not sync right now. Try again shortly.",
 } satisfies UiMessages;
