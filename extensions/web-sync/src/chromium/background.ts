@@ -1,33 +1,38 @@
+importScripts("background-status.js");
+
 const PROTOCOL_VERSION = 1;
 const statusModel = globalThis.PatinaStatus;
-const EXTENSION_VERSION = browser.runtime.getManifest().version;
-const FAVICON_URL_MAX_CHARS = 8192;
+const EXTENSION_VERSION = chrome.runtime.getManifest().version;
+const FAVICON_DATA_URL_MAX_CHARS = 8192;
+const FAVICON_DATA_URL_MAX_BYTES = 6144;
 
 // The 200 ms coalescing window and the one-shot native retry have independent deadlines.
-let pendingActiveTabTimer = null;
-let nativeRetryTimer = null;
-let focusedWindowId;
+let pendingActiveTabTimer: number | null = null;
+let nativeRetryTimer: number | null = null;
+let focusedWindowId: number | null | undefined;
 let observationGeneration = 0;
-let pendingReason = null;
-let syncPromise = null;
-let activeRequest = null;
+let confirmedPage = "";
+let pendingReason: WebSyncTrigger | null = null;
+let syncPromise: Promise<void> | null = null;
+let activeRequest: AbortController | null = null;
 
-function browserKind() {
+function browserKind(): WebSyncTechnical["browserKind"] {
   const ua = navigator.userAgent.toLowerCase();
-  if (ua.includes("zen")) return "zen";
-  if (ua.includes("floorp")) return "floorp";
-  if (ua.includes("iceweasel")) return "iceweasel";
-  return "firefox";
+  if (ua.includes("edg/")) return "edge";
+  if (ua.includes("opr/") || ua.includes("opera")) return "opera";
+  if (ua.includes("vivaldi")) return "vivaldi";
+  if (ua.includes("brave")) return "brave";
+  return "chrome";
 }
 
-async function getSettings(generation) {
-  const stored = await browser.storage.local.get(null);
+async function getSettings(generation: number): Promise<WebSyncSettings | null> {
+  const stored = await chrome.storage.local.get(null);
   if (generation !== observationGeneration) return null;
   const migration = statusModel.normalizeStoredState(stored);
   const clientId = String(stored.clientId || "").trim() || crypto.randomUUID();
   if (clientId !== stored.clientId) migration.patch.clientId = clientId;
-  if (Object.keys(migration.patch).length) await browser.storage.local.set(migration.patch);
-  if (migration.removeKeys.length) await browser.storage.local.remove(migration.removeKeys);
+  if (Object.keys(migration.patch).length) await chrome.storage.local.set(migration.patch);
+  if (migration.removeKeys.length) await chrome.storage.local.remove(migration.removeKeys);
   return {
     ...migration.state,
     clientId,
@@ -37,15 +42,15 @@ async function getSettings(generation) {
 }
 
 // Storage can already contain the newly saved pair before onChanged reaches us.
-async function pairingIsCurrent(settings, generation) {
+async function pairingIsCurrent(settings: WebSyncSettings, generation: number) {
   if (generation !== observationGeneration) return false;
-  const stored = await browser.storage.local.get({ port: "", token: "" });
+  const stored = await chrome.storage.local.get({ port: "", token: "" });
   return generation === observationGeneration
     && statusModel.normalizePort(stored.port) === settings.port
     && statusModel.normalizeToken(stored.token) === settings.token;
 }
 
-function toTrackableUrl(rawUrl) {
+function toTrackableUrl(rawUrl: string | undefined) {
   const value = String(rawUrl || "").trim();
   try {
     const url = new URL(value);
@@ -56,62 +61,85 @@ function toTrackableUrl(rawUrl) {
   }
 }
 
-function isTrackableTab(tab) {
+function isTrackableTab(tab: WebSyncTab | undefined): tab is WebSyncTab {
   if (isPrivateTab(tab)) return false;
   return tab?.active === true && Boolean(toTrackableUrl(tab?.url));
 }
 
-function isPrivateTab(tab) {
+function isPrivateTab(tab: WebSyncTab | undefined) {
   return tab?.incognito === true;
 }
 
-async function getActiveTrackableTab(generation) {
+async function getActiveTrackableTab(generation: number) {
   // On closing the last window the API may reject instead of returning an unfocused window.
-  const window = await browser.windows.getLastFocused().catch(() => null);
+  const window = await chrome.windows.getLastFocused().catch(() => null);
   if (generation === observationGeneration) focusedWindowId = window?.focused ? window.id : null;
   if (!window?.focused) return { tab: null, reason: "none" };
   if (window.incognito === true) return { tab: null, reason: "private" };
-  const activeTabs = await browser.tabs.query({ active: true, windowId: window.id });
+  const activeTabs = await chrome.tabs.query({ active: true, windowId: window.id });
   const activeTab = activeTabs[0];
   if (isPrivateTab(activeTab)) return { tab: null, reason: "private" };
   return isTrackableTab(activeTab) ? { tab: activeTab, reason: "" } : { tab: null, reason: "none" };
 }
 
-function resolveFaviconSource(tab) {
-  const raw = String(tab?.favIconUrl || "").trim();
-  if (!raw) return undefined;
-  if (raw.length > FAVICON_URL_MAX_CHARS) return undefined;
-  return raw;
+async function blobToDataUrl(blob: Blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return `data:${blob.type || "image/png"};base64,${btoa(binary)}`;
 }
 
-async function allowsTechnicalData() {
-  // A stalled permission lookup must not hold the worker or grant consent.
+function chromeCachedFaviconUrl(pageUrl: string) {
+  const faviconUrl = new URL(chrome.runtime.getURL("/_favicon/"));
+  faviconUrl.searchParams.set("pageUrl", pageUrl);
+  faviconUrl.searchParams.set("size", "32");
+  return faviconUrl.toString();
+}
+
+async function resolveFaviconSource(tab: WebSyncTab) {
+  const raw = String(tab?.favIconUrl || "").trim();
+  if (raw.startsWith("data:")) {
+    return raw.length <= FAVICON_DATA_URL_MAX_CHARS ? raw : undefined;
+  }
+
+  const pageUrl = String(tab?.url || "").trim();
+  if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) return raw || undefined;
+
   const controller = new AbortController();
   activeRequest = controller;
   const timeout = setTimeout(() => controller.abort(), 2_000);
   try {
-    const permissions = await Promise.race([
-      browser.permissions.getAll(),
-      new Promise((resolve) => controller.signal.addEventListener("abort", () => resolve(null), { once: true })),
-    ]);
-    return permissions?.data_collection?.includes("technicalAndInteraction") === true;
+    const response = await fetch(chromeCachedFaviconUrl(pageUrl), {
+      cache: "force-cache",
+      signal: controller.signal,
+    });
+    if (!response.ok) return raw || undefined;
+    const blob = await response.blob();
+    if (blob.size <= 0 || blob.size > FAVICON_DATA_URL_MAX_BYTES) return raw || undefined;
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl.length > FAVICON_DATA_URL_MAX_CHARS) return raw || undefined;
+    return dataUrl;
   } catch {
-    return false;
+    return raw || undefined;
   } finally {
     clearTimeout(timeout);
     activeRequest = null;
   }
 }
 
-function writeStatus(settings, generation, patch) {
+function writeStatus(settings: WebSyncSettings, generation: number, patch: WebSyncStatusPatch, page = "") {
   return statusModel.withPairingLock(async () => {
     if (!await pairingIsCurrent(settings, generation)) return false;
-    await browser.storage.local.set(patch);
+    confirmedPage = page;
+    await chrome.storage.local.set(patch);
     return true;
   });
 }
 
-async function sendObservation(eventReason, generation, settings) {
+async function sendObservation(eventReason: WebSyncTrigger, generation: number, settings: WebSyncSettings | null) {
   if (!settings || generation !== observationGeneration) return;
   if (!settings.port || !settings.token) {
     const error = settings.port && !settings.token ? "missing-token" : "none";
@@ -130,33 +158,40 @@ async function sendObservation(eventReason, generation, settings) {
     return;
   }
 
-  const technical = await allowsTechnicalData();
+  const favicon = tab ? await resolveFaviconSource(tab) : undefined;
   if (generation !== observationGeneration) return;
   const current = await getActiveTrackableTab(generation);
   if (generation !== observationGeneration) return;
   if (tab?.id !== current.tab?.id || tab?.windowId !== current.tab?.windowId || tab?.url !== current.tab?.url) return;
-  const payload = {
+  const payload: WebSyncObservation = {
     protocolVersion: PROTOCOL_VERSION,
     url: tab ? toTrackableUrl(tab.url) : "about:blank",
     incognito: false,
   };
   if (current.tab) {
     payload.title = current.tab.title;
-    payload.favIconUrl = resolveFaviconSource(current.tab);
+    payload.favIconUrl = current.tab.favIconUrl === tab!.favIconUrl ? favicon : undefined;
   }
-  if (technical) Object.assign(payload, {
+  Object.assign(payload, {
     browserClientId: settings.clientId, browserKind: browserKind(), extensionVersion: EXTENSION_VERSION,
-  });
+  } satisfies WebSyncTechnical);
+
+  const body = statusModel.observationBody(payload);
+  if (body === null) {
+    await writeStatus(settings, generation, statusModel.statusPatch("error", "payload-too-large"));
+    return;
+  }
 
   // Start the request while the saved pair still owns the pending-stop marker.
   // A new save can then abort the request without waiting for its response.
-  let request;
+  let request: ReturnType<typeof postObservation> | undefined;
   await statusModel.withPairingLock(async () => {
     if (!await pairingIsCurrent(settings, generation)) return;
-    await browser.storage.local.set(tab
+    confirmedPage = "";
+    await chrome.storage.local.set(tab
       ? { lastStatus: "connecting", webActivityPublished: true }
       : { lastStatus: inactiveStatus });
-    if (await pairingIsCurrent(settings, generation)) request = postObservation(settings, payload);
+    if (await pairingIsCurrent(settings, generation)) request = postObservation(settings, body);
   });
   if (!request) return;
   const { result, data } = await request;
@@ -165,7 +200,8 @@ async function sendObservation(eventReason, generation, settings) {
     return;
   }
   const patch = statusModel.statusPatch(result.lastStatus, result.lastErrorCode, result.lastErrorParams);
-  if (!await writeStatus(settings, generation, patch)) return;
+  const page = result.lastStatus === "synced" ? await statusModel.pageKey(tab, patch.lastSeenAt) : "";
+  if (!await writeStatus(settings, generation, patch, page)) return;
   if (generation === observationGeneration && pendingReason === null && result.acknowledged && data?.changed === false && eventReason !== "native-retry") {
     nativeRetryTimer = setTimeout(() => {
       nativeRetryTimer = null;
@@ -174,12 +210,12 @@ async function sendObservation(eventReason, generation, settings) {
   }
 }
 
-async function postObservation(settings, payload) {
+async function postObservation(settings: WebSyncSettings, body: string) {
   const controller = new AbortController();
   activeRequest = controller;
   const timeout = setTimeout(() => controller.abort(), 5_000);
-  let data = null;
-  let result;
+  let data: { changed?: unknown } | null = null;
+  let result: BridgeResult;
   try {
     const response = await fetch(`http://127.0.0.1:${settings.port}/web-activity`, {
       method: "POST",
@@ -187,7 +223,7 @@ async function postObservation(settings, payload) {
         "Authorization": `Bearer ${settings.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(payload),
+      body,
       cache: "no-store",
       signal: controller.signal,
     });
@@ -216,12 +252,13 @@ function cancelNativeRetry() {
 
 function invalidateObservation() {
   observationGeneration += 1;
+  confirmedPage = "";
   pendingReason = null;
   activeRequest?.abort();
   cancelNativeRetry();
 }
 
-function sendActiveTab(eventReason = "refresh", interrupt = true) {
+function sendActiveTab(eventReason: WebSyncTrigger = "refresh", interrupt = true) {
   if (pendingActiveTabTimer !== null) clearTimeout(pendingActiveTabTimer);
   pendingActiveTabTimer = null;
   if (interrupt) invalidateObservation();
@@ -247,7 +284,7 @@ function sendActiveTab(eventReason = "refresh", interrupt = true) {
   return syncPromise;
 }
 
-function queueActiveTab(eventReason, invalidate = true) {
+function queueActiveTab(eventReason: WebSyncTrigger, invalidate = true) {
   if (invalidate) invalidateObservation();
   if (pendingActiveTabTimer !== null) return;
   pendingActiveTabTimer = setTimeout(() => {
@@ -256,61 +293,62 @@ function queueActiveTab(eventReason, invalidate = true) {
   }, 200);
 }
 
-function mayBeFocused(windowId) {
+function mayBeFocused(windowId: number | undefined) {
   return focusedWindowId === undefined || windowId === undefined || windowId === focusedWindowId;
 }
 
-browser.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(() => {
   queueActiveTab("installed");
-  browser.alarms.create("patina-active-tab-sync", { periodInMinutes: 0.5 });
+  chrome.alarms.create("patina-active-tab-sync", { periodInMinutes: 0.5 });
 });
 
-browser.runtime.onStartup.addListener(() => {
+chrome.runtime.onStartup.addListener(() => {
   queueActiveTab("startup");
-  browser.alarms.create("patina-active-tab-sync", { periodInMinutes: 0.5 });
+  chrome.alarms.create("patina-active-tab-sync", { periodInMinutes: 0.5 });
 });
 
-browser.tabs.onActivated.addListener((info) => {
+chrome.tabs.onActivated.addListener((info) => {
   if (mayBeFocused(info.windowId)) queueActiveTab("tab-activated");
 });
-browser.tabs.onRemoved.addListener((_tabId, info) => {
+chrome.tabs.onRemoved.addListener((_tabId, info) => {
   if (mayBeFocused(info.windowId)) queueActiveTab("tab-removed");
 });
-browser.windows.onRemoved.addListener((windowId) => {
+chrome.windows.onRemoved.addListener((windowId) => {
   if (!mayBeFocused(windowId)) return;
   focusedWindowId = undefined;
   queueActiveTab("window-removed");
 });
-browser.windows.onFocusChanged.addListener((windowId) => {
-  focusedWindowId = windowId === browser.windows.WINDOW_ID_NONE ? null : windowId;
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  focusedWindowId = windowId === chrome.windows.WINDOW_ID_NONE ? null : windowId;
   queueActiveTab("window-focus-changed");
 });
-browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (!tab.active || !mayBeFocused(tab.windowId)) return;
-  if ("url" in changeInfo) queueActiveTab("navigation");
+  if ("url" in changeInfo || changeInfo.status === "loading") queueActiveTab("navigation");
   else if ("title" in changeInfo || changeInfo.status === "complete" || "favIconUrl" in changeInfo) {
     queueActiveTab("metadata", false);
   }
 });
 
-browser.alarms.onAlarm.addListener((alarm) => {
+chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "patina-active-tab-sync") queueActiveTab("periodic", false);
 });
 
-browser.storage.onChanged.addListener((changes, areaName) => {
+chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   if (["port", "token"].some((key) => changes[key] && changes[key].oldValue !== changes[key].newValue)) {
     queueActiveTab("settings-changed");
   }
 });
 
-// A permission change invalidates even a consent result already read in flight.
-browser.permissions.onRemoved?.addListener(() => queueActiveTab("permission-changed"));
-browser.permissions.onAdded?.addListener(() => queueActiveTab("permission-changed"));
-
-browser.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "patina-confirm-page") {
+    sendResponse({ ok: confirmedPage !== "" && message.key === confirmedPage });
+    return true;
+  }
   if (message?.type === "patina-send-active-tab") {
-    return sendActiveTab("manual").then(() => ({ ok: true }));
+    void sendActiveTab("manual").then(() => sendResponse({ ok: true }));
+    return true;
   }
   return false;
 });
