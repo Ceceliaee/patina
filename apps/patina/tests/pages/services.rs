@@ -84,6 +84,31 @@ fn settings_services() -> Result<(), Error> {
         })?;
         activate_control(hwnd, &control, true)
     };
+    let cli = "Command line interface";
+    let cli_status = || -> Result<i32, Error> {
+        let out =
+            Command::new(Path::new(env!("CARGO_BIN_EXE_patina")).with_file_name("patina-cli.exe"))
+                .arg("--profile-parent")
+                .arg(root.path())
+                .args(["tracking", "status", "--json"])
+                .output()?;
+        Ok(out.status.code().ok_or("missing CLI exit status")?)
+    };
+    assert_eq!(cli_status()?, 3);
+    assert!(button(hwnd, "Copy install command").is_none());
+    press(hwnd, "Command line interface Guide")?;
+    wait("CLI guide dialog", || {
+        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+            el.CurrentControlType().ok() == Some(UIA_WindowControlTypeId)
+                && el.CurrentName().is_ok_and(|n| n == cli)
+        })
+    })?;
+    wait("GitHub skill link in guide", || button(hwnd, "View skill"))?;
+    key(hwnd, 0x1b)?;
+    switch(hwnd, cli)?;
+    for name in ["View skill", "Copy install command"] {
+        wait(name, || button(hwnd, name))?;
+    }
     switch(hwnd, "Web sync")?;
     let guide = || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
@@ -284,12 +309,18 @@ fn settings_services() -> Result<(), Error> {
     wait("cancel hides port", || {
         named(hwnd, "Port").is_none().then_some(())
     })?;
+    assert!(!profile.join("cli.enabled").exists());
+    assert!(button(hwnd, "View skill").is_none());
+    assert!(button(hwnd, "Copy install command").is_none());
+    switch(hwnd, cli)?;
     switch(hwnd, "Web sync")?;
     edit(hwnd, "Port", &port.to_string())?;
     switch(hwnd, "Remote push")?;
     edit(hwnd, "Endpoint URL", &format!("ws://{address}/ws"))?;
     click(hwnd, "Save").map_err(|e| format!("save configured services: {e}"))?;
     wait("saved services", || named(hwnd, "Saved"))?;
+    assert!(profile.join("cli.enabled").is_file());
+    assert_eq!(cli_status()?, 0);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -333,6 +364,7 @@ fn settings_services() -> Result<(), Error> {
         PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     }
     wait("renderer closed", || main().is_none().then_some(()))?;
+    assert_eq!(cli_status()?, 0);
     assert_eq!(
         post(port, &token).ok_or("web sync stopped on close")?.0,
         200
@@ -363,9 +395,12 @@ fn settings_services() -> Result<(), Error> {
         setting("remote_status_bridge_machine_id", &mut conn)?
     );
     click(reopened, "Settings")?;
+    assert_eq!(cli_status()?, 0);
+    switch(reopened, cli)?;
     switch(reopened, "Remote push")?;
     click(reopened, "Save").map_err(|e| format!("save remote disable: {e}"))?;
     wait("saved remote disable", || named(reopened, "Saved"))?;
+    assert_eq!(cli_status()?, 3);
     press(reopened, "Generate token")?;
     wait("generated token is revealed", || {
         button(reopened, "Hide token")

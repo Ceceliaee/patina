@@ -80,6 +80,7 @@ fn native_install_upgrade_shutdown_and_uninstall() -> Result<(), Error> {
         r##"#![windows_subsystem = "windows"]
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|s| s == "--remove-cli") { return; }
     if args.get(1).is_some_and(|s| s == "--gate") {
         std::thread::sleep(std::time::Duration::from_millis(800));
         std::fs::write(&args[2], b"clean").unwrap();
@@ -103,6 +104,7 @@ fn main() {
             root.path().join("fresh install").display()
         ))
         .arg(format!("/DAPP_BINARY={}", binary.display()))
+        .arg(format!("/DCLI_BINARY={}", binary.display()))
         .arg(format!("/DOUTPUT_FILE={}", setup.display()))
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/windows/patina.nsi")))?;
     let destination = root.path().join("install with spaces");
@@ -143,6 +145,7 @@ fn main() {
     );
     let expected = fs::read(&binary)?;
     assert!(fs::read(destination.join("patina.exe"))? == expected);
+    assert!(fs::read(destination.join("patina.com"))? == expected);
     let before = b"previous resident executable";
     let mut old_host =
         patina_test_support::polling::wait_observed("installed fixture exit", || {
@@ -163,6 +166,22 @@ fn main() {
         assert!(!destination.join(name).exists());
         fs::write(destination.join(name), bytes)?;
     }
+    let held_cli = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(destination.join("patina.com"))?;
+    let busy = Command::new(&setup)
+        .arg("/S")
+        .raw_arg(format!("/D={}", destination.display()))
+        .output()?;
+    assert!(
+        !busy.status.success(),
+        "locked CLI must preserve both programs"
+    );
+    assert_eq!(fs::read(destination.join("patina.exe"))?, before);
+    assert!(fs::read(destination.join("patina.com"))? == expected);
+    assert!(!destination.join(".patina-staging").exists());
+    drop(held_cli);
     let locked = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)
@@ -199,6 +218,7 @@ fn main() {
     fs::create_dir(&prior)?;
     for name in [
         "patina.exe",
+        "patina.com",
         "patina-ui.exe",
         "patina-probe.exe",
         "Uninstall.exe",
@@ -326,7 +346,12 @@ fn main() {
         .arg("/S")
         .raw_arg(format!("_?={}", destination.display()));
     run(&mut uninstall)?;
-    for filename in ["patina.exe", "patina-ui.exe", "patina-probe.exe"] {
+    for filename in [
+        "patina.exe",
+        "patina.com",
+        "patina-ui.exe",
+        "patina-probe.exe",
+    ] {
         assert!(!destination.join(filename).exists());
     }
     assert_eq!(fs::read_to_string(data)?, "preserve");

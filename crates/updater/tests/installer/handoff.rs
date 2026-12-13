@@ -50,6 +50,68 @@ fn sample(path: &Path) -> Result<(i64, i64, String), Error> {
     })
 }
 
+fn verify_installed_cli(install: &Path, parent: &Path, root: &Path) -> Result<(), Error> {
+    use serde_json::{Value, json};
+    let run = |args: &[&str]| -> Result<Value, Error> {
+        let out = Command::new(install.join("patina.com"))
+            .env("APPDATA", parent)
+            .env_remove("PATINA_PROFILE_PARENT")
+            .env_remove("PATINA_GPUI_PROFILE_PARENT")
+            .args(["--json", "--profile-parent"])
+            .arg(parent)
+            .args(args)
+            .output()?;
+        let mut value: Value = serde_json::from_slice(&out.stdout)?;
+        assert!(out.status.success(), "{args:?} {value}");
+        Ok(value["data"].take())
+    };
+    let _ = run(&["activity", "summary", "--range", "yesterday"])?;
+    let list = || run(&["classify", "list", "--scope", "all", "--kind", "app"]);
+    let snapshot = list()?;
+    let item = snapshot["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "app:fixture-released.exe")
+        .ok_or("missing released session")?;
+    let input = root.join("分类 方案.json");
+    let file = input.to_str().unwrap();
+    let plan = json!({"profile":snapshot["profile"],"changes":[{
+        "id":item["id"],"from":item["from"],"revision":item["revision"],"create":"归档资料"
+    }]});
+    fs::write(&input, serde_json::to_vec(&plan)?)?;
+    let preview = run(&["classify", "preview", "--file", file])?;
+    assert_eq!(preview["items"][0]["status"], "pending");
+    let applied = run(&[
+        "classify",
+        "apply",
+        "--file",
+        file,
+        "--preview",
+        preview["preview"].as_str().unwrap(),
+    ])?;
+    assert_eq!(applied["items"][0]["status"], "applied");
+    assert!(
+        list()?["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == item["id"] && row["from"] == applied["items"][0]["to"])
+    );
+    let file = root.join("cli check.csv");
+    run(&[
+        "export",
+        "--format",
+        "csv",
+        "--fields",
+        "start_time,duration_ms,app_name",
+        "--output",
+        file.to_str().unwrap(),
+    ])?;
+    assert!(file.is_file());
+    Ok(())
+}
+
 fn login_preference(database: &Path, enabled: bool) -> Result<(), Error> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -106,6 +168,8 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     // Use the same input for packaging and comparison while other Cargo builds run.
     let candidate = root.path().join("candidate.exe");
     fs::copy(bins.join("patina.exe"), &candidate)?;
+    let cli = root.path().join("patina.com");
+    fs::copy(bins.join("patina-cli.exe"), &cli)?;
     let state: serde_json::Value = serde_json::from_slice(&old_control)?;
     assert_eq!(state["format"], "patina.storage-control.v1");
     assert_eq!(state["profile"], "production");
@@ -177,6 +241,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         .arg(format!("/DTAURI_DATA_DIR={}", old_dir.display()))
         .arg(format!("/DOUTPUT_FILE={}", setup.display()))
         .arg(format!("/DAPP_BINARY={}", candidate.display()))
+        .arg(format!("/DCLI_BINARY={}", cli.display()))
         .arg(installer))?;
     let tauri_update = |from_updater: bool| {
         let mut cmd = Command::new(&setup);
@@ -223,7 +288,10 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     );
     assert!(hkcu.open_subkey(&old_registration).is_ok());
     old.approval.set_raw_value(&old.name, &tauri_enabled)?;
-    let setup_and_exit = |resume_handoff: bool| -> Result<(), Error> {
+    // Only development binaries read this isolated opt-in. Distribution builds
+    // use per-install consent and must ignore files in imported profiles.
+    let dev_opt_in = env::var_os("PATINA_TEST_CLI_PROFILE_MARKER").is_some();
+    let setup_and_exit = |resume_handoff: bool, enabled: bool| -> Result<(), Error> {
         if resume_handoff {
             run(Command::new(&setup)
                 .arg("/S")
@@ -242,6 +310,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 .raw_arg(format!("/D={}", install.display())))?;
         }
         let application = install.join("patina.exe").canonicalize()?;
+        assert_eq!(fs::read(install.join("patina.com"))?, fs::read(&cli)?);
         assert!(fs::read(&application)? == fs::read(&candidate)?);
         for retired in ["patina-ui.exe", "patina-probe.exe"] {
             assert!(!install.join(retired).exists());
@@ -288,6 +357,37 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
                 ))
             }
         })?;
+        let paths = env::join_paths(std::iter::once(install.clone()).chain(env::split_paths(
+            &env::var_os("PATH").ok_or("missing PATH")?,
+        )))?;
+        let mut terminal = Command::new("cmd.exe");
+        terminal
+            .current_dir(root.path())
+            .env("PATH", paths)
+            .env("APPDATA", &parent)
+            .env("LOCALAPPDATA", &local)
+            .env_remove("PATINA_PROFILE_PARENT")
+            .env_remove("PATINA_GPUI_PROFILE_PARENT")
+            .args(["/d", "/c", "patina", "tracking", "status", "--json"]);
+        if !resume_handoff {
+            terminal.env("PATINA_PROFILE_PARENT", &parent);
+        }
+        if enabled {
+            // CMD searches the working directory before PATH. The packaging
+            // input there must not be allowed to control a different install.
+            assert_eq!(terminal.output()?.status.code(), Some(3));
+        }
+        let out = terminal.current_dir(&fixtures).output()?;
+        let reply: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        if enabled {
+            assert!(profile.join("cli.enabled").is_file());
+            assert!(out.status.success(), "{out:?}");
+            assert!(reply["data"]["paused"].is_boolean());
+            verify_installed_cli(&install, &parent, root.path())?;
+        } else {
+            assert_eq!(out.status.code(), Some(3));
+            assert_eq!(reply["error"], "unavailable");
+        }
         let exclusive = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -315,7 +415,7 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
         assert_eq!(sample(&database)?, upgraded_sample);
         Ok(())
     };
-    setup_and_exit(true)?;
+    setup_and_exit(true, false)?;
     let expected = format!("\"{}\" --autostart", install.join("patina.exe").display());
     assert!(
         alternate
@@ -468,7 +568,14 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
     previous_login
         .key
         .set_value(&previous_login.name, &retired)?;
-    setup_and_exit(false)?;
+    if dev_opt_in {
+        fs::write(profile.join("cli.enabled"), "1")?;
+    }
+    setup_and_exit(false, dev_opt_in)?;
+    if dev_opt_in {
+        fs::remove_file(profile.join("cli.enabled"))?;
+        setup_and_exit(false, false)?;
+    }
     assert!(
         previous_login
             .key

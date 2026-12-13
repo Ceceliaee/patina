@@ -21,14 +21,14 @@ fn triple(t: Target) -> &'static str {
     }
 }
 
-fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<PathBuf> {
+fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<(PathBuf, PathBuf)> {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command.current_dir(root).args([
         "build",
         "--locked",
         "--release",
         "--features",
-        "distribution",
+        "patina/distribution",
         "--target",
         triple(target),
         "--message-format=json-render-diagnostics",
@@ -36,20 +36,28 @@ fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<PathBuf> {
         "patina",
         "--bin",
         "patina",
+        "-p",
+        "patina-cli",
+        "--bin",
+        "patina-cli",
     ]);
     for var in secrets {
         command.env_remove(var);
     }
     let mut child = command.stdout(Stdio::piped()).spawn()?;
     let mut executable = None;
+    let mut cli = None;
     let read = (|| -> Result<()> {
         for line in BufReader::new(child.stdout.take().unwrap()).lines() {
             let msg: serde_json::Value = serde_json::from_str(&line?)?;
             if msg["reason"] == "compiler-artifact"
-                && msg["target"]["name"] == "patina"
                 && let Some(path) = msg["executable"].as_str()
             {
-                executable = Some(PathBuf::from(path));
+                match msg["target"]["name"].as_str() {
+                    Some("patina") => executable = Some(PathBuf::from(path)),
+                    Some("patina-cli") => cli = Some(PathBuf::from(path)),
+                    _ => {}
+                }
             }
         }
         Ok(())
@@ -59,7 +67,10 @@ fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<PathBuf> {
     if !status.success() {
         return Err(format!("Could not build {EXECUTABLE} for {}", triple(target)).into());
     }
-    executable.ok_or_else(|| format!("Missing {EXECUTABLE} for {}", triple(target)).into())
+    Ok((
+        executable.ok_or("Missing desktop executable")?,
+        cli.ok_or("Missing CLI executable")?,
+    ))
 }
 
 fn define(key: &str, value: &Path) -> OsString {
@@ -78,6 +89,7 @@ fn package_target(
     secrets: &[&str],
 ) -> Result<PathBuf> {
     assets::verify_pe_architecture(executable, target)?;
+    assets::verify_pe_architecture(&temp.join(super::CLI), target)?;
     let path = temp.join(installer_name(version, target));
     if [version.major, version.minor, version.patch]
         .iter()
@@ -98,6 +110,7 @@ fn package_target(
             version.major, version.minor, version.patch
         ))
         .arg(define("APP_BINARY", executable))
+        .arg(define("CLI_BINARY", &temp.join(super::CLI)))
         .arg(define("OUTPUT_FILE", &path))
         .arg(root.join("packaging/windows/patina.nsi"))
         .status()?;
@@ -192,10 +205,15 @@ pub(super) fn package(root: &Path, args: &[&str], config: Config) -> Result<()> 
         .into_iter()
         .chain(options.get("--signing-key-env").copied())
         .collect();
-    let build_output = build(root, target, &secrets)?;
+    let (build_output, cli) = build(root, target, &secrets)?;
     let staging = temp.path().canonicalize()?;
     let executable = staging.join(EXECUTABLE);
     fs::copy(build_output, &executable)?;
+    fs::copy(cli, staging.join(super::CLI))?;
+    fs::write(
+        staging.join(super::PROGRAM_HASHES),
+        assets::program_hashes(&staging)?,
+    )?;
     let installer = package_target(
         root,
         &staging,
@@ -256,7 +274,12 @@ pub(super) fn package(root: &Path, args: &[&str], config: Config) -> Result<()> 
             },
         )?;
     }
-    let mut outputs = vec![EXECUTABLE.to_owned(), name];
+    let mut outputs = vec![
+        EXECUTABLE.to_owned(),
+        super::CLI.to_owned(),
+        super::PROGRAM_HASHES.to_owned(),
+        name,
+    ];
     if !unsigned {
         outputs.push(MANIFEST.to_owned());
     }

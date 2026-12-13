@@ -202,8 +202,13 @@ jobs:
           . ./.github/scripts/native-test.ps1
           $env:PATINA_TEST_MAKENSIS = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
           Invoke-NativeTest --locked -p patina --features 'distribution,native-tests' --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out '--' --ignored --exact --test-threads=1
-          cargo build --locked -p patina --bin patina
+          cargo build --locked -p patina --bin patina -p patina-cli --bin patina-cli
           if ($LASTEXITCODE -ne 0) { throw "Desktop program build failed" }
+          Invoke-NativeTest --locked -p patina --features native-tests --test cli paired_cli_lifecycle '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test cli resources::shell_entry '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test cli resources::cli_resident_resources '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --lib cli::registration::isolated_registry_round_trip '--' --ignored --exact --test-threads=1
+          Invoke-NativeTest --locked -p patina --features native-tests --test pages services::settings_services '--' --ignored --exact --test-threads=1
           foreach ($case in @(
             "page_header_layout",
             "classification_draft_survives_system_close_and_discard_keeps_recording",
@@ -222,4 +227,5 @@ jobs:
           Invoke-NativeTest --locked -p patina --features ci-update-acceptance --test updater native_update_download_confirmation_and_navigation '--' --ignored --exact --test-threads=1
           Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer native_install_upgrade_shutdown_and_uninstall '--' --ignored --exact --test-threads=1
           $env:PATINA_TEST_RELEASE_BIN_DIR = (Resolve-Path 'target/debug').Path
+          $env:PATINA_TEST_CLI_PROFILE_MARKER = '1'
           Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer handoff::published_profile_copy_survives_install_upgrade_and_uninstall '--' --ignored --exact --test-threads=1

@@ -78,6 +78,11 @@ fn sign_product_installers_with_disposable_key() -> Result<()> {
             &config,
         )?;
         assets::verify_pe_architecture(&dir.join(EXECUTABLE), t)?;
+        assets::verify_pe_architecture(&dir.join(CLI), t)?;
+        assert_eq!(
+            fs::read_to_string(dir.join(PROGRAM_HASHES))?,
+            assets::program_hashes(&dir)?
+        );
         println!("Verified {} {} with disposable key", t.key(), version);
     }
     if target.is_none() {

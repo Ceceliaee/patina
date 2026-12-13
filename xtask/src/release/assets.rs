@@ -77,6 +77,14 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+pub fn program_hashes(dir: &Path) -> Result<String> {
+    let mut hashes = String::new();
+    for name in [EXECUTABLE, super::CLI] {
+        hashes.push_str(&format!("{}  {name}\n", sha256_file(&dir.join(name))?));
+    }
+    Ok(hashes)
+}
+
 pub fn verify_pe_architecture(path: &Path, target: Target) -> Result<()> {
     let mut file = File::open(path)?;
     let mut dos = [0; 64];
@@ -154,10 +162,21 @@ pub fn read_build_installers(
         let path = arch_dir.join(&name);
         verify_signed_installer(&path, ver, target, &entry, config)?;
         verify_pe_architecture(&arch_dir.join(EXECUTABLE), target)?;
+        verify_pe_architecture(&arch_dir.join(super::CLI), target)?;
+        if fs::read_to_string(arch_dir.join(super::PROGRAM_HASHES))? != program_hashes(&arch_dir)? {
+            return Err("Packaged programs changed".into());
+        }
         for file in fs::read_dir(&arch_dir)? {
             let file = file?;
             if !file.file_type()?.is_file()
-                || ![EXECUTABLE, MANIFEST, &name].contains(&file.file_name().to_str().unwrap_or(""))
+                || ![
+                    EXECUTABLE,
+                    super::CLI,
+                    super::PROGRAM_HASHES,
+                    MANIFEST,
+                    &name,
+                ]
+                .contains(&file.file_name().to_str().unwrap_or(""))
             {
                 return Err(format!("Unexpected build input {}", file.path().display()).into());
             }
