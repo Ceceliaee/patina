@@ -60,6 +60,7 @@ struct ResolvedFields {
 pub async fn export_to_sqlite(
     pool: &Pool<Sqlite>,
     output_path: &str,
+    visible_only: bool,
     start_time: Option<i64>,
     end_time: Option<i64>,
     selected_fields: Option<&[String]>,
@@ -71,6 +72,7 @@ pub async fn export_to_sqlite(
 
     let dst = open_output_db(&temp_path).await?;
     let filter = ExportTimeFilter {
+        visible_only,
         start_time,
         end_time,
         effective_now_ms: current_time_ms(),
@@ -386,7 +388,7 @@ async fn copy_sessions(
         return Ok(0);
     }
 
-    let rows = load_sessions(src, filter).await?;
+    let rows = load_sessions(src, filter, classification).await?;
     let insert_sql = build_insert_query("sessions", &resolved.session_cols);
 
     for row in &rows {
@@ -457,7 +459,12 @@ async fn copy_web(
 
     let (query, params) =
         build_select_query("web_activity_with_favicons", WEB_SOURCE_COLUMNS, filter);
-    let rows = fetch_rows(src, sqlx::AssertSqlSafe(query), params).await?;
+    let mut rows = fetch_rows(src, sqlx::AssertSqlSafe(query), params).await?;
+    if filter.visible_only {
+        rows.retain(|r| {
+            classification.is_web_domain_enabled(r.get::<&str, _>("normalized_domain"))
+        });
+    }
     let insert_sql = build_insert_query("web_activity_segments", &resolved.web_cols);
 
     for row in &rows {

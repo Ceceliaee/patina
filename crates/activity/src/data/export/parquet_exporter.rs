@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub async fn export_to_parquet(
     pool: &Pool<Sqlite>,
     output_path: &str,
+    visible_only: bool,
     selected_fields: Option<&[String]>,
     start_time: Option<i64>,
     end_time: Option<i64>,
@@ -34,13 +35,14 @@ pub async fn export_to_parquet(
             .collect::<Vec<_>>(),
     );
     let filter = ExportTimeFilter {
+        visible_only,
         start_time,
         end_time,
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_sessions(pool, filter).await?;
-    let web = load_web_activity(pool, filter).await?;
+    let sessions = load_sessions(pool, filter, &classification).await?;
+    let web = load_web_activity(pool, filter, &classification).await?;
     let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
     let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;
     let batch = build_record_batch(

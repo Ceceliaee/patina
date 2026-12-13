@@ -37,6 +37,7 @@ impl ActivityRow {
 pub async fn export_to_markdown(
     pool: &Pool<Sqlite>,
     output_path: &str,
+    visible_only: bool,
     start_time: Option<i64>,
     end_time: Option<i64>,
     selected_fields: Option<&[String]>,
@@ -45,16 +46,17 @@ pub async fn export_to_markdown(
     let classification = load_export_classification(pool).await?;
     let effective_now_ms = current_time_ms();
     let filter = ExportTimeFilter {
+        visible_only,
         start_time,
         end_time,
         effective_now_ms,
     };
-    let mut rows = load_sessions(pool, filter)
+    let mut rows = load_sessions(pool, filter, &classification)
         .await?
         .into_iter()
         .map(ActivityRow::Session)
         .chain(
-            load_web_activity(pool, filter)
+            load_web_activity(pool, filter, &classification)
                 .await?
                 .into_iter()
                 .map(ActivityRow::Web),

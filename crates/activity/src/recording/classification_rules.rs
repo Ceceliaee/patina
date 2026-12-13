@@ -51,15 +51,23 @@ pub(super) async fn load_classification_rules(
     pool: SqlitePool,
 ) -> Result<ClassificationRules, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot(&mut *tx).await?;
-    let websites = web::load_draft_in_tx(&mut tx).await?;
+    let rules = load_in_tx(&mut tx).await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(rules)
+}
+
+pub(super) async fn load_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+) -> Result<ClassificationRules, String> {
+    let classification = load_classification_snapshot(&mut **tx).await?;
+    let websites = web::load_draft_in_tx(tx).await?;
     let titles_enabled =
-        crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut *tx)
+        crate::data::repositories::tracker_settings::load_title_recording_enabled(&mut **tx)
             .await
             .map_err(|e| e.to_string())?;
     let web_enabled: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='web_activity_enabled'")
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(|e| e.to_string())?;
     let web_enabled = web_enabled
@@ -67,15 +75,15 @@ pub(super) async fn load_classification_rules(
         .is_some_and(|v| crate::domain::settings::parse_boolean_setting(v, false));
     let web_mode: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key='classification_object_mode'")
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(|e| e.to_string())?;
     let web_mode = web_mode.as_deref() == Some("web");
-    let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT exe_name,app_name FROM import_exact_sessions UNION ALL SELECT exe_name,app_name FROM import_time_buckets UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut *tx).await.map_err(|e|e.to_string())?;
+    let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT exe_name,app_name FROM import_exact_sessions UNION ALL SELECT exe_name,app_name FROM import_time_buckets UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
     let overrides: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,17),value FROM settings WHERE key GLOB '__app_override::*'",
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| e.to_string())?
     .into_iter()
@@ -83,12 +91,11 @@ pub(super) async fn load_classification_rules(
     let app_links: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,13),value FROM settings WHERE key GLOB '__app_link::*'",
     )
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| e.to_string())?
     .into_iter()
     .collect();
-    tx.commit().await.map_err(|e| e.to_string())?;
     let mut names_by_exe = BTreeMap::<String, String>::new();
     for (exe, name) in identities {
         let exe = crate::domain::classification::canonical_exe(&exe);
@@ -174,13 +181,24 @@ pub(super) async fn save_classification_rules(
     categories: &[CategoryEdit],
 ) -> Result<(), crate::ActivityError> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let classification = load_classification_snapshot(&mut *tx).await?;
+    save_in_tx(&mut tx, apps, websites, Some(links), categories).await?;
+    Ok(tx.commit().await.map_err(|e| e.to_string())?)
+}
+
+pub(super) async fn save_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    apps: &[AppRule],
+    websites: Option<&WebsiteRuleDraft>,
+    desktop_links: Option<&[AppLinkEdit]>,
+    categories: &[CategoryEdit],
+) -> Result<(), crate::ActivityError> {
+    let classification = load_classification_snapshot(&mut **tx).await?;
     let category_plan =
         crate::data::repositories::category_management::plan(&classification, categories)?;
     let labels = &category_plan.labels;
     let mut mutations = category_plan.mutations.clone();
-    mutations.extend(web::plan_mutations_in_tx(&mut tx, websites, labels, categories).await?);
-    for link in links {
+    mutations.extend(web::plan_mutations_in_tx(tx, websites, labels, categories).await?);
+    for link in desktop_links.unwrap_or_default() {
         mutations.push(ClassificationSettingMutation {
             key: format!("__app_link::{}", link.member),
             value: Some(
@@ -207,7 +225,7 @@ pub(super) async fn save_classification_rules(
         let key = format!("__app_override::{}", app.exe);
         let old: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
             .bind(&key)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(|e| e.to_string())?;
         if old != app.original {
@@ -217,25 +235,25 @@ pub(super) async fn save_classification_rules(
         }
         let mut raw: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(old.as_deref().unwrap_or("{}")).map_err(|e| e.to_string())?;
-        let fields = [
-            ("category", app.category.as_str()),
-            ("color", app.color.as_str()),
-        ];
-        for (field, v) in fields
-            .into_iter()
-            .chain(rename.map(|name| ("displayName", name)))
-        {
-            if v.is_empty() {
-                raw.remove(field);
-            } else {
-                raw.insert(field.into(), v.into());
+        raw.insert("category".into(), app.category.clone().into());
+        if desktop_links.is_some() {
+            let fields = [("color", app.color.as_str())];
+            for (field, v) in fields
+                .into_iter()
+                .chain(rename.map(|name| ("displayName", name)))
+            {
+                if v.is_empty() {
+                    raw.remove(field);
+                } else {
+                    raw.insert(field.into(), v.into());
+                }
             }
-        }
-        for (field, value) in [("track", app.track), ("captureTitle", app.titles)] {
-            if value {
-                raw.remove(field);
-            } else {
-                raw.insert(field.into(), false.into());
+            for (field, value) in [("track", app.track), ("captureTitle", app.titles)] {
+                if value {
+                    raw.remove(field);
+                } else {
+                    raw.insert(field.into(), false.into());
+                }
             }
         }
         raw.insert(
@@ -248,25 +266,26 @@ pub(super) async fn save_classification_rules(
         });
     }
     category_plan
-        .rewrite_assignments(&mut tx, &mut mutations, &classification)
+        .rewrite_assignments(tx, &mut mutations, &classification)
         .await?;
-    apply_classification_setting_mutations_in_tx(&mut tx, &mutations).await?;
+    apply_classification_setting_mutations_in_tx(tx, &mutations).await?;
+    if desktop_links.is_none() {
+        return Ok(());
+    }
     let now = crate::platform::clock::unix_timestamp_millis_i64();
     for rule in apps {
         if !rule.track {
-            crate::data::repositories::sessions::end_active_session_for_exe_tx(
-                &mut tx, &rule.exe, now,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            crate::data::repositories::sessions::end_active_session_for_exe_tx(tx, &rule.exe, now)
+                .await
+                .map_err(|e| e.to_string())?;
         }
         if !rule.titles {
             crate::data::repositories::sessions::disable_active_title_for_exe_tx(
-                &mut tx, &rule.exe, now,
+                tx, &rule.exe, now,
             )
             .await
             .map_err(|e| e.to_string())?;
         }
     }
-    Ok(tx.commit().await.map_err(|e| e.to_string())?)
+    Ok(())
 }

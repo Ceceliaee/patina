@@ -10,6 +10,7 @@ use std::io::Write;
 pub async fn export_to_csv(
     pool: &Pool<Sqlite>,
     output_path: &str,
+    visible_only: bool,
     start_time: Option<i64>,
     end_time: Option<i64>,
     selected_fields: Option<&[String]>,
@@ -17,13 +18,14 @@ pub async fn export_to_csv(
     let fields = resolve_export_fields(selected_fields)?;
     let classification = load_export_classification(pool).await?;
     let filter = ExportTimeFilter {
+        visible_only,
         start_time,
         end_time,
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_sessions(pool, filter).await?;
-    let web = load_web_activity(pool, filter).await?;
+    let sessions = load_sessions(pool, filter, &classification).await?;
+    let web = load_web_activity(pool, filter, &classification).await?;
     let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
     let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;
 
