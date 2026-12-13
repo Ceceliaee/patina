@@ -15,6 +15,10 @@ embed-resource.workspace = true
 ico = "0.5.0"
 
 [[test]]
+name = "cli"
+required-features = ["native-tests"]
+
+[[test]]
 name = "pages"
 required-features = ["native-tests"]
 
@@ -35,8 +39,10 @@ name = "updater"
 required-features = ["ci-update-acceptance"]
 
 [dependencies]
+patina-cli-protocol = { path = "../../crates/cli-protocol" }
+patina-activity-model = { path = "../../crates/activity-model" }
 ico = "0.5.0"
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync", "io-util"] }
 sqlx.workspace = true
 patina-ui = { path = "../patina-ui" }
 serde = { version = "1", features = ["derive"] }

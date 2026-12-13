@@ -106,6 +106,8 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
     for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
         for package in [
             "patina",
+            "patina-cli",
+            "patina-cli-protocol",
             "patina-ui",
             "patina-activity",
             "patina-plugin-host",
@@ -173,6 +175,14 @@ fn forbidden_dependency(package: &str, name: &str) -> bool {
     name.contains("tauri")
         || match package {
             "patina-ui" => storage || engine,
+            "patina-cli" | "patina-cli-protocol" => {
+                gui || storage
+                    || engine
+                    || matches!(
+                        name,
+                        "patina-desktop-protocol" | "patina-updater" | "patina-plugin-sdk"
+                    )
+            }
             "patina-activity" => gui,
             "patina-plugin-host" => gui || storage || name == "patina-desktop-protocol",
             "patina-windows-integration" => gui || storage || engine,
@@ -209,8 +219,11 @@ fn check_desktop_binaries(metadata: &[u8]) -> Result<()> {
             }
         }
     }
-    if binaries != [("patina", "patina")] {
-        return Err(format!("Expected the patina desktop binary, found {binaries:?}").into());
+    binaries.sort_unstable();
+    if binaries != [("patina", "patina"), ("patina-cli", "patina-cli")] {
+        return Err(
+            format!("Expected the Patina desktop and CLI binaries, found {binaries:?}").into(),
+        );
     }
     Ok(())
 }
@@ -230,6 +243,16 @@ mod tests {
             {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","targets":[
                 {"name":"xtask","kind":["bin"]}]}
         ]});
+        assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_err());
+        workspace["packages"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name":"patina-cli","manifest_path":"/repo/apps/patina-cli/Cargo.toml",
+                "targets":[{"name":"patina-cli","kind":["bin"]}]
+            }));
+        assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_ok());
+        workspace["packages"].as_array_mut().unwrap().swap(0, 3);
         assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_ok());
         workspace["packages"][1]["targets"][0]["kind"] = serde_json::json!(["bin"]);
         assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_err());
@@ -257,5 +280,16 @@ mod tests {
             assert!(forbidden_dependency("patina-activity", name));
         }
         assert!(forbidden_dependency("patina", "tauri-runtime"));
+        for package in ["patina-cli", "patina-cli-protocol"] {
+            for name in [
+                "patina-ui",
+                "sqlx",
+                "patina-updater",
+                "patina-desktop-protocol",
+                "wasmtime",
+            ] {
+                assert!(forbidden_dependency(package, name));
+            }
+        }
     }
 }
