@@ -96,20 +96,23 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: extensions/web-sync/.node-version
-          # A fork candidate must not populate the default branch's npm cache.
           package-manager-cache: false
-          cache: ${{ github.event_name == 'push' && 'npm' || '' }}
-          cache-dependency-path: extensions/web-sync/package-lock.json
+
+      - name: Set up pnpm for Web Sync
+        if: needs.candidate.outputs.web_sync == 'true'
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'
 
       - name: Install Web Sync dependencies
         if: needs.candidate.outputs.web_sync == 'true'
         working-directory: extensions/web-sync
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Check Web Sync
         if: needs.candidate.outputs.web_sync == 'true'
         working-directory: extensions/web-sync
-        run: npm run check
+        run: pnpm run check
 
   native-desktop:
     name: Headless checks (${{ matrix.arch }})

@@ -178,7 +178,7 @@ fn web_sync_checks_follow_the_whole_verified_diff() {
     for before in [None, Some(HEAD), Some(zero.as_str())] {
         assert!(web_sync_changed(root, &desktop, before).unwrap());
     }
-    let extension = commit("extensions/web-sync/src/firefox/background.js");
+    let extension = commit("extensions/web-sync/src/firefox/background.ts");
     assert!(web_sync_changed(root, &extension, Some(&desktop.head)).unwrap());
     let another = commit("extensions/web-sync-copy/package.json");
     assert!(!web_sync_changed(root, &another, Some(&extension.head)).unwrap());
@@ -195,6 +195,9 @@ fn web_sync_checks_follow_the_whole_verified_diff() {
     mixed.head = another.head;
     mixed.pull.as_mut().unwrap().base = git(&["rev-parse", "HEAD"]);
     assert!(!web_sync_changed(root, &mixed, Some(&desktop.head)).unwrap());
+    let before = git(&["rev-parse", "HEAD"]);
+    let bootstrap = commit(".github/scripts/setup-web-sync-pnpm.ps1");
+    assert!(web_sync_changed(root, &bootstrap, Some(&before)).unwrap());
 }
 
 #[test]

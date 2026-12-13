@@ -107,20 +107,32 @@ fn docs_only_and_governance_evidence_match_actual_file_types() {
 }
 #[test]
 fn web_sync_validation_cannot_replace_desktop_or_documentation_checks() {
-    let npm = "npm --prefix extensions/web-sync run check";
-    let web = "extensions/web-sync/src/firefox/background.js";
+    let pnpm = "pnpm --dir extensions/web-sync run check";
+    let web = "extensions/web-sync/src/firefox/background.ts";
     let desktop = "apps/patina/src/main.rs";
     let protocol = "docs/web-sync-protocol.md";
-    let code = BODY.replace("cargo xtask check", npm);
+    let code = BODY.replace("cargo xtask check", pnpm);
     let docs = BODY.replace("cargo xtask check", "cargo xtask docs check");
-    let both = BODY.replace("## Screenshots", &format!("- [x] `{npm}`\n## Screenshots"));
+    let both = BODY.replace("## Screenshots", &format!("- [x] `{pnpm}`\n## Screenshots"));
     assert!(!body_fails(&code, &[change(web)]));
     assert!(!body_fails(
-        &code.replace(npm, "npm run check"),
+        &code.replace(pnpm, "pnpm run check"),
         &[change(web)]
     ));
-    for invalid in [BODY, &docs, &code.replace(npm, "npm run check -- --help")] {
-        assert!(body_fails(invalid, &[change(web)]));
+    assert!(body_fails(BODY, &[change(web)]));
+    assert!(body_fails(&docs, &[change(web)]));
+    for invalid in [
+        "npm --prefix extensions/web-sync run check",
+        "npm run check",
+        "pnpm run check --help",
+        "pnpm run check -- --help",
+        "pnpm --dir extensions/web-sync run check -h",
+        "pnpm --dir extensions/other run check",
+    ] {
+        assert!(
+            body_fails(&code.replace(pnpm, invalid), &[change(web)]),
+            "{invalid}"
+        );
     }
     assert!(body_fails(&code, &[change(desktop)]));
     assert!(body_fails(&code, &[change(web), change(desktop)]));
@@ -152,6 +164,8 @@ fn web_sync_validation_cannot_replace_desktop_or_documentation_checks() {
     ));
     for path in [
         "extensions/web-sync/src/shared/ui/options.html",
+        "extensions/web-sync/src/shared/ui/options.ts",
+        "extensions/web-sync/src/shared/ui/popup.ts",
         "extensions/web-sync/src/chromium/popup.js",
     ] {
         let ui = code.replace(
@@ -181,6 +195,12 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     };
     for path in [
         "extensions/web-sync/locales/en-US/ui.ts",
+        "extensions/web-sync/src/browser.d.ts",
+        "extensions/web-sync/src/chromium/background.ts",
+        "extensions/web-sync/src/firefox/background.ts",
+        "extensions/web-sync/src/shared/background-status.ts",
+        "extensions/web-sync/src/shared/runtime.d.ts",
+        "extensions/web-sync/src/shared/ui/popup.ts",
         "extensions/web-sync/src/chromium/icons/icon-48.png",
         "extensions/web-sync/store-assets/source/screenshot-options-en-dark-960x600.png",
         "extensions/web-sync/store-assets/firefox-amo/screenshots/01-options-ready-en-US-1280x800.png",
@@ -190,6 +210,10 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     }
     for path in [
         "extensions/web-sync/src/chromium/code.ts",
+        "extensions/web-sync/src/firefox/background-extra.ts",
+        "extensions/web-sync/src/shared-copy/ui/options.ts",
+        "extensions/web-sync/src/unowned.d.ts",
+        "extensions/other/src/firefox/background.ts",
         "extensions/web-sync/locales/style.css",
         "extensions/web-sync/locales/ui.tsx",
         "extensions/web-sync-copy/locales/a.ts",
@@ -203,8 +227,19 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     }
     for path in [
         ".github/workflows/web-sync-release.yml",
+        ".github/scripts/setup-web-sync-pnpm.ps1",
+        "pnpm-workspace.yaml",
+        "extensions/.pnpmfile.cjs",
         "extensions/web-sync/package.json",
         "extensions/web-sync/package-lock.json",
+        "extensions/web-sync/npm-shrinkwrap.json",
+        "extensions/web-sync/pnpm-lock.yaml",
+        "extensions/web-sync/pnpm-workspace.yaml",
+        "extensions/web-sync/tsconfig.json",
+        "extensions/web-sync/src/tsconfig.json",
+        "extensions/web-sync/.pnpmfile.cjs",
+        "extensions/web-sync/.pnpmfile.mjs",
+        "extensions/web-sync/pnpmfile.js",
         "extensions/web-sync/.node-version",
         "extensions/web-sync/.npmrc",
         "extensions/web-sync/scripts/check-release-workflow.ts",

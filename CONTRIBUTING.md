@@ -377,7 +377,7 @@ in CI on the exact commit pushed to `main`.
 
 Choose local checks by [what changed and what the machine can run](docs/quality.md#验证范围). See [documentation checks](docs/documentation.md#验证文档) for links and archive moves. Policy changes and operational claims need evidence for the decisions or behavior they affect.
 
-For changes to extension code or package inputs, run `npm --prefix extensions/web-sync run check` from the repository root after [setting up the extension](extensions/web-sync/docs/development.md). Mark the command under Validation. If you also change desktop code or documentation, include the corresponding checks below.
+For changes to extension code or package inputs, [set up the extension](extensions/web-sync/docs/development.md) and run `pnpm --dir extensions/web-sync run check` from the repository root, or `pnpm run check` from `extensions/web-sync/`. Mark the command under Validation. If you also change desktop code or documentation, include the corresponding checks below.
 
 For a documentation-only PR, check only the commands you ran under [Validation](.github/pull_request_template.md#validation). The [intake check](xtask/src/ci/intake/body.rs) accepts a completed `cargo xtask check` on its own as command evidence. With focused checks, the paths determine what to report.
 
@@ -967,7 +967,7 @@ cargo xtask check tools
 
 按[改动影响及本机限制](docs/quality.md#验证范围)选择本地检查。链接和归档移动见[验证文档](docs/documentation.md#验证文档)。政策或操作说明变化时，还须验证受影响的判断或行为。
 
-改动扩展代码或打包输入时，先按[开发说明](extensions/web-sync/docs/development.md)准备环境，再从仓库根目录执行 `npm --prefix extensions/web-sync run check` 并在 Validation 中勾选。若同时修改桌面代码或文档，补上对应检查。
+改动扩展代码或打包输入时，先按[开发说明](extensions/web-sync/docs/development.md)准备环境。从仓库根目录执行 `pnpm --dir extensions/web-sync run check`，或在 `extensions/web-sync/` 执行 `pnpm run check`，在 Validation 中勾选对应命令。若同时修改桌面代码或文档，补上对应检查。
 
 纯文档 PR 在 [Validation](.github/pull_request_template.md#validation) 中只勾选实际执行的命令。已完成 `cargo xtask check` 时，单独勾选该项即可满足[准入检查](xtask/src/ci/intake/body.rs)对命令证据的要求。选用局部检查时，按改动路径填写。
 

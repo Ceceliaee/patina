@@ -41,17 +41,83 @@ fn workflows_pin_reviewed_actions() {
 }
 
 #[test]
+fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
+    let bootstrap = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/setup-web-sync-pnpm.ps1"),
+    )
+    .unwrap();
+    for required in [
+        "Join-Path $env:RUNNER_TEMP 'web-sync-pnpm'",
+        "npm install --prefix $prefix --no-save --no-package-lock --ignore-scripts --no-audit --no-fund \"@pnpm/exe.$target@$version\"",
+        "(Join-Path $bin $cli) --version",
+        "$env:GITHUB_PATH",
+    ] {
+        assert!(bootstrap.contains(required), "{required}");
+    }
+    let legacy = regex::Regex::new(
+        r"(?m)\b(?:npm|npx)\b|package-lock\.json|^\s*cache(?:-dependency-path)?:",
+    )
+    .unwrap();
+    let setup = concat!(
+        "working-directory: ${{ runner.temp }}\n",
+        "        run: '& \"$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1\"'"
+    );
+    for name in ["verify", "web-sync-release", "web-sync-packages"] {
+        let flow = workflow(name);
+        let expected_install =
+            (name != "web-sync-packages").then_some("run: pnpm install --frozen-lockfile");
+        let valid = |source: &str| {
+            let installs = source
+                .lines()
+                .filter(|line| line.contains("pnpm install"))
+                .map(str::trim);
+            !legacy.is_match(source)
+                && source.matches(setup).count() == 1
+                && source.matches("package-manager-cache: false").count()
+                    == source.matches("uses: actions/setup-node@").count()
+                && installs.eq(expected_install)
+        };
+        assert!(valid(&flow), "{name}");
+        for (from, to) in [
+            ("pnpm run ", "npm run "),
+            (
+                "package-manager-cache: false",
+                "cache-dependency-path: extensions/web-sync/package-lock.json",
+            ),
+            ("pnpm install --frozen-lockfile", "npm ci"),
+            ("pnpm install --frozen-lockfile", "pnpm install"),
+            ("setup-web-sync-pnpm.ps1", "other.ps1"),
+        ] {
+            if flow.contains(from) {
+                assert!(!valid(&flow.replace(from, to)), "{name}: {to}");
+            }
+        }
+    }
+    let release = workflow("web-sync-release");
+    let (build, publish) = release.split_once("\n  publish:\n").unwrap();
+    assert!(!build.contains(": write") && !publish.contains("pnpm"));
+    assert!(publish.contains(concat!(
+        "run: node scripts/release-assets.ts verify dist-release ",
+        "${{ needs.build.outputs.version }}\n"
+    )));
+    assert!(publish.contains(
+        "\n          node scripts/release-assets.ts verify remote-verify \"$VERSION\"\n"
+    ));
+}
+
+#[test]
 fn web_sync_only_runs_after_intake_on_the_verified_checkout() {
     let verify = workflow("verify");
     let (candidate, rest) = verify.split_once("\n  tooling:\n").unwrap();
     let (tooling, native) = rest.split_once("\n  native-desktop:\n").unwrap();
+    let manager = regex::Regex::new(r"\b(?:pnpm|npm|npx)\b").unwrap();
     for phase in [
         &workflow("pr-intake")[..],
         candidate,
         native,
         &workflow("release")[..],
     ] {
-        assert!(!phase.contains("actions/setup-node@") && !phase.contains("npm "));
+        assert!(!phase.contains("actions/setup-node@") && !manager.is_match(phase));
     }
     for required in [
         "github.event.workflow_run.conclusion == 'success'",
@@ -74,10 +140,10 @@ fn web_sync_only_runs_after_intake_on_the_verified_checkout() {
         "uses: actions/setup-node@",
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
-        "cache: ${{ github.event_name == 'push' && 'npm' || '' }}",
-        "cache-dependency-path: extensions/web-sync/package-lock.json",
-        "run: npm ci",
-        "run: npm run check",
+        "working-directory: ${{ runner.temp }}",
+        ".github/scripts/setup-web-sync-pnpm.ps1",
+        "run: pnpm install --frozen-lockfile\n",
+        "run: pnpm run check\n",
     ] {
         tail = tail
             .split_once(required)
@@ -85,10 +151,10 @@ fn web_sync_only_runs_after_intake_on_the_verified_checkout() {
             .1;
     }
     for step in tooling.split("\n      - name: ") {
-        if step.contains("actions/setup-node@") || step.contains("run: npm ") {
+        if step.contains("actions/setup-node@") || manager.is_match(step) {
             assert!(step.contains("if: needs.candidate.outputs.web_sync == 'true'"));
         }
-        if step.contains("run: npm ") {
+        if step.contains("run: pnpm ") {
             assert!(step.contains("working-directory: extensions/web-sync"));
         }
     }
@@ -113,6 +179,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "branches: [main]",
         "paths:",
         "\"extensions/web-sync/**\"",
+        "\".github/scripts/setup-web-sync-pnpm.ps1\"",
         "workflow_dispatch:",
         "permissions:\n  contents: read",
         "if: github.repository == 'Ceceliaee/patina' && github.ref == 'refs/heads/main'",
@@ -121,15 +188,22 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "persist-credentials: false",
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
+        "working-directory: ${{ runner.temp }}",
+        ".github/scripts/setup-web-sync-pnpm.ps1",
         "working-directory: extensions/web-sync",
+        "pnpm_config_verify_deps_before_run: 'false'",
         "(git rev-parse HEAD) -cne $env:GITHUB_SHA",
-        "npm run check:toolchain",
+        "if (Test-Path node_modules)",
+        "$pnpm = pnpm --version",
+        "\n          pnpm run check:toolchain\n",
+        "node scripts/i18n/generate.ts --write",
+        "\n          pnpm run i18n:generate\n",
         "node scripts/i18n/generate.ts",
-        "npm run i18n:generate",
-        "node scripts/i18n/generate.ts",
-        "npm run check:package-determinism",
+        "\n          pnpm run check:package-determinism\n",
         "if (git status --porcelain)",
-        "buildGeneratedOutputs",
+        "if (Test-Path node_modules)",
+        "\"pnpm $pnpm\"",
+        "import {buildGeneratedOutputs} from \"./scripts/runtime.ts\"",
         "Get-FileHash -LiteralPath $file -Algorithm SHA256",
         "Get-FileHash -LiteralPath $file -Algorithm SHA256",
         "Get-FileHash -InputStream $stream -Algorithm SHA256",

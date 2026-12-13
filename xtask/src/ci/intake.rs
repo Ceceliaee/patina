@@ -65,6 +65,17 @@ fn web_sync_ui(path: &str) -> bool {
                 "options.html" | "options.js" | "popup.html" | "popup.js"
             ))
 }
+fn web_sync_typescript(path: &str) -> bool {
+    path.strip_prefix(WEB_SYNC).is_some_and(|file| {
+        file.starts_with("locales/")
+            || file.starts_with("scripts/")
+            || file.starts_with("src/shared/")
+            || matches!(
+                file,
+                "src/browser.d.ts" | "src/chromium/background.ts" | "src/firefox/background.ts"
+            )
+    })
+}
 fn owner(p: &str) -> Option<String> {
     let (kind, rest) = p.split_once('/')?;
     if !matches!(kind, "apps" | "crates") {
@@ -74,21 +85,38 @@ fn owner(p: &str) -> Option<String> {
     Some(format!("{kind}/{name}"))
 }
 fn governance(p: &str) -> bool {
+    // A workspace or hook in an ancestor can change how Web Sync is installed.
+    let package_input = p
+        .strip_prefix(WEB_SYNC)
+        .or_else(|| p.strip_prefix("extensions/"))
+        .unwrap_or(p);
     p.starts_with(".github/workflows/")
+        || p == ".github/scripts/setup-web-sync-pnpm.ps1"
         || p.starts_with("xtask/")
         || p.starts_with(".cargo/")
         || p == "rust-toolchain.toml"
-        || p.strip_prefix(WEB_SYNC).is_some_and(|path| {
-            path.starts_with("scripts/")
-                || matches!(
-                    path,
-                    ".node-version"
-                        | ".npmrc"
-                        | "package.json"
-                        | "package-lock.json"
-                        | "npm-shrinkwrap.json"
-                )
-        })
+        || p.starts_with("extensions/web-sync/scripts/")
+        || matches!(
+            p,
+            "extensions/web-sync/.node-version"
+                | "extensions/web-sync/tsconfig.json"
+                | "extensions/web-sync/src/tsconfig.json"
+        )
+        || matches!(
+            package_input,
+            ".npmrc"
+                | "package.json"
+                | "package-lock.json"
+                | "npm-shrinkwrap.json"
+                | "pnpm-lock.yaml"
+                | "pnpm-workspace.yaml"
+                | ".pnpmfile.cjs"
+                | ".pnpmfile.mjs"
+                | ".pnpmfile.js"
+                | "pnpmfile.cjs"
+                | "pnpmfile.mjs"
+                | "pnpmfile.js"
+        )
 }
 fn rules(files: &[Change], errors: &mut Vec<String>) {
     let web_asset = Regex::new(concat!(
@@ -109,10 +137,7 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
         if f.status != b'D'
             && (p.starts_with("src/")
                 || p.starts_with("desktop/")
-                || (p.ends_with(".ts")
-                    && !p.strip_prefix(WEB_SYNC).is_some_and(|path| {
-                        path.starts_with("locales/") || path.starts_with("scripts/")
-                    }))
+                || (p.ends_with(".ts") && !web_sync_typescript(p))
                 || p.ends_with(".tsx")
                 || p.ends_with(".css"))
         {

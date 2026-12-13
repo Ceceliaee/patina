@@ -6,6 +6,7 @@ on:
     paths:
       - "extensions/web-sync/**"
       - ".gitattributes"
+      - ".github/scripts/setup-web-sync-pnpm.ps1"
       - ".github/workflows/web-sync-packages.yml"
   workflow_dispatch:
 
@@ -33,28 +34,37 @@ jobs:
           node-version-file: extensions/web-sync/.node-version
           package-manager-cache: false
 
+      - name: Set up pnpm for Web Sync
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'
+
       - name: Verify generated files and repeat unsigned packaging
         shell: pwsh
         working-directory: extensions/web-sync
+        env:
+          pnpm_config_verify_deps_before_run: 'false'
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git status --porcelain)) { throw "Unexpected checkout" }
+          if (Test-Path node_modules) { throw "Expected a dependency-free checkout" }
           $package = Get-Content -Raw package.json | ConvertFrom-Json
           $node = node -p process.versions.node
-          $npm = npm --version
-          if ($node -cne $package.engines.node -or $npm -cne $package.engines.npm) { throw "Unexpected Node or npm version" }
-          npm run check:toolchain
+          $pnpm = pnpm --version
+          if ($node -cne $package.engines.node -or $pnpm -cne $package.engines.pnpm) { throw "Unexpected Node or pnpm version" }
+          pnpm run check:toolchain
           if ($LASTEXITCODE -ne 0) { throw "Toolchain check failed" }
-          node scripts/i18n/generate.ts
-          npm run i18n:generate
+          node scripts/i18n/generate.ts --write
+          pnpm run i18n:generate
           if ($LASTEXITCODE -ne 0) { throw "Generation failed" }
           node scripts/i18n/generate.ts
-          npm run check:package-determinism
+          pnpm run check:package-determinism
           if ($LASTEXITCODE -ne 0) { throw "Unsigned packages are not reproducible" }
           if (git status --porcelain) { throw "Packaging changed the checkout" }
+          if (Test-Path node_modules) { throw "Packaging installed dependencies" }
 
-          $lines = @("commit $env:GITHUB_SHA", "node $node", "npm $npm")
-          $generated = node --input-type=module -e 'import {buildGeneratedOutputs} from "./scripts/i18n/model.ts"; for (const file of await buildGeneratedOutputs(".")) console.log(file.relativePath)'
+          $lines = @("commit $env:GITHUB_SHA", "node $node", "pnpm $pnpm")
+          $generated = node --input-type=module -e 'import {buildGeneratedOutputs} from "./scripts/runtime.ts"; for (const file of await buildGeneratedOutputs()) console.log(file.relativePath)'
           if (!$generated) { throw "No generated files" }
           foreach ($file in $generated) {
             $lines += "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)  $file"

@@ -390,6 +390,7 @@ fn web_sync_changed(root: &Path, candidate: &Candidate, before: Option<&str>) ->
             "--",
             "extensions/web-sync",
             "docs/web-sync-protocol.md",
+            ".github/scripts/setup-web-sync-pnpm.ps1",
             ".github/workflows/verify.yml",
             ".github/workflows/web-sync-release.yml",
             ".github/workflows/web-sync-packages.yml",

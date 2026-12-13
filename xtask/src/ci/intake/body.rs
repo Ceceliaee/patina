@@ -178,11 +178,11 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
         .iter()
         .any(|f| f.path.starts_with(WEB_SYNC) && !document(f));
     if web
-        && !commands.contains(&"npm --prefix extensions/web-sync run check")
-        && !commands.contains(&"npm run check")
+        && !commands.contains(&"pnpm --dir extensions/web-sync run check")
+        && !commands.contains(&"pnpm run check")
     {
         errors.push(
-            "incomplete-pr-sections: confirm npm --prefix extensions/web-sync run check".into(),
+            "incomplete-pr-sections: confirm pnpm --dir extensions/web-sync run check".into(),
         );
     }
     let web_only = web
