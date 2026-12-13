@@ -1,15 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { localeRegistry, SUPPORTED_LOCALES } from "../../locales/registry.ts";
 import { MANIFEST_MESSAGE_KEYS, UI_MESSAGE_KEYS } from "../../locales/schema.ts";
-
-export type GeneratedOutput = { relativePath: string; content: string };
 
 export function messageParams(message: string) {
   return [...message.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/g)]
     .map((match) => match[1])
-    .sort((left, right) => left.localeCompare(right));
+    .sort();
 }
 
 export function validateMessageSet(
@@ -19,8 +15,8 @@ export function validateMessageSet(
   reference?: Record<string, string>,
 ) {
   const errors: string[] = [];
-  const actualKeys = Object.keys(messages).sort((left, right) => left.localeCompare(right));
-  const expected = [...expectedKeys].sort((left, right) => left.localeCompare(right));
+  const actualKeys = Object.keys(messages).sort();
+  const expected = [...expectedKeys].sort();
   for (const key of expected) {
     if (!actualKeys.includes(key)) errors.push(`${label} is missing ${key}.`);
     else if (!messages[key].trim()) errors.push(`${label}/${key} must not be empty.`);
@@ -45,7 +41,7 @@ export function canonicalLocaleContent(locale: keyof typeof localeRegistry) {
   const entry = localeRegistry[locale];
   const combined = { ...entry.manifest, ...entry.ui };
   return Object.keys(combined)
-    .sort((left, right) => left.localeCompare(right))
+    .sort()
     .map((key) => `${key}\0${combined[key as keyof typeof combined]}\n`)
     .join("");
 }
@@ -61,7 +57,7 @@ function json(value: unknown) {
 function webExtensionMessages(messages: Record<string, string>) {
   return Object.fromEntries(
     Object.keys(messages)
-      .sort((left, right) => left.localeCompare(right))
+      .sort()
       .map((key) => [key, { message: messages[key] }]),
   );
 }
@@ -89,38 +85,17 @@ export function renderDefaultHtml(template: string) {
   });
 }
 
-export async function buildGeneratedOutputs(repoRoot: string): Promise<GeneratedOutput[]> {
-  const sharedFiles = [
-    ["src/shared/background-status.js", "background-status.js"],
-    ["src/shared/ui/platform.js", "platform.js"],
-    ["src/shared/ui/i18n.js", "i18n.js"],
-    ["src/shared/ui/options.html", "options.html"],
-    ["src/shared/ui/options.js", "options.js"],
-    ["src/shared/ui/popup.html", "popup.html"],
-    ["src/shared/ui/popup.js", "popup.js"],
-  ] as const;
-  const contents = new Map<string, string>();
-  for (const [source] of sharedFiles) contents.set(source, await readFile(join(repoRoot, source), "utf8"));
-
-  const outputs: GeneratedOutput[] = [];
-  for (const target of ["chromium", "firefox"] as const) {
-    for (const [source, destination] of sharedFiles) {
-      const content = contents.get(source) ?? "";
-      outputs.push({
-        relativePath: `src/${target}/${destination}`,
-        content: destination.endsWith(".html") ? renderDefaultHtml(content) : content,
-      });
-    }
-    outputs.push({ relativePath: `src/${target}/generated/messages.js`, content: catalogSource() });
-    for (const locale of SUPPORTED_LOCALES) {
+export function localeFiles() {
+  return [
+    { name: "generated/messages.js", content: catalogSource() },
+    ...SUPPORTED_LOCALES.map((locale) => {
       const entry = localeRegistry[locale];
-      outputs.push({
-        relativePath: `src/${target}/_locales/${entry.webExtensionLocale}/messages.json`,
+      return {
+        name: `_locales/${entry.webExtensionLocale}/messages.json`,
         content: json(webExtensionMessages(entry.manifest)),
-      });
-    }
-  }
-  return outputs.sort((left, right) => left.relativePath.localeCompare(right.relativePath));
+      };
+    }),
+  ];
 }
 
 export function validateRegistry() {

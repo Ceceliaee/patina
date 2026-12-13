@@ -1,12 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { prepareTarget } from "./runtime.ts";
 import { MANIFEST_LOCALE_FILES } from "../locales/registry.ts";
 
-const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const CHROMIUM = join(REPO_ROOT, "src", "chromium");
-const FIREFOX = join(REPO_ROOT, "src", "firefox");
-const ALLOWED_DIFFERENCES = new Map([
+const CHROMIUM = await prepareTarget("chromium");
+const FIREFOX = await prepareTarget("firefox");
+const ALLOWED_DIFFERENCES = new Map<string, string>([
   ["background.js", "Browser event, favicon, and Firefox optional-consent APIs differ."],
   ["manifest.json", "Permissions and background entry declarations are target-specific."],
 ] as const);
@@ -19,7 +18,7 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
     if (entry.isDirectory()) files.push(...await listFiles(root, relative));
     else if (entry.isFile()) files.push(relative);
   }
-  return files.sort((left, right) => left.localeCompare(right));
+  return files.sort();
 }
 
 const chromiumFiles = await listFiles(CHROMIUM);

@@ -22,7 +22,7 @@ export function findHardcoded(file: string, content: string, exceptions: readonl
     }
   }
   if (/\b(?:OPTIONS_TEXT|POPUP_TEXT)\b/.test(content)) findings.push(`${file} contains a retired locale object.`);
-  if (/\blastMessage\b/.test(content) && !file.endsWith("background-status.js")) {
+  if (/\blastMessage\b/.test(content) && !file.endsWith("background-status.ts")) {
     findings.push(`${file} depends on retired lastMessage state.`);
   }
   return findings;

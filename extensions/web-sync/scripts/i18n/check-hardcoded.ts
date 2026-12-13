@@ -5,14 +5,14 @@ import { findHardcoded, staleExceptions, type HardcodedException } from "./hardc
 
 const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const files = [
-  "src/shared/background-status.js", "src/shared/ui/platform.js", "src/shared/ui/i18n.js",
-  "src/shared/ui/options.html", "src/shared/ui/options.js", "src/shared/ui/popup.html", "src/shared/ui/popup.js",
-  "src/chromium/background.js", "src/firefox/background.js",
+  "src/shared/background-status.ts", "src/shared/ui/platform.ts", "src/shared/ui/i18n.ts",
+  "src/shared/ui/options.html", "src/shared/ui/options.ts", "src/shared/ui/popup.html", "src/shared/ui/popup.ts",
+  "src/chromium/background.ts", "src/firefox/background.ts",
 ];
 const exceptions: HardcodedException[] = [
-  { file: "src/shared/background-status.js", value: "无效", owner: "storage-migration", reason: "Recognizes one retired localized status fragment without displaying it." },
-  { file: "src/shared/background-status.js", value: "请填写 token", owner: "storage-migration", reason: "Recognizes retired v0.2.0 storage during one-way migration." },
-  { file: "src/shared/background-status.js", value: "网页同步未开启", owner: "storage-migration", reason: "Recognizes retired v0.2.0 storage during one-way migration." },
+  { file: "src/shared/background-status.ts", value: "无效", owner: "storage-migration", reason: "Recognizes one retired localized status fragment without displaying it." },
+  { file: "src/shared/background-status.ts", value: "请填写 token", owner: "storage-migration", reason: "Recognizes retired v0.2.0 storage during one-way migration." },
+  { file: "src/shared/background-status.ts", value: "网页同步未开启", owner: "storage-migration", reason: "Recognizes retired v0.2.0 storage during one-way migration." },
   { file: "src/shared/ui/options.html", value: "Patina Web Sync", owner: "product", reason: "Stable brand name." },
   { file: "src/shared/ui/popup.html", value: "Patina Web Sync", owner: "product", reason: "Stable brand name." },
 ];

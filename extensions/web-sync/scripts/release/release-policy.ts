@@ -28,7 +28,7 @@ export function compareAssetDigests(
 
 export function canonicalChecksumText(digests: ReadonlyMap<string, string>) {
   return `${[...digests]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([name, digest]) => `${digest.toLowerCase()}  ${name}`)
     .join("\n")}\n`;
 }

@@ -1,10 +1,11 @@
-import { throws } from "node:assert/strict";
+import { deepEqual, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildGeneratedOutputs } from "./i18n/model.ts";
+import { zipEntries, type ZipEntry } from "./release/zip.ts";
+import { buildGeneratedOutputs, outputPrefix, type Target } from "./runtime.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
@@ -15,18 +16,18 @@ const packages = {
 
 function sha256(bytes: Buffer) { return createHash("sha256").update(bytes).digest("hex"); }
 
-type ZipEntry = { name: string; data: Buffer };
-
 const generated = await buildGeneratedOutputs(REPO_ROOT);
+const generatedPaths = generated.map((file) => file.relativePath);
+deepEqual(generatedPaths, [...generatedPaths].sort(), "Generated paths must use code unit order.");
 
-function checkPackageContents(target: string, entries: ZipEntry[]) {
-  const prefix = `src/${target}/`;
+function checkPackageContents(target: Target, entries: ZipEntry[]) {
+  const prefix = outputPrefix(target);
   const outputs = generated.filter(({ relativePath }) => relativePath.startsWith(prefix));
   const expected = [
     ...outputs.map(({ relativePath }) => relativePath.slice(prefix.length)),
-    "background.js", "manifest.json",
+    "manifest.json",
     ...[16, 20, 24, 32, 40, 48, 64, 128].map((size) => `icons/icon-${size}.png`),
-  ].sort((left, right) => left.localeCompare(right));
+  ].sort();
   const files = entries.map(({ name }) => name);
   if (files.join("\0") !== expected.join("\0")) {
     const missing = expected.filter((file) => !files.includes(file));
@@ -42,50 +43,27 @@ function checkPackageContents(target: string, entries: ZipEntry[]) {
   }
 }
 
-function checkNegativeCases(target: string, entries: ZipEntry[]) {
+function checkNegativeCases(target: Target, entries: ZipEntry[]) {
+  const swapped = [entries[1], entries[0], ...entries.slice(2)];
+  throws(() => checkPackageContents(target, swapped), /package file set or order/);
   for (const locale of ["ru", "es"]) {
     const file = `_locales/${locale}/messages.json`;
     throws(() => checkPackageContents(target, entries.filter(({ name }) => name !== file)), /package file set/);
   }
-  const changed = entries.map((entry) => entry.name === "_locales/es/messages.json"
-    ? { ...entry, data: Buffer.from("{}") } : entry);
-  throws(() => checkPackageContents(target, changed), /differs from generated source/);
-  throws(() => checkPackageContents(target, [...entries, { name: "extra.js", data: Buffer.alloc(0) }]), /package file set/);
+  for (const name of ["_locales/es/messages.json", "background.js", "popup.js"]) {
+    const changed = entries.map((entry) => entry.name === name ? { ...entry, data: Buffer.from("{}") } : entry);
+    throws(() => checkPackageContents(target, changed), /differs from generated source/);
+  }
+  for (const name of ["extra.js", "background.ts", "browser.d.ts", "popup.js.map"]) {
+    throws(() => checkPackageContents(target, [...entries, { name, data: Buffer.alloc(0) }]), /package file set/);
+  }
 }
 
-function zipEntries(bytes: Buffer): ZipEntry[] {
-  let end = -1;
-  for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65_557); index -= 1) {
-    if (bytes.readUInt32LE(index) === 0x06054b50) { end = index; break; }
-  }
-  if (end < 0) throw new Error("ZIP end record is missing.");
-  const count = bytes.readUInt16LE(end + 10);
-  let offset = bytes.readUInt32LE(end + 16);
-  const entries: ZipEntry[] = [];
-  for (let entry = 0; entry < count; entry += 1) {
-    if (bytes.readUInt32LE(offset) !== 0x02014b50) throw new Error("ZIP central directory is invalid.");
-    const nameLength = bytes.readUInt16LE(offset + 28);
-    const extraLength = bytes.readUInt16LE(offset + 30);
-    const commentLength = bytes.readUInt16LE(offset + 32);
-    const name = bytes.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
-    const method = bytes.readUInt16LE(offset + 10);
-    const compressedSize = bytes.readUInt32LE(offset + 20);
-    const localOffset = bytes.readUInt32LE(offset + 42);
-    if (method !== 0) throw new Error(`${name} must use deterministic stored ZIP entries.`);
-    if (bytes.readUInt32LE(localOffset) !== 0x04034b50) throw new Error(`${name} has an invalid local ZIP header.`);
-    const localNameLength = bytes.readUInt16LE(localOffset + 26);
-    const localExtraLength = bytes.readUInt16LE(localOffset + 28);
-    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
-    entries.push({ name, data: bytes.subarray(dataOffset, dataOffset + compressedSize) });
-    offset += 46 + nameLength + extraLength + commentLength;
-  }
-  return entries;
-}
-
-async function runPackage(target: "chromium" | "firefox") {
+async function runPackage(target: Target, locale?: string) {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(process.execPath, [join(REPO_ROOT, "scripts", `${target}-extension.ts`), "package"], {
       cwd: REPO_ROOT,
+      env: locale ? { ...process.env, LANG: locale, LC_ALL: locale } : process.env,
       stdio: "ignore",
     });
     child.on("error", reject);
@@ -102,10 +80,17 @@ for (const target of ["chromium", "firefox"] as const) {
   if (firstHash !== secondHash || !first.equals(second)) {
     throw new Error(`Package determinism check failed. ${target} hashes differ: ${firstHash} vs ${secondHash}.`);
   }
+  // ICU's Thai collation moves _locales after background.js. Windows can ignore
+  // LANG, so check the exact path order independently on every platform.
+  for (const locale of ["en_US.UTF-8", "zh_CN.UTF-8", "th_TH.UTF-8"]) {
+    if (!first.equals(await runPackage(target, locale))) {
+      throw new Error(`${target} package bytes changed under ${locale}.`);
+    }
+  }
   const entries = zipEntries(second);
   const files = entries.map((entry) => entry.name);
   if (!files.includes("manifest.json")) throw new Error(`${target} package must contain root manifest.json.`);
-  for (const forbidden of ["node_modules/", ".git/", "docs/working/", ".map", ".secrets", "WEB_EXT_API_SECRET"]) {
+  for (const forbidden of ["node_modules/", ".git/", "docs/working/", ".ts", ".map", ".secrets", "WEB_EXT_API_SECRET"]) {
     if (files.some((file) => file.includes(forbidden))) throw new Error(`${target} package contains forbidden entry: ${forbidden}`);
   }
   checkPackageContents(target, entries);

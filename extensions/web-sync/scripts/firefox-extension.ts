@@ -1,24 +1,14 @@
-import { spawn } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { iconFiles as REQUIRED_ICON_FILES, outputPrefix, prepareTarget } from "./runtime.ts";
 import { MANIFEST_LOCALE_FILES } from "../locales/registry.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const SOURCE_DIR = join(REPO_ROOT, "src", "firefox");
-const BUILD_DIR = join(REPO_ROOT, "dist", "extensions", "firefox", "unpacked");
+const BUILD_DIR = join(REPO_ROOT, outputPrefix("firefox"));
 const PACKAGE_DIR = join(REPO_ROOT, "dist", "extensions", "firefox");
 const SIGNED_ARTIFACTS_DIR = join(PACKAGE_DIR, "signed");
-const REQUIRED_ICON_FILES = {
-  "16": "icons/icon-16.png",
-  "20": "icons/icon-20.png",
-  "24": "icons/icon-24.png",
-  "32": "icons/icon-32.png",
-  "40": "icons/icon-40.png",
-  "48": "icons/icon-48.png",
-  "64": "icons/icon-64.png",
-  "128": "icons/icon-128.png",
-} as const;
 const EXTENSION_FILES = [
   "manifest.json",
   "background-status.js",
@@ -79,7 +69,7 @@ function fail(message: string): never {
 async function readManifest() {
   let raw = "";
   try {
-    raw = await readFile(join(SOURCE_DIR, "manifest.json"), "utf8");
+    raw = await readFile(join(BUILD_DIR, "manifest.json"), "utf8");
   } catch {
     fail("Firefox extension check failed. Missing src/firefox/manifest.json.");
   }
@@ -111,8 +101,8 @@ function assertExactStringSet(label: string, actual: unknown, expected: readonly
   if (actual !== undefined && (!Array.isArray(actual) || actual.some((value) => typeof value !== "string"))) {
     fail(`Firefox extension check failed. ${label} must be a string array when present.`);
   }
-  const actualValues = [...((actual as string[] | undefined) ?? [])].sort((left, right) => left.localeCompare(right));
-  const expectedValues = [...expected].sort((left, right) => left.localeCompare(right));
+  const actualValues = [...((actual as string[] | undefined) ?? [])].sort();
+  const expectedValues = [...expected].sort();
   if (
     actualValues.length !== expectedValues.length
     || actualValues.some((value, index) => value !== expectedValues[index])
@@ -163,7 +153,7 @@ async function cleanExistingSignedPackages() {
 }
 
 async function ensureFile(relativePath: string) {
-  const filePath = join(SOURCE_DIR, relativePath);
+  const filePath = join(BUILD_DIR, relativePath);
   try {
     const fileStat = await stat(filePath);
     if (!fileStat.isFile()) {
@@ -178,7 +168,7 @@ async function checkLocaleMessages() {
   for (const localeFile of MANIFEST_LOCALE_FILES) {
     let messages: Record<string, { message?: unknown }>;
     try {
-      messages = JSON.parse(await readFile(join(SOURCE_DIR, localeFile), "utf8"));
+      messages = JSON.parse(await readFile(join(BUILD_DIR, localeFile), "utf8"));
     } catch (error) {
       fail(`Firefox extension check failed. ${localeFile} is invalid JSON: ${String(error)}`);
     }
@@ -191,14 +181,15 @@ async function checkLocaleMessages() {
 }
 
 async function checkExtension() {
+  await prepareTarget("firefox");
   for (const file of EXTENSION_FILES) {
     await ensureFile(file);
   }
   await checkLocaleMessages();
 
   const manifest = await readManifest();
-  const background = await readFile(join(SOURCE_DIR, "background.js"), "utf8");
-  const backgroundStatus = await readFile(join(SOURCE_DIR, "background-status.js"), "utf8");
+  const background = await readFile(join(BUILD_DIR, "background.js"), "utf8");
+  const backgroundStatus = await readFile(join(BUILD_DIR, "background-status.js"), "utf8");
   const csp = manifest.content_security_policy?.extension_pages ?? "";
 
   if (manifest.manifest_version !== 3) {
@@ -305,13 +296,6 @@ async function checkExtension() {
 
 async function buildExtension() {
   await checkExtension();
-  await rm(BUILD_DIR, { force: true, recursive: true });
-  await mkdir(BUILD_DIR, { recursive: true });
-  for (const file of EXTENSION_FILES) {
-    const outputFile = join(BUILD_DIR, file);
-    await mkdir(dirname(outputFile), { recursive: true });
-    await cp(join(SOURCE_DIR, file), outputFile);
-  }
   console.log(`Firefox extension unpacked build written to ${relative(REPO_ROOT, BUILD_DIR)}.`);
 }
 
@@ -350,7 +334,7 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
       files.push(nextPrefix);
     }
   }
-  return files.sort((left, right) => left.localeCompare(right));
+  return files.sort();
 }
 
 function writeLocalHeader(name: Buffer, data: Buffer, crc: number) {
@@ -455,80 +439,32 @@ function requireSigningEnv(name: string) {
   return value;
 }
 
-function getWebExtEntrypoint() {
-  return join(REPO_ROOT, "node_modules", "web-ext", "bin", "web-ext.js");
+async function runWebExt(command: "lint" | "sign", ...args: string[]) {
+  const entry = join(REPO_ROOT, "node_modules", "web-ext", "bin", "web-ext.js");
+  if (!(await stat(entry).catch(() => null))?.isFile()) {
+    fail("Firefox extension check failed. Missing local web-ext. Run pnpm install --frozen-lockfile.");
+  }
+  const child = spawnSync(process.execPath, [entry, command, ...args], {
+    cwd: REPO_ROOT,
+    env: command === "lint" ? { ...process.env, NO_UPDATE_NOTIFIER: "1" } : process.env,
+    stdio: "inherit",
+  });
+  if (child.error) fail(`web-ext ${command} failed: ${child.error.message}`);
+  if (child.status !== 0) {
+    console.error(`web-ext ${command} exited with code ${child.status ?? "unknown"}.`);
+    process.exit(child.status ?? 1);
+  }
 }
 
 async function lintExtension() {
   await checkExtension();
-  const webExtEntrypoint = getWebExtEntrypoint();
-  const args = [
-    webExtEntrypoint,
-    "lint",
-    "--source-dir",
-    SOURCE_DIR,
-    "--warnings-as-errors",
-    "--no-input",
-  ];
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
-      cwd: REPO_ROOT,
-      env: {
-        ...process.env,
-        NO_UPDATE_NOTIFIER: "1",
-      },
-      stdio: "inherit",
-    });
-
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      reject(new Error(`web-ext lint exited with code ${code ?? "unknown"}.`));
-    });
-  }).catch((error) => {
-    fail(`Firefox extension lint failed. ${error instanceof Error ? error.message : String(error)}`);
-  });
+  await runWebExt("lint", "--source-dir", BUILD_DIR, "--warnings-as-errors", "--no-input");
 }
 
 async function runWebExtSign() {
   requireSigningEnv("WEB_EXT_API_KEY");
   requireSigningEnv("WEB_EXT_API_SECRET");
-
-  const webExtEntrypoint = getWebExtEntrypoint();
-  const args = [
-    webExtEntrypoint,
-    "sign",
-    "--source-dir",
-    BUILD_DIR,
-    "--artifacts-dir",
-    SIGNED_ARTIFACTS_DIR,
-    "--channel",
-    "unlisted",
-    "--no-input",
-  ];
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
-      cwd: REPO_ROOT,
-      env: process.env,
-      stdio: "inherit",
-    });
-
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve();
-        return;
-      }
-      reject(new Error(`web-ext sign exited with code ${code ?? "unknown"}.`));
-    });
-  }).catch((error) => {
-    fail(`Firefox extension signing failed. ${error instanceof Error ? error.message : String(error)}`);
-  });
+  await runWebExt("sign", "--source-dir", BUILD_DIR, "--artifacts-dir", SIGNED_ARTIFACTS_DIR, "--channel", "unlisted", "--no-input");
 }
 
 async function signExtension() {

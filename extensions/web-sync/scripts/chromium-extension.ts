@@ -1,22 +1,12 @@
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { iconFiles as REQUIRED_ICON_FILES, outputPrefix, prepareTarget } from "./runtime.ts";
 import { MANIFEST_LOCALE_FILES } from "../locales/registry.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const SOURCE_DIR = join(REPO_ROOT, "src", "chromium");
-const BUILD_DIR = join(REPO_ROOT, "dist", "extensions", "chromium", "unpacked");
+const BUILD_DIR = join(REPO_ROOT, outputPrefix("chromium"));
 const PACKAGE_DIR = join(REPO_ROOT, "dist", "extensions", "chromium");
-const REQUIRED_ICON_FILES = {
-  "16": "icons/icon-16.png",
-  "20": "icons/icon-20.png",
-  "24": "icons/icon-24.png",
-  "32": "icons/icon-32.png",
-  "40": "icons/icon-40.png",
-  "48": "icons/icon-48.png",
-  "64": "icons/icon-64.png",
-  "128": "icons/icon-128.png",
-} as const;
 const EXTENSION_FILES = [
   "manifest.json",
   "background-status.js",
@@ -66,7 +56,7 @@ function fail(message: string): never {
 async function readManifest() {
   let raw = "";
   try {
-    raw = await readFile(join(SOURCE_DIR, "manifest.json"), "utf8");
+    raw = await readFile(join(BUILD_DIR, "manifest.json"), "utf8");
   } catch {
     fail("Chromium extension check failed. Missing src/chromium/manifest.json.");
   }
@@ -94,8 +84,8 @@ function assertExactStringSet(label: string, actual: unknown, expected: readonly
   if (actual !== undefined && (!Array.isArray(actual) || actual.some((value) => typeof value !== "string"))) {
     fail(`Chromium extension check failed. ${label} must be a string array when present.`);
   }
-  const actualValues = [...((actual as string[] | undefined) ?? [])].sort((left, right) => left.localeCompare(right));
-  const expectedValues = [...expected].sort((left, right) => left.localeCompare(right));
+  const actualValues = [...((actual as string[] | undefined) ?? [])].sort();
+  const expectedValues = [...expected].sort();
   if (
     actualValues.length !== expectedValues.length
     || actualValues.some((value, index) => value !== expectedValues[index])
@@ -131,7 +121,7 @@ async function cleanExistingPackages() {
 }
 
 async function ensureFile(relativePath: string) {
-  const filePath = join(SOURCE_DIR, relativePath);
+  const filePath = join(BUILD_DIR, relativePath);
   try {
     const fileStat = await stat(filePath);
     if (!fileStat.isFile()) {
@@ -146,7 +136,7 @@ async function checkLocaleMessages() {
   for (const localeFile of MANIFEST_LOCALE_FILES) {
     let messages: Record<string, { message?: unknown }>;
     try {
-      messages = JSON.parse(await readFile(join(SOURCE_DIR, localeFile), "utf8"));
+      messages = JSON.parse(await readFile(join(BUILD_DIR, localeFile), "utf8"));
     } catch (error) {
       fail(`Chromium extension check failed. ${localeFile} is invalid JSON: ${String(error)}`);
     }
@@ -159,14 +149,15 @@ async function checkLocaleMessages() {
 }
 
 async function checkExtension() {
+  await prepareTarget("chromium");
   for (const file of EXTENSION_FILES) {
     await ensureFile(file);
   }
   await checkLocaleMessages();
 
   const manifest = await readManifest();
-  const background = await readFile(join(SOURCE_DIR, "background.js"), "utf8");
-  const backgroundStatus = await readFile(join(SOURCE_DIR, "background-status.js"), "utf8");
+  const background = await readFile(join(BUILD_DIR, "background.js"), "utf8");
+  const backgroundStatus = await readFile(join(BUILD_DIR, "background-status.js"), "utf8");
   const csp = manifest.content_security_policy?.extension_pages ?? "";
 
   if (manifest.manifest_version !== 3) {
@@ -240,13 +231,6 @@ async function checkExtension() {
 
 async function buildExtension() {
   await checkExtension();
-  await rm(BUILD_DIR, { force: true, recursive: true });
-  await mkdir(BUILD_DIR, { recursive: true });
-  for (const file of EXTENSION_FILES) {
-    const outputFile = join(BUILD_DIR, file);
-    await mkdir(dirname(outputFile), { recursive: true });
-    await cp(join(SOURCE_DIR, file), outputFile);
-  }
   console.log(`Chromium extension unpacked build written to ${relative(REPO_ROOT, BUILD_DIR)}.`);
 }
 
@@ -285,7 +269,7 @@ async function listFiles(root: string, prefix = ""): Promise<string[]> {
       files.push(nextPrefix);
     }
   }
-  return files.sort((left, right) => left.localeCompare(right));
+  return files.sort();
 }
 
 function writeLocalHeader(name: Buffer, data: Buffer, crc: number) {

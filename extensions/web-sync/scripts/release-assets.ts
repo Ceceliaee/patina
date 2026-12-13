@@ -7,12 +7,15 @@ import { canonicalChecksumText } from "./release/release-policy.ts";
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const command = process.argv[2];
-const directory = resolve(REPO_ROOT, process.argv[3] || "dist-release");
-const version = process.argv[4] || packageJson.version;
+const directory = resolve(REPO_ROOT, process.argv[3] ?? "dist-release");
+const version = process.argv[4] ?? packageJson.version;
+if (process.argv.length > 5 || process.argv[3] === "--" || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version)) {
+  fail("Expected [directory] [X.Y.Z or X.Y.Z.N] without a -- separator.");
+}
 const binaries = [
   `patina-chromium-extension-v${version}.zip`,
   `patina-firefox-extension-v${version}.xpi`,
-].sort((left, right) => left.localeCompare(right));
+].sort();
 
 function fail(message: string): never {
   console.error(`Release asset check failed. ${message}`);
@@ -31,12 +34,12 @@ async function checksums() {
 }
 
 async function verify() {
-  const expectedFiles = [...binaries, "SHA256SUMS"].sort((left, right) => left.localeCompare(right));
+  const expectedFiles = [...binaries, "SHA256SUMS"].sort();
   const actualFiles = (await readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
     .filter((name) => name !== "release-notes.md")
-    .sort((left, right) => left.localeCompare(right));
+    .sort();
   if (actualFiles.join("\0") !== expectedFiles.join("\0")) {
     fail(`Expected exactly ${expectedFiles.join(", ")}; found ${actualFiles.join(", ") || "(none)"}.`);
   }

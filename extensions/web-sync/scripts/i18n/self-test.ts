@@ -22,7 +22,9 @@ assert(
     .some((error) => error.includes("parameters")),
   "Parameter drift must fail.",
 );
-assert(findHardcoded("fixture.js", 'const label = "中文";', []).length === 1, "Chinese hardcoding must fail.");
+assert(findHardcoded("fixture.ts", 'const label = "中文";', []).length === 1, "Chinese hardcoding must fail.");
+assert(findHardcoded("popup.ts", "state.lastMessage", []).length === 1, "Retired UI state must fail.");
+assert(findHardcoded("background-status.ts", "state.lastMessage", []).length === 0, "Legacy migration must remain readable.");
 assert(findHardcoded("fixture.html", "<button>Save</button>", []).length === 1, "HTML fallback text must fail.");
 const exception = { file: "fixture.html", value: "Brand", owner: "product", reason: "Brand" };
 assert(findHardcoded("fixture.html", "<h1>Brand</h1>", [exception]).length === 0, "Exact exceptions must pass.");
