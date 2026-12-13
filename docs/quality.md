@@ -112,6 +112,16 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 同一测试在不同发布架构上需使用实际目标产物。安装器、更新签名、真实系统托盘和长期资源采样仍按对应环境验收。移除旧格式支持前应验证已发布版本的升级义务、迁移与恢复。
 
+### 命令行与宿主
+
+[命令行测试](../apps/patina-cli/tests/commands.rs)覆盖离线帮助与错误输出。[双进程验收](../apps/patina/tests/cli.rs)在临时资料中连接真实后台，核对版本拒绝、分类前后相同范围的总时长、标题隐私、导出保护、暂停与退出。先运行 `cargo test --locked -p patina-cli --test commands` 准备同目录的客户端，再在可运行该原生测试的 Windows 环境执行以下命令。
+
+```sh
+cargo test --locked -p patina --features native-tests --test cli paired_cli_lifecycle -- --ignored --exact --test-threads=1
+```
+
+安装验收另查命令解析、当前用户 PATH 所有权、命令行启用与关闭后的重启、双程序替换失败时的回滚，以及卸载后用户资料与其他 PATH 项是否保留。开发目录下的双进程测试不覆盖真实安装登记。 [命令行原生专项](../apps/patina/tests/cli/resources.rs)分别检查双终端解析和常驻资源。在临时安装目录使用非发行测试程序时，[安装交接测试](../crates/updater/tests/installer/handoff.rs)可通过进程变量 `PATINA_TEST_CLI_PROFILE_MARKER=1` 模拟已开启访问。发行程序的授权保存在注册表，不能用此变量替代实际设置操作。
+
 ## 性能与资源生命周期
 
 性能优化须说明场景，提供前后可比的测量，证明收益值得引入的复杂度。

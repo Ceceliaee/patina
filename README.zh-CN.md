@@ -44,6 +44,10 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
   <a href="https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"><img src=".github/assets/store-badges/edge-add-ons.png" height="36" alt="前往 Microsoft Edge 加载项安装 Patina Web Sync"></a>
 </p>
 
+### 命令行与助手
+
+在「设置 → 服务」开启[命令行接口](docs/cli.md)，即可从终端查询时间去向，或让助手在对话中展示分类方案，等你确认后保存。
+
 ## 为什么选择 Patina
 
 - 自动追踪前台应用，记录各应用的使用时长。

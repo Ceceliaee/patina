@@ -4,7 +4,7 @@ Patina 的活动事实由常驻宿主提交。窗口、操作系统探测和浏�
 
 ## 桌面进程
 
-Patina 是使用 Rust、GPUI 和 SQLite 的 Windows 桌面应用。各进程运行同一个 `patina.exe`，[桌面入口](../apps/patina/src/main.rs)在打开资料前分派角色。
+Patina 是使用 Rust、GPUI 和 SQLite 的 Windows 桌面应用。宿主、窗口和探测进程运行同一个 `patina.exe`，[桌面入口](../apps/patina/src/main.rs)在打开资料前分派角色。命令行客户端使用同目录的 `patina.com`。
 
 | 角色 | 职责与生命周期 |
 | --- | --- |
@@ -212,6 +212,14 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 ## 协议与外部能力
 
+### 命令行接口
+
+[命令行客户端](../apps/patina-cli/src/main.rs)按次运行。帮助和版本在本地生成，业务操作通过[独立协议](../crates/cli-protocol/src/lib.rs)交给常驻宿主。每个本机管道连接只接收一个有长度上限的请求。地址区分当前用户 SID、安装目录和解析后的资料目录，管道拒绝远程连接并限制为当前用户，客户端核对服务进程用户。[资料定位](../crates/cli-protocol/src/profile.rs)只检查路径，显式指定默认资料和省略参数时共用连接地址。启用授权属于这台机器上的安装与资料，不从历史库恢复。开发环境用隔离资料下的标记，安装版在当前用户注册表保存选择并管理 PATH。
+
+客户端只依赖公开命令协议。协议 1 允许响应增加字段。破坏旧请求或结果语义时提升版本，先拒绝不兼容的调用。窗口协议独立演进。宿主在设置关闭、替换资料和退出时阻止新调用进入业务处理并等待在途操作。旧监听世代的请求不能进入新监听。
+
+[批量分类](../crates/activity/src/recording/classification/batch.rs)用资料标识和具体变更计算预览摘要，按对象复核原归属与版本。预览释放读事务。提交在同一事务内读规则、跳过冲突、创建必要分类并保存有效归属。已打开的窗口会收到独立通知，有未保存编辑时保留草稿。用户授权由调用方取得，摘要只校验方案一致性。
+
 ### 浏览器扩展伴生边界
 
 Patina 与浏览器扩展通过 [Web Sync 本机协议](web-sync-protocol.md)协作。桌面端负责本机 HTTP 接收、令牌校验、网页活动写入、备份恢复、历史清理、历史与分类查询及设置说明。
@@ -267,6 +275,7 @@ Rust 模块、函数与字段使用 snake_case，类型使用 PascalCase。数�
 | 能力 | 实现位置 |
 | --- | --- |
 | 托盘、单实例、任务调度与退出 | `apps/patina` |
+| 命令、传输与本机服务 | `apps/patina-cli` 解析参数和显示结果，`crates/cli-protocol` 维护公开消息与管道身份，`apps/patina/src/cli.rs` 管理监听和登记，`apps/patina/src/requests/cli.rs` 调用现有业务服务 |
 | 主窗口、Mini、通知、页面状态与窗口输入 | `apps/patina-ui` |
 | 窗口传输、业务操作与协议 | `apps/patina/src/window_process.rs` 管连接和在途请求，`apps/patina/src/requests` 处理桌面设置，`requests.rs` 分派操作，`crates/desktop-protocol` 定义消息 |
 | 采样、活动查询、分类事务与存储操作 | `crates/activity/src/recording` 下按用途提供入口，活动查询与分类共用的领域类型归 `crates/activity-model` |

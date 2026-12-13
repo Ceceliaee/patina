@@ -44,6 +44,10 @@ To see browsing time by website, install the [Patina Web Sync](https://github.co
   <a href="https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"><img src=".github/assets/store-badges/edge-add-ons.png" height="36" alt="Install Patina Web Sync from Microsoft Edge Add-ons"></a>
 </p>
 
+### Command line and assistants
+
+Enable the [command line interface](docs/cli.md) in Settings → Services to inspect activity from a terminal or review and approve an assistant’s classification plan in chat.
+
 ## Why Patina
 
 - Automatically track how much time you spend in each foreground app.
