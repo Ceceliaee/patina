@@ -55,6 +55,7 @@ declare global {
   }>;
 
   var PatinaPlatform: Readonly<{
+    observeToolbarFocus(): void;
     onPageChanged(listener: () => void): void;
     onStorageChanged(listener: (changes: WebSyncStorageChanges, areaName: string) => void): void;
     openOptionsPage(): Promise<void>;

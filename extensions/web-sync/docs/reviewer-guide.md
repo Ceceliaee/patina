@@ -1,5 +1,7 @@
 # Patina Web Sync reviewer guide
 
+For the 0.2.2 candidate, use [Patina 2.1.6](https://github.com/Ceceliaee/patina/releases/tag/v2.1.6). On 2026-12-13 we checked pairing, automatic updates and manual sync with Chrome for Testing 147.0.7727.15 and the Windows x64 app from that release. The test used a separate profile and a loopback relay with synthetic pages. It did not establish support for earlier desktop releases or verify other browsers.
+
 Use the package supplied for review. This guide covers the build with an explicit **Save** button and popup-only manual sync. The [public 0.2.1 packages](store-releases/0.2.1.md) predate this flow. In 0.2.1, disable or uninstall the extension to stop requests. Record the package version, browser, desktop version and installation source so that the result can be reproduced.
 
 ## Install in a test profile
@@ -42,6 +44,8 @@ Automatic checks run on startup, active tab or page changes, window focus change
 3. Select **Sync current page**.
 
 Verify the request uses the same local-only payload and privacy checks. The popup uses only the active regular tab in the focused window.
+
+In Chrome, open the popup from the extensions menu, then pin the extension and repeat from the toolbar. Both routes should show the active page and allow manual sync. Switch to a second window and confirm that the popup follows its active tab.
 
 ### Response checks
 

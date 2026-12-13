@@ -145,6 +145,7 @@ async function runTarget(
   const alarms: ((alarm: { name: string }) => void)[] = [];
   const revoked: ((permissions: { data_collection: string[] }) => void)[] = [];
   let permissionQuery = async () => ({ data_collection: allowTechnicalData ? ["technicalAndInteraction"] : [] });
+  let popupQuery: (windowId: number) => Promise<{ ok: boolean } | undefined> = async () => undefined;
   const localStorage = storageApi({ clientId: "test-client-id", port: "12345", token: "test-token", ...storage });
   const fetchImpl = async (rawUrl: unknown, options: unknown = {}) => {
     const url = String(rawUrl);
@@ -177,6 +178,11 @@ async function runTarget(
     runtime: {
       getManifest: () => ({ version: manifests[target].version }),
       getURL: (path: string) => `${target}-extension://test${path}`,
+      async sendMessage(message: { type: string; windowId: number }) {
+        assert(target === "chromium" && message.type === "patina-popup-focus", "unexpected worker message");
+        assert(Object.keys(message).sort().join() === "type,windowId", "popup focus checks must omit page data");
+        return popupQuery(message.windowId);
+      },
       onInstalled: listenerTarget(), onMessage: listenerTarget(messageListeners), onStartup: listenerTarget(),
     },
     storage: { local: localStorage.api, onChanged: localStorage.onChanged },
@@ -236,6 +242,7 @@ async function runTarget(
     retainedPageKeys: () => workerMaps.flatMap((map) => [...map.keys()]).filter((key) => String(key).includes("track.example")).length,
     setTimeout: common.setTimeout, clearTimeout: common.clearTimeout, locks: common.navigator.locks,
     setFocused(value: boolean) { focused = value; },
+    setPopupQuery(query: typeof popupQuery) { popupQuery = query; },
     setPermissions(query: typeof permissionQuery) { permissionQuery = query; },
     revoke() { allowTechnicalData = false; revoked[0]({ data_collection: ["technicalAndInteraction"] }); },
     activate() { for (const listener of activated) listener({ tabId: tab.id, windowId: tab.windowId }); },
@@ -475,6 +482,63 @@ for (const target of ["chromium", "firefox"] as const) {
   assert(runtime.requests.length === 0, "a slow favicon cannot publish a page after its observation was invalidated");
 }
 console.log("Foreground, revocation, ordering, and bounded-worker timing matrix passed.");
+
+// Chrome can report WINDOW_ID_NONE while a toolbar popup owns focus. The
+// extensions menu may already have caused a stop before the popup opens.
+{
+  const run = await runTarget("chromium", regularTab, { body: { ok: true, enabled: true, changed: true } });
+  const urls = () => run.requests.map((r) => JSON.parse(r.body!).url);
+  run.focus(false);
+  await run.advance(200);
+  assert(urls().join() === [regularTab.url, "about:blank"].join(), "a missing popup cannot keep a page active");
+  let owner = regularTab.windowId;
+  run.setPopupQuery(async (windowId) => ({ ok: windowId === owner }));
+  await run.uiApi.runtime.sendMessage({ type: "patina-popup-changed" }, () => {});
+  await run.advance(200);
+  assertMinimalPayload(parsePayload(run.requests.slice(2)));
+  await new Promise<void>((resolve) => {
+    run.uiApi.runtime.sendMessage({ type: "patina-send-active-tab" }, () => resolve());
+  });
+  assertMinimalPayload(parsePayload(run.requests.slice(3)));
+  assert(run.state.lastStatus === "synced", "same-window toolbar sync must retain page confirmation");
+  owner++;
+  run.focus(false);
+  await run.advance(200);
+  assert(parsePayload(run.requests.slice(4)).url === "about:blank" && run.iconReads() === 3,
+    "a popup in another window cannot renew the old page or read its icon");
+}
+{
+  const run = await runTarget("chromium", regularTab, {}, { focused: false, skipInitialSend: true });
+  const gate = Promise.withResolvers<void>();
+  let visible = true;
+  run.setPopupQuery(async () => ({ ok: visible }));
+  run.holdFavicon(() => {}, gate.promise);
+  await run.advance(200);
+  assert(run.iconReads() === 1, "a focused popup must reach the icon read");
+  visible = false;
+  gate.resolve();
+  await vm.runInContext("syncPromise", run.context);
+  assert(!run.requests.length, "popup focus must be reconfirmed after the icon read");
+}
+for (const scenario of ["private", "rejected", "timeout"]) {
+  const tab = { ...regularTab, incognito: scenario === "private" };
+  const run = await runTarget("chromium", tab, {}, { focused: false, skipInitialSend: true });
+  const late = Promise.withResolvers<{ ok: boolean }>();
+  run.setPopupQuery(async () => {
+    if (scenario === "rejected") throw new Error("popup closed");
+    return scenario === "timeout" ? late.promise : { ok: true };
+  });
+  await run.advance(200);
+  if (scenario === "timeout") {
+    await run.advance(299);
+    assert(vm.runInContext("syncPromise !== null", run.context), "the popup probe must still be pending");
+    await run.advance(1);
+    assert(vm.runInContext("syncPromise === null", run.context), "a stalled popup must release the worker at 300 ms");
+    late.resolve({ ok: true });
+    await run.advance(1);
+  }
+  assert(!run.requests.length && !run.iconReads(), scenario + " cannot authorize popup sync or icon access");
+}
 
 // Desktop anonymity is a storage policy: both clients retain the v1 observation
 // shape and never persist the submitted identity or an inferred privacy mode.

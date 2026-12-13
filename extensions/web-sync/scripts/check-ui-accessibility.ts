@@ -19,6 +19,51 @@ function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(`UI accessibility check failed. ${message}`);
 }
 
+// Only a visible, focused toolbar popup can confirm its own regular window.
+for (const toolbar of [false, true]) {
+  const dom = new JSDOM("", {
+    runScripts: "outside-only", pretendToBeVisual: true, url: "chrome-extension://test/popup.html",
+  });
+  const owner = { id: 1, incognito: false };
+  let focused = true;
+  const messages: unknown[] = [];
+  type Probe = (message: { type: string; windowId: number }, sender: unknown, reply: (r: { ok: boolean }) => void) => boolean;
+  let probe: Probe | undefined;
+  Object.defineProperty(dom.window.document, "hasFocus", { value: () => focused });
+  Object.assign(dom.window, { chrome: {
+    extension: { getViews: ({ type }: { type: string }) => toolbar && type === "popup" ? [dom.window] : [] },
+    windows: { getCurrent: async () => owner },
+    runtime: {
+      onMessage: { addListener(listener: Probe) { probe = listener; } },
+      sendMessage(message: unknown, reply: (r: unknown) => void) { messages.push(message); reply({ ok: true }); },
+    },
+  } });
+  const context = dom.getInternalVMContext();
+  runInContext(await readFile(join(roots.chromium, "platform.js"), "utf8"), context);
+  runInContext("PatinaPlatform.observeToolbarFocus()", context);
+  if (!toolbar) {
+    assert(!probe && !messages.length, "An ordinary popup.html tab cannot claim focus.");
+  } else {
+    const check = (windowId: number) => new Promise<boolean>((resolve) => {
+      assert(probe?.({ type: "patina-popup-focus", windowId }, {}, (r) => resolve(r.ok)), "Expected a focus probe.");
+    });
+    assert(await check(1) && !await check(2), "Toolbar must confirm only its own window.");
+    owner.incognito = true;
+    assert(!await check(1), "A private window cannot confirm focus.");
+    owner.incognito = false;
+    focused = false;
+    dom.window.dispatchEvent(new dom.window.Event("blur"));
+    assert(!await check(1), "A blurred toolbar must revoke focus.");
+    focused = true;
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
+    Object.defineProperty(dom.window.document, "visibilityState", { value: "hidden" });
+    assert(!await check(1), "A hidden toolbar must revoke focus.");
+    assert(JSON.stringify(messages) === JSON.stringify(Array(3).fill({ type: "patina-popup-changed" })),
+      "Opening, losing and regaining focus must send only a change notification.");
+  }
+  dom.window.close();
+}
+
 function staticContractErrors(optionsHtml: string, optionsScript: string, popupHtml: string) {
   const errors: string[] = [];
   const requireText = (source: string, expected: string, message: string) => {

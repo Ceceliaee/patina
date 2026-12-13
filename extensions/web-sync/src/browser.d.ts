@@ -21,6 +21,8 @@ type WebSyncStorageChanges = Record<string, { oldValue?: unknown; newValue?: unk
 type WebSyncStorageUpdate = SettingsPatch & { port?: string; token?: string; webActivityPublished?: boolean };
 type WebSyncMessage =
   | { type: "patina-send-active-tab" }
+  | { type: "patina-popup-changed" }
+  | { type: "patina-popup-focus"; windowId: number }
   | { type: "patina-confirm-page"; key: string };
 type WebSyncReply = { ok: boolean };
 
@@ -65,9 +67,14 @@ interface WebSyncApi {
 declare function importScripts(...urls: string[]): void;
 
 declare var chrome: WebSyncApi & {
+  extension: { getViews(filter: { type: "popup" }): Window[] };
+  windows: WebSyncApi["windows"] & {
+    getCurrent(): Promise<{ id: number; incognito: boolean }>;
+  };
   runtime: WebSyncRuntime & {
     getURL(path: string): string;
     lastError?: { message?: string };
+    sendMessage(message: WebSyncMessage): Promise<WebSyncReply | undefined>;
     sendMessage(message: WebSyncMessage, callback: (response: WebSyncReply) => void): void;
     onMessage: WebSyncEvent<[WebSyncMessage, unknown, (response: WebSyncReply) => void], boolean>;
   };

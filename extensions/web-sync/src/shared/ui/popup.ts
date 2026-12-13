@@ -9,6 +9,7 @@ const tabUrl = document.querySelector<HTMLElement>("#tab-url")!;
 const optionsButton = document.querySelector<HTMLButtonElement>("#options")!;
 const sendTabButton = document.querySelector<HTMLButtonElement>("#send-tab")!;
 let renderVersion = 0;
+platform.observeToolbarFocus();
 
 async function readSettings() {
   const stored = await platform.storageGet(null);

@@ -17,6 +17,24 @@
   }
 
   globalThis.PatinaPlatform = Object.freeze<typeof globalThis.PatinaPlatform>({
+    observeToolbarFocus() {
+      if (location.protocol !== "chrome-extension:" || !callbackApi?.extension?.getViews) return;
+      // A tab opened at popup.html is not the toolbar popup.
+      if (!callbackApi.extension.getViews({ type: "popup" }).includes(window)) return;
+      const focused = () => document.visibilityState === "visible" && document.hasFocus();
+      callbackApi.runtime.onMessage.addListener((message, _sender, respond) => {
+        if (message.type !== "patina-popup-focus") return false;
+        void callbackApi.windows.getCurrent().then(
+          (owner) => respond({ ok: !owner.incognito && owner.id === message.windowId && focused() }),
+          () => respond({ ok: false }),
+        );
+        return true;
+      });
+      const changed = () => { void sendMessage({ type: "patina-popup-changed" }).catch(() => {}); };
+      window.addEventListener("focus", changed);
+      window.addEventListener("blur", changed);
+      if (focused()) changed();
+    },
     onPageChanged(listener) {
       api.tabs.onActivated.addListener(listener);
       api.tabs.onUpdated.addListener((_id, change, tab) => {

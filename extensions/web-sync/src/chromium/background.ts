@@ -70,11 +70,30 @@ function isPrivateTab(tab: WebSyncTab | undefined) {
   return tab?.incognito === true;
 }
 
+// Chrome can report WINDOW_ID_NONE while the toolbar popup owns focus.
+// Ask that live popup on each check. No answer must still revoke the page.
+async function toolbarHasFocus(windowId: number) {
+  let timer: number | undefined;
+  try {
+    const reply = await Promise.race([
+      chrome.runtime.sendMessage({ type: "patina-popup-focus", windowId }),
+      new Promise<undefined>((resolve) => { timer = setTimeout(resolve, 300); }),
+    ]);
+    return reply?.ok === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getActiveTrackableTab(generation: number) {
   // On closing the last window the API may reject instead of returning an unfocused window.
   const window = await chrome.windows.getLastFocused().catch(() => null);
-  if (generation === observationGeneration) focusedWindowId = window?.focused ? window.id : null;
-  if (!window?.focused) return { tab: null, reason: "none" };
+  const focused = window && (window.focused || (!window.incognito && await toolbarHasFocus(window.id)));
+  if (generation !== observationGeneration) return { tab: null, reason: "none" };
+  focusedWindowId = focused ? window.id : null;
+  if (!focused) return { tab: null, reason: "none" };
   if (window.incognito === true) return { tab: null, reason: "private" };
   const activeTabs = await chrome.tabs.query({ active: true, windowId: window.id });
   const activeTab = activeTabs[0];
@@ -342,6 +361,11 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "patina-popup-changed") {
+    queueActiveTab("window-focus-changed");
+    sendResponse({ ok: true });
+    return true;
+  }
   if (message?.type === "patina-confirm-page") {
     sendResponse({ ok: confirmedPage !== "" && message.key === confirmedPage });
     return true;
