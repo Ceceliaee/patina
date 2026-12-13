@@ -45,27 +45,34 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version-file: extensions/web-sync/.node-version
-          cache: npm
-          cache-dependency-path: extensions/web-sync/package-lock.json
+          package-manager-cache: false
+
+      - name: Set up pnpm for Web Sync
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'
 
       - name: Resolve version
         id: release
         run: node scripts/release/github-release.ts version >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Validate tagged source
         run: |
-          npm run check:versions -- ${{ steps.release.outputs.version }}
-          npm run check
-          npm run check:i18n:release
-          npm run release:notes -- ${{ steps.release.outputs.version }}
+          pnpm run check:versions ${{ steps.release.outputs.version }}
+          pnpm run check
+          pnpm run check:i18n:release
+          pnpm run release:notes ${{ steps.release.outputs.version }}
 
       - name: Package Chromium extension once
-        run: npm run extension:chromium:package
+        run: pnpm run extension:chromium:package
 
-      - name: Download public listed Firefox XPI
+      - name: Rebuild unsigned Firefox package from the same tag
+        run: pnpm run extension:firefox:package
+
+      - name: Download and compare public listed Firefox XPI
         shell: bash
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -98,15 +105,7 @@ jobs:
           mkdir -p "$(dirname "$XPI")"
           curl --fail --silent --show-error --location "${AMO[0]}" --output "$XPI"
           echo "${AMO[1]}  $XPI" | sha256sum --check --strict
-          MANIFEST="$(unzip -p "$XPI" manifest.json)"
-          MANIFEST="$MANIFEST" node --input-type=module - "$VERSION" <<'NODE'
-          const expectedVersion = process.argv[2];
-          const manifest = JSON.parse(process.env.MANIFEST ?? "");
-          if (manifest.version !== expectedVersion) throw new Error("AMO XPI manifest version mismatch.");
-          if (manifest.browser_specific_settings?.gecko?.id !== "web-sync@patina.local") {
-            throw new Error("AMO XPI Gecko id mismatch.");
-          }
-          NODE
+          node scripts/release/verify-firefox.ts "$VERSION"
 
       - name: Collect and verify release assets
         shell: bash
@@ -117,8 +116,8 @@ jobs:
           cp "dist/extensions/chromium/patina-chromium-extension-v${VERSION}.zip" dist-release/
           cp "dist/extensions/firefox/patina-firefox-extension-v${VERSION}.xpi" dist-release/
           cp dist/release-notes.md dist-release/release-notes.md
-          npm run release:checksums -- dist-release "$VERSION"
-          npm run release:verify-assets -- dist-release "$VERSION"
+          pnpm run release:checksums dist-release "$VERSION"
+          pnpm run release:verify-assets dist-release "$VERSION"
 
       - name: Upload verified release inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -166,7 +165,7 @@ jobs:
           path: extensions/web-sync/dist-release
 
       - name: Verify downloaded workflow artifact
-        run: npm run release:verify-assets -- dist-release ${{ needs.build.outputs.version }}
+        run: node scripts/release-assets.ts verify dist-release ${{ needs.build.outputs.version }}
 
       - name: Preflight existing release assets
         id: preflight
@@ -231,7 +230,7 @@ jobs:
           fi
           mkdir -p remote-verify
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir remote-verify
-          npm run release:verify-assets -- remote-verify "$VERSION"
+          node scripts/release-assets.ts verify remote-verify "$VERSION"
           CHROMIUM_MANIFEST="$(unzip -p "remote-verify/patina-chromium-extension-v${VERSION}.zip" manifest.json)"
           FIREFOX_MANIFEST="$(unzip -p "remote-verify/patina-firefox-extension-v${VERSION}.xpi" manifest.json)"
           CHROMIUM_MANIFEST="$CHROMIUM_MANIFEST" FIREFOX_MANIFEST="$FIREFOX_MANIFEST" \

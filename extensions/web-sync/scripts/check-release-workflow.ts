@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalChecksumText, compareAssetDigests } from "./release/release-policy.ts";
 import { runRelease, versionForTag } from "./release/github-release.ts";
+import { checkFirefoxPayload } from "./release/verify-firefox.test.ts";
+
+checkFirefoxPayload();
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const workspace = join(ROOT, "../..");
@@ -20,13 +23,13 @@ for (const required of [
   "path: extensions/web-sync/dist-release/\n", "path: extensions/web-sync/dist-release\n",
   "subject-path: extensions/web-sync/dist-release/patina-chromium-extension-v${{ needs.build.outputs.version }}.zip",
   "subject-path: extensions/web-sync/dist-release/patina-firefox-extension-v${{ needs.build.outputs.version }}.xpi",
-  "SHA256SUMS", "gh release download", "npm run release:verify-assets", "gh attestation verify",
+  "SHA256SUMS", "gh release download", "gh attestation verify",
   '--source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"',
   '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/web-sync-release.yml"',
-  'TAG="$GITHUB_REF_NAME"', "Release tag or title mismatch", "npm run check:i18n:release",
-  "node scripts/release/github-release.ts version", "npm run check:versions -- ${{ steps.release.outputs.version }}",
+  'TAG="$GITHUB_REF_NAME"', "Release tag or title mismatch",
+  "node scripts/release/github-release.ts version",
   "metadata.channel !== \"listed\"", "metadata.file?.status !== \"public\"", "sha256sum --check --strict",
-  "AMO XPI manifest version mismatch", "AMO XPI Gecko id mismatch", "Remote manifest version mismatch", "Remote Gecko id mismatch",
+  "Remote manifest version mismatch", "Remote Gecko id mismatch",
   'ACTUAL_NAMES="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq',
 ]) {
   if (!workflow.includes(required)) errors.push(`web-sync-release.yml is missing required contract: ${required}`);
@@ -35,12 +38,51 @@ for (const forbidden of ["overwrite_files: true", "--clobber", "extension:firefo
   if (workflow.includes(forbidden) || helper.includes(forbidden)) errors.push(`Forbidden release behavior: ${forbidden}`);
 }
 const [build, publish] = workflow.split("\n  publish:\n");
+const verifyFirefox = 'node scripts/release/verify-firefox.ts "$VERSION"';
+const buildCommands = [
+  "pnpm install --frozen-lockfile",
+  "pnpm run check:versions ${{ steps.release.outputs.version }}",
+  "pnpm run check",
+  "pnpm run check:i18n:release",
+  "pnpm run release:notes ${{ steps.release.outputs.version }}",
+  "pnpm run extension:chromium:package",
+  "pnpm run extension:firefox:package",
+  'echo "${AMO[1]}  $XPI" | sha256sum --check --strict',
+  verifyFirefox,
+  'pnpm run release:checksums dist-release "$VERSION"',
+  'pnpm run release:verify-assets dist-release "$VERSION"',
+];
+const verifyDownload = "node scripts/release-assets.ts verify dist-release ${{ needs.build.outputs.version }}";
+const verifyRemote = 'node scripts/release-assets.ts verify remote-verify "$VERSION"';
+
+function checkCommands(source: string) {
+  const [buildJob, publishJob] = source.split("\n  publish:\n");
+  const commands = (text: string) => text.split("\n").map((line) => line.trim().replace(/^run: /, ""));
+  assert.doesNotMatch(source, /\b(?:npm|npx)\b|package-lock\.json|^\s*cache(?:-dependency-path)?:/m);
+  assert.deepEqual(commands(buildJob).filter((line) =>
+    /^pnpm\b/.test(line) || line.includes("sha256sum --check") || line.includes("scripts/release/verify-firefox.ts")
+  ), buildCommands);
+  assert.ok(buildJob.indexOf(verifyFirefox) < buildJob.indexOf("Collect and verify release assets"));
+  assert.doesNotMatch(publishJob, /\bpnpm\b|actions\/cache@/);
+  assert.deepEqual(commands(publishJob).filter((line) => line.startsWith("node scripts/release-assets.ts ")),
+    [verifyDownload, verifyRemote]);
+}
+checkCommands(workflow);
+assert.throws(() => checkCommands(workflow.replace(verifyFirefox, verifyFirefox + " || true")));
+for (const command of [...buildCommands, verifyDownload, verifyRemote]) {
+  assert.throws(() => checkCommands(workflow.replace(`${command}\n`, "\n")), `Cannot omit ${command}`);
+  if (command.startsWith("pnpm run ")) {
+    assert.throws(() => checkCommands(workflow.replace(`${command}\n`, `${command.slice(1)}\n`)), command);
+  }
+}
+assert.throws(() => checkCommands(workflow.replace(verifyRemote, 'node scripts/release-assets.ts verify -- remote-verify "$VERSION"')));
+assert.throws(() => checkCommands(workflow.replace(verifyDownload, `pnpm install\n        run: ${verifyDownload}`)));
 for (const job of [build, publish]) {
   for (const required of [
     "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "ref: ${{ github.sha }}", "fetch-depth: 0", "persist-credentials: false",
     'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', 'test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"',
-    "node-version-file: extensions/web-sync/.node-version",
+    "node-version-file: extensions/web-sync/.node-version", "package-manager-cache: false",
   ]) assert.ok(job.includes(required), `Missing job guard: ${required}`);
 }
 assert.doesNotMatch(build, /: write\b/);
@@ -49,9 +91,9 @@ assert.equal(publish.split("uses: actions/attest@1e69f48acb82d1966a394da916b4c16
 assert.equal(publish.split("DESKTOP_TAG: ${{ steps.preflight.outputs.desktop_tag }}").length - 1, 2);
 let previous = -1;
 for (const step of [
-  "npm run release:verify-assets -- dist-release", "node scripts/release/github-release.ts preflight",
+  verifyDownload, "node scripts/release/github-release.ts preflight",
   "Attest Chromium ZIP", "Attest Firefox XPI", "gh attestation verify", "node scripts/release/github-release.ts upload",
-  "Verify published release assets", "npm run release:verify-assets -- remote-verify", "node scripts/release/github-release.ts publish",
+  "Verify published release assets", verifyRemote, "node scripts/release/github-release.ts publish",
 ]) {
   const index = publish.indexOf(step);
   assert.ok(index > previous, `Missing or out-of-order release step: ${step}`);
@@ -226,7 +268,7 @@ for (const [start, operations] of [
   const mock = simulate(start);
   mock.full();
   assert.deepEqual(mock.writes, operations);
-  mock.writes.length = 0;
+  mock.writes.splice(0);
   mock.full();
   assert.deepEqual(mock.writes, ["edit"]);
 }
