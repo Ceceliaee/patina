@@ -49,6 +49,8 @@ The extension transfers JSON to the desktop app on the same computer at `http://
 
 ### Storage and Retention
 
+The source build keeps a single temporary digest in background memory to check whether **Synced** applies to the current page. It uses the window and tab identifiers, the URL and the time of the last response. This digest stays inside the extension and disappears when the background process restarts. The extension no longer keeps a separate list of page URLs for icon lookup.
+
 The extension stores the port, token, generated client identifier, language preference, recent sync status and pending stop flag in browser extension local storage. Disconnecting removes the saved pair and resets its status and pending stop flag. The client identifier and language preference remain until you clear extension storage or uninstall the extension.
 
 The desktop app applies your local recording rules after it receives the page data. For named records, Patina stores the full URL for the optional `url` export field and derives the domain for classification and statistics. Title retention depends on your settings. When anonymous tracking applies, Patina records time without retaining the page URL, title, icon or browser client identifier in the anonymous record. You control retention, editing, deletion, backup and restore in Patina. Uninstalling the extension leaves existing desktop records in place.
@@ -124,6 +126,8 @@ Patina Web Sync 不提供账号、云同步、广告、分析或远程采集服�
 扩展通过 `http://127.0.0.1:<port>/web-activity` 将 JSON 数据传给同一台电脑上的桌面应用，权限也允许使用等价的 `localhost` 地址。开发者、云服务和第三方服务器不会收到同步的网页数据。
 
 ### 存储与保留
+
+源码版本只在后台内存中保留一份临时摘要，供弹窗判断「已同步」是否属于当前页面。摘要由窗口和标签标识、网址及最近响应时间计算得到，只在扩展内部核对，后台重启后失效。扩展不再为查找图标单独缓存页面地址列表。
 
 端口、Token、生成的客户端标识、语言偏好、最近同步状态和待停止标记保存在浏览器的扩展本地存储中。断开连接会移除保存的端口和 Token，并重置对应的状态和待停止标记。客户端标识和语言偏好保留到你清除扩展存储或卸载扩展。
 

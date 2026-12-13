@@ -49,4 +49,4 @@ Firefox 不使用 Chrome small promo tile 或 Edge `300x300` logo。
 - 不展示实时 star / Issue 数或其他与扩展功能无关、会过期的数据。
 - 不用 Chrome 浏览器外观冒充 Edge。
 - 文字在商店缩略图中可读；图片没有拉伸、黑边、模糊、错误裁切或意外透明区域。
-- 上传前在 `extensions/web-sync/` 运行 `npm run check:store-assets`，核对 PNG 尺寸、数量和文档路径。再对照[审核步骤](../docs/reviewer-guide.md)检查画面与行为是否一致。
+- 上传前在 `extensions/web-sync/` 运行 `pnpm run check:store-assets`，核对 PNG 尺寸、数量和文档路径。再对照[审核步骤](../docs/reviewer-guide.md)检查画面与行为是否一致。

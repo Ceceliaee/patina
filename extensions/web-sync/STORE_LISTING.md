@@ -180,7 +180,8 @@ The extension never sends tab ID, window ID, capture timestamp, or event reason.
 - Requires payment, a non-free service, or additional hardware: No. Patina is free software and is the declared desktop dependency.
 - Icon: `store-assets/firefox-amo/icon-64.png` (with `store-assets/firefox-amo/icon-32.png` available if requested).
 - Upload screenshot: `store-assets/firefox-amo/screenshots/01-options-ready-en-US-1280x800.png`
-- Provide matching source and build instructions for the generated UI and locale files. From the source root run `npm ci`, `npm run i18n:generate`, `npm run check:i18n`, `npm run check:parity`, then `npm run extension:firefox:package`.
+- Provide the [standalone source archive and build instructions](docs/release.md#复建-firefox-审核包) for the submitted version. Extract it into an empty directory. The build strips TypeScript annotations and generates the UI and locale files. Use Node.js 24.23.0 and pnpm 12.15.0 in the directory containing `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.json` and `src/tsconfig.json`. No desktop checkout or private credentials are needed.
+- Run `pnpm install --frozen-lockfile`, `pnpm run check:types`, `pnpm run i18n:generate`, `pnpm run check:i18n`, `pnpm run check:parity`, then `pnpm run extension:firefox:package`. Compare the unsigned ZIP under `dist/extensions/firefox/` with the submitted ZIP.
 - Do not use the repository's unlisted signing helper for the listed submission.
 
 ## Microsoft Edge Add-ons Fields

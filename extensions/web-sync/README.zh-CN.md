@@ -47,6 +47,8 @@ Patina 的本地网页活动同步扩展。
 
 **已安装 0.2.1 的用户**请在 Patina 设置中启用网页同步，把本机端口和 Token 填入扩展设置。要停止请求，请在浏览器里停用或卸载扩展。这个版本清空输入框后仍可能沿用旧配对。
 
+在 Firefox 中未同意提供可选技术信息时，从其他浏览器切回已打开的网页，首次上报可能早于 Patina 识别前台窗口。0.2.1 要等下一次页面事件或周期上报，短暂访问可能漏记。保持 Firefox 在前台，稍等片刻后打开扩展弹窗，选择「同步当前页」。计时从匹配成功的上报开始，之前的时间不会补记。
+
 **使用带「保存」按钮的源码版本时**，按以下步骤操作。
 
 1. 在 Patina 设置中启用网页同步，将端口和 Token 复制到扩展设置页。请妥善保管 Token。
@@ -70,18 +72,20 @@ Patina 的本地网页活动同步扩展。
 
 ## 从源码运行
 
-扩展开发使用 [Node.js](https://nodejs.org/) 24.23.0 和 npm 11.21.3。
+扩展开发使用 [Node.js](https://nodejs.org/) 24.23.0 和 pnpm 12.15.0。请先用 `node --version` 和 `pnpm --version` 核对版本。如需在本次终端中安装指定的 pnpm，见[准备工具链](docs/development.md#准备工具链)。安装依赖时只使用扩展目录内的锁文件。
 
 ```bash
 git clone https://github.com/Ceceliaee/patina.git
 cd patina/extensions/web-sync
-npm ci
-npm run check
-npm run extension:chromium:build
-npm run extension:firefox:build
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run extension:chromium:build
+pnpm run extension:firefox:build
 ```
 
-Chromium 可按上方步骤加载构建目录。临时调试 Firefox 时，打开 `about:debugging`，在「此 Firefox」里选择「临时载入附加组件」，选中构建目录下的 `manifest.json`。重启浏览器后临时安装即失效。未签名的开发 zip 只用于测试。
+浏览器脚本使用 TypeScript 编写。`pnpm run check` 包含严格类型检查。构建命令会生成浏览器运行的 JavaScript。修改源码后请重新构建，再到浏览器中重新加载扩展。
+
+Chrome 和 Edge 按上方步骤加载 `dist/extensions/chromium/unpacked/`。临时调试 Firefox 时，打开 `about:debugging`，在「此 Firefox」里选择「临时载入附加组件」，选中 `dist/extensions/firefox/unpacked/manifest.json`。重启浏览器后临时安装即失效。未签名的开发 zip 只用于测试。
 
 构建目录、Firefox 权限和检查见[开发与验证](docs/development.md)。分发方式见[打包与发布](docs/release.md)。
 

@@ -47,6 +47,8 @@ The [v0.2.1 release](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v
 
 **If you installed 0.2.1**, enable Web Sync in Patina Settings and enter the local port and token in extension options. To stop requests, disable or uninstall the extension. Clearing the fields in that version can leave the old pairing active.
 
+If you declined optional technical data in Firefox, switching back to an open page from another browser can send an update before Patina detects the foreground window. Version 0.2.1 waits for another page event or periodic update, so it can miss a short visit. Keep Firefox in front, wait a moment, then open the popup and select **Sync current page**. Timing starts when Patina receives a matching update. It cannot recover the earlier time.
+
 **In the source build with a Save button**, follow these steps.
 
 1. Enable Web Sync in Patina Settings. Copy the port and token to extension options. Keep the token private.
@@ -70,18 +72,20 @@ See the [privacy policy](PRIVACY.md) for data handling, local storage and contro
 
 ## Run From Source
 
-Use [Node.js](https://nodejs.org/) 24.23.0 and npm 11.21.3 for extension work.
+Use [Node.js](https://nodejs.org/) 24.23.0 and pnpm 12.15.0 for extension work. Check both versions with `node --version` and `pnpm --version`. If needed, follow the [PowerShell setup](docs/development.md#准备工具链) to select pnpm for this terminal only. Install dependencies inside the extension directory using its lockfile.
 
 ```bash
 git clone https://github.com/Ceceliaee/patina.git
 cd patina/extensions/web-sync
-npm ci
-npm run check
-npm run extension:chromium:build
-npm run extension:firefox:build
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run extension:chromium:build
+pnpm run extension:firefox:build
 ```
 
-Load the unpacked Chromium directory as above. For a temporary Firefox test, open `about:debugging`, select **This Firefox** → **Load Temporary Add-on** and choose the built `manifest.json`. Restarting Firefox removes a temporary installation. The unsigned development zip is for testing only.
+The browser scripts are written in TypeScript. `pnpm run check` includes strict type checking. Each build generates the JavaScript that the browser runs. Rebuild after editing the source, then reload the extension.
+
+For Chrome or Edge, load `dist/extensions/chromium/unpacked/` as above. For Firefox, open `about:debugging`, select **This Firefox** → **Load Temporary Add-on** and choose `dist/extensions/firefox/unpacked/manifest.json`. Restarting Firefox removes a temporary installation. The unsigned development zip is for testing only.
 
 See [development and validation](docs/development.md) for build paths, Firefox permissions and checks, or [packaging and releases](docs/release.md) for distribution.
 
