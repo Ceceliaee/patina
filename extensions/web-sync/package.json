@@ -3,10 +3,11 @@
   "version": "0.2.1",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.15.0",
   "description": "Browser extension companion for Patina local-first desktop time tracking.",
   "engines": {
     "node": "24.23.0",
-    "npm": "11.21.3"
+    "pnpm": "12.15.0"
   },
   "devEngines": {
     "runtime": {
@@ -15,8 +16,8 @@
       "onFail": "error"
     },
     "packageManager": {
-      "name": "npm",
-      "version": "11.21.3",
+      "name": "pnpm",
+      "version": "12.15.0",
       "onFail": "error"
     }
   },
@@ -31,6 +32,7 @@
     "extension:firefox:package": "node scripts/firefox-extension.ts package",
     "extension:firefox:sign": "node scripts/firefox-extension.ts sign",
     "check:toolchain": "node scripts/check-toolchain.ts",
+    "check:types": "tsc --noEmit && tsc --noEmit -p src",
     "check:versions": "node scripts/check-version-consistency.ts",
     "check:i18n:self-test": "node scripts/i18n/self-test.ts",
     "check:i18n": "node scripts/i18n/check.ts && node scripts/i18n/check-hardcoded.ts",
@@ -41,7 +43,7 @@
     "check:store-assets": "node scripts/check-store-assets.ts",
     "check:release-workflow": "node scripts/check-release-workflow.ts",
     "check:package-determinism": "node scripts/check-package-determinism.ts",
-    "check": "npm run check:toolchain && npm run check:versions && npm run check:i18n:self-test && npm run check:i18n && npm run check:parity && npm run check:ui-accessibility && npm run extension:chromium:check && npm run extension:firefox:check && npm run extension:firefox:lint && npm run check:runtime-privacy && npm run check:store-assets && npm run check:release-workflow",
+    "check": "node scripts/check.ts",
     "release:notes": "node scripts/write-release-notes.ts",
     "release:notes:candidate": "node scripts/write-release-notes.ts --allow-unreleased",
     "release:checksums": "node scripts/release-assets.ts checksums",
@@ -66,8 +68,10 @@
   },
   "homepage": "https://github.com/Ceceliaee/patina/blob/main/extensions/web-sync/README.md",
   "devDependencies": {
+    "@types/jsdom": "30.0.0",
     "@types/node": "^24.13.3",
     "jsdom": "^30.0.1",
+    "typescript": "^6.0.3",
     "web-ext": "^10.8.0"
   }
 }

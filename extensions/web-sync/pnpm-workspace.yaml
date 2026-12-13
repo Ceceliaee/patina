@@ -1,0 +1,16 @@
+packages:
+  - .
+engineStrict: true
+# Installs are explicit and frozen. Package checks also run without dependencies.
+verifyDepsBeforeRun: false
+# Preserve npm's debug bindings during the migration. Revisit these when the
+# corresponding parent changes. lighthouse-logger still needs debug 4.4.3.
+overrides:
+  '@eslint/config-array@0.21.2>debug': 4.3.7
+  '@eslint/eslintrc@3.3.7>debug': 4.3.7
+  'eslint@9.39.4>debug': 4.3.7
+  'https-proxy-agent@7.0.6>debug': 4.3.7
+  # Both parents still request css-what 6.x. Recheck these pins when either
+  # parent changes. 8.1.0 fixes the three selector advisories in the lint chain.
+  'cheerio-select@2.1.0>css-what': 8.1.0
+  'css-select@5.2.2>css-what': 8.1.0

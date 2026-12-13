@@ -11,11 +11,12 @@ function fail(message: string): never {
 }
 
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version?: unknown };
-const allowUnreleased = process.argv.includes("--allow-unreleased");
-const requestedVersion = process.argv.slice(2).find((argument) => !argument.startsWith("--"))?.trim().replace(/^v/, "");
-const version = requestedVersion || (typeof packageJson.version === "string" ? packageJson.version.trim() : "");
-if (!VERSION_PATTERN.test(version)) {
-  fail(`Expected a numeric X.Y.Z or X.Y.Z.N version; found ${version || "(missing)"}.`);
+const args = process.argv.slice(2);
+const allowUnreleased = args.includes("--allow-unreleased");
+if (allowUnreleased) args.splice(args.indexOf("--allow-unreleased"), 1);
+const version = args[0]?.trim().replace(/^v/, "") ?? (typeof packageJson.version === "string" ? packageJson.version.trim() : "");
+if (args.length > 1 || !VERSION_PATTERN.test(version)) {
+  fail("Expected at most one numeric X.Y.Z or X.Y.Z.N version without a -- separator.");
 }
 
 const changelog = await readFile(join(REPO_ROOT, "CHANGELOG.md"), "utf8");

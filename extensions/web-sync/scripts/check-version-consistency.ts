@@ -43,8 +43,11 @@ function getStringVersion(label: string, relativePath: string, json: JsonObject)
 }
 
 function normalizeExpectedVersion(raw: string | undefined) {
-  const value = raw?.trim().replace(/^v/, "") ?? "";
-  return value || undefined;
+  const value = raw?.trim().replace(/^v/, "");
+  if (process.argv.length > 3 || (value !== undefined && !BROWSER_VERSION_PATTERN.test(value))) {
+    fail("Version check failed. Expected pnpm run check:versions [X.Y.Z or X.Y.Z.N].");
+  }
+  return value;
 }
 
 function describeSources(sources: VersionSource[]) {

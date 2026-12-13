@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { prepareTarget } from "./runtime.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const errors: string[] = [];
@@ -99,11 +100,12 @@ async function checkDocumentation() {
   const privacy = await readFile(join(REPO_ROOT, "PRIVACY.md"), "utf8");
   const storeSubmission = await readFile(join(REPO_ROOT, "docs", "release.md"), "utf8");
   const releaseRecord = await readFile(join(REPO_ROOT, "docs", "store-releases", "0.2.0.md"), "utf8");
+  const chromium = await prepareTarget("chromium");
   const englishMessages = JSON.parse(
-    await readFile(join(REPO_ROOT, "src", "chromium", "_locales", "en", "messages.json"), "utf8"),
+    await readFile(join(chromium, "_locales", "en", "messages.json"), "utf8"),
   ) as Record<string, { message?: string }>;
   const chineseMessages = JSON.parse(
-    await readFile(join(REPO_ROOT, "src", "chromium", "_locales", "zh_CN", "messages.json"), "utf8"),
+    await readFile(join(chromium, "_locales", "zh_CN", "messages.json"), "utf8"),
   ) as Record<string, { message?: string }>;
 
   const requiredListingPaths = [
