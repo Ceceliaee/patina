@@ -188,7 +188,7 @@ Check [local restrictions](docs/quality.md#验证范围) before choosing command
 cargo xtask dev
 ```
 
-The development launcher uses a separate profile under LOCALAPPDATA. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
+The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`.\patina tracking status`](docs/cli.md#连接开发版) from the repository root in another PowerShell window. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
 
 ## 4. Branch And Commit Workflow
 
@@ -803,7 +803,7 @@ Draft PR 不运行准入 job。请先完成模板并获得范围批准，再将 
 cargo xtask dev
 ```
 
-启动器在 LOCALAPPDATA 下使用开发专用资料目录。安装包按[原生发布规范](docs/release.md#windows-安装与更新)准备。
+启动器一起构建和热更新桌面程序与命令行客户端，在 LOCALAPPDATA 下使用开发专用资料目录。在开发版打开命令行接口并保存，另开 PowerShell，在仓库根目录运行 [`.\patina tracking status`](docs/cli.md#连接开发版)。安装包按[原生发布规范](docs/release.md#windows-安装与更新)准备。
 
 ### 4. 分支与提交工作流
 

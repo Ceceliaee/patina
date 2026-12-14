@@ -8,7 +8,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -21,56 +21,19 @@ fn triple(t: Target) -> &'static str {
     }
 }
 
-fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<(PathBuf, PathBuf)> {
-    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command.current_dir(root).args([
-        "build",
-        "--locked",
+fn build(root: &Path, target: Target, secrets: &[&str]) -> Result<crate::desktop::DesktopBuild> {
+    let mut command = crate::desktop::command(root);
+    command.args([
         "--release",
         "--features",
         "patina/distribution",
         "--target",
         triple(target),
-        "--message-format=json-render-diagnostics",
-        "-p",
-        "patina",
-        "--bin",
-        "patina",
-        "-p",
-        "patina-cli",
-        "--bin",
-        "patina-cli",
     ]);
     for var in secrets {
         command.env_remove(var);
     }
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
-    let mut executable = None;
-    let mut cli = None;
-    let read = (|| -> Result<()> {
-        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-            let msg: serde_json::Value = serde_json::from_str(&line?)?;
-            if msg["reason"] == "compiler-artifact"
-                && let Some(path) = msg["executable"].as_str()
-            {
-                match msg["target"]["name"].as_str() {
-                    Some("patina") => executable = Some(PathBuf::from(path)),
-                    Some("patina-cli") => cli = Some(PathBuf::from(path)),
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
-    })();
-    let status = child.wait()?;
-    read?;
-    if !status.success() {
-        return Err(format!("Could not build {EXECUTABLE} for {}", triple(target)).into());
-    }
-    Ok((
-        executable.ok_or("Missing desktop executable")?,
-        cli.ok_or("Missing CLI executable")?,
-    ))
+    Ok(crate::desktop::build(command)?)
 }
 
 fn define(key: &str, value: &Path) -> OsString {
@@ -205,11 +168,11 @@ pub(super) fn package(root: &Path, args: &[&str], config: Config) -> Result<()> 
         .into_iter()
         .chain(options.get("--signing-key-env").copied())
         .collect();
-    let (build_output, cli) = build(root, target, &secrets)?;
+    let binaries = build(root, target, &secrets)?;
     let staging = temp.path().canonicalize()?;
     let executable = staging.join(EXECUTABLE);
-    fs::copy(build_output, &executable)?;
-    fs::copy(cli, staging.join(super::CLI))?;
+    fs::copy(binaries.desktop, &executable)?;
+    fs::copy(binaries.cli, staging.join(super::CLI))?;
     fs::write(
         staging.join(super::PROGRAM_HASHES),
         assets::program_hashes(&staging)?,

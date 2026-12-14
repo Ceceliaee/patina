@@ -20,6 +20,23 @@ patina tracking status
 
 **访问范围**包括同一 Windows 用户下可以连接本机管道的程序。它们能查询活动和标题、导出文件、调整分类、暂停和恢复追踪。外部助手执行命令时会收到输出。向它提供标题或网址前，先确认这些信息适合共享。关闭开关并保存后，旧终端和直接调用程序都不能再访问这份资料。已经导出的文件和助手收到的内容由各自的保存方管理。
 
+### 连接开发版
+
+用[开发启动器](../CONTRIBUTING.md#34-安装依赖)启动 Patina，在开发版里打开「命令行接口」并保存。另开 PowerShell，在仓库根目录运行以下命令。
+
+```powershell
+.\patina tracking status
+```
+
+启动器一起构建桌面程序和命令行客户端。修改任一端的代码后，[开发入口](../patina.ps1)会在下次调用时找到当前运行的版本，沿用它的资料目录。构建失败时仍可使用上一版。若同一仓库有多个开发实例，请先保留要连接的那一个。
+
+要在当前 PowerShell 窗口的任意目录直接使用 `patina`，从仓库根目录设置临时别名。关闭窗口后别名失效，用户 PATH 保持原样。
+
+```powershell
+Set-Alias patina (Resolve-Path .\patina.ps1).Path
+patina tracking status
+```
+
 ## 安装与更新助手技能
 
 打开「命令行接口」后，下方会显示「Agent Skills」。官方技能从 [Patina 主仓库](../skills/patina-cli/)单独获取，不随桌面程序安装或更新。助手需要支持 Agent Skills 并能在本机运行命令。当前技能适用于 `patina version --json` 返回 `protocol` 为 1 的客户端。

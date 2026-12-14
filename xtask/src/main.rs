@@ -1,6 +1,7 @@
 mod audit;
 mod check;
 mod ci;
+mod desktop;
 #[cfg(windows)]
 mod dev;
 mod docs;

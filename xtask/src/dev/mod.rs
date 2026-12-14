@@ -4,7 +4,6 @@ mod watch;
 
 use std::{
     env, fs, io,
-    io::{BufRead, BufReader},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -26,38 +25,44 @@ unsafe extern "system" fn interrupt(event: u32) -> i32 {
     0
 }
 
-fn build(root: &Path) -> io::Result<Option<PathBuf>> {
-    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command.current_dir(root).args([
-        "build",
-        "--locked",
-        "--package",
-        "patina",
-        "--bin",
-        "patina",
-        "--message-format=json-render-diagnostics",
-    ]);
-    // Test workspaces build a fixture named patina, even with a shared Cargo target directory.
-    #[cfg(test)]
-    command.arg("--target-dir").arg(root.join("target"));
-    let mut cargo = command.stdout(Stdio::piped()).spawn()?;
-    let mut binary = None;
-    for line in BufReader::new(cargo.stdout.take().unwrap()).lines() {
-        let message: serde_json::Value = serde_json::from_str(&line?)?;
-        if message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == "patina"
-            && let Some(path) = message["executable"].as_str()
-        {
-            binary = Some(PathBuf::from(path));
-        }
+#[derive(PartialEq)]
+struct Version {
+    desktop: SystemTime,
+    cli: SystemTime,
+}
+
+struct Preview {
+    dir: tempfile::TempDir,
+    binary: PathBuf,
+    version: Version,
+}
+
+fn prepare(root: &Path, session: &Path, running: Option<&Preview>) -> io::Result<Option<Preview>> {
+    let mut command = crate::desktop::command(root);
+    // Isolate fixture outputs from any shared Cargo target directory.
+    if cfg!(test) {
+        command.arg("--target-dir").arg(root.join("target"));
     }
-    if !cargo.wait()?.success() {
-        eprintln!("Build failed. Save a source file to retry.");
+    let binaries = crate::desktop::build(command)?;
+    let version = Version {
+        desktop: fs::metadata(&binaries.desktop)?.modified()?,
+        cli: fs::metadata(&binaries.cli)?.modified()?,
+    };
+    if running.is_some_and(|preview| preview.version == version) || STOP.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    binary
-        .map(Some)
-        .ok_or_else(|| io::Error::other("Cargo did not report the patina executable"))
+    // Windows locks running executables. Stage the complete pair before asking
+    // the previous host to quit. Both programs derive their pipe from this directory.
+    let dir = tempfile::Builder::new()
+        .prefix("bin-")
+        .tempdir_in(session)?;
+    fs::copy(&binaries.desktop, dir.path().join("patina.exe"))?;
+    fs::copy(&binaries.cli, dir.path().join("patina.com"))?;
+    Ok(Some(Preview {
+        dir,
+        binary: binaries.desktop,
+        version,
+    }))
 }
 
 fn stop(preview: &mut Option<Child>) -> io::Result<()> {
@@ -107,22 +112,38 @@ pub(super) fn run(root: &Path, mut args: Vec<String>) -> io::Result<()> {
 fn develop(root: &Path, profile: &Path, args: &[String]) -> io::Result<()> {
     let watcher = watch::SourceWatcher::new(root)?;
     let session = tempfile::Builder::new().prefix("patina-dev-").tempdir()?;
-    let mut running_dir = None;
+    fs::write(
+        session.path().join("cli.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "workspace": root,
+            "profile_parent": profile,
+        }))?,
+    )?;
+    let mut running = None;
     let mut preview: Option<Child> = None;
-    let mut running_build: Option<SystemTime> = None;
     let mut changed = true;
     eprintln!(
         "Watching Patina sources. Ctrl+C to exit. Profile: {}",
         profile.display()
     );
     while !STOP.load(Ordering::Relaxed) {
-        let build = if changed { build(root)? } else { None };
+        let staged = if changed {
+            // Exit 75 requests a fresh host even if neither binary changed.
+            let active = preview.as_ref().and(running.as_ref());
+            prepare(root, session.path(), active).unwrap_or_else(|error| {
+                eprintln!(
+                    "Could not prepare Patina and CLI: {error}. Save a source file to retry."
+                );
+                None
+            })
+        } else {
+            None
+        };
         if let Some(child) = &mut preview
             && let Some(status) = child.try_wait()?
         {
             if status.code() == Some(75) {
                 preview = None;
-                running_build = None;
                 changed = true;
                 continue;
             }
@@ -134,38 +155,28 @@ fn develop(root: &Path, profile: &Path, args: &[String]) -> io::Result<()> {
             }
             break;
         }
-        if let Some(binary) = build {
-            let version = fs::metadata(&binary)?.modified()?;
-            if running_build != Some(version) && !STOP.load(Ordering::Relaxed) {
-                // Windows locks running executables. Keep Cargo's output free for the next build.
-                let staged = tempfile::Builder::new()
-                    .prefix("bin-")
-                    .tempdir_in(session.path())?;
-                let executable = staged.path().join("patina.exe");
-                fs::copy(&binary, &executable)?;
-                stop(&mut preview)?;
-                let next = Command::new(&executable)
-                    .args(args)
-                    .env("PATINA_PROFILE_PARENT", profile)
-                    .env("PATINA_DEV_SESSION", session.path())
-                    .env("PATINA_DEV_LAUNCHER_PID", std::process::id().to_string())
-                    .env("PATINA_DEV_BINARY", &binary)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdin(Stdio::piped())
-                    .spawn()?;
-                if running_dir.is_some() {
-                    // The outgoing foreground UI granted the launcher permission before closing.
-                    unsafe {
-                        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
-                            next.id(),
-                        )
-                    };
-                }
-                preview = Some(next);
-                running_dir.replace(staged);
-                running_build = Some(version);
-                eprintln!("Patina started.");
+        if let Some(staged) = staged
+            && !STOP.load(Ordering::Relaxed)
+        {
+            stop(&mut preview)?;
+            let next = Command::new(staged.dir.path().join("patina.exe"))
+                .args(args)
+                .env("PATINA_PROFILE_PARENT", profile)
+                .env("PATINA_DEV_SESSION", session.path())
+                .env("PATINA_DEV_LAUNCHER_PID", std::process::id().to_string())
+                .env("PATINA_DEV_BINARY", &staged.binary)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::piped())
+                .spawn()?;
+            if running.is_some() {
+                // The outgoing foreground UI granted the launcher permission before closing.
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(next.id())
+                };
             }
+            preview = Some(next);
+            running = Some(staged);
+            eprintln!("Patina started. PowerShell: .\\patina.ps1 tracking status");
         }
         changed = watcher.wait_for_change(250)?;
         if changed {
