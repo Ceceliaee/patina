@@ -1,4 +1,0 @@
-interface:
-  display_name: "Patina CLI"
-  short_description: "Explore local activity and review Patina classifications in chat"
-  default_prompt: "Use $patina-cli to review my unclassified apps and websites and show me a plan before saving."

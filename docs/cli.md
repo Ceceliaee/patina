@@ -53,7 +53,7 @@ patina tracking status
 $dest = Join-Path $HOME '.agents/skills/patina-cli'
 if (Test-Path -LiteralPath $dest) { throw 'patina-cli already exists' }
 New-Item -ItemType Directory -Path $dest | Out-Null
-Copy-Item -LiteralPath ./skills/patina-cli/SKILL.md, ./skills/patina-cli/agents -Destination $dest -Recurse
+Copy-Item -Path ./skills/patina-cli/* -Destination $dest -Recurse
 ```
 
 ### 使用安装命令
@@ -76,6 +76,7 @@ npx skills update patina-cli
 
 - 整理分类时，可以说「帮我整理应用和网站分类，先给我看方案，等我确认再保存。」希望调整已有归属时明确说「包含已经分过的，全部重新分类」。
 - 查看周报时，可以说「帮我写份周报，列出上周用时最多的应用和网站，看看和前一周相比有哪些变化。」
+- 回顾更长时间时，可以说「帮我比较上个月和再前一个月各分类的用时，看看哪些变化最大」，或「按月回顾我去年的用时，找出变化最明显的几个应用」。
 
 整理分类时，助手会列出对象、原分类、目标分类、新分类和冲突。「把编辑器调到开发，再给我看」会得到一份新预览。「就按这份保存」或「把编辑器调到开发后直接保存」允许提交相应方案。取消时没有分类写入。确认只在对话中进行。脚本和本机程序拥有直接提交能力，后台无法判断你是否在对话中表示同意。
 
