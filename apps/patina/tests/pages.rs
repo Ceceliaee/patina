@@ -188,7 +188,50 @@ fn click_visible_control(hwnd: HWND, el: &IUIAutomationElement) -> Result<(), Er
     Ok(())
 }
 
+// Wheel inertia can finish as the pointer moves. Observe the current UIA element
+// again before sending a single down/up pair at the settled hit point.
+fn click_settled_control(
+    hwnd: HWND,
+    name: &str,
+    current: impl Fn() -> Result<IUIAutomationElement, String>,
+    offset_x: impl Fn(RECT) -> i32,
+) -> Result<(), Error> {
+    let mut target = None;
+    let position = desktop::wait_observed(name, || unsafe {
+        let el = current()?;
+        let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
+        if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+            target = None;
+            return Err(format!("empty control bounds: {bounds:?}"));
+        }
+        let center = client_center(hwnd, &el).map_err(|e| e.to_string())?;
+        let point = LPARAM(center.0 + offset_x(bounds) as isize);
+        if target == Some((bounds, point)) {
+            return Ok(point);
+        }
+        PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), point).map_err(|e| e.to_string())?;
+        target = Some((bounds, point));
+        Err(format!(
+            "waiting for control after pointer move: {bounds:?}"
+        ))
+    })?;
+    unsafe {
+        PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), position)?;
+        PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), position)?;
+    }
+    Ok(())
+}
+
 fn reveal_control(hwnd: HWND, el: &IUIAutomationElement, bottom_inset: i32) -> Result<(), Error> {
+    reveal_control_with_insets(hwnd, el, 60, bottom_inset)
+}
+
+fn reveal_control_with_insets(
+    hwnd: HWND,
+    el: &IUIAutomationElement,
+    top_inset: i32,
+    bottom_inset: i32,
+) -> Result<(), Error> {
     for attempt in 0..=16 {
         let r = unsafe { el.CurrentBoundingRectangle()? };
         let mut window = RECT::default();
@@ -196,7 +239,10 @@ fn reveal_control(hwnd: HWND, el: &IUIAutomationElement, bottom_inset: i32) -> R
             GetWindowRect(hwnd, &mut window)?;
         }
         let center = (r.top + r.bottom) / 2;
-        if r.bottom > r.top && center > window.top + 60 && center < window.bottom - bottom_inset {
+        if r.bottom > r.top
+            && center > window.top + top_inset
+            && center < window.bottom - bottom_inset
+        {
             break;
         }
         if attempt == 16 {

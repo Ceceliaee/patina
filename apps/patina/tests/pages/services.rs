@@ -9,7 +9,7 @@ use std::{
 fn post(port: u16, token: &str) -> Option<(u16, Value)> {
     let mut client = TcpStream::connect(("127.0.0.1", port)).ok()?;
     client.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-    let body = r#"{"protocolVersion":1,"url":"https://example.test/","incognito":false}"#;
+    let body = r#"{"protocolVersion":1,"browserKind":"chrome","browserClientId":"fixture-chrome","extensionVersion":"0.2.0","url":"https://example.test/","incognito":false}"#;
     write!(client, "POST /web-activity HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",body.len()).ok()?;
     let mut response = String::new();
     client.read_to_string(&mut response).ok()?;
@@ -241,75 +241,54 @@ fn settings_services() -> Result<(), Error> {
     wait("guide trigger regained focus after close button", guide)?;
     key(hwnd, 0x1b)?;
     wait("guide dismissed", || guide().is_none().then_some(()))?;
-    let port_input = wait("port input", || {
-        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
-            el.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
-                && el.CurrentName().is_ok_and(|name| name == "Port")
-        })
-    })?;
-    let port_value: IUIAutomationValuePattern =
-        unsafe { port_input.GetCurrentPatternAs(UIA_ValuePatternId)? };
+    let port_control = || {
+        controls(hwnd)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|el| unsafe {
+                el.CurrentControlType().ok() == Some(UIA_EditControlTypeId)
+                    && el.CurrentName().is_ok_and(|name| name == "Port")
+            })
+            .ok_or_else(|| "missing port input".to_string())
+    };
     edit(hwnd, "Port", "")?;
     wait("empty port validation", || {
         named(hwnd, "Enter a port between 1024 and 65535.")
     })?;
+    let port_input = desktop::wait_observed("port input", port_control)?;
     activate_control(hwnd, &port_input, true)?;
-    // Both the editor and the adjacent blur target need to be inside the scrolling body.
-    let mut previous_top = None;
-    desktop::wait_observed("scroll service port into the middle of the window", || {
-        let r = unsafe { port_input.CurrentBoundingRectangle() }.map_err(|e| e.to_string())?;
-        let mut frame = RECT::default();
-        unsafe { GetWindowRect(hwnd, &mut frame) }.map_err(|e| e.to_string())?;
-        let height = frame.bottom - frame.top;
-        let center = (r.top + r.bottom) / 2;
-        if (frame.top + height / 3..=frame.bottom - height / 3).contains(&center) {
-            return Ok(());
-        }
-        if previous_top != Some(r.top) {
-            let delta: i32 = if center > frame.bottom - height / 3 {
-                -120
-            } else {
-                120
-            };
-            let x = (frame.left + frame.right) / 2;
-            let y = (frame.top + frame.bottom) / 2;
-            unsafe {
-                PostMessageW(
-                    Some(hwnd),
-                    WM_MOUSEWHEEL,
-                    WPARAM((delta as u32 as usize) << 16),
-                    LPARAM(((y as isize) << 16) | x as isize),
-                )
-            }
-            .map_err(|e| e.to_string())?;
-            previous_top = Some(r.top);
-        }
-        Err(format!("port={r:?}, window={frame:?}"))
+    // Keep both the input and the adjacent blur target clear of the fixed header.
+    let inset = (frame.bottom - frame.top) / 3;
+    reveal_control_with_insets(hwnd, &port_input, inset, inset)?;
+    click_settled_control(hwnd, "beside port", port_control, |r| {
+        -((r.right - r.left) / 2 + 24)
     })?;
-    let bounds = unsafe { port_input.CurrentBoundingRectangle()? };
-    let outside = LPARAM(
-        client_center(hwnd, &port_input)?.0 - ((bounds.right - bounds.left) / 2 + 24) as isize,
-    );
     unsafe {
-        PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), outside)?;
-        PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), outside)?;
         PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0))?;
         PostMessageW(Some(hwnd), WM_CHAR, WPARAM('9' as usize), LPARAM(1))?;
     }
-    activate_control(hwnd, &port_input, false)?;
+    click_settled_control(hwnd, "port input", port_control, |_| 0)?;
     unsafe {
         PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0))?;
         PostMessageW(Some(hwnd), WM_CHAR, WPARAM('1' as usize), LPARAM(1))?;
     }
-    wait(
+    desktop::wait_observed(
         "outside click blurs service input; pointer restores editing",
-        || unsafe { (port_value.CurrentValue().ok()? == "1").then_some(()) },
-    )
-    .map_err(|e| {
-        format!("{e}; port value {:?}; bounds {bounds:?}", unsafe {
-            port_value.CurrentValue()
-        })
-    })?;
+        || unsafe {
+            let input = port_control()?;
+            let value = input
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|pattern| pattern.CurrentValue())
+                .map_err(|e| e.to_string())?;
+            if value == "1" {
+                return Ok(());
+            }
+            Err(format!(
+                "port value {value:?}; bounds {:?}",
+                input.CurrentBoundingRectangle()
+            ))
+        },
+    )?;
     click(hwnd, "Show token")?;
     wait("token reveal action changed", || named(hwnd, "Hide token"))?;
     let token_input = wait("revealed token input", || {
@@ -405,9 +384,16 @@ fn settings_services() -> Result<(), Error> {
     assert_eq!(pong["type"], "pong");
     let tray = window(pid, w!("Patina Tray")).ok_or("missing tray")?;
     command(tray, 3)?;
-    wait("eligible browser observation", || {
-        let (_, r) = post(port, &token)?;
-        (r["changed"] == true).then_some(())
+    desktop::wait_observed("eligible browser observation", || {
+        let (status, r) =
+            post(port, &token).ok_or_else(|| "web service unavailable".to_string())?;
+        if status == 200 && r["changed"] == true {
+            return Ok(());
+        }
+        Err(format!(
+            "HTTP {status}, changed={}, reason={}",
+            r["changed"], r["reason"]
+        ))
     })?;
     let rows: i64 = rt.block_on(sqlx::query_scalar("SELECT count(*) FROM web_activity_segments WHERE url='https://example.test/' AND browser_exe_name='chrome.exe'").fetch_one(&mut conn))?;
     assert!(rows > 0);

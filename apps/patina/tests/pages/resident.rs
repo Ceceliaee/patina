@@ -35,7 +35,6 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
         Ok(el)
     };
     let control = desktop::wait_observed(name, enabled)?;
-    let mut target = None;
     if keyboard {
         activate_control(hwnd, &control, true)?;
     } else {
@@ -43,27 +42,7 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
         let mut frame = RECT::default();
         unsafe { GetWindowRect(hwnd, &mut frame)? };
         reveal_control(hwnd, &control, (frame.bottom - frame.top) / 3)?;
-        // Moving away from the wheel origin can finish a pending scroll. Recheck
-        // the hit point after that move before sending a single down/up pair.
-        let position = desktop::wait_observed(name, || unsafe {
-            let el = enabled()?;
-            let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
-            if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
-                target = None;
-                return Err(format!("empty switch bounds: {bounds:?}"));
-            }
-            let point = client_center(hwnd, &el).map_err(|e| e.to_string())?;
-            if target == Some((bounds, point)) {
-                return Ok(point);
-            }
-            PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), point).map_err(|e| e.to_string())?;
-            target = Some((bounds, point));
-            Err(format!("waiting for switch after pointer move: {bounds:?}"))
-        })?;
-        unsafe {
-            PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), position)?;
-            PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), position)?;
-        }
+        click_settled_control(hwnd, name, enabled, |_| 0)?;
     }
     // Observe the current tree after the single input, even if UIA replaced the node.
     desktop::wait_observed(name, || unsafe {

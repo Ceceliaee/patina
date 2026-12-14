@@ -150,7 +150,14 @@ mod tests {
         assert_eq!(preferences.min_session_secs, 300);
         assert_eq!(preferences.refresh_interval_secs, 2);
         assert_eq!(preferences.window_scale, 100);
+        assert!(!preferences.cli_enabled);
         payload["window_scale"] = json!(100);
+        payload["cli_enabled"] = json!(false);
         assert_eq!(serde_json::to_value(preferences).unwrap(), payload);
+
+        payload["cli_enabled"] = json!(true);
+        let enabled: AppPreferences = serde_json::from_value(payload.clone()).unwrap();
+        assert!(enabled.cli_enabled);
+        assert_eq!(serde_json::to_value(enabled).unwrap(), payload);
     }
 }
