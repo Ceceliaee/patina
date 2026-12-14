@@ -394,7 +394,7 @@ pub fn launch(
         if let Some(dir) = parent {
             command.arg("--profile-parent").arg(dir);
         }
-        command.spawn()?;
+        patina_windows_integration::windows::process::spawn(&mut command)?;
     }
     Ok(())
 }

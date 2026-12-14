@@ -8,6 +8,38 @@ mod shell;
 use diagnostics::verify_diagnostic_admission;
 use shell::{verify_exception_context, verify_shell_lifetime};
 
+fn verify_startup_feedback(executable: &std::path::Path) -> Result<(), String> {
+    use windows::Win32::System::Threading::{
+        STARTF_FORCEOFFFEEDBACK, STARTF_FORCEONFEEDBACK, STARTF_USESTDHANDLES,
+    };
+    let mask = STARTF_FORCEOFFFEEDBACK | STARTF_FORCEONFEEDBACK | STARTF_USESTDHANDLES;
+    for kind in [
+        ProbeKind::Name,
+        ProbeKind::Icon,
+        ProbeKind::Foreground,
+        ProbeKind::Media,
+        ProbeKind::Audio,
+        ProbeKind::Shell,
+    ] {
+        let mut lane = Lane::default();
+        let flags: u32 = lane.call(
+            executable,
+            kind,
+            RequestBody::Test(TestAction::StartupFlags),
+            Duration::from_secs(10),
+        )?;
+        if let Some(mut child) = lane.process.take() {
+            assert!(child.finish(CLEANUP_BUDGET), "{kind:?} pipe did not close");
+        }
+        assert_eq!(
+            flags & mask.0,
+            (STARTF_FORCEOFFFEEDBACK | STARTF_USESTDHANDLES).0,
+            "{kind:?} received unexpected startup flags {flags:#x}"
+        );
+    }
+    Ok(())
+}
+
 pub fn extract_icon(executable: &std::path::Path, path: &str, package: &str) -> Option<String> {
     let mut lane = Lane::default();
     let result = lane.call(
@@ -31,6 +63,7 @@ pub fn extract_icon(executable: &std::path::Path, path: &str, package: &str) -> 
 }
 
 pub fn verify(executable: &std::path::Path) -> Result<(), String> {
+    verify_startup_feedback(executable)?;
     for (version, build) in [
         (protocol::VERSION + 1, protocol::BUILD),
         (protocol::VERSION, "different-release"),
@@ -446,7 +479,7 @@ fn cpu_time(handle: windows::Win32::Foundation::HANDLE, thread: bool) -> u64 {
 fn verify_executable_paths(executable: &std::path::Path) -> Result<(), String> {
     let root = std::env::temp_dir().join(format!("patina probe paths {}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&root).map_err(|error| error.to_string())?;
-    let path = root.join("Patina probe fixture.exe");
+    let path = root.join("Patina 探测 fixture.exe");
     // CI may place the executable and temporary directory on different volumes.
     std::fs::copy(executable, &path).map_err(|error| error.to_string())?;
     let mut lane = Lane::default();
@@ -473,7 +506,7 @@ fn verify_executable_paths(executable: &std::path::Path) -> Result<(), String> {
         RequestBody::Test(TestAction::Echo(1)),
         Duration::from_millis(50),
     );
-    assert!(result.is_err());
+    assert_eq!(result.unwrap_err(), "probe process start failed");
     assert!(missing.process.is_none());
     assert!(missing.retry_after.is_some());
     Ok(())

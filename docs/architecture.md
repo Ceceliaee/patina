@@ -54,6 +54,8 @@ Windows 任务管理器展开 Patina 组时，子进程使用公共文件描述 
 
 不可可靠取消的 Windows 前台、名称、图标、媒体和音频探测各自在独立的 [Patina Probe 工作进程](../crates/windows-integration/src/windows/native_probe.rs) 中运行。录制宿主按需从自身映像直接启动各工作进程，命令行中的探测类型标明其职责。
 
+[探测进程启动器](../crates/windows-integration/src/windows/native_probe/process/launch.rs)关闭 Windows 的启动光标反馈，包括一次性 Shell 探测。探测进程只继承指定的标准流句柄。宿主启动窗口、更新安装程序或重启自身时，须通过[进程创建入口](../crates/windows-integration/src/windows/process.rs)避开这些句柄可被继承的时段，否则其他进程可能意外持有管道，阻止空闲探测进程退出。
+
 每个工作进程与宿主通过独立的匿名管道直接通信。宿主校验协议版本、产品版本、帧长度和响应序号，工作进程只接受所属通道的请求。宿主用单独的 Windows Job 回收超时通道。只有确认旧进程及通信线程结束后，才允许替换该工作进程。
 
 名称和图标只在需要补全元数据时使用。各自连续空闲 3 秒后，既有通信线程确认该代没有请求占用通道，关闭管道，让工作进程正常退出。下一次请求按需启动并取得结果。前台、音频和媒体保留各自的采样生命周期。

@@ -1,12 +1,9 @@
 use super::protocol::{self, ProbeKind, Request, Response};
-use std::os::windows::{
-    io::{AsRawHandle, OwnedHandle},
-    process::CommandExt,
-};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 mod exit;
+mod launch;
 pub(super) use exit::ExitObserver;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::JoinHandle;
@@ -15,7 +12,7 @@ use windows::Win32::{
     Foundation::HANDLE,
     System::{
         JobObjects::{AssignProcessToJobObject, TerminateJobObject},
-        Threading::{TerminateProcess, CREATE_NO_WINDOW},
+        Threading::TerminateProcess,
     },
 };
 
@@ -52,15 +49,10 @@ impl ProbeProcess {
     fn spawn_owned(executable: &Path, kind: ProbeKind) -> Result<Self, String> {
         let job = crate::windows::job::kill_on_close().map_err(|e| format!("probe {e}"))?;
         let fault = super::fault::FaultSlot::create()?;
-        let child = Command::new(executable)
-            .args(["--role", super::worker::ROLE, kind.argument()])
-            .env(super::fault::ENVIRONMENT, fault.name())
-            .creation_flags(CREATE_NO_WINDOW.0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "probe process start failed")?;
+        let child = crate::windows::process::with_handle_list(|| {
+            launch::spawn(executable, kind, fault.name())
+        })
+        .map_err(|_| "probe process start failed")?;
         let process = Self {
             kind,
             observer: Arc::new(ExitObserver::new(child, kind, fault)),

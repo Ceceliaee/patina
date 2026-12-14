@@ -91,6 +91,7 @@ pub struct IconRequest {
 #[derive(Deserialize, Serialize)]
 pub(super) enum TestAction {
     Echo(u64),
+    StartupFlags,
     Busy,
     Crash,
     Malformed,

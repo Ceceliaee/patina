@@ -37,6 +37,7 @@ sampling = [
   "dep:winreg",
   "windows/Media",
   "windows/Media_Control",
+  "windows/Win32_Globalization",
   "windows/Win32_Graphics_Gdi",
   "windows/Win32_Media_Audio",
   "windows/Win32_Storage_FileSystem",

@@ -1,6 +1,5 @@
-use super::{Exchange, ProbeKind};
+use super::{launch::Child, Exchange, ProbeKind};
 use std::os::windows::io::AsRawHandle;
-use std::process::Child;
 use std::sync::{mpsc::SyncSender, Arc, Mutex};
 use windows::Win32::{
     Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},

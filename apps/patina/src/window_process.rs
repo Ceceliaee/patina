@@ -65,7 +65,8 @@ impl WindowProcess {
     ) -> io::Result<Self> {
         let job =
             patina_windows_integration::windows::job::kill_on_close().map_err(io::Error::other)?;
-        let mut child = Command::new(std::env::current_exe()?)
+        let mut command = Command::new(std::env::current_exe()?);
+        command
             .args([
                 "--role",
                 "Patina UI",
@@ -77,8 +78,8 @@ impl WindowProcess {
             .arg(preferences.window_scale.to_string())
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        let mut child = patina_windows_integration::windows::process::spawn(&mut command)?;
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let setup = (|| {

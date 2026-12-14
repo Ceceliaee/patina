@@ -344,7 +344,9 @@ impl Service {
     /// NSIS waits for this host to exit and for its clean-shutdown receipt before replacing files.
     pub fn begin_install(&self, executable: &Path) -> Result<()> {
         self.begin_install_with(executable, None, |command| {
-            command.spawn().map(|_| true).map_err(|e| e.to_string())
+            patina_windows_integration::windows::process::spawn(command)
+                .map(|_| true)
+                .map_err(|e| e.to_string())
         })
         .map(|_| ())
     }
@@ -355,10 +357,12 @@ impl Service {
         still_idle: impl FnOnce() -> bool,
     ) -> Result<bool> {
         self.begin_install_with(executable, Some(windows), |command| {
-            if !still_idle() {
-                return Ok(false);
-            }
-            command.spawn().map(|_| true).map_err(|e| e.to_string())
+            patina_windows_integration::windows::process::with_inherited_handles(|| {
+                if !still_idle() {
+                    return Ok(false);
+                }
+                command.spawn().map(|_| true).map_err(|e| e.to_string())
+            })
         })
     }
     fn begin_install_with(

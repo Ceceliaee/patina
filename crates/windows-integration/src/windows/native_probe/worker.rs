@@ -183,6 +183,12 @@ fn execute(
         )),
         #[cfg(debug_assertions)]
         RequestBody::Test(action) => match action {
+            protocol::TestAction::StartupFlags => {
+                use windows::Win32::System::Threading::{GetStartupInfoW, STARTUPINFOW};
+                let mut info = STARTUPINFOW::default();
+                unsafe { GetStartupInfoW(&mut info) };
+                encode(info.dwFlags.0)
+            }
             protocol::TestAction::ResourceSnapshot => {
                 encode(super::super::resource::current_process_resource_snapshot())
             }

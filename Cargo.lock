@@ -5477,6 +5477,7 @@ dependencies = [
  "minisign-verify",
  "patina-storage",
  "patina-test-support",
+ "patina-windows-integration",
  "semver",
  "serde",
  "serde_json",
