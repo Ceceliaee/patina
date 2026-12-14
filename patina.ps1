@@ -1,21 +1,34 @@
 # Resolve the running preview on every invocation, including after a hot reload.
 # The installed application and other checkouts must never be fallback targets.
 $ErrorActionPreference = 'Stop'
-$temp = [regex]::Escape([IO.Path]::GetTempPath())
-$processes = Get-Process -Name patina -ErrorAction SilentlyContinue
+# Windows may use an 8.3 alias for TEMP or the checkout while PowerShell
+# expands it in the script path. Compare the same spelling on both sides.
+$temp = [regex]::Escape([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+$workspace = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+$executables = foreach ($process in (Get-Process -Name patina -ErrorAction SilentlyContinue)) {
+    try {
+        $path = $process.Path
+        if ($path) { [IO.Path]::GetFullPath($path) }
+    } catch {
+        # A process may have exited before we could read its executable path.
+        continue
+    }
+}
 $sessions = @(
-    foreach ($exe in ($processes.Path | Sort-Object -Unique)) {
+    foreach ($exe in ($executables | Sort-Object -Unique)) {
         if ($exe -notmatch "^$($temp)patina-dev-[\w-]+\\bin-[\w-]+\\patina\.exe$") { continue }
         $bin = Split-Path -Parent $exe
         $session = Split-Path -Parent $bin
         $info = Join-Path $session 'cli.json'
         try {
             $config = Get-Content -LiteralPath $info -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($config.workspace -isnot [string] -or ![IO.Path]::IsPathRooted($config.workspace)) { continue }
+            $checkout = [IO.Path]::GetFullPath($config.workspace).TrimEnd('\')
         } catch {
             # An unrelated preview may have closed while we were enumerating.
             continue
         }
-        if ($config.workspace -is [string] -and $config.workspace -eq $PSScriptRoot) {
+        if ([string]::Equals($checkout, $workspace, [StringComparison]::OrdinalIgnoreCase)) {
             [pscustomobject]@{ Cli = Join-Path $bin 'patina.com'; Parent = $config.profile_parent }
         }
     }
