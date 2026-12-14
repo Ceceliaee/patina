@@ -256,7 +256,8 @@ fn storage_info() -> Reply {
 
 #[gpui_kit::test]
 fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size};
+    use gpui_kit::{ScrollDelta, point, px, size};
+    use patina_i18n::messages;
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
     let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
@@ -271,6 +272,12 @@ fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
         }
     }
     cx.run_until_parked();
+    let locale = client.locale.get();
+    let skill_url = "https://github.com/Ceceliaee/patina/tree/main/skills/patina-cli";
+    let prompt = messages::settings_cli_assistant_prompt(locale, skill_url);
+    let copied = messages::settings_web_activity_help_copied_action(locale);
+    let classification = messages::settings_cli_example_classification(locale);
+    let weekly = messages::settings_cli_example_weekly(locale);
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
         let top = win.find("settings.webActivityTitle").bounds().top();
@@ -278,61 +285,174 @@ fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
         let bottom = win.find("settings.remoteStatusBridgeTitle").bounds().top();
         assert!(top < cli && cli < bottom);
         assert!(win.try_find("cli-view-skill").is_none());
-        assert!(win.try_find("cli-copy-install").is_none());
+        assert!(win.try_find("cli-copy-assistant").is_none());
         win.click("cli-guide", cx);
         win.render_frame(cx);
-        assert!(win.try_find("cli-guide-view-skill").is_some());
-        assert!(win.try_find("cli-guide-install").is_none());
-        win.within("cli-install-method")
-            .click(("segment", 1usize), cx);
+        assert!(win.try_find("cli-guide-view-skill").is_none());
+        assert!(win.try_find("cli-install-method").is_none());
+        let first = win.find(classification.clone()).bounds();
+        let second = win.find(weekly.clone()).bounds();
+        let assistant = win.find("cli-guide-assistant").bounds();
+        assert!(assistant.bottom() <= first.top());
+        assert!(first.bottom() <= second.top());
+        assert!(second.bottom() <= win.find("cli-guide-status").bounds().top());
+        win.click("cli-guide-assistant", cx);
+        win.render_frame(cx);
+        let feedback = win.find("cli-guide-assistant");
+        assert_eq!(feedback.label(), Some(copied.as_str()));
+        assert_eq!(feedback.bounds(), assistant);
     })
     .unwrap();
     let clipboard = |cx: &TestAppContext| cx.read_from_clipboard().and_then(|item| item.text());
-    let install = "npx skills add Ceceliaee/patina --skill patina-cli";
-    click_and_settle(cx, window, "cli-guide-install");
-    assert_eq!(clipboard(cx).as_deref(), Some(install));
-    click_and_settle(cx, window, "cli-guide-update");
-    assert_eq!(
-        clipboard(cx).as_deref(),
-        Some("npx skills update patina-cli")
-    );
+    assert_eq!(clipboard(cx).as_deref(), Some(prompt.as_str()));
+    let tips = crate::test_support::observe_tooltips(cx);
+    let icon = px(quietpro::ICON_CONTROL_SIZE);
+    for (id, key, expected) in [
+        (
+            "cli-guide-classification",
+            "settings.cliCopyClassification",
+            classification.as_str(),
+        ),
+        (
+            "cli-guide-weekly",
+            "settings.cliCopyWeekly",
+            weekly.as_str(),
+        ),
+        (
+            "cli-guide-status",
+            "settings.cliCopyStatus",
+            "patina tracking status",
+        ),
+        (
+            "cli-guide-install",
+            "settings.cliCopyInstall",
+            "npx skills add Ceceliaee/patina --skill patina-cli",
+        ),
+        (
+            "cli-guide-update",
+            "settings.cliCopyUpdate",
+            "npx skills update patina-cli",
+        ),
+        ("cli-guide-path", "settings.cliCopyPath", "where.exe patina"),
+    ] {
+        cx.update_window(window, |_, win, cx| win.hover(id, cx))
+            .unwrap();
+        crate::test_support::assert_tooltip(cx, &tips, None);
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            let button = win.find(id);
+            let label = patina_i18n::text(locale, key);
+            let value = win.find(expected.to_owned()).bounds();
+            assert!(value.right() <= button.bounds().left(), "{id}");
+            assert_eq!(button.bounds().size, size(icon, icon), "{id}");
+            assert_eq!(button.label(), Some(label.as_str()), "{id}");
+            win.click(id, cx);
+            win.render_frame(cx);
+            assert_eq!(win.find(id).bounds(), button.bounds(), "{id}");
+        })
+        .unwrap();
+        assert_eq!(clipboard(cx).as_deref(), Some(expected), "{id}");
+    }
     click_and_settle(cx, window, "close-sync-guide");
     click_and_settle(cx, window, "settings.cliTitle");
     click_and_settle(cx, window, "cli-view-skill");
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://github.com/Ceceliaee/patina/tree/main/skills/patina-cli")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(skill_url));
+    let (action_bounds, view_bounds) = cx
+        .update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            let top = win.find("settings.cliTitle").bounds().bottom();
+            let view = win.find("cli-view-skill").bounds();
+            let row = win.find("cli-copy-assistant").bounds();
+            let remote = win.find("settings.remoteStatusBridgeTitle").bounds().top();
+            assert!(top <= row.top() && row.bottom() <= remote);
+            assert_eq!(view.top(), row.top());
+            assert!(view.right() <= row.left());
+            for _ in 0..2 {
+                win.click("cli-copy-assistant", cx);
+                win.render_frame(cx);
+                let feedback = win.find("cli-copy-assistant");
+                assert_eq!(feedback.label(), Some(copied.as_str()));
+                assert_eq!(feedback.bounds(), row);
+                assert_eq!(win.find("cli-view-skill").bounds(), view);
+            }
+            assert_eq!(
+                remote,
+                win.find("settings.remoteStatusBridgeTitle").bounds().top()
+            );
+            assert!(win.try_find("cli-guide-update").is_none());
+            (row, view)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
-        let top = win.find("settings.cliTitle").bounds().bottom();
-        let row = win.find("cli-copy-install").bounds();
-        let remote = win.find("settings.remoteStatusBridgeTitle").bounds().top();
-        assert!(top <= row.top() && row.bottom() <= remote);
-        win.click("cli-copy-install", cx);
-        win.render_frame(cx);
-        let copied = win.find("cli-copy-install").bounds();
-        assert!(f32::from(copied.size.width - row.size.width).abs() <= 1.);
-        assert_eq!(
-            remote,
-            win.find("settings.remoteStatusBridgeTitle").bounds().top()
-        );
-        assert!(win.try_find("cli-guide-update").is_none());
+        let restored = win.find("cli-copy-assistant");
+        let action = messages::settings_cli_copy_assistant(locale);
+        assert_eq!(restored.label(), Some(action.as_str()));
+        assert_eq!(restored.bounds(), action_bounds);
+        assert_eq!(win.find("cli-view-skill").bounds(), view_bounds);
     })
     .unwrap();
-    assert_eq!(clipboard(cx).as_deref(), Some(install));
+    assert_eq!(clipboard(cx).as_deref(), Some(prompt.as_str()));
+    assert!(prompt.contains(skill_url));
+    assert!(!prompt.contains("npx skills"));
     click_and_settle(cx, window, "cli-guide");
+    cx.simulate_window_resize(window, size(px(1080.), px(720.)));
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
-        assert!(win.try_find("cli-guide-view-skill").is_some());
-        assert!(win.try_find("cli-guide-install").is_none());
-        win.click("close-sync-guide", cx);
+        let close = win.find("close-sync-guide").bounds();
+        let body = win.find("web-sync-guide-body").bounds();
+        assert!(win.find("cli-guide-assistant").visible());
+        assert!(
+            win.try_find("cli-guide-path")
+                .is_none_or(|button| !button.visible())
+        );
+        for _ in 0..10 {
+            win.press("tab", cx);
+            win.render_frame(cx);
+            if win
+                .try_find("cli-guide-path")
+                .is_some_and(|button| button.focused() == Some(true))
+            {
+                break;
+            }
+        }
+        let path = win.find("cli-guide-path");
+        assert_eq!(path.focused(), Some(true));
+        assert!(path.bounds().top() >= body.top() && path.bounds().bottom() <= body.bottom());
+        win.press("enter", cx);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("where.exe patina")
+        );
+        win.scroll(
+            "web-sync-guide-body",
+            ScrollDelta::Pixels(point(px(0.), px(2000.))),
+            cx,
+        );
+        assert!(win.find("cli-guide-assistant").visible());
+        win.scroll(
+            "web-sync-guide-body",
+            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            cx,
+        );
+        let last = win.find("cli-guide-path").bounds();
+        assert!(last.top() >= body.top() && last.bottom() <= body.bottom());
+        assert_eq!(win.find("close-sync-guide").bounds(), close);
+        win.press("escape", cx);
+        assert!(win.try_find("cli-guide-assistant").is_none());
     })
     .unwrap();
+    cx.simulate_window_resize(window, size(px(1080.), px(1800.)));
     click_and_settle(cx, window, "settings.cliTitle");
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
-        assert!(win.try_find("cli-copy-install").is_none());
+        assert!(win.try_find("cli-copy-assistant").is_none());
     })
     .unwrap();
     click_and_settle(cx, window, "settings.cliTitle");
@@ -340,7 +460,7 @@ fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
         assert!(win.try_find("cli-view-skill").is_none());
-        assert!(win.try_find("cli-copy-install").is_none());
+        assert!(win.try_find("cli-copy-assistant").is_none());
     })
     .unwrap();
     assert!(!requests.try_iter().any(|msg| {

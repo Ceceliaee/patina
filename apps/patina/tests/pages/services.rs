@@ -95,20 +95,58 @@ fn settings_services() -> Result<(), Error> {
         Ok(out.status.code().ok_or("missing CLI exit status")?)
     };
     assert_eq!(cli_status()?, 3);
-    assert!(button(hwnd, "Copy install command").is_none());
-    press(hwnd, "Command line interface Guide")?;
-    wait("CLI guide dialog", || {
+    assert!(button(hwnd, "Copy for assistant").is_none());
+    let bounds = |id: &str| {
+        controls(hwnd).ok()?.into_iter().find_map(|el| unsafe {
+            (el.CurrentAutomationId().ok()? == id)
+                .then(|| el.CurrentBoundingRectangle().ok())
+                .flatten()
+        })
+    };
+    let locale = patina_i18n::Locale::EnUs;
+    let title = patina_i18n::messages::settings_cli_guide_title(locale);
+    let cli_guide = || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(UIA_WindowControlTypeId)
-                && el.CurrentName().is_ok_and(|n| n == cli)
+                && el.CurrentName().is_ok_and(|n| n == title.as_str())
         })
+    };
+    press(hwnd, "Command line interface Guide")?;
+    wait("CLI guide dialog", cli_guide)?;
+    let assistant = wait("assistant prompt in guide", || {
+        button(hwnd, "Copy for assistant")
     })?;
-    wait("GitHub skill link in guide", || button(hwnd, "View skill"))?;
+    assert!(button(hwnd, "View skill").is_none());
+    let action = unsafe { assistant.CurrentBoundingRectangle()? };
+    let first = wait("enable CLI", || bounds("cli-guide-step-0"))?;
+    let second = wait("install skill", || bounds("cli-guide-step-1"))?;
+    let third = wait("chat examples", || bounds("cli-guide-step-2"))?;
+    assert!(first.bottom <= second.top && second.bottom <= third.top);
+    assert!(second.top <= action.top && action.bottom <= second.bottom);
+    let mut next_top = third.top;
+    for name in [
+        patina_i18n::messages::settings_cli_copy_classification(locale),
+        patina_i18n::messages::settings_cli_copy_weekly(locale),
+    ] {
+        let copy = wait(&name, || button(hwnd, &name))?;
+        let rect = unsafe { copy.CurrentBoundingRectangle()? };
+        assert!(rect.top >= next_top && rect.bottom <= third.bottom);
+        next_top = rect.bottom;
+    }
     key(hwnd, 0x1b)?;
+    wait("CLI guide dismissed", || {
+        cli_guide().is_none().then_some(())
+    })?;
+    key(hwnd, 0x0d)?;
+    wait("CLI guide trigger regained focus", cli_guide)?;
+    press(hwnd, "Close")?;
+    wait("CLI guide closed", || cli_guide().is_none().then_some(()))?;
     switch(hwnd, cli)?;
-    for name in ["View skill", "Copy install command"] {
+    for name in ["View skill", "Copy for assistant"] {
         wait(name, || button(hwnd, name))?;
     }
+    assert!(button(hwnd, "Copy install command").is_none());
+    assert!(button(hwnd, "Copy update command").is_none());
     switch(hwnd, "Web sync")?;
     let guide = || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
@@ -136,13 +174,6 @@ fn settings_services() -> Result<(), Error> {
             .CurrentBoundingRectangle()?
     };
     assert!(copy_bounds.top > close_bounds.top);
-    let bounds = |id: &str| {
-        controls(hwnd).ok()?.into_iter().find_map(|el| unsafe {
-            (el.CurrentAutomationId().ok()? == id)
-                .then(|| el.CurrentBoundingRectangle().ok())
-                .flatten()
-        })
-    };
     let mut previous_bottom = close_bounds.bottom;
     for (index, title) in [
         "Prepare connection details",
@@ -311,7 +342,7 @@ fn settings_services() -> Result<(), Error> {
     })?;
     assert!(!profile.join("cli.enabled").exists());
     assert!(button(hwnd, "View skill").is_none());
-    assert!(button(hwnd, "Copy install command").is_none());
+    assert!(button(hwnd, "Copy for assistant").is_none());
     switch(hwnd, cli)?;
     switch(hwnd, "Web sync")?;
     edit(hwnd, "Port", &port.to_string())?;

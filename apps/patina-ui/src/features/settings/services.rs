@@ -42,6 +42,56 @@ impl RenderOnce for ServiceGuideSteps {
     }
 }
 
+fn guide_step(
+    id: &'static str,
+    index: usize,
+    title: String,
+    description: String,
+    c: quietpro::Palette,
+) -> Stateful<Div> {
+    content_card(c.border, c.canvas)
+        .id((id, index))
+        .role(Role::Group)
+        .accessibility_id(format!("{id}-{index}"))
+        .flex_none()
+        .gap(px(CARD_TITLE_GAP))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .min_w(px(24.))
+                        .h(px(20.))
+                        .px(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(c.border)
+                        .bg(c.panel)
+                        .text_color(c.secondary)
+                        .text_size(px(12.))
+                        .child((index + 1).to_string()),
+                )
+                .child(quietpro::group_heading(title).min_w_0()),
+        )
+        .child(label(description).flex_none().text_color(c.secondary))
+}
+
+fn guide_detail(line: Div, c: quietpro::Palette) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(px(8.))
+        .child(div().text_color(c.secondary).child("•"))
+        .child(line.flex_1().min_w_0())
+}
+
 fn store_badges(c: quietpro::Palette) -> Div {
     use std::sync::{Arc, LazyLock};
     static IMAGES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| {
@@ -97,7 +147,8 @@ pub(super) struct ServiceFields {
     guide_trigger: FocusHandle,
     cli_guide: bool,
     cli_trigger: FocusHandle,
-    skills: skills::SkillControls,
+    cli_scroll: ScrollHandle,
+    cli_copy: Option<skills::CopyFeedback>,
 }
 
 impl ServiceFields {
@@ -150,7 +201,8 @@ impl ServiceFields {
             guide_trigger: cx.focus_handle(),
             cli_guide: false,
             cli_trigger: cx.focus_handle(),
-            skills: skills::SkillControls::new(cx),
+            cli_scroll: ScrollHandle::new(),
+            cli_copy: None,
         }
     }
     pub(super) fn reset(
@@ -162,7 +214,7 @@ impl ServiceFields {
         self.invalid_port = false;
         self.revealed.fill(false);
         self.guide = false;
-        self.skills.reset();
+        self.cli_copy = None;
         self.set_locale(p.locale, cx);
         for (field, value) in FIELDS.into_iter().zip([
             p.web.port.to_string(),
@@ -351,7 +403,7 @@ impl Settings {
                         let Some(p) = s.draft.as_mut() else { return };
                         if cli {
                             p.cli_enabled = on;
-                            s.services.skills.reset();
+                            s.services.cli_copy = None;
                             cx.notify();
                             return;
                         }
@@ -422,7 +474,8 @@ impl Settings {
                                 .group_active(badge, move |s| s.bg(c.track)),
                         )
                         .on_click(cx.listener(move |s, _, win, cx| {
-                            s.services.skills.reset();
+                            s.services.cli_copy = None;
+                            s.services.cli_scroll.set_offset(point(px(0.), px(0.)));
                             s.services.cli_guide = cli;
                             s.services.guide = true;
                             win.focus(&s.services.guide_title_focus, cx);
@@ -472,7 +525,7 @@ impl Settings {
 
     fn close_service_guide(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         self.services.guide = false;
-        self.services.skills.reset();
+        self.services.cli_copy = None;
         win.focus(
             if self.services.cli_guide {
                 &self.services.cli_trigger
@@ -495,43 +548,13 @@ impl Settings {
         let p = self.draft.as_ref().expect("settings loaded");
         let mut list = div().flex().flex_col().flex_none().gap(px(12.));
         for (index, step) in steps.as_array().expect("guide steps").iter().enumerate() {
-            let mut card = content_card(c.border, c.canvas)
-                .id(("web-sync-guide-step", index))
-                .role(Role::Group)
-                .accessibility_id(format!("web-sync-guide-step-{index}"))
-                .flex_none()
-                .gap(px(CARD_TITLE_GAP))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .min_w(px(24.))
-                                .h(px(20.))
-                                .px(px(4.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(c.border)
-                                .bg(c.panel)
-                                .text_color(c.secondary)
-                                .text_size(px(12.))
-                                .child((index + 1).to_string()),
-                        )
-                        .child(quietpro::group_heading(
-                            step["title"].as_str().unwrap().into(),
-                        )),
-                )
-                .child(
-                    label(step["description"].as_str().unwrap().into())
-                        .flex_none()
-                        .text_color(c.secondary),
-                );
+            let mut card = guide_step(
+                "web-sync-guide-step",
+                index,
+                step["title"].as_str().unwrap().into(),
+                step["description"].as_str().unwrap().into(),
+                c,
+            );
             if step["showStoreBadges"].as_bool() == Some(true) {
                 card = card.child(store_badges(c));
             }
@@ -586,15 +609,7 @@ impl Settings {
                         );
                     }
                 }
-                card = card.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .gap(px(8.))
-                        .child(div().text_color(c.secondary).child("•"))
-                        .child(line.flex_1().min_w_0()),
-                );
+                card = card.child(guide_detail(line, c));
             }
             list = list.child(card);
         }
@@ -608,21 +623,61 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tr = |k| text(self.client.locale.get(), k);
-        let title = tr(if self.services.cli_guide {
-            "settings.cliTitle"
+        let cli = self.services.cli_guide;
+        let title = tr(if cli {
+            "settings.cliGuideTitle"
         } else {
             "settings.webActivityHelpTitle"
         });
-        let note = if self.services.cli_guide {
-            "settings.cliHelp"
+        let body = div()
+            .id("web-sync-guide-body")
+            .role(Role::Group)
+            .accessibility_id("web-sync-guide-body")
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(ServiceGuideSteps(cx.weak_entity()));
+        let body = if cli {
+            let scroll = &self.services.cli_scroll;
+            scrollable_rows(
+                "cli-guide-scrollbar",
+                body.flex_1().min_w_0().track_scroll(scroll).test_support(),
+                scroll,
+                win.line_height(),
+                title.clone(),
+                self.client.locale.get(),
+                c,
+            )
+            .flex_initial()
+            .into_any_element()
         } else {
-            "settings.webActivityHelpNote"
+            body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .text_color(c.secondary)
+                    .font_weight(FontWeight::NORMAL)
+                    .children(tr("settings.webActivityHelpNote").lines().enumerate().map(
+                        |(i, line)| {
+                            label(line.to_owned()).text_size(px(if i == 0 { 14. } else { 12. }))
+                        },
+                    )),
+            )
+            .into_any_element()
         };
         let content = quietpro::dialog_surface(c, win.viewport_size())
             .id("web-sync-guide")
             .role(Role::Group)
             .accessibility_id("web-sync-guide-surface")
-            .max_w(px((f32::from(win.viewport_size().width) - 48.).min(760.)))
+            .when(cli, |surface| {
+                surface.w(px(460. + 2. * quietpro::DIALOG_FRAME_INSET))
+            })
+            .when(!cli, |surface| {
+                surface.max_w(px((f32::from(win.viewport_size().width) - 48.).min(760.)))
+            })
             .gap(px(CARD_TITLE_GAP))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, win, cx| {
                 if e.keystroke.key == "escape" {
@@ -648,29 +703,7 @@ impl Settings {
                         ),
                     ),
             )
-            .child(
-                div()
-                    .id("web-sync-guide-body")
-                    .role(Role::Group)
-                    .accessibility_id("web-sync-guide-body")
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(ServiceGuideSteps(cx.weak_entity()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .text_color(c.secondary)
-                            .font_weight(FontWeight::NORMAL)
-                            .children(tr(note).lines().enumerate().map(|(i, line)| {
-                                label(line.to_owned()).text_size(px(if i == 0 { 14. } else { 12. }))
-                            })),
-                    ),
-            );
+            .child(body);
         let view = cx.weak_entity();
         quietpro::modal_dialog(
             title,
