@@ -35,15 +35,16 @@ fn change(hwnd: HWND, name: &str, expected: ToggleState, keyboard: bool) -> Resu
         Ok(el)
     };
     let control = desktop::wait_observed(name, enabled)?;
-    if keyboard {
+    let target = if keyboard {
         activate_control(hwnd, &control, true)?;
+        None
     } else {
         // Keep the switch away from the clipped bottom edge of the settings panel.
         let mut frame = RECT::default();
         unsafe { GetWindowRect(hwnd, &mut frame)? };
         reveal_control(hwnd, &control, (frame.bottom - frame.top) / 3)?;
-        click_settled_control(hwnd, name, enabled, |_| 0)?;
-    }
+        Some(click_settled_control(hwnd, name, enabled, |_| 0)?)
+    };
     // Observe the current tree after the single input, even if UIA replaced the node.
     desktop::wait_observed(name, || unsafe {
         let el = current_toggle(hwnd, name)?;

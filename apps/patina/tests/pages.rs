@@ -195,9 +195,9 @@ fn click_settled_control(
     name: &str,
     current: impl Fn() -> Result<IUIAutomationElement, String>,
     offset_x: impl Fn(RECT) -> i32,
-) -> Result<(), Error> {
+) -> Result<(RECT, LPARAM), Error> {
     let mut target = None;
-    let position = desktop::wait_observed(name, || unsafe {
+    let (bounds, position) = desktop::wait_observed(name, || unsafe {
         let el = current()?;
         let bounds = el.CurrentBoundingRectangle().map_err(|e| e.to_string())?;
         if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
@@ -207,7 +207,7 @@ fn click_settled_control(
         let center = client_center(hwnd, &el).map_err(|e| e.to_string())?;
         let point = LPARAM(center.0 + offset_x(bounds) as isize);
         if target == Some((bounds, point)) {
-            return Ok(point);
+            return Ok((bounds, point));
         }
         PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), point).map_err(|e| e.to_string())?;
         target = Some((bounds, point));
@@ -219,7 +219,7 @@ fn click_settled_control(
         PostMessageW(Some(hwnd), WM_LBUTTONDOWN, WPARAM(1), position)?;
         PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), position)?;
     }
-    Ok(())
+    Ok((bounds, position))
 }
 
 fn reveal_control(hwnd: HWND, el: &IUIAutomationElement, bottom_inset: i32) -> Result<(), Error> {
