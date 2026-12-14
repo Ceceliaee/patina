@@ -28,19 +28,20 @@ App note en: TBD.
 
 ## [2.2.0] - 2026-12-14
 
-Release: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
-App note: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
-App note en: You can now check your activity in the terminal or ask an AI assistant to review your usage by week, month, or year and organize apps and websites into categories. Fixed a blue spinning circle that could briefly appear next to the pointer when switching windows.
+Release: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了部分系统进程出现在应用分类列表中、切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
+App note: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了部分系统进程出现在应用分类列表中、切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
+App note en: You can now check your activity in the terminal or ask an AI assistant to review your usage by week, month, or year and organize apps and websites into categories. Fixed an issue that listed some system processes as apps on the Classification page. Also fixed a blue circle that could flash next to the pointer when switching windows.
 
 ### Added
 
-- 命令行工具随 Windows 版 Patina 一起安装。在「设置 → 服务」中开启「命令行接口」并保存后，可在新开的终端中查询和导出使用记录、暂停或恢复追踪。
+- 命令行工具随 Windows 版 Patina 一起安装。在「设置 → 服务」中开启「命令行接口」并保存，保持 Patina 在后台运行，即可在新开的终端中查询和导出使用记录、暂停或恢复追踪。
 - 在「Agent Skills」一行点击「复制给助手」，把提示词发给支持本机命令和 Agent Skills 的助手，让它安装或更新技能。
 - 可以让 AI 助手生成周报、月报和年度回顾，对比不同时期的用时变化。Refs [#77](https://github.com/Ceceliaee/patina/issues/77)
 - 让助手整理应用和网站分类时，可以在同一段对话中查看方案、提出修改，确认后由助手批量保存。Refs [#88](https://github.com/Ceceliaee/patina/issues/88#issuecomment-6959559388), [#89](https://github.com/Ceceliaee/patina/pull/89#issuecomment-7211269202)
 
 ### Fixed
 
+- 修复了 `csrss.exe` 等系统进程和 Windows 安装程序（`msiexec.exe`）出现在应用分类列表中的问题。已有的历史记录会保留。
 - 修复了切换窗口时，Patina 在后台读取应用名称和图标导致鼠标指针旁短暂出现蓝圈的问题。
 
 ## [2.1.6] - 2026-12-13
