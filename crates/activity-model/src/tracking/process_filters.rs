@@ -1,40 +1,67 @@
 use super::session_identity::WindowTrackingCandidate;
 
-pub fn should_track(exe_name: &str) -> bool {
-    let lower_name = exe_name.to_lowercase();
+// Sorted for binary search across live sampling, imported facts and classification.
+// Window titles and process-name heuristics need context and stay out of this list.
+const EXCLUDED_EXECUTABLE_STEMS: &[&str] = &[
+    "applicationframehost",
+    "consent",
+    "control",
+    "csrss",
+    "ctfmon",
+    "dllhost",
+    "dwm",
+    "fontdrvhost",
+    "gameinputsvc",
+    "hrupdate",
+    "lockapp",
+    "logonui",
+    "lsass",
+    "mmc",
+    "msiexec",
+    "openwith",
+    "pickerhost",
+    "regedit",
+    "runtimebroker",
+    "searchapp",
+    "searchhost",
+    "searchindexer",
+    "securityhealthsystray",
+    "services",
+    "shellexperiencehost",
+    "shellhost",
+    "sihost",
+    "smartscreen",
+    "smss",
+    "startmenuexperiencehost",
+    "svchost",
+    "system",
+    "taskhostw",
+    "taskmgr",
+    "textinputhost",
+    "un",
+    "un_a",
+    "unins",
+    "unins000",
+    "uninstall",
+    "userinit",
+    "usoclient",
+    "wininit",
+    "winlogon",
+    "wuauclt",
+];
 
-    if matches!(
-        lower_name.as_str(),
-        "un.exe"
-            | "taskmgr.exe"
-            | "regedit.exe"
-            | "mmc.exe"
-            | "control.exe"
-            | "searchhost.exe"
-            | "searchapp.exe"
-            | "searchindexer.exe"
-            | "shellhost.exe"
-            | "shellexperiencehost.exe"
-            | "startmenuexperiencehost.exe"
-            | "applicationframehost.exe"
-            | "textinputhost.exe"
-            | "runtimebroker.exe"
-            | "taskhostw.exe"
-            | "consent.exe"
-            | "lockapp.exe"
-            | "logonui.exe"
-            | "sihost.exe"
-            | "dwm.exe"
-            | "ctfmon.exe"
-            | "fontdrvhost.exe"
-            | "hrupdate.exe"
-            | "securityhealthsystray.exe"
-            | "smartscreen.exe"
-            | "winlogon.exe"
-            | "userinit.exe"
-            | "pickerhost.exe"
-            | "openwith.exe"
-    ) {
+pub(crate) fn is_excluded_executable(canonical_name: &str) -> bool {
+    let name = canonical_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default();
+    let stem = name.strip_suffix(".exe").unwrap_or(name);
+    stem.is_empty() || EXCLUDED_EXECUTABLE_STEMS.binary_search(&stem).is_ok()
+}
+
+pub fn should_track(exe_name: &str) -> bool {
+    let lower_name = crate::classification::canonical_exe(exe_name);
+    if is_excluded_executable(&lower_name) {
         return false;
     }
 
@@ -308,13 +335,48 @@ fn is_likely_system_process(lower_name: &str) -> bool {
                 || lower_name.contains("fontdrv")))
         || lower_name.ends_with("broker.exe")
         || lower_name.ends_with("systray.exe")
-        || matches!(lower_name, "svchost.exe" | "dllhost.exe")
 }
 
 #[cfg(test)]
 mod tests {
     use super::should_track;
+    use crate::activity_read_model::should_track_activity_fact;
+    use crate::classification::{is_classifiable_app, ClassificationSnapshot};
     use crate::tracking::{is_trackable_window, WindowTrackingCandidate};
+
+    #[test]
+    fn excluded_processes_stay_out_of_sampling_reports_and_classification() {
+        assert!(super::EXCLUDED_EXECUTABLE_STEMS.is_sorted());
+        let snapshot = ClassificationSnapshot::default();
+        for stem in super::EXCLUDED_EXECUTABLE_STEMS {
+            for name in [
+                stem.to_string(),
+                format!("  \"{}.EXE\" ", stem.to_uppercase()),
+                format!(r"C:\Windows\System32\{stem}.exe"),
+            ] {
+                assert!(!should_track(&name), "{name}");
+                assert!(!should_track_activity_fact(&name, "App", ""), "{name}");
+                assert!(!is_classifiable_app(&name), "{name}");
+                assert!(snapshot.tracked_app_owner(&name).is_none(), "{name}");
+            }
+        }
+        for name in [
+            "csrss-helper.exe",
+            r"C:\Apps\csrss.exe\editor.exe",
+            "msiexec-tools.exe",
+            "explorer.exe",
+            "WindowsTerminal.exe",
+            "conhost.exe",
+            "chromium.exe",
+            "obsidian-1.15.1.exe",
+            "hipslog.exe",
+        ] {
+            assert!(should_track(name), "{name}");
+            assert!(should_track_activity_fact(name, "App", ""), "{name}");
+            assert!(is_classifiable_app(name), "{name}");
+            assert!(snapshot.tracked_app_owner(name).is_some(), "{name}");
+        }
+    }
 
     #[test]
     fn foreground_identity_distinguishes_windows_sharing_an_executable() {

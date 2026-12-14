@@ -1,4 +1,5 @@
 use crate::data::sqlite_error::SqliteOperationError;
+use crate::domain::classification::is_classifiable_app;
 use serde::Deserialize;
 use sqlx::{Row, Sqlite, Transaction};
 use std::collections::HashMap;
@@ -31,7 +32,7 @@ pub async fn apply_change(
     let member = key
         .strip_prefix(APP_LINK_PREFIX)
         .ok_or_else(|| invalid("invalid member key"))?;
-    if !valid_identity(member) {
+    if !valid_identity(member) || !is_classifiable_app(member) {
         return Err(invalid("invalid member identity"));
     }
     let change: LinkChange =
@@ -40,7 +41,7 @@ pub async fn apply_change(
     if change
         .parent
         .as_deref()
-        .is_some_and(|parent| !valid_identity(parent))
+        .is_some_and(|parent| !valid_identity(parent) || !is_classifiable_app(parent))
     {
         return Err(invalid("invalid parent identity"));
     }
@@ -49,6 +50,8 @@ pub async fn apply_change(
         .fetch_optional(&mut **tx)
         .await
         .map_err(|e| SqliteOperationError::from_sqlx("read application association", e))?;
+    // The editor treats a legacy link to an excluded parent as unlinked.
+    let current = current.filter(|parent| is_classifiable_app(parent));
     if current != change.previous && current != change.parent {
         return Err(SqliteOperationError::conflict(
             "save application association",
@@ -85,7 +88,11 @@ pub async fn validate_in_tx(tx: &mut Transaction<'_, Sqlite>) -> Result<(), Stri
         if !valid_identity(member)
             || !valid_identity(parent)
             || member == parent
-            || links.contains_key(parent)
+            || (is_classifiable_app(member)
+                && is_classifiable_app(parent)
+                && links
+                    .get(parent)
+                    .is_some_and(|next| is_classifiable_app(next)))
         {
             return Err("invalid application associations: self-reference, nested association or invalid identity".into());
         }
@@ -110,6 +117,39 @@ mod tests {
             key: format!("{APP_LINK_PREFIX}{member}"),
             value: Some(serde_json::json!({"parent":parent,"previous":previous}).to_string()),
         }
+    }
+
+    #[tokio::test]
+    async fn excluded_endpoints_cannot_be_linked_and_legacy_links_do_not_block_edits() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+             INSERT INTO settings(key,value) VALUES
+             ('__app_link::editor.exe','csrss.exe'),('__app_link::msiexec.exe','reader.exe');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (member, parent) in [("helper.exe", "csrss.exe"), ("msiexec.exe", "editor.exe")] {
+            assert!(commit_classification_setting_mutations(
+                &pool,
+                &[change(member, Some(parent), None)]
+            )
+            .await
+            .is_err());
+        }
+        let save = |link| async {
+            commit_classification_setting_mutations(&pool, &[link])
+                .await
+                .unwrap();
+        };
+        save(change("helper.exe", Some("editor.exe"), None)).await;
+        save(change("helper.exe", None, Some("editor.exe"))).await;
+        save(change("editor.exe", Some("reader.exe"), None)).await;
     }
 
     #[tokio::test]

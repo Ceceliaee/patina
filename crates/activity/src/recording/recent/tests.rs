@@ -49,6 +49,7 @@ async fn rolling_hour_uses_timeline_colors_and_merge_gap_but_ranks_actual_time()
         ("notes.exe", 160, Some(180)),
         ("editor.exe", 300, Some(330)),
         ("notes.exe", 1800, Some(1860)),
+        ("csrss.exe", 1860, Some(1920)),
         ("editor.exe", 3600, None),
     ] {
         sqlx::query(

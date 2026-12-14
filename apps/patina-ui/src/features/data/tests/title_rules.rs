@@ -614,7 +614,7 @@ fn clearing_a_blocked_title_and_disabling_capture_removes_its_apps_rules(cx: &mu
         ("reader.exe", "Reader", "Welcome", true),
         ("writer.exe", "Writer", "Settings", true),
         ("writer.exe", "Writer", "Drafts", false),
-        ("writer.exe", "Writer", "Archive", false),
+        ("csrss.exe", "System", "Archive", true),
     ]
     .map(|(app, name, title, has_records)| BlockedTitle {
         app: app.into(),
@@ -751,7 +751,7 @@ fn clearing_a_blocked_title_and_disabling_capture_removes_its_apps_rules(cx: &mu
             assert!(win.try_find("title-rules-close").is_some());
             for (index, row) in remaining.iter().enumerate() {
                 assert_blocked_row(win, index, &row.name, &row.title);
-                assert_actions(win, index, row.has_records, true);
+                assert_actions(win, index, row.has_records, row.app != "csrss.exe");
             }
             assert!(
                 win.try_find(("blocked-title-row", remaining.len()))

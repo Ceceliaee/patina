@@ -13,8 +13,10 @@ async fn external_exports_select_fields_filter_private_history_and_never_replace
     let storage = Storage::new(&profile, &file, db.clone());
     for statement in [
         "INSERT INTO settings(key,value) VALUES('__app_override::hidden.exe','{\"track\":false}')",
+        "INSERT INTO settings(key,value) VALUES('__app_link::csrss.exe','editor.exe'),('__app_link::editor.exe','msiexec.exe')",
+        "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration) VALUES('System','CSRSS.exe',100,150,50),('Installer','msiexec',150,200,50)",
         "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration) VALUES('Visible','editor.exe','Blocked',100,200,100),('Hidden','hidden.exe','Private',200,300,100),('Outside','other.exe','Later',400,500,100)",
-        "INSERT INTO blocked_window_titles(app,title) VALUES('editor.exe','Blocked')",
+        "INSERT INTO blocked_window_titles(app,title) VALUES('msiexec.exe','Blocked')",
         "INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web) VALUES('test',300,400,400,0)",
     ]{
         sqlx::query(sqlx::AssertSqlSafe(statement.to_owned())).execute(&db).await.unwrap();

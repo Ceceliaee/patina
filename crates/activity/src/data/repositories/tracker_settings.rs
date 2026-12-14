@@ -97,8 +97,9 @@ pub(crate) async fn app_title_policy(
             super::classification_settings::load_classification_snapshot(&mut *tx).await?;
         let owner = mapping.app_owner(exe_name);
         let titles: Vec<String> =
-            sqlx::query_scalar("SELECT title FROM blocked_window_titles WHERE app=?")
+            sqlx::query_scalar("SELECT title FROM blocked_window_titles WHERE app IN (?, ?)")
                 .bind(owner)
+                .bind(mapping.legacy_title_parent(exe_name))
                 .fetch_all(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;

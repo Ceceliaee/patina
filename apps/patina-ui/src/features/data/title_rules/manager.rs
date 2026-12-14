@@ -68,7 +68,7 @@ impl DataPage {
                     "data.clearTitleAndDisableAppCapture",
                     quietpro::Icon::CaptionsOff,
                     TitleRuleEdit::ClearHistoryAndDisableAppTitles,
-                    true,
+                    patina_activity_model::classification::is_classifiable_app(&row.app),
                 ),
             ] {
                 let purge = row.clone();

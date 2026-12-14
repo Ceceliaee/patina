@@ -35,7 +35,7 @@ pub struct ActivityAggregateRangeDto {
 }
 
 const HOURLY_SCHEMA_VERSION: i64 = 1;
-const HOURLY_ALGORITHM_VERSION: i64 = 4;
+const HOURLY_ALGORITHM_VERSION: i64 = 5;
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY as ANONYMOUS_APP_KEY;
 const HOURLY_FINGERPRINT: &str = "epoch-hour-v1";
 const BACKFILL_BATCH_MS: i64 = 7 * 24 * HOUR_MS;
@@ -1249,7 +1249,8 @@ mod tests {
         sqlx::query(
             "INSERT INTO sessions(app_name, exe_name, window_title, start_time, end_time, duration)
              VALUES ('Alma', 'alma-0.0.750-win-x64.exe', 'Alma 安装', 0, 1800000, 1800000),
-                    ('Alma', 'alma.exe', 'Alma', 1800000, 3600000, 1800000)",
+                    ('Alma', 'alma.exe', 'Alma', 1800000, 3600000, 1800000),
+                    ('System', 'ctfmon.exe', '', 0, 1000, 1000)",
         )
         .execute(&pool)
         .await

@@ -598,6 +598,9 @@ async fn import_categories(
     let mut by_key =
         std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
     for entry in candidates {
+        if !crate::domain::classification::is_classifiable_app(&entry.exe_name) {
+            continue;
+        }
         let owner = catalog.app_owner(&entry.exe_name);
         if owner.is_empty() {
             continue;

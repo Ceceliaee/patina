@@ -8,6 +8,7 @@ mod session_identity;
 mod sustained_identity;
 
 pub use contracts::*;
+pub(crate) use process_filters::is_excluded_executable;
 #[allow(unused_imports)]
 pub use process_filters::should_track;
 pub use session_identity::*;

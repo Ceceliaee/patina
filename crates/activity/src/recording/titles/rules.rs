@@ -85,7 +85,11 @@ async fn visit_matching(
         .into_iter()
         .filter_map(|exe| {
             let owner = mapping.app_owner(&exe);
-            keys.contains_key(&owner).then_some((exe, owner))
+            let matching: Vec<_> = mapping
+                .title_rule_owners(&exe, &owner)
+                .filter_map(|key| keys.get_key_value(key))
+                .collect();
+            (!matching.is_empty()).then_some((exe, matching))
         })
         .collect();
     if owners.is_empty() {
@@ -129,7 +133,7 @@ async fn visit_matching(
     let mut names = BTreeMap::new();
     let no_aliases = AliasMap::new();
     while let Some(fact) = facts.try_next().await.map_err(|e| e.to_string())? {
-        let Some(owner) = owners.get(&fact.exe) else {
+        let Some(matching) = owners.get(&fact.exe) else {
             continue;
         };
         let native = fact.kind != 2;
@@ -145,15 +149,17 @@ async fn visit_matching(
                 )
             });
         if let Some(title) = names.visible(&fact.raw) {
-            if native
-                && fact.name.is_empty()
-                && pending_names.contains(&fact.session_id)
-                && matches(&keys[owner], title, true).next().is_some()
-            {
-                return Err("a matching session is still resolving its application name".into());
-            }
-            for key in matches(&keys[owner], title, native && aliases.is_none()) {
-                visit(owner, key, &fact);
+            for &(owner, rules) in matching {
+                if native
+                    && fact.name.is_empty()
+                    && pending_names.contains(&fact.session_id)
+                    && matches(rules, title, true).next().is_some()
+                {
+                    return Err("a matching session is still resolving its application name".into());
+                }
+                for key in matches(rules, title, native && aliases.is_none()) {
+                    visit(owner, key, &fact);
+                }
             }
         }
     }
@@ -343,6 +349,53 @@ mod tests {
     use super::*;
     use crate::data::tracking_runtime::TrackingRuntimeDataStore;
     use crate::engine::tracking::ports::TrackingDataStore;
+
+    #[tokio::test]
+    async fn detached_system_parent_preserves_blocking_and_title_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::open_database(&dir.path().join("titles.db"))
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO settings(key,value) VALUES('__app_link::editor.exe','csrss.exe');
+             INSERT INTO blocked_window_titles(app,title)
+               VALUES ('csrss.exe','Private'),('editor.exe','Personal');
+             INSERT INTO sessions(id,app_name,exe_name,window_title,start_time,end_time,duration)
+               VALUES (1,'Editor','Editor.exe','Private',100000,190000,90000);
+             INSERT INTO session_title_samples(session_id,start_time,end_time,title)
+               VALUES (1,100000,130000,'Private'),(1,130000,160000,'Personal'),(1,160000,190000,'Public');",
+        ).execute(&pool).await.unwrap();
+        let policy =
+            crate::data::repositories::tracker_settings::app_title_policy(&pool, "Editor.exe")
+                .await
+                .unwrap();
+        assert_eq!(
+            policy.blocked.unwrap().titles,
+            ["Private".into(), "Personal".into()].into()
+        );
+        let q = ActivityQueries::new(pool.clone()).with_title_aliases(|| Ok(AliasMap::new()));
+        let report = q.title_usage(None, Locale::EnUs, None).await.unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].app, "editor.exe");
+        assert_eq!(report.rows[0].title, "Public");
+        assert!(q
+            .title_intervals(None, "editor.exe", "Private", Locale::EnUs, None)
+            .await
+            .unwrap()
+            .is_empty());
+        let rules = q.blocked_titles(Locale::EnUs).await.unwrap();
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().all(|rule| rule.has_records));
+        q.edit_title_rule("csrss.exe", "Private", TitleRuleEdit::ClearHistory)
+            .await
+            .unwrap();
+        let titles: Vec<String> =
+            sqlx::query_scalar("SELECT title FROM session_title_samples ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(titles, ["", "Personal", "Public"]);
+    }
 
     #[tokio::test]
     async fn clean_history_waits_only_for_matching_sessions_with_pending_names() {

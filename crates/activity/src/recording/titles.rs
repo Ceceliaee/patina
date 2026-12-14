@@ -246,8 +246,9 @@ async fn isolated_native_intervals(
     });
     let no_aliases = BTreeMap::new();
     if rows.iter().any(|r| {
-        r.origin == "import_exact"
-            && names(&snapshot, r, &no_aliases).visible(&r.window_title) == Some(title)
+        snapshot.legacy_title_parent(&r.exe_name).is_some()
+            || (r.origin == "import_exact"
+                && names(&snapshot, r, &no_aliases).visible(&r.window_title) == Some(title))
     }) {
         return Ok(None);
     }
@@ -414,8 +415,11 @@ async fn visit_runs(
                     BTreeMap::<String, Vec<(i64, i64)>>::new(),
                 )
             });
+            let rules_for_source = snapshot
+                .title_rule_owners(&row.exe_name, &app.key)
+                .filter_map(|key| blocked.get(key));
             visit_titles(row, &samples, aliases, start, end, |a, b, title| {
-                if !blocked.get(&app.key).is_some_and(|keys| {
+                if !rules_for_source.clone().any(|keys| {
                     rules::matches(keys, title, missing_aliases && row.origin == "native")
                         .next()
                         .is_some()

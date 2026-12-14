@@ -1,4 +1,6 @@
+use crate::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
 use crate::localization::{self, Locale};
+use crate::tracking::is_excluded_executable;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -8,41 +10,6 @@ pub const CATEGORY_LABEL_OVERRIDE_KEY_PREFIX: &str = "__category_label_override:
 pub const CATEGORY_COLOR_OVERRIDE_KEY_PREFIX: &str = "__category_color_override::";
 pub const CATEGORY_DEFINITION_KEY_PREFIX: &str = "__custom_category::";
 pub const DELETED_CATEGORY_KEY_PREFIX: &str = "__deleted_category::";
-
-const SYSTEM_EXECUTABLES: &[&str] = &[
-    "taskmgr.exe",
-    "regedit.exe",
-    "mmc.exe",
-    "control.exe",
-    "system",
-    "searchhost.exe",
-    "smss.exe",
-    "wininit.exe",
-    "services.exe",
-    "lsass.exe",
-    "svchost.exe",
-    "shellhost.exe",
-    "sihost.exe",
-    "shellexperiencehost.exe",
-    "consent.exe",
-    "pickerhost.exe",
-    "openwith.exe",
-    "startmenuexperiencehost.exe",
-    "applicationframehost.exe",
-    "textinputhost.exe",
-    "runtimebroker.exe",
-    "taskhostw.exe",
-    "lockapp.exe",
-    "logonui.exe",
-    "dwm.exe",
-    "csrss.exe",
-    "gameinputsvc.exe",
-    "fontdrvhost.exe",
-    "wuauclt.exe",
-    "usoclient.exe",
-    "uninstall.exe",
-    "unins000.exe",
-];
 
 const SEEDED_CATEGORIES: &[&str] = &[
     "office",
@@ -113,6 +80,7 @@ pub struct ResolvedCategory {
 #[derive(Clone, Debug, Default)]
 pub struct ClassificationSnapshot {
     app_link_owners: HashMap<String, String>,
+    legacy_title_parents: HashMap<String, String>,
     app_overrides: HashMap<String, ClassificationOverride>,
     web_overrides: HashMap<String, ClassificationOverride>,
     web_sites: crate::web_links::WebLinkRules,
@@ -136,6 +104,13 @@ impl ClassificationSnapshot {
                 continue;
             }
             if let Some(member) = key.strip_prefix("__app_link::") {
+                if !is_classifiable_app(member) || !is_classifiable_app(&value) {
+                    // Detaching a system process must not reveal previously blocked titles.
+                    snapshot
+                        .legacy_title_parents
+                        .insert(member.to_owned(), value);
+                    continue;
+                }
                 // A chosen parent can itself be a helper with a different inferred owner.
                 snapshot
                     .app_link_owners
@@ -239,7 +214,9 @@ impl ClassificationSnapshot {
     }
 
     pub fn resolve_session_category(&self, exe_name: &str) -> ResolvedCategory {
-        self.resolve_tracked_session_category(exe_name)
+        // Full exports retain the category of historical records even when hidden from reports.
+        self.enabled_app_owner(canonical_exe(exe_name))
+            .map(|owner| self.category_for_owner(&owner))
             .unwrap_or_else(|| self.resolve_category("other".to_string()))
     }
 
@@ -255,7 +232,7 @@ impl ClassificationSnapshot {
             .and_then(|value| value.category.as_deref())
             .map(|id| self.stored_app_category(id).to_owned())
             .unwrap_or_else(|| {
-                if SYSTEM_EXECUTABLES.contains(&owner) {
+                if is_excluded_executable(owner) {
                     "system".to_string()
                 } else {
                     "other".to_string()
@@ -377,8 +354,40 @@ impl ClassificationSnapshot {
         self.owner_from_names(observed, inferred)
     }
 
+    pub fn legacy_title_parent(&self, exe: &str) -> Option<&str> {
+        if self.legacy_title_parents.is_empty() {
+            return None;
+        }
+        let observed = canonical_exe(exe);
+        if let Some(parent) = self.legacy_title_parents.get(&observed) {
+            return Some(parent);
+        }
+        if self.app_link_owners.contains_key(&observed)
+            || self.app_overrides.contains_key(&observed)
+        {
+            return None;
+        }
+        let inferred = crate::tracking::resolve_app_override_executable(&observed)?;
+        Self::inferred_link(&self.legacy_title_parents, &inferred).map(String::as_str)
+    }
+
+    pub fn title_rule_owners<'a>(
+        &'a self,
+        exe: &str,
+        owner: &'a str,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        std::iter::once(owner).chain(self.legacy_title_parent(exe))
+    }
+
     pub fn tracked_app_owner(&self, exe: &str) -> Option<String> {
         let observed = canonical_exe(exe);
+        if is_excluded_executable(&observed) {
+            return None;
+        }
+        self.enabled_app_owner(observed)
+    }
+
+    fn enabled_app_owner(&self, observed: String) -> Option<String> {
         let inferred = crate::tracking::resolve_app_override_executable(&observed)?;
         let disabled = |key: &str| {
             self.app_overrides
@@ -395,21 +404,21 @@ impl ClassificationSnapshot {
         if let Some(owner) = self.app_link_owners.get(&observed) {
             return owner.clone();
         }
-        if self.app_overrides.contains_key(&observed)
-            || SYSTEM_EXECUTABLES.contains(&observed.as_str())
-        {
+        if self.app_overrides.contains_key(&observed) || is_excluded_executable(&observed) {
             return observed;
         }
-        self.app_link_owners
-            .get(&inferred)
-            .or_else(|| {
-                inferred
-                    .strip_suffix(".exe")
-                    .filter(|stem| !stem.contains('.'))
-                    .and_then(|stem| self.app_link_owners.get(stem))
-            })
+        Self::inferred_link(&self.app_link_owners, &inferred)
             .cloned()
             .unwrap_or(inferred)
+    }
+
+    fn inferred_link<'a>(links: &'a HashMap<String, String>, inferred: &str) -> Option<&'a String> {
+        links.get(inferred).or_else(|| {
+            inferred
+                .strip_suffix(".exe")
+                .filter(|stem| !stem.contains('.'))
+                .and_then(|stem| links.get(stem))
+        })
     }
 
     pub fn app_appearance(&self, owner: &str) -> (Option<&str>, Option<&str>) {
@@ -462,6 +471,12 @@ impl ClassificationSnapshot {
 
 pub fn canonical_exe(value: &str) -> String {
     value.trim().trim_matches('"').trim().to_ascii_lowercase()
+}
+
+// User-disabled apps stay editable so that tracking can be turned back on.
+pub fn is_classifiable_app(exe: &str) -> bool {
+    let name = canonical_exe(exe);
+    name != ANONYMOUS_ACTIVITY_KEY && !is_excluded_executable(&name)
 }
 
 pub fn normalize_category_id(category: &str) -> &str {
@@ -763,6 +778,28 @@ mod tests {
         ] {
             assert_eq!(classification.app_owner(name), owner);
             assert_eq!(classification.resolve_session_category(name).id, category);
+        }
+    }
+
+    #[test]
+    fn detached_links_preserve_title_rules_for_aliases_but_respect_explicit_owners() {
+        let classification = snapshot(&[
+            ("__app_link::steam.exe", "csrss.exe"),
+            ("__app_link::editor", "msiexec.exe"),
+            ("__app_link::steam_tray.exe", "games.exe"),
+            ("__app_override::steam_widget.exe", r#"{"category":"game"}"#),
+        ]);
+        for (exe, owner, legacy) in [
+            ("SteamWebHelper.EXE", "steam.exe", Some("csrss.exe")),
+            ("editor.exe", "editor.exe", Some("msiexec.exe")),
+            ("steam_tray.exe", "games.exe", None),
+            ("steam_widget.exe", "steam_widget.exe", None),
+        ] {
+            assert_eq!(
+                classification.tracked_app_owner(exe).as_deref(),
+                Some(owner)
+            );
+            assert_eq!(classification.legacy_title_parent(exe), legacy);
         }
     }
 

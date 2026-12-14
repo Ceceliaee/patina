@@ -2,6 +2,7 @@ use crate::data::repositories::classification_settings::{
     apply_classification_setting_mutations_in_tx, load_classification_snapshot,
     ClassificationSettingMutation,
 };
+use crate::domain::classification::is_classifiable_app;
 use patina_activity_model::views::website_rules;
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
@@ -88,7 +89,7 @@ pub(super) async fn load_in_tx(
     .map_err(|e| e.to_string())?
     .into_iter()
     .collect();
-    let app_links: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
+    let mut app_links: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,13),value FROM settings WHERE key GLOB '__app_link::*'",
     )
     .fetch_all(&mut **tx)
@@ -99,9 +100,6 @@ pub(super) async fn load_in_tx(
     let mut names_by_exe = BTreeMap::<String, String>::new();
     for (exe, name) in identities {
         let exe = crate::domain::classification::canonical_exe(&exe);
-        if exe.is_empty() || exe == "activity:anonymous" {
-            continue;
-        }
         let fallback = names_by_exe.entry(exe).or_default();
         if name > *fallback {
             *fallback = name;
@@ -110,6 +108,11 @@ pub(super) async fn load_in_tx(
     for identity in app_links.keys().chain(app_links.values()) {
         names_by_exe.entry(identity.clone()).or_default();
     }
+    // Keep the normal endpoint of a legacy link as a standalone app.
+    names_by_exe.retain(|exe, _| is_classifiable_app(exe));
+    app_links.retain(|member, parent| {
+        names_by_exe.contains_key(member) && names_by_exe.contains_key(parent)
+    });
     let mut apps = Vec::with_capacity(names_by_exe.len());
     for (exe, fallback) in names_by_exe {
         let original = overrides.get(&exe).cloned();
@@ -208,8 +211,7 @@ pub(super) async fn save_in_tx(
     }
     for app in apps {
         let rename = (app.original_name.as_deref() != Some(&app.name)).then(|| app.name.trim());
-        if app.exe.is_empty()
-            || app.exe == "activity:anonymous"
+        if !is_classifiable_app(&app.exe)
             || rename.is_some_and(|name| name.encode_utf16().count() > 80)
             || !labels.contains_key(&app.category)
         {

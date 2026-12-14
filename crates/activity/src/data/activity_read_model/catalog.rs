@@ -15,7 +15,7 @@ const CATALOG_PAGE_SQL: &str = "SELECT raw_exe_name, display_app_name app_name, 
          ORDER BY last_seen_ms DESC, raw_exe_name ASC LIMIT ?";
 
 const CATALOG_SCHEMA_VERSION: i64 = 1;
-const CATALOG_ALGORITHM_VERSION: i64 = 2;
+const CATALOG_ALGORITHM_VERSION: i64 = 3;
 const CATALOG_FINGERPRINT: &str = "executable-v1";
 const DIRTY_KEY_BATCH_SIZE: i64 = 64;
 
@@ -829,7 +829,8 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO sessions(app_name, exe_name, window_title, start_time, end_time, duration)
-             VALUES ('Setup Host', 'product-0.0.750-win-x64.exe', 'Alma 安装', 200, 210, 10)",
+             VALUES ('Setup Host', 'product-0.0.750-win-x64.exe', 'Alma 安装', 200, 210, 10),
+                    ('Alma', 'DllHost.exe', '', 210, 220, 10)",
         )
         .execute(&pool)
         .await

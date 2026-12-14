@@ -202,7 +202,7 @@ pub(super) async fn edit_app_in_tx(
     exe: String,
     edit: AppEdit,
 ) -> Result<(), String> {
-    if exe.is_empty() || exe == ANONYMOUS_ACTIVITY_KEY {
+    if !crate::domain::classification::is_classifiable_app(&exe) {
         return Err("application or category is unavailable".into());
     }
     let exe = if matches!(edit, AppEdit::CaptureTitles(_)) {

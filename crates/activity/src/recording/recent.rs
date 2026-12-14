@@ -43,6 +43,11 @@ pub(crate) async fn load(
     let mut first = None;
     let mut last = day_start;
     for row in &rows.sessions {
+        if row.exe_name != ANONYMOUS_ACTIVITY_KEY
+            && !patina_activity_model::classification::is_classifiable_app(&row.exe_name)
+        {
+            continue;
+        }
         let start = row.start_time.max(last);
         let end = row
             .end_time

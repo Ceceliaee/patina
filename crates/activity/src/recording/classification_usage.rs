@@ -1,7 +1,7 @@
 use crate::data::activity_read_model::load_range_in_tx;
 use crate::domain::{
     activity_read_model::{floor_to_hour, ANONYMOUS_ACTIVITY_KEY, HOUR_MS},
-    classification::canonical_exe,
+    classification::{canonical_exe, is_classifiable_app},
 };
 use crate::platform::clock::local_day_range_at;
 use futures_util::TryStreamExt;
@@ -37,7 +37,7 @@ pub(super) async fn load(
     let mut to = i64::MIN;
     for (exe, first, latest, end) in spans {
         let key = canonical_exe(&exe);
-        if key.is_empty() || key == ANONYMOUS_ACTIVITY_KEY {
+        if !is_classifiable_app(&key) {
             continue;
         }
         let app = usage.entry(key).or_default();

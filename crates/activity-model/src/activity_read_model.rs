@@ -96,47 +96,6 @@ const LIFECYCLE_BUILD_TOKENS: &[&str] = &[
     "beta", "alpha", "nightly", "stable", "desktop", "app",
 ];
 
-const NON_TRACKABLE_EXES: &[&str] = &[
-    "",
-    "msiexec",
-    "uninstall",
-    "unins000",
-    "unins",
-    "un_a",
-    "hrupdate",
-    "control",
-    "consent",
-    "csrss",
-    "dwm",
-    "fontdrvhost",
-    "gameinputsvc",
-    "logonui",
-    "lsass",
-    "mmc",
-    "regedit",
-    "runtimebroker",
-    "services",
-    "sihost",
-    "smss",
-    "system",
-    "svchost",
-    "usoclient",
-    "wininit",
-    "winlogon",
-    "wuauclt",
-    "applicationframehost",
-    "lockapp",
-    "openwith",
-    "pickerhost",
-    "searchhost",
-    "shellhost",
-    "shellexperiencehost",
-    "startmenuexperiencehost",
-    "taskhostw",
-    "taskmgr",
-    "textinputhost",
-];
-
 fn executable_stem(normalized_exe: &str) -> &str {
     normalized_exe
         .strip_suffix(".exe")
@@ -253,10 +212,10 @@ pub fn activity_fact_requires_metadata_check(exe_name: &str) -> bool {
 
 pub fn should_track_activity_fact(exe_name: &str, app_name: &str, window_title: &str) -> bool {
     let normalized = canonical_exe(exe_name);
-    let stem = executable_stem(&normalized);
-    if normalized.ends_with(".tmp") || NON_TRACKABLE_EXES.contains(&stem) {
+    if normalized.ends_with(".tmp") || crate::tracking::is_excluded_executable(&normalized) {
         return false;
     }
+    let stem = executable_stem(&normalized);
     if !is_standalone_uninstaller(stem) {
         if LIFECYCLE_MARKERS.contains(&stem) {
             return false;

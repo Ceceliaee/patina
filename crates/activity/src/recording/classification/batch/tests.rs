@@ -7,6 +7,74 @@ fn plan(rows: &BTreeMap<String, Object>) -> Plan {
 }
 
 #[tokio::test]
+async fn system_processes_stay_out_of_desktop_and_cli_rules_without_deleting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::open_database(&dir.path().join("patina.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+           VALUES ('System','CSRSS.EXE',100,200,100),('Editor','editor.exe',200,300,100);
+           INSERT INTO import_batches(id,imported_at,source_name,source_kind,
+               source_fingerprint,exact_session_count,hour_bucket_count)
+           VALUES ('batch',1,'fixture','csv','batch',1,1);
+           INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,
+               window_title,start_time,end_time,duration)
+           VALUES ('batch','installer','Installer','Msiexec.exe','',300,400,100);
+           INSERT INTO import_time_buckets(batch_id,fingerprint,app_name,exe_name,bucket_start_time,duration)
+           VALUES ('batch','host','Host','dllhost',0,100);
+           INSERT INTO settings(key,value) VALUES
+               ('__app_override::svchost.exe','{"category":"office","track":true}'),
+               ('__app_override::private.exe','{"track":false}'),
+               ('__app_link::editor.exe','csrss.exe'),
+               ('__app_link::ctfmon.exe','reader.exe');"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let service = Classification::new(pool.clone());
+    let rules = service.load_classification_rules().await.unwrap();
+    assert!(rules.app_links.is_empty());
+    assert_eq!(
+        rules
+            .apps
+            .iter()
+            .map(|app| app.exe.as_str())
+            .collect::<Vec<_>>(),
+        ["editor.exe", "private.exe", "reader.exe"]
+    );
+    assert!(!rules.apps[1].track);
+    let usage = crate::ActivityQueries::new(pool.clone())
+        .classification_app_usage(None)
+        .await
+        .unwrap();
+    assert_eq!(
+        usage.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["editor.exe"]
+    );
+    let rows = objects(&rules);
+    assert_eq!(
+        rows.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["app:editor.exe", "app:reader.exe"]
+    );
+    let preview = service.batch("test", plan(&rows), None).await.unwrap();
+    service
+        .batch("test", plan(&rows), Some(&preview.preview))
+        .await
+        .unwrap();
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM import_exact_sessions),
+                (SELECT count(*) FROM import_time_buckets),
+                (SELECT count(*) FROM settings WHERE key IN
+                    ('__app_override::svchost.exe','__app_link::editor.exe','__app_link::ctfmon.exe'))",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (2, 1, 1, 3));
+}
+
+#[tokio::test]
 async fn partial_conflicts_retry_and_rollback() {
     let dir = tempfile::tempdir().unwrap();
     let pool = crate::open_database(&dir.path().join("patina.db"))

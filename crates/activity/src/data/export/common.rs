@@ -340,8 +340,12 @@ pub(super) async fn load_sessions(
                 return false;
             };
             if session.window_title.as_deref().is_some_and(|raw| {
-                crate::domain::window_titles::title_prefixes(raw)
-                    .any(|t| blocked.contains(&(owner.clone(), t.to_owned())))
+                classification
+                    .title_rule_owners(&session.exe_name, &owner)
+                    .any(|app| {
+                        crate::domain::window_titles::title_prefixes(raw)
+                            .any(|t| blocked.contains(&(app.to_owned(), t.to_owned())))
+                    })
             }) {
                 session.window_title = None;
             }
