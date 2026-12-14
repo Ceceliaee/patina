@@ -28,14 +28,15 @@ App note en: TBD.
 
 ## [2.2.0] - 2026-12-14
 
-Release: 现在可以在终端查询使用记录，也可以让 AI 助手生成用时周报、整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
-App note: 现在可以在终端查询使用记录，也可以让 AI 助手生成用时周报、整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
-App note en: You can now check your activity in the terminal or ask an AI assistant to write a weekly usage report and organize apps and websites into categories. Fixed a blue spinning circle that could briefly appear next to the pointer when switching windows.
+Release: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
+App note: 现在可以在终端查询使用记录，也可以让 AI 助手按周、月或年回顾用时，整理应用和网站分类。修复了切换窗口时鼠标指针旁偶尔闪现蓝圈的问题。
+App note en: You can now check your activity in the terminal or ask an AI assistant to review your usage by week, month, or year and organize apps and websites into categories. Fixed a blue spinning circle that could briefly appear next to the pointer when switching windows.
 
 ### Added
 
 - 命令行工具随 Windows 版 Patina 一起安装。在「设置 → 服务」中开启「命令行接口」并保存后，可在新开的终端中查询和导出使用记录、暂停或恢复追踪。
-- 在「Agent Skills」一行点击「复制给助手」，把提示词发给支持本机命令和 Agent Skills 的助手，让它安装或更新技能。之后可以让助手生成周报，比较最近两周的用时变化。
+- 在「Agent Skills」一行点击「复制给助手」，把提示词发给支持本机命令和 Agent Skills 的助手，让它安装或更新技能。
+- 可以让 AI 助手生成周报、月报和年度回顾，对比不同时期的用时变化。Refs [#77](https://github.com/Ceceliaee/patina/issues/77)
 - 让助手整理应用和网站分类时，可以在同一段对话中查看方案、提出修改，确认后由助手批量保存。Refs [#88](https://github.com/Ceceliaee/patina/issues/88#issuecomment-6959559388), [#89](https://github.com/Ceceliaee/patina/pull/89#issuecomment-7211269202)
 
 ### Fixed
