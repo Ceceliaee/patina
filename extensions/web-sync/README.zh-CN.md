@@ -37,11 +37,11 @@ Patina 的本地网页活动同步扩展。
 
 ### 手动安装
 
-原扩展仓库保留 [v0.2.1 发布页](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v0.2.1)。请按浏览器下载对应附件，安装前可核对[已记录的 SHA-256](docs/store-releases/0.2.1.md)。
+请按浏览器下载 [Patina Web Sync 0.2.2](https://github.com/Ceceliaee/patina/releases/tag/web-sync-v0.2.2) 的对应附件，安装前对照 [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/SHA256SUMS) 核对文件。[原扩展仓库](https://github.com/Ceceliaee/patina-web-sync/releases)保留历史版本。
 
-- **Chrome** — 解压 [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip)。zip 根目录直接包含 `manifest.json`。打开 `chrome://extensions`，开启「开发者模式」，选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。加载后请保留此目录。
-- **Edge** — 解压同一份 [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip)。打开 `edge://extensions`，开启「开发人员模式」，选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。加载后请保留此目录。
-- **Firefox 142 及以上版本** — 下载[已签名的 Firefox XPI](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-firefox-extension-v0.2.1.xpi)。打开 `about:addons`，在齿轮菜单选择「从文件安装附加组件」，选中 XPI 并查看数据权限。发布附件沿用 AMO 同版本公开 listed XPI。正式 GitHub Release XPI 不在本地重新签名。
+- **Chrome** — 解压 [Chromium zip](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip)。zip 根目录直接包含 `manifest.json`。打开 `chrome://extensions`，开启「开发者模式」，选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。加载后请保留此目录。
+- **Edge** — 解压同一份 [Chromium zip](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip)。打开 `edge://extensions`，开启「开发人员模式」，选择「加载已解压的扩展程序」，选中包含 `manifest.json` 的目录。加载后请保留此目录。
+- **Firefox 142 及以上版本** — 下载[已签名的 Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-firefox-extension-v0.2.2.xpi)。打开 `about:addons`，在齿轮菜单选择「从文件安装附加组件」，选中 XPI 并查看数据权限。发布附件沿用 AMO 同版本公开 listed XPI。正式 GitHub Release XPI 不在本地重新签名。
 
 ## 连接 Patina
 
@@ -49,7 +49,7 @@ Patina 的本地网页活动同步扩展。
 
 在 Firefox 中未同意提供可选技术信息时，从其他浏览器切回已打开的网页，首次上报可能早于 Patina 识别前台窗口。0.2.1 要等下一次页面事件或周期上报，短暂访问可能漏记。保持 Firefox 在前台，稍等片刻后打开扩展弹窗，选择「同步当前页」。计时从匹配成功的上报开始，之前的时间不会补记。
 
-**使用带「保存」按钮的源码版本时**，按以下步骤操作。
+**使用 0.2.2 时**，按以下步骤操作。
 
 1. 在 Patina 设置中启用网页同步，将端口和 Token 复制到扩展设置页。请妥善保管 Token。
 2. 选择「保存」或按 Enter。「设置已保存」表示配对已存入本机。保存成功前，原设置继续生效。
@@ -60,7 +60,7 @@ Patina 的本地网页活动同步扩展。
 
 - 「已连接」表示 Patina 收到了网页信息，未报告记录变化。「已同步」表示 Patina 报告记录有变化。若提示「未匹配到前台浏览器」，请保持浏览器窗口在前台后重试。
 - 连接失败时，先确认 Patina 正在运行且已启用网页同步，再核对两端端口。若提示 Token 无效，重新复制当前 Token，保存后返回普通网页。扩展设置页会保留尚未解决的连接错误。
-- 源码版本支持简体中文、英语、俄语和西班牙语。切换语言时立即保存语言偏好，连接设置草稿仍待保存。浏览器管理页中的扩展描述跟随浏览器语言。
+- 扩展支持简体中文、英语、俄语和西班牙语。切换语言时立即保存语言偏好，连接设置草稿仍待保存。浏览器管理页中的扩展描述跟随浏览器语言。
 
 ## 隐私
 

@@ -37,11 +37,11 @@ Install and open [Patina for Windows](../../README.md), then select your browser
 
 ### Manual installation
 
-The [v0.2.1 release](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v0.2.1) remains in the original repository. Compare downloads against the [recorded SHA-256 hashes](docs/store-releases/0.2.1.md). Use only the package for your browser.
+Download [Patina Web Sync 0.2.2](https://github.com/Ceceliaee/patina/releases/tag/web-sync-v0.2.2) for your browser and verify the file against [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/SHA256SUMS). The [original repository](https://github.com/Ceceliaee/patina-web-sync/releases) retains earlier versions.
 
-- **Chrome** — Extract the [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip). The zip root contains `manifest.json`. Open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the directory containing `manifest.json` and keep it in place.
-- **Edge** — Extract the same [Chromium zip](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-chromium-extension-v0.2.1.zip). Open `edge://extensions`, enable **Developer mode**, choose **Load unpacked** and select the folder containing `manifest.json`. Keep the folder in place.
-- **Firefox 142+** — Download the [signed Firefox XPI](https://github.com/Ceceliaee/patina-web-sync/releases/download/v0.2.1/patina-firefox-extension-v0.2.1.xpi). Open `about:addons`, select the gear menu, choose **Install Add-on From File** and open the XPI. Review the data permissions. The release mirrors the same-version public listed AMO `.xpi`. The formal GitHub Release XPI is not signed locally.
+- **Chrome** — Extract the [Chromium zip](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip). The zip root contains `manifest.json`. Open `chrome://extensions`, enable **Developer mode** and choose **Load unpacked**. Select the directory containing `manifest.json` and keep it in place.
+- **Edge** — Extract the same [Chromium zip](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip). Open `edge://extensions`, enable **Developer mode**, choose **Load unpacked** and select the folder containing `manifest.json`. Keep the folder in place.
+- **Firefox 142+** — Download the [signed Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-firefox-extension-v0.2.2.xpi). Open `about:addons`, select the gear menu, choose **Install Add-on From File** and open the XPI. Review the data permissions. The release mirrors the same-version public listed AMO `.xpi`. The formal GitHub Release XPI is not signed locally.
 
 ## Connect To Patina
 
@@ -49,7 +49,7 @@ The [v0.2.1 release](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v
 
 If you declined optional technical data in Firefox, switching back to an open page from another browser can send an update before Patina detects the foreground window. Version 0.2.1 waits for another page event or periodic update, so it can miss a short visit. Keep Firefox in front, wait a moment, then open the popup and select **Sync current page**. Timing starts when Patina receives a matching update. It cannot recover the earlier time.
 
-**In the source build with a Save button**, follow these steps.
+**For version 0.2.2**, follow these steps.
 
 1. Enable Web Sync in Patina Settings. Copy the port and token to extension options. Keep the token private.
 2. Select **Save** or press Enter. **Settings saved** confirms local storage. Your previous settings remain active until saving succeeds.
@@ -60,7 +60,7 @@ If you declined optional technical data in Firefox, switching back to an open pa
 
 - **Connected** means Patina received the page without reporting a change. **Synced** means it reported a change. If you see **No matching foreground browser**, keep the browser in front and try again.
 - If a connection fails, check that Patina is open and Web Sync is on. Compare the saved port with Patina Settings. For a token error, copy the current token again, save and return to a regular page. The last unresolved error stays in options.
-- The source build offers Simplified Chinese, English, Russian and Spanish. Changing the language saves that preference immediately and keeps connection edits separate. Browser extension descriptions follow the browser language.
+- The extension offers Simplified Chinese, English, Russian and Spanish. Changing the language saves that preference immediately and keeps connection edits separate. Browser extension descriptions follow the browser language.
 
 ## Privacy
 
