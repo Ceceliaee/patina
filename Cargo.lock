@@ -5269,7 +5269,7 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "patina"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -5302,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "patina-activity"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "arrow",
  "base64 0.22.1",
@@ -5351,7 +5351,7 @@ dependencies = [
 
 [[package]]
 name = "patina-cli"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "clap",
  "patina-cli-protocol",
@@ -5362,7 +5362,7 @@ dependencies = [
 
 [[package]]
 name = "patina-cli-protocol"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5373,7 +5373,7 @@ dependencies = [
 
 [[package]]
 name = "patina-desktop-protocol"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "patina-activity-model",
  "patina-plugin-sdk",
@@ -5446,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "patina-ui"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -5493,7 +5493,7 @@ dependencies = [
 
 [[package]]
 name = "patina-windows-integration"
-version = "2.1.6"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
