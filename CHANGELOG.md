@@ -39,6 +39,10 @@ App note en: You can now check your activity in the terminal or ask an AI assist
 - 可以让 AI 助手生成周报、月报和年度回顾，对比不同时期的用时变化。Refs [#77](https://github.com/Ceceliaee/patina/issues/77)
 - 让助手整理应用和网站分类时，可以在同一段对话中查看方案、提出修改，确认后由助手批量保存。Refs [#88](https://github.com/Ceceliaee/patina/issues/88#issuecomment-6959559388), [#89](https://github.com/Ceceliaee/patina/pull/89#issuecomment-7211269202)
 
+### Changed
+
+- 在「网页同步使用说明」中点击「打开发布页」，现在可直接下载 [Patina Web Sync 0.2.2](https://github.com/Ceceliaee/patina/releases/tag/web-sync-v0.2.2) 的 Chromium 和 Firefox 扩展包。
+
 ### Fixed
 
 - 修复了 `csrss.exe` 等系统进程和 Windows 安装程序（`msiexec.exe`）出现在应用分类列表中的问题。已有的历史记录会保留。
