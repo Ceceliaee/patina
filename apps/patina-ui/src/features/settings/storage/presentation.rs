@@ -1,7 +1,7 @@
 use super::*;
 use patina_i18n::format_text;
 
-fn stamp(value: i64) -> String {
+pub(super) fn stamp(value: i64) -> String {
     crate::features::page_controls::stamp(value, "%Y-%m-%d %H:%M")
 }
 pub(super) fn bytes(value: u64) -> String {
@@ -85,6 +85,8 @@ impl StorageCard {
         let title = confirm.title.clone();
         let key = if matches!(confirm.request, Request::Move(_)) {
             "settings.storage.restartAndApplyAction"
+        } else if matches!(confirm.request, Request::Cleanup(_)) {
+            "settings.cleanupNow"
         } else {
             "dialog.confirmDanger"
         };
@@ -115,16 +117,29 @@ impl StorageCard {
                 quietpro::dialog_actions()
                     .child(
                         text_button("cancel-storage-confirm", self.tr("common.cancel"), c, true)
+                            .track_focus(&self.cancel_confirmation)
                             .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
                     )
                     .child(
-                        text_button("accept-storage-confirm", self.tr(key), c, true).on_click(
-                            cx.listener(|s, _, w, cx| {
-                                if let Some(confirm) = s.confirmation.take() {
-                                    s.fetch(confirm.request, confirm.next, w, cx);
+                        text_button(
+                            "accept-storage-confirm",
+                            self.tr(key),
+                            if matches!(confirm.request, Request::Cleanup(_)) {
+                                quietpro::Palette {
+                                    secondary: c.danger,
+                                    text: c.danger,
+                                    ..c
                                 }
-                            }),
-                        ),
+                            } else {
+                                c
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            if let Some(confirm) = s.confirmation.take() {
+                                s.fetch(confirm.request, confirm.next, w, cx);
+                            }
+                        })),
                     ),
             );
         let weak = cx.weak_entity();
@@ -178,7 +193,7 @@ impl StorageCard {
         }
         body
     }
-    fn backup_counts(&self, counts: [usize; 3], imports: [usize; 3]) -> String {
+    pub(super) fn backup_counts(&self, counts: [usize; 3], imports: [usize; 3]) -> String {
         let [sessions, settings, icons] = counts;
         let [batches, exact, buckets] = imports;
         let records = self.formatted(
@@ -217,34 +232,6 @@ impl StorageCard {
             bytes(p.size_bytes)
         )
     }
-    pub(super) fn backup_summary(
-        &self,
-        p: &patina_activity_model::backup::BackupPreview,
-    ) -> String {
-        let counts = self.backup_counts(
-            [p.session_count, p.setting_count, p.icon_cache_count],
-            [
-                p.import_batch_count,
-                p.import_exact_session_count,
-                p.import_time_bucket_count,
-            ],
-        );
-        let safety = if p.restore_message_key.is_empty() {
-            p.restore_message.clone()
-        } else {
-            self.tr(&p.restore_message_key)
-        };
-        format!(
-            "{}\n{}\n{}\n{}\n{counts}",
-            self.tr("backup.formatLabel"),
-            self.formatted("backup.appVersion", &[("version", p.app_version.clone())]),
-            self.formatted(
-                "backup.exportedAt",
-                &[("value", stamp(p.exported_at_ms as i64))]
-            ),
-            self.formatted("backup.restoreSafety", &[("message", safety)])
-        )
-    }
     pub(super) fn task_error(&self, code: &str, backup: bool) -> String {
         if let Some(message) = self.snapshot_size_error(code) {
             return message;
@@ -264,145 +251,6 @@ impl StorageCard {
             _ => "export.scheduledErrors.generic",
         };
         self.tr(key)
-    }
-    pub(super) fn poll_schedule(&mut self, backup: bool, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.schedule_poll = Some(cx.spawn(async move |view, cx| {
-            let mut reported_error = false;
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(2))
-                    .await;
-                if !view
-                    .read_with(cx, |s, _| s.view == View::Schedule(backup))
-                    .unwrap_or(false)
-                {
-                    break;
-                }
-                let result = client.storage(Request::Schedule { backup }).await;
-                if view
-                    .update(cx, |s, cx| {
-                        if s.view != View::Schedule(backup) {
-                            return;
-                        }
-                        match result {
-                            Ok(value) => {
-                                reported_error = false;
-                                s.result = value;
-                            }
-                            Err(_) if !reported_error => {
-                                reported_error = true;
-                                cx.emit(crate::windows::main::Feedback(
-                                    s.tr("settings.loadFailed"),
-                                ));
-                            }
-                            Err(_) => (),
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
-    }
-    pub(super) fn schedule_status(&self, backup: bool, c: quietpro::Palette) -> Option<Div> {
-        let mut lines = Vec::new();
-        let p = form::schedule(&self.result)?;
-        for (key, value) in [
-            ("settings.scheduledBackupLabels.nextExecution", p.next),
-            ("settings.scheduledBackupLabels.recentSuccess", p.success),
-            ("settings.scheduledBackupLabels.recentFailure", p.failure),
-        ] {
-            if let Some(value) = value {
-                lines.push(label(format!("{} ･ {}", self.tr(key), stamp(value))));
-            }
-        }
-        if let Some(size) = p.size {
-            lines.push(label(bytes(size)));
-        }
-        if let Some(code) = p.error {
-            lines.push(label(self.task_error(code, backup)).text_color(c.danger));
-        }
-        if p.cleanup.is_some_and(|w| !w.is_empty()) {
-            lines.push(
-                label(self.tr("settings.scheduledBackupCleanupWarning")).text_color(c.secondary),
-            );
-        }
-        if let Some(status) = p.active {
-            lines.push(label(if status == "running" {
-                self.tr(if backup {
-                    "settings.backupExporting"
-                } else {
-                    "export.exporting"
-                })
-            } else {
-                format!(
-                    "{} ･ {}",
-                    self.tr("settings.retry"),
-                    p.retry.map(stamp).unwrap_or_default()
-                )
-            }));
-            if let Some(code) = p.active_error {
-                lines.push(label(self.task_error(code, backup)));
-            }
-        }
-        (!lines.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(lines))
-    }
-    pub(super) fn schedule_time(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
-        let value = self.val(&self.schedule.time, cx);
-        let parts: Vec<u8> = value.split(':').filter_map(|v| v.parse().ok()).collect();
-        let mut row = div().flex().gap(px(4.));
-        for part in 0..2 {
-            let selected = parts.get(part).copied().unwrap_or(0);
-            let weak = cx.weak_entity();
-            row = row.child(
-                quietpro::Dropdown::new(
-                    if part == 0 {
-                        "schedule-hour"
-                    } else {
-                        "schedule-minute"
-                    },
-                    self.tr(if part == 0 {
-                        "time.hours"
-                    } else {
-                        "time.minutes"
-                    }),
-                    (0u8..if part == 0 { 24 } else { 60 }).map(|v| (v, format!("{v:02}"))),
-                    selected,
-                    c,
-                    move |value, w, cx| {
-                        let _ = weak.update(cx, |s, cx| {
-                            let old = s.val(&s.schedule.time, cx);
-                            let mut parts: Vec<u8> =
-                                old.split(':').filter_map(|v| v.parse().ok()).collect();
-                            parts.resize(2, 0);
-                            parts[part] = value;
-                            s.set(
-                                &s.schedule.time,
-                                "settings.storageTime",
-                                &format!("{:02}:{:02}", parts[0], parts[1]),
-                                w,
-                                cx,
-                            );
-                            cx.notify();
-                        });
-                    },
-                )
-                .value_typography(px(12.), FontWeight::MEDIUM)
-                .disabled(self.busy || !self.schedule.enabled),
-            );
-            if part == 0 {
-                row = row.child(label(":".into()));
-            }
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(label(self.tr("settings.storageTime")).font_weight(FontWeight::BOLD))
-            .child(row)
     }
     pub(super) fn completed(&self, request: &Request, result: &StorageReply) -> String {
         match (request, result) {
@@ -496,6 +344,9 @@ impl StorageCard {
             _ => match request {
                 Request::Export(_) => "export.exportFailed",
                 Request::Backup(_) => "toast.backupExportFailed",
+                Request::SaveBackupSchedule(_) | Request::SaveExportSchedule(_) => {
+                    "settings.saveFailed"
+                }
                 Request::Restore { .. } => "toast.backupRestoreFailed",
                 Request::PreviewRestore(_) => "toast.backupPreviewFailed",
                 Request::Cleanup(_) => "toast.cleanupFailed",

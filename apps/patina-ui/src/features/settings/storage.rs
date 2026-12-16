@@ -1,4 +1,8 @@
+mod cleanup;
+mod fields;
 mod form;
+mod restore;
+mod schedule;
 use super::*;
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use gpui_kit::base::{
@@ -25,56 +29,6 @@ struct Confirmation {
     detail: String,
     focus: Option<FocusHandle>,
 }
-
-const FIELD_GROUPS: [(&str, &[&str]); 6] = [
-    (
-        "export.groupActivity",
-        &[
-            "record_type",
-            "start_time",
-            "end_time",
-            "duration_ms",
-            "duration_minutes",
-            "local_date",
-            "weekday",
-            "start_hour",
-        ],
-    ),
-    (
-        "export.groupApps",
-        &[
-            "app_name",
-            "exe_name",
-            "window_title",
-            "session_id",
-            "continuity_group_start_time",
-        ],
-    ),
-    (
-        "export.groupWeb",
-        &[
-            "domain",
-            "normalized_domain",
-            "url",
-            "page_title",
-            "web_segment_id",
-            "browser_client_id",
-            "browser_kind",
-            "browser_exe_name",
-            "favicon_url",
-            "web_source",
-        ],
-    ),
-    (
-        "export.groupClassification",
-        &["category", "category_id", "category_color"],
-    ),
-    ("export.groupAnalysis", &["local_week", "local_month"]),
-    (
-        "export.groupAudit",
-        &["source_key", "source_name", "created_at", "updated_at"],
-    ),
-];
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -110,6 +64,7 @@ pub(super) struct StorageCard {
     view: View,
     dialog_focus: FocusHandle,
     dialog_content_focus: FocusHandle,
+    cancel_confirmation: FocusHandle,
     header_action_focus: FocusHandle,
     dav_config_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -158,7 +113,7 @@ impl StorageCard {
         });
         cx.subscribe(&retention, |s: &mut Self, _, e: &SliderEvent, cx| {
             if let SliderEvent::Change(SliderValue::Single(value)) = e {
-                s.days = [7, 15, 30, 60, 90, 180][(value.round() as usize).min(5)];
+                s.days = cleanup::RETENTION_DAYS[(value.round() as usize).min(5)];
                 cx.notify();
             }
         })
@@ -190,6 +145,7 @@ impl StorageCard {
             view: View::Home,
             dialog_focus: cx.focus_handle(),
             dialog_content_focus: cx.focus_handle(),
+            cancel_confirmation: cx.focus_handle(),
             header_action_focus: cx.focus_handle(),
             dav_config_focus: cx.focus_handle(),
             return_focus: None,
@@ -205,7 +161,7 @@ impl StorageCard {
             field_draft: None,
             fields_trigger: cx.focus_handle(),
             expanded_field_groups: [false; 6],
-            days: 90,
+            days: cleanup::RETENTION_DAYS[4],
             parents: Vec::new(),
             confirmation: None,
             export_preferences: ExportPreferences::default(),
@@ -296,25 +252,6 @@ impl StorageCard {
             }
         }
     }
-    fn finish_fields(&mut self, apply: bool, win: &mut Window, cx: &mut Context<Self>) {
-        if let Some((columns, focus)) = self.field_draft.take() {
-            if !apply {
-                self.columns = columns;
-            } else {
-                self.columns = ALL_EXPORT_FIELDS
-                    .iter()
-                    .filter(|key| self.columns.iter().any(|selected| selected == **key))
-                    .map(|key| (*key).to_owned())
-                    .collect();
-            }
-            if apply {
-                self.remember_export(cx);
-            }
-            self.view = View::Export;
-            win.focus(focus.as_ref().unwrap_or(&self.dialog_content_focus), cx);
-            cx.notify();
-        }
-    }
     fn open_view(&mut self, view: View, win: &mut Window, cx: &mut Context<Self>) {
         if view != View::Home && self.view != View::Home && view != self.view {
             self.remember_parent(win);
@@ -329,7 +266,11 @@ impl StorageCard {
             View::Dav => self.fetch(Request::DavInfo, view, win, cx),
             View::Upload => self.fetch(Request::DavInfo, view, win, cx),
             View::Remote => self.fetch(Request::DavList, view, win, cx),
-            View::Schedule(backup) => self.fetch(Request::Schedule { backup }, view, win, cx),
+            View::Schedule(backup) => {
+                self.result = StorageReply::Done;
+                self.schedule.enabled = false;
+                self.fetch(Request::Schedule { backup }, view, win, cx)
+            }
             View::Export => self.fetch(Request::ExportPreferences(None), view, win, cx),
             _ => (),
         }
@@ -521,35 +462,8 @@ impl StorageCard {
                                 s.set(field, key, value, win, cx);
                             }
                         }
-                        if let View::Schedule(b) = next
-                            && let Some(cfg) = form::schedule(&data)
-                        {
-                            s.schedule.enabled = cfg.enabled;
-                            s.schedule.weekly = cfg.weekly;
-                            s.schedule.remote = cfg.remote;
-                            let mins = cfg.minutes;
-                            s.set(
-                                &s.schedule.time,
-                                "settings.storageTime",
-                                &format!("{:02}:{:02}", mins / 60, mins % 60),
-                                win,
-                                cx,
-                            );
-                            s.set(
-                                &s.schedule.weekday,
-                                "settings.storageWeekday",
-                                &cfg.weekday.unwrap_or(1).to_string(),
-                                win,
-                                cx,
-                            );
-                            s.set(
-                                &s.schedule.directory,
-                                "settings.storage.dataDirectoryLabel",
-                                cfg.directory,
-                                win,
-                                cx,
-                            );
-                            s.poll_schedule(b, cx);
+                        if let View::Schedule(backup) = next {
+                            s.load_schedule(backup, &data, win, cx);
                         }
                         if next == View::Export
                             && let StorageReply::ExportPreferences(prefs) = &data
@@ -732,7 +646,7 @@ impl StorageCard {
             detail,
             focus: win.focused(cx),
         });
-        win.focus(&self.dialog_content_focus, cx);
+        win.focus(&self.cancel_confirmation, cx);
         cx.notify();
     }
     fn btn(
@@ -769,202 +683,9 @@ impl StorageCard {
                     )),
             )
     }
-    fn schedule_save(&mut self, b: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let time = chrono::NaiveTime::parse_from_str(&self.val(&self.schedule.time, cx), "%H:%M");
-        use chrono::Timelike;
-        let Ok(time) = time else {
-            cx.emit(crate::windows::main::Feedback(
-                self.tr("settings.storageTime"),
-            ));
-            cx.notify();
-            return;
-        };
-        let weekday = self.val(&self.schedule.weekday, cx).parse::<u8>().ok();
-        use patina_activity_model::{backup_schedule as backup, export_schedule as export};
-        let local_time_minutes = (time.hour() * 60 + time.minute()) as u16;
-        let weekday = if self.schedule.weekly { weekday } else { None };
-        let request = if b {
-            Request::SaveBackupSchedule(backup::ScheduledBackupConfigInput {
-                enabled: self.schedule.enabled,
-                weekday,
-                local_time_minutes,
-                cadence: if self.schedule.weekly {
-                    backup::ScheduledBackupCadence::Weekly
-                } else {
-                    backup::ScheduledBackupCadence::Daily
-                },
-                target: if self.schedule.remote {
-                    backup::ScheduledBackupTargetInput::WebDav
-                } else {
-                    backup::ScheduledBackupTargetInput::Local {
-                        target_dir: self.val(&self.schedule.directory, cx),
-                    }
-                },
-            })
-        } else {
-            let Ok(format) = export::ScheduledExportFormat::parse(self.format) else {
-                cx.emit(crate::windows::main::Feedback(
-                    self.tr("settings.saveFailed"),
-                ));
-                cx.notify();
-                return;
-            };
-            Request::SaveExportSchedule(export::ScheduledExportConfigInput {
-                enabled: self.schedule.enabled,
-                weekday,
-                local_time_minutes,
-                cadence: if self.schedule.weekly {
-                    export::ScheduledExportCadence::Weekly
-                } else {
-                    export::ScheduledExportCadence::Daily
-                },
-                target_dir: self.val(&self.schedule.directory, cx),
-                format,
-                selected_fields: self.columns.clone(),
-            })
-        };
-        self.fetch(request, View::Schedule(b), w, cx)
-    }
 }
 
 impl StorageCard {
-    fn field_groups(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
-        let mut body = div().flex().flex_col().gap(px(12.));
-        if self.columns.is_empty() {
-            body = body.child(
-                label(self.tr("export.configFieldsEmpty"))
-                    .text_color(c.danger)
-                    .role(Role::Status),
-            );
-        }
-        for (index, &(title_key, fields)) in FIELD_GROUPS.iter().enumerate() {
-            let title = self.tr(title_key);
-            let count = fields
-                .iter()
-                .filter(|key| self.columns.iter().any(|selected| selected == **key))
-                .count();
-            let all = count == fields.len();
-            let expanded = self.expanded_field_groups[index];
-            let group_view = cx.weak_entity();
-            let header = div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    quietpro::group_heading(title.clone())
-                        .id("field-group-title")
-                        .flex_1(),
-                )
-                .child(
-                    label(format!("{count}/{}", fields.len()))
-                        .text_size(px(12.))
-                        .text_color(c.secondary),
-                )
-                .child(
-                    quietpro::checkbox(
-                        "select-group",
-                        format!(
-                            "{} ･ {title}",
-                            self.tr(if all {
-                                "export.deselectGroupFields"
-                            } else {
-                                "export.selectGroupFields"
-                            })
-                        ),
-                        all,
-                        count > 0 && !all,
-                        !self.busy,
-                        c,
-                    )
-                    .on_change(move |_, _, _, cx| {
-                        let _ = group_view.update(cx, |s, cx| {
-                            s.columns.retain(|key| !fields.contains(&key.as_str()));
-                            if !all {
-                                s.columns.extend(fields.iter().map(|key| (*key).to_owned()));
-                            }
-                            cx.notify();
-                        });
-                    }),
-                )
-                .child(
-                    IconControl::new(
-                        "expand-group",
-                        format!(
-                            "{} ･ {title}",
-                            self.tr(if expanded {
-                                "export.collapseFieldGroup"
-                            } else {
-                                "export.expandFieldGroup"
-                            })
-                        ),
-                        if expanded {
-                            Icon::ChevronUp
-                        } else {
-                            Icon::ChevronDown
-                        },
-                    )
-                    .disabled(self.busy)
-                    .button(c)
-                    .aria_expanded(expanded)
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.expanded_field_groups[index] = !expanded;
-                        cx.notify();
-                    })),
-                );
-            let mut group = content_card(c.border, c.panel)
-                .id(title_key)
-                .p(px(12. + 1.))
-                .when(!expanded, |card| card.h(px(48.)).py_0().justify_center())
-                .gap(px(12.))
-                .flex_none()
-                .child(header);
-            if expanded {
-                let mut rows = div().flex().flex_col().gap_0();
-                for (field_index, &key) in fields.iter().enumerate() {
-                    let checked = self.columns.iter().any(|selected| selected == key);
-                    let name = self.tr(&format!("export.fields.{key}.label"));
-                    let field_view = cx.weak_entity();
-                    rows = rows.child(
-                        quietpro::field_row(field_index, fields.len(), c)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_x(px(8.))
-                                    .text_color(if self.busy { c.disabled_text } else { c.text })
-                                    .child(label(name.clone()).text_size(px(14.)).flex_none())
-                                    .child(
-                                        label(self.tr(&format!("export.fields.{key}.desc")))
-                                            .text_size(px(12.))
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(c.secondary),
-                                    ),
-                            )
-                            .child(
-                                quietpro::checkbox(key, name, checked, false, !self.busy, c)
-                                    .on_change(move |_, _, _, cx| {
-                                        let _ = field_view.update(cx, |s, cx| {
-                                            s.columns.retain(|selected| selected != key);
-                                            if !checked {
-                                                s.columns.push(key.to_owned());
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
-                            ),
-                    );
-                }
-                group = group.child(rows);
-            }
-            body = body.child(group);
-        }
-
-        body
-    }
-
     fn content(&self, view: View, win: &mut Window, cx: &mut Context<Self>) -> Div {
         use self::View::*;
         let c = self.client.palette(win);
@@ -1033,25 +754,7 @@ impl StorageCard {
             );
         }
         if let Schedule(backup) = view {
-            let key = if backup {
-                "settings.storageScheduledBackup"
-            } else {
-                "export.scheduledTitle"
-            };
-            let weak = cx.weak_entity();
-            head = head.child(quietpro::switch_control(
-                "schedule-enabled",
-                self.tr(key),
-                self.schedule.enabled,
-                !self.busy,
-                c,
-                move |enabled, _, _, cx| {
-                    let _ = weak.update(cx, |s, cx| {
-                        s.schedule.enabled = enabled;
-                        cx.notify();
-                    });
-                },
-            ));
+            head = self.schedule_header(head, backup, c, cx);
         }
         if view == Fields {
             header_icons.push(
@@ -1064,39 +767,7 @@ impl StorageCard {
                 .action(
                     c,
                     cx.listener(|s, _, _, cx| {
-                        s.columns = match s.format {
-                            "sqlite" => ALL_EXPORT_FIELDS.to_vec(),
-                            "parquet" => DEFAULT_EXPORT_FIELDS
-                                .iter()
-                                .copied()
-                                .chain([
-                                    "category_id",
-                                    "local_date",
-                                    "local_week",
-                                    "local_month",
-                                    "weekday",
-                                    "start_hour",
-                                    "duration_minutes",
-                                    "source_key",
-                                    "source_name",
-                                ])
-                                .collect(),
-                            "markdown" => vec![
-                                "start_time",
-                                "end_time",
-                                "duration_minutes",
-                                "record_type",
-                                "source_name",
-                                "category",
-                                "window_title",
-                                "page_title",
-                                "url",
-                            ],
-                            _ => DEFAULT_EXPORT_FIELDS.to_vec(),
-                        }
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect();
+                        s.columns = export::defaults(s.format);
                         cx.notify();
                     }),
                 )
@@ -1349,7 +1020,7 @@ impl StorageCard {
             }
             Range => unreachable!("range calendar is anchored in export"),
             Fields => {
-                body = body.child(FieldGroups(cx.weak_entity()));
+                body = body.child(fields::FieldGroups(cx.weak_entity()));
                 actions.push(
                     text_button(
                         "confirm-fields",
@@ -1587,46 +1258,7 @@ impl StorageCard {
                     ));
             }
             PreviewBackup => {
-                let StorageReply::Restore(restore) = &self.result else {
-                    return body;
-                };
-                let preview = &restore.preview;
-                body = body.child(label(self.backup_summary(preview)));
-                if preview.restore_supported {
-                    for (key, replace) in [
-                        ("settings.restoreStrategyOptions.merge", false),
-                        ("settings.restoreStrategyOptions.replace", true),
-                    ] {
-                        let strategy = self.btn(key, c, cx, move |s, w, c| {
-                            let StorageReply::Restore(restore) = &s.result else {
-                                return;
-                            };
-                            s.confirm(
-                                Request::Restore {
-                                    hash: restore.preview.hash.clone(),
-                                    replace,
-                                },
-                                Home,
-                                key,
-                                format!(
-                                    "{}\n{}\n{}",
-                                    restore.file_path.display(),
-                                    s.backup_summary(&restore.preview),
-                                    s.tr(if replace {
-                                        "settings.restoreStrategyOptionHints.replace"
-                                    } else {
-                                        "settings.restoreStrategyOptionHints.merge"
-                                    })
-                                ),
-                                w,
-                                c,
-                            )
-                        });
-                        actions.push(strategy.control_size(ControlSize::Large).into_any_element());
-                    }
-                } else {
-                    body = body.child(label(preview.restore_message.clone()));
-                }
+                body = self.restore_preview(body, &mut actions, c, cx);
             }
             Dav => {
                 body = body
@@ -1738,203 +1370,11 @@ impl StorageCard {
                 );
             }
             Cleanup => {
-                let choices = [7, 15, 30, 60, 90, 180];
-                let index = choices
-                    .iter()
-                    .position(|day| *day == self.days)
-                    .unwrap_or(4) as i32;
-                let mut retention = settings_row().gap(px(8.)).child(
-                    settings_row_label(self.tr("settings.cleanupRangeLabel"))
-                        .font_weight(FontWeight::BOLD)
-                        .flex_1(),
-                );
-                for delta in [-1, 1] {
-                    if delta == 1 {
-                        retention = retention
-                            .child(quietpro::value_slider(
-                                &self.retention,
-                                self.tr("settings.cleanupRangeLabel"),
-                                !self.busy,
-                                c,
-                                cx,
-                            ))
-                            .child(
-                                label(patina_i18n::format_text(
-                                    self.client.locale.get(),
-                                    "settings.storageCleanupBefore",
-                                    &[("days", self.days.to_string())],
-                                ))
-                                .min_w(px(48.))
-                                .whitespace_nowrap()
-                                .text_right(),
-                            );
-                    }
-                    retention = retention.child(
-                        IconControl::new(
-                            ("retention-step", (delta + 1) as usize),
-                            self.tr(if delta < 0 {
-                                "settings.decreaseCleanupRange"
-                            } else {
-                                "settings.increaseCleanupRange"
-                            }),
-                            if delta < 0 { Icon::Minus } else { Icon::Plus },
-                        )
-                        .disabled(self.busy || !(0..=5).contains(&(index + delta)))
-                        .action(
-                            c,
-                            cx.listener(move |s, _, w, cx| {
-                                let next = (index + delta).clamp(0, 5);
-                                s.days = choices[next as usize];
-                                s.retention
-                                    .update(cx, |slider, cx| slider.set_value(next as f32, w, cx));
-                                cx.notify();
-                            }),
-                        ),
-                    );
-                }
-                body = body
-                    .child(label(self.tr("settings.cleanupHint")).text_color(c.secondary))
-                    .child(retention);
-                actions.push(
-                    button("settings.cleanupNow", |s, w, c| {
-                        s.confirm(
-                            Request::Cleanup(s.days),
-                            Home,
-                            "settings.cleanupTitle",
-                            String::new(),
-                            w,
-                            c,
-                        )
-                    })
-                    .into_any_element(),
-                );
+                body = self.cleanup_form(body, &mut actions, c, cx);
             }
-            Schedule(_) => (),
-        }
-        if let Schedule(backup) = view {
-            let v = cx.weak_entity();
-            let cadence = div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    label(self.tr("settings.storageFrequency"))
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::BOLD),
-                )
-                .child(
-                    quietpro::Dropdown::new(
-                        "schedule-cadence",
-                        self.tr("settings.storageFrequency"),
-                        [
-                            (false, self.tr("data.heatmapDaily")),
-                            (true, self.tr("data.heatmapWeekly")),
-                        ],
-                        self.schedule.weekly,
-                        c,
-                        move |weekly, _, cx| {
-                            let _ = v.update(cx, |s, cx| {
-                                s.schedule.weekly = weekly;
-                                cx.notify();
-                            });
-                        },
-                    )
-                    .value_typography(px(12.), FontWeight::MEDIUM)
-                    .disabled(self.busy || !self.schedule.enabled),
-                );
-            let mut controls = div()
-                .grid()
-                .grid_cols(if self.schedule.weekly { 3 } else { 2 })
-                .gap(px(12.))
-                .child(cadence);
-            if self.schedule.weekly {
-                let weak = cx.weak_entity();
-                let days =
-                    patina_i18n::localized_data(self.client.locale.get(), "date.weekdaysShort")
-                        .unwrap();
-                controls = controls.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            label(self.tr("export.fields.weekday.label"))
-                                .font_weight(FontWeight::BOLD),
-                        )
-                        .child(
-                            quietpro::Dropdown::new(
-                                "schedule-weekday",
-                                self.tr("export.fields.weekday.label"),
-                                (1u8..=7).map(|i| {
-                                    (i, days[(i - 1) as usize].as_str().unwrap().to_owned())
-                                }),
-                                self.val(&self.schedule.weekday, cx)
-                                    .parse::<u8>()
-                                    .unwrap_or(1),
-                                c,
-                                move |day, w, cx| {
-                                    let _ = weak.update(cx, |s, cx| {
-                                        s.set(
-                                            &s.schedule.weekday,
-                                            "settings.storageWeekday",
-                                            &day.to_string(),
-                                            w,
-                                            cx,
-                                        )
-                                    });
-                                },
-                            )
-                            .value_typography(px(12.), FontWeight::MEDIUM)
-                            .disabled(self.busy || !self.schedule.enabled),
-                        ),
-                );
+            Schedule(backup) => {
+                body = self.schedule_form(body, backup, &mut actions, c, cx);
             }
-            body = body.child(controls.child(self.schedule_time(c, cx)));
-            if backup {
-                let v = cx.weak_entity();
-                body = body.child(quietpro::slide_switch(
-                    "schedule-remote",
-                    self.tr("settings.backupTargetRemoteTitle"),
-                    self.schedule.remote,
-                    !self.busy && self.schedule.enabled,
-                    c,
-                    move |remote, _, _, cx| {
-                        let _ = v.update(cx, |s, cx| {
-                            s.schedule.remote = remote;
-                            cx.notify();
-                        });
-                    },
-                ));
-            }
-            if !backup || !self.schedule.remote {
-                body = body.child(
-                    div()
-                        .flex()
-                        .items_end()
-                        .gap(px(12.))
-                        .child(
-                            self.input(
-                                &self.schedule.directory,
-                                "settings.storage.dataDirectoryLabel",
-                                c,
-                            )
-                            .flex_1(),
-                        )
-                        .child(
-                            picker("settings.storage.changePathAction", Pick::ScheduleDirectory)
-                                .control_size(ControlSize::Large)
-                                .disabled(self.busy || !self.schedule.enabled),
-                        ),
-                );
-            }
-            body = body.children(self.schedule_status(backup, c));
-            actions.push(
-                self.btn("common.save", c, cx, move |s, w, c| {
-                    s.schedule_save(backup, w, c)
-                })
-                .control_size(ControlSize::Large)
-                .into_any_element(),
-            );
         }
         if view != Home && actions.is_empty() {
             header_icons.push(
@@ -1971,19 +1411,6 @@ impl StorageCard {
             );
         }
         panel
-    }
-}
-
-#[derive(IntoElement)]
-struct FieldGroups(WeakEntity<StorageCard>);
-
-impl RenderOnce for FieldGroups {
-    fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.0
-            .update(cx, |storage, cx| {
-                storage.field_groups(storage.client.palette(win), cx)
-            })
-            .unwrap_or_else(|_| div())
     }
 }
 

@@ -34,7 +34,7 @@ pub(super) fn format_name(value: &str) -> &'static str {
 pub(super) fn extension(format: &str) -> &str {
     if format == "markdown" { "md" } else { format }
 }
-fn defaults(format: &str) -> Vec<String> {
+pub(super) fn defaults(format: &str) -> Vec<String> {
     let fields = match format {
         "sqlite" => ALL_EXPORT_FIELDS.to_vec(),
         "parquet" => DEFAULT_EXPORT_FIELDS
