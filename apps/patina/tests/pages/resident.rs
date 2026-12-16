@@ -119,7 +119,7 @@ fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> 
     fs::create_dir(&profile)?;
     let entry = TestLoginEntry::for_profile(&profile)?;
     let binary = env!("CARGO_BIN_EXE_patina");
-    let start_and_check = |enabled| -> Result<(), Error> {
+    let start_and_check = |phase: &str, enabled| -> Result<(), Error> {
         let mut host = TestChild(
             Command::new(binary)
                 .env("APPDATA", parent.path())
@@ -128,8 +128,22 @@ fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> 
                 .env_remove("PATINA_GPUI_PROFILE_PARENT")
                 .spawn()?,
         );
-        let tray = wait("first-run registration settled", || {
-            window(host.0.id(), w!("Patina Tray"))
+        let pid = host.0.id();
+        let tray = desktop::wait_observed(phase, || match host.0.try_wait() {
+            Ok(None) => window(pid, w!("Patina Tray"))
+                .map(Ok)
+                .ok_or_else(|| format!("host {pid} running without a tray window")),
+            Ok(Some(status)) => Ok(Err(format!("{phase}: host {pid} exited early ({status})"))),
+            Err(error) => Ok(Err(format!("{phase}: cannot query host {pid} ({error})"))),
+        })
+        .flatten()
+        .map_err(|error| {
+            format!(
+                "{error}; instance.lock exists={:?}, database exists={:?}, Run value={:?}",
+                profile.join("instance.lock").try_exists(),
+                profile.join("patina.db").try_exists(),
+                entry.key.get_raw_value(&entry.name).map(|_| ()),
+            )
         })?;
         let registered = entry.key.get_value::<String, _>(&entry.name);
         if enabled {
@@ -141,7 +155,7 @@ fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> 
         assert!(wait("host exited", || host.0.try_wait().ok().flatten())?.success());
         Ok(())
     };
-    start_and_check(cfg!(feature = "distribution"))?;
+    start_and_check("fresh profile tray", cfg!(feature = "distribution"))?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -156,7 +170,7 @@ fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> 
             pool.close().await;
             Ok::<(), Error>(())
         })?;
-    start_and_check(false)
+    start_and_check("tray after disabling launch at login", false)
 }
 
 #[test]
