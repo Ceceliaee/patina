@@ -255,6 +255,65 @@ fn storage_info() -> Reply {
 }
 
 #[gpui_kit::test]
+fn remote_endpoint_checks_guard_both_save_buttons(cx: &mut TestAppContext) {
+    use crate::test_support::fixtures::next_request;
+    use gpui_kit::{px, size};
+    cx.update(gpui_kit::init);
+    for url in [
+        "",
+        "https://example.org",
+        "ws://example.org/#page",
+        "wss://example.org/ws",
+    ] {
+        let (client, requests) = crate::client::Client::test_connection();
+        let (window, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        cx.simulate_window_resize(window, size(px(1080.), px(1800.)));
+        answer_empty_today(cx, &client, &requests);
+        click_and_settle(cx, window, "settings.title");
+        let mut saved = preferences();
+        saved.remote.url = url.into();
+        saved.remote.token = "fixture".into();
+        let id = next_request(&requests, |r| matches!(r, WindowRequest::Preferences));
+        client.test_answer(id, Reply::Preferences(saved));
+        cx.run_until_parked();
+        click_and_settle(cx, window, "settings.timelineMergeGapLabel-1");
+        click_and_settle(cx, window, "settings.remoteStatusBridgeTitle");
+        let writes = || {
+            requests
+                .try_iter()
+                .filter_map(|m| match m {
+                    FromWindow::Request(_, r) => match *r {
+                        WindowRequest::SavePreferences(_, p) => Some(p.remote),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let valid = url == "wss://example.org/ws";
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.try_find(("service-error", 2usize)).is_none(), valid);
+        })
+        .unwrap();
+        if !valid {
+            click_and_settle(cx, window, "save");
+            click_and_settle(cx, window, "close");
+            click_and_settle(cx, window, "save-before-switch");
+            assert!(writes().is_empty());
+            cx.update(|cx| assert!(main.upgrade().unwrap().read(cx).pending.is_some()));
+            click_and_settle(cx, window, "keep-editing");
+            click_and_settle(cx, window, "settings.remoteStatusBridgeTitle");
+        }
+        click_and_settle(cx, window, "save");
+        let saved = writes();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].enabled, valid);
+        assert_eq!(saved[0].url, url);
+    }
+}
+
+#[gpui_kit::test]
 fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
     use gpui_kit::{ScrollDelta, point, px, size};
     use patina_i18n::messages;

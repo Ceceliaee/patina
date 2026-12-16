@@ -461,17 +461,20 @@ impl Settings {
     pub(crate) fn saving(&self) -> bool {
         self.write.is_some()
     }
+    pub(crate) fn can_save(&self) -> bool {
+        self.dirty()
+            && !self.busy()
+            && !matches!(self.failure, Some(Failure::Load | Failure::Conflict))
+            && !self.services.invalid_port
+            && self.draft.as_ref().is_some_and(AppPreferences::valid)
+    }
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
+        if !self.can_save() {
+            return;
+        }
         let (Some(p), Some(old)) = (self.draft.clone(), self.saved.clone()) else {
             return;
         };
-        if self.busy()
-            || matches!(self.failure, Some(Failure::Load | Failure::Conflict))
-            || !p.valid()
-            || self.services.invalid_port
-        {
-            return;
-        }
         self.services.set_busy(true, cx);
         let client = self.client.clone();
         let enabling_login = !old.desktop.launch_at_login && p.desktop.launch_at_login;
@@ -520,11 +523,7 @@ impl Render for Settings {
         let tr = |k| text(self.client.locale.get(), k);
         let busy = self.busy();
         let changed = self.dirty() && !busy;
-        let needs_reload = matches!(self.failure, Some(Failure::Conflict | Failure::Load));
-        let can_apply = !needs_reload
-            && changed
-            && !self.services.invalid_port
-            && self.draft.as_ref().is_some_and(|p| p.valid());
+        let can_apply = self.can_save();
         let actions = page_actions()
             .when(self.write.is_some(), |row| {
                 row.child(save_status(tr("common.saving"), c))

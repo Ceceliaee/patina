@@ -282,6 +282,9 @@ impl Settings {
         let prefs = self.draft.as_ref().expect("settings loaded");
         let error = match field {
             Port if self.services.invalid_port => Some("settings.servicePortInvalid"),
+            Url if prefs.remote.enabled && !prefs.remote_endpoint_valid() => {
+                Some("settings.serviceEndpointInvalid")
+            }
             WebToken if prefs.web.token.is_empty() => Some("settings.serviceTokenRequired"),
             RemoteToken if prefs.remote.token.is_empty() => Some("settings.serviceTokenRequired"),
             _ => None,
@@ -362,6 +365,7 @@ impl Settings {
                         .text_color(c.danger)
                         .pb(px(8.))
                         .id(("service-error", idx))
+                        .test_support()
                         .role(Role::Status)
                         .aria_label(tr(key)),
                 )

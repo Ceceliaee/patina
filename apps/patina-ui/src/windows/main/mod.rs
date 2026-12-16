@@ -668,7 +668,10 @@ impl Render for MainWindow {
                         "save-before-switch",
                         label("common.save"),
                         colors,
-                        editable,
+                        match &self.page {
+                            Page::Settings(view) => view.read(cx).can_save(),
+                            _ => editable,
+                        },
                     )
                     .on_click(cx.listener(|t, _, win, cx| t.save_before_leaving(win, cx))),
                 );
