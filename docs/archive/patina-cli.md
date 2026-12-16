@@ -124,7 +124,7 @@ Patina 提供本地读写和校验。用户选择的外部 Agent 负责推理、
 
 2026-12-16 核对提交 `7bab35a5` 的 [Verify #517](https://github.com/Ceceliaee/patina/actions/runs/49225742871)。提交核验、仓库检查、x64 和 ARM64 的无头检查及 Windows 端到端检查共 6 个作业通过。该次跳过 Web Sync 扩展检查。
 
-- 对照该提交的[工作流](../../.github/workflows/verify.yml)和[原生测试脚本](../../.github/scripts/native-test.ps1)，两种架构各通过 5 个 CLI 相关具名用例。每次按完整名称筛选，脚本要求恰好 1 个用例通过。覆盖配对进程（`paired_cli_lifecycle`）、命令入口（`resources::shell_entry`）、常驻资源（`resources::cli_resident_resources`）、隔离注册表（`cli::registration::isolated_registry_round_trip`）和服务设置（`services::settings_services`）。[服务设置用例](../../apps/patina/tests/pages/services.rs)核对了指南开合与焦点返回、取消、保存和关闭后的命令状态。
+- 对照该提交的[工作流](https://github.com/Ceceliaee/patina/blob/7bab35a5f0dc9e18c1d881c4dbc17f46b8c78ee3/.github/workflows/verify.yml)和[原生测试脚本](https://github.com/Ceceliaee/patina/blob/7bab35a5f0dc9e18c1d881c4dbc17f46b8c78ee3/.github/scripts/native-test.ps1)，两种架构各通过 5 个 CLI 相关具名用例。每次按完整名称筛选，脚本要求恰好 1 个用例通过。覆盖配对进程（`paired_cli_lifecycle`）、命令入口（`resources::shell_entry`）、常驻资源（`resources::cli_resident_resources`）、隔离注册表（`cli::registration::isolated_registry_round_trip`）和服务设置（`services::settings_services`）。[服务设置用例](../../apps/patina/tests/pages/services.rs)核对了指南开合与焦点返回、取消、保存和关闭后的命令状态。
 - 两种架构的更新交互、安装升级卸载和[历史配置迁移](../../crates/updater/tests/installer/handoff.rs)用例也已通过。迁移用例使用 `target/debug` 程序和 `PATINA_TEST_CLI_PROFILE_MARKER` 启用 CLI。正式候选安装、用户 PATH 登记、读屏和从远端安装技能仍待验证。以上结果只覆盖该提交，清单仍为 33/43 项。
 
 | 对应章节 | 仍需取得的证据 | 执行环境与接手方 |

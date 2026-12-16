@@ -1,3 +1,4 @@
+pub(super) mod cli;
 #[cfg(test)]
 mod tests;
 mod watch;
@@ -106,19 +107,13 @@ pub(super) fn run(root: &Path, mut args: Vec<String>) -> io::Result<()> {
     if unsafe { SetConsoleCtrlHandler(Some(interrupt), 1) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    develop(root, &profile, &args)
+    develop(root, &std::path::absolute(profile)?, &args)
 }
 
 fn develop(root: &Path, profile: &Path, args: &[String]) -> io::Result<()> {
     let watcher = watch::SourceWatcher::new(root)?;
     let session = tempfile::Builder::new().prefix("patina-dev-").tempdir()?;
-    fs::write(
-        session.path().join("cli.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "workspace": root,
-            "profile_parent": profile,
-        }))?,
-    )?;
+    cli::write_session(session.path(), root, profile)?;
     let mut running = None;
     let mut preview: Option<Child> = None;
     let mut changed = true;
@@ -176,7 +171,7 @@ fn develop(root: &Path, profile: &Path, args: &[String]) -> io::Result<()> {
             }
             preview = Some(next);
             running = Some(staged);
-            eprintln!("Patina started. PowerShell: .\\patina.ps1 tracking status");
+            eprintln!("Patina started. Try: cargo xtask cli tracking status");
         }
         changed = watcher.wait_for_change(250)?;
         if changed {

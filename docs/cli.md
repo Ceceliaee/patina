@@ -14,7 +14,7 @@ patina version --json
 patina tracking status
 ```
 
-首个命中路径应为安装目录中的 `patina.com`。CMD 会优先查找当前目录中的同名文件，其他目录的客户端无法连接这份安装。若有重名或命令被 PowerShell 别名遮蔽，用 `Get-Command patina -All` 核实，在安装目录内用 `.\patina.com` 替代下文的 `patina`。快捷方式和窗口启动参数继续使用 `patina.exe`。
+检查路径是否指向同一安装目录的 `patina.com`。有重名或别名时用 `Get-Command patina -All` 核实，在安装目录用 `.\patina.com` 调用。打开桌面窗口仍用 `patina.exe`。
 
 默认连接同一安装的默认资料。桌面使用自定义资料时，每次都带上相同的 `--profile-parent`，所选目录是 `Patina` 资料文件夹的上一级。命令也会读取 `PATINA_PROFILE_PARENT` 和旧版的 `PATINA_GPUI_PROFILE_PARENT`。客户端连接失败时不会启动采集或创建资料。
 
@@ -22,39 +22,23 @@ patina tracking status
 
 ### 连接开发版
 
-用[开发启动器](../CONTRIBUTING.md#34-安装依赖)启动 Patina，在开发版里打开「命令行接口」并保存。另开 PowerShell，在仓库根目录运行以下命令。
+用[开发启动器](../CONTRIBUTING.md#34-安装依赖)启动 Patina，在开发版里打开「命令行接口」并保存。另开终端，在同一工作树内把示例中的 `patina` 换成 `cargo xtask cli`。
 
-```powershell
-.\patina tracking status
+```text
+cargo xtask cli tracking status
 ```
 
-启动器一起构建桌面程序和命令行客户端。修改任一端的代码后，[开发入口](../patina.ps1)会在下次调用时找到当前运行的版本，沿用它的资料目录。构建失败时仍可使用上一版。若同一仓库有多个开发实例，请先保留要连接的那一个。
+[开发入口](../xtask/src/dev/cli.rs)自动选用当前预览的客户端和资料目录，不能指定 `--profile-parent`。热更新构建失败时沿用上一版。没有预览或同时运行多个预览时，命令会报错，不会转连安装版。
 
-要在当前 PowerShell 窗口的任意目录直接使用 `patina`，从仓库根目录设置临时别名。关闭窗口后别名失效，用户 PATH 保持原样。
-
-```powershell
-Set-Alias patina (Resolve-Path .\patina.ps1).Path
-patina tracking status
-```
+命令会原样转发标准输入。在 Windows PowerShell 5.1 中，含中文的分类方案请保存为 UTF-8 文件，用 `--file` 传入。
 
 ## 安装与更新助手技能
 
-打开「命令行接口」后，下方会显示「Agent Skills」。官方技能从 [Patina 主仓库](../skills/patina-cli/)单独获取，不随桌面程序安装或更新。助手需要支持 Agent Skills 并能在本机运行命令。当前技能适用于 `patina version --json` 返回 `protocol` 为 1 的客户端。
+「设置 → 服务 → 命令行接口」提供适用于协议 1 的 [patina-cli 技能](../skills/patina-cli/SKILL.md)。安装整个目录后，助手可按需查阅[用时分析与导出](../skills/patina-cli/references/reports.md)和[分类审阅与保存](../skills/patina-cli/references/classification.md)。分类复核由客户端提供，技能无需额外脚本。
 
 ### 通过 GitHub 安装
 
-在「使用说明」第二步或「Agent Skills」一行点击「复制给助手」，将提示词粘贴到助手对话中并发送。提示词包含技能地址，请助手先检查本机是否已有 `patina-cli`，按需安装或更新，再验证能否连接 Patina。直接从 GitHub 下载技能无需 Node.js。
-
-「查看技能」在浏览器中打开同一个 GitHub 目录。两个按钮都不会自动安装技能或向助手发送消息。
-
-手动安装时，下载并解压仓库，将 `skills/patina-cli` 整个文件夹复制到助手的技能目录。更新时先核对版本和本地修改，再用新版替换该文件夹。以 Codex 为例，首次安装可从仓库根目录在 PowerShell 中执行以下命令。
-
-```powershell
-$dest = Join-Path $HOME '.agents/skills/patina-cli'
-if (Test-Path -LiteralPath $dest) { throw 'patina-cli already exists' }
-New-Item -ItemType Directory -Path $dest | Out-Null
-Copy-Item -Path ./skills/patina-cli/* -Destination $dest -Recurse
-```
+「查看技能」打开仓库目录。「复制给助手」只复制提示，发送后才会请支持本机命令的助手检查安装、更新并测试连接。手动安装可将解压后的 `skills/patina-cli` 目录复制到助手的技能目录，无需 Node.js。更新前核对本地修改。
 
 ### 使用安装命令
 
@@ -72,81 +56,61 @@ npx skills update patina-cli
 
 ## 在对话中整理分类和查看周报
 
-在「使用说明」第三步，点击示例右侧的复制按钮，将内容粘贴到当前对话中并发送。
+可从使用说明第三步复制示例。整理分类时说明是否包含已有归属，要求先列出原分类、目标、新分类与冲突，确认后再保存。桌面端无法验证对话中的同意。脚本和有访问权的本机程序能直接提交。
 
-- 整理分类时，可以说「帮我整理应用和网站分类，先给我看方案，等我确认再保存。」希望调整已有归属时明确说「包含已经分过的，全部重新分类」。
-- 查看周报时，可以说「帮我写份周报，列出上周用时最多的应用和网站，看看和前一周相比有哪些变化。」
-- 回顾更长时间时，可以说「帮我比较上个月和再前一个月各分类的用时，看看哪些变化最大」，或「按月回顾我去年的用时，找出变化最明显的几个应用」。
-
-整理分类时，助手会列出对象、原分类、目标分类、新分类和冲突。「把编辑器调到开发，再给我看」会得到一份新预览。「就按这份保存」或「把编辑器调到开发后直接保存」允许提交相应方案。取消时没有分类写入。确认只在对话中进行。脚本和本机程序拥有直接提交能力，后台无法判断你是否在对话中表示同意。
-
-保存后历史报表按新归属计算。浏览器使用 30 分钟，其中有 20 分钟能关联到开发网站，剩下 10 分钟沿用浏览器分类。浏览器的应用用时仍是 30 分钟。
+保存后历史报表按新归属计算。浏览器使用 30 分钟，其中 20 分钟关联到开发网站，剩下 10 分钟沿用浏览器分类。浏览器的应用用时仍是 30 分钟。比较周报时不要把网站时长再加到应用总时长中。
 
 ## 在终端查询和导出
 
 ```powershell
 patina activity summary --range last-week --by category --interval day --json
-patina activity summary --range yesterday --by website --limit 10
 patina activity timeline --date yesterday --from 09:00 --to 12:00
-patina activity current
-patina activity search --range this-month --query Chrome
-patina activity titles --range yesterday --app chrome.exe
-patina activity titles --range yesterday --app chrome.exe --title '工程进度'
-patina export --range last-week --format csv --fields start_time,duration_ms,app_name --output (Join-Path $HOME 'patina-week.csv')
+patina export --help
 ```
 
-- 范围按本机日历计算，也接受 `2025-03-01..2025-03-07` 这样的闭区间，最多 366 天。单日时间线和标题明细用毫秒时间戳表示起止，结束时刻不计入时长。`--period morning` 和 `--period afternoon` 分别取每天 6 至 12 时和 12 至 18 时。用 `--help` 查看其余参数。
+- 日期范围按本机日历计算，例如 `2025-03-01..2025-03-07` 包含首尾两天。时间线和标题明细的起止时间以毫秒计，结束时刻不计入时长。时段和范围参数见 `patina activity summary --help`。
 - 总量按完整查询范围计算。每日值按 `days_ms` 顺序排列。网站时间与浏览器时间有重叠。普通搜索匹配可见名称，标题须用 `titles` 显式读取。分类清单的 ID 含类型前缀，活动查询用活动结果中的 ID。
-- 导出可选 `csv`、`markdown`、`parquet`、`sqlite`。请在资料目录之外指定本机盘符上的新文件。默认包含记录类型、分类、起止时间、时长、应用名和域名。[字段清单](../crates/activity-model/src/views/storage.rs)中的 `window_title`、`page_title`、`url` 等需主动选择。导出保留与所选日期重叠的原始记录，跨日记录的时长可能超出日期范围。`--json` 只改变命令回执。
-- `patina tracking pause` 会停止计时，`patina tracking resume` 从恢复时刻继续。两者均可用 `patina tracking status` 复查。
+- 导出时在资料目录之外指定本机盘符上的新文件。默认包含应用名和域名，[字段清单](../crates/activity-model/src/views/storage.rs)中的窗口标题、页面标题和完整网址需主动选择。导出保留与所选日期重叠的原始记录，跨日记录的时长可能超出日期范围。文件格式由 `--format` 决定。
 
-## 用脚本预览和保存
+## 预览和保存分类
 
-```powershell
+```text
 patina classify categories --json
 patina classify list --kind app --json
 patina classify list --scope all --kind website --json
 ```
 
-默认只列出「其他」中的可见主应用和网站。把清单中实际的 `profile`、`id`、`from` 和 `revision` 复制到 UTF-8 文件 `plan.json`。每项填一个目标，用 `to` 指定已有分类 ID，或用 `create` 指定要创建的名称。每批最多 1,000 项。
+默认只列出「其他」中的可见主应用和网站。按 `patina classify preview --help` 的示例，用清单中的 `profile`、`id`、`from` 和 `revision` 制作 UTF-8 方案。每项用 `to` 指定分类 ID 或用 `create` 提供新名称。省略 `--file` 或使用 `--file -` 时读取标准输入。
 
-```json
-{
-  "profile": "PROFILE",
-  "changes": [
-    {"id": "app:editor.exe", "from": "other", "revision": "REV", "to": "development"},
-    {"id": "app:reader.exe", "from": "other", "revision": "REV2", "create": "研读"}
-  ]
-}
+在私有目录保存方案 `plan.json`。运行以下命令，将成功预览的原始标准输出以 UTF-8 保存为 `shown.json`，保留完整 JSON 和字段顺序。
+
+```text
+patina classify preview --file plan.json --json
 ```
 
-```powershell
-$preview = patina classify preview --file plan.json --json | ConvertFrom-Json
-$preview.data.items | Format-Table name, from, target_name, status
+逐项审阅对象、原分类、目标和新增分类，排除已匹配项和冲突。可以停在这里。任何修改都需重新预览并展示。
+
+明确批准后，用 `patina classify categories --json` 复核资料和相关分类名，特别是预览中只显示 ID 的原分类。若 `patina classify preview --help` 列出了 `--reviewed`，用以下命令重新预览并[核对原始回执](../apps/patina-cli/src/review.rs)。保留原文件，不要用本次输出覆盖它。
+
+```text
+patina classify preview --file plan.json --reviewed shown.json --json
 ```
 
-此时可直接停止。检查原分类和目标，存在冲突时先更新清单。改动任何一项都需要重新预览。确认后在同一 PowerShell 中运行以下命令。省略 `--file` 时，两条命令都从标准输入读取相同格式的 JSON。
+这一步只读。输入摘要相同也可能遇到分类改名。仅当旧版客户端没有该选项时，才用普通预览重复检查，要求两次成功回执完全一致、所有待改对象各出现一次、状态均为 `pending` 且无冲突。复核失败或发现差异时停止，重新审阅。
 
-```powershell
-if ($preview.error -or !$preview.data.preview) { throw 'Review the plan again' }
-patina classify apply --file plan.json --preview $preview.data.preview --json
-patina classify list --scope all --json
+通过后，将 `DIGEST` 替换为最新回执的 `data.preview`，用同一份方案提交一次。
+
+```text
+patina classify apply --file plan.json --preview DIGEST --json
 ```
 
-`pending` 表示预览中的变更，`applied` 表示已提交，`already` 表示已经符合。对象消失或不再可见时返回 `missing`，对象改变时返回 `changed`，目标失效或重名时返回 `category_conflict`。只为有效分配创建新分类。等待确认期间新出现的对象保持原状。
+保存退出码和提交响应。再次预览与提交之间仍可能发生并发修改。用 `patina classify list --scope all --json` 和 `patina classify categories --json` 核对同一资料中的归属与分类名。结束后清理本次创建的临时方案和回执。
 
-## 脚本如何处理结果
+## 处理命令结果
 
-业务命令加 `--json` 后，标准输出为一份 UTF-8 JSON，含 `protocol`、`error` 与 `data`。标准错误另给提示。列表返回 `items`、`count` 和 `next_offset` 时，按后者传入 `--offset`，直到值为 `null`。默认每页 100 行，最多 1,000 行。各页独立查询，数据在翻页时变化应重新获取。
+使用 `--json` 时，从标准输出解析[协议回执](../crates/cli-protocol/src/lib.rs)，标准错误仅作提示。用 `next_offset` 继续翻页，直到它为 `null`。各页独立查询，期间数据变化应重新获取。
 
-| 退出码 | 含义与处理 |
-| --- | --- |
-| 0 | 成功，空列表也是有效结果 |
-| 2 | 参数或方案无效，查看子命令的 `--help` |
-| 3 | 后台不可用，检查安装目录、服务开关和资料选择 |
-| 4 | 协议不兼容，同时更新桌面和命令行程序 |
-| 5 | 分类有冲突或文件已存在。先读逐项结果，其他有效项目可能已经保存 |
-| 6 | 写入回包丢失或超时。先查状态、全量分类清单或输出文件，再决定是否重试 |
-| 7 | 后台繁忙，稍后重试 |
-| 8 | 操作失败，核对日期、目录权限和磁盘空间 |
-| 9 | 输入或结果过大，缩小批次或查询范围 |
+退出码见[协议定义](../crates/cli-protocol/src/lib.rs)，处理建议见[客户端提示](../apps/patina-cli/src/output.rs)。特别注意两种不能整批重试的结果。
+
+- 退出 5 可能已有部分写入。按 `applied`、`already` 和各项冲突分别核对。`pending` 只表示预览。
+- 退出 6 表示结果未知。先查实际归属、追踪状态或输出文件，不能据此宣布成功或失败。
