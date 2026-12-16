@@ -248,6 +248,23 @@ fn fields(v: &Value, required: &[&str], optional: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+pub(super) fn separator_spacing(text: &str) -> Result<()> {
+    for (index, separator) in text.match_indices('･') {
+        let before = text[..index].strip_suffix(' ');
+        let after = text[index + separator.len()..].strip_prefix(' ');
+        if before.is_none_or(|s| s.ends_with(char::is_whitespace))
+            || after.is_none_or(|s| s.starts_with(char::is_whitespace))
+        {
+            return Err("Expected one space on each side of the U+FF65 separator".into());
+        }
+    }
+    Ok(())
+}
+
+fn display_text(v: &Value) -> Result<()> {
+    separator_spacing(string(v)?)
+}
+
 fn help_steps(v: &Value) -> Result<()> {
     for step in array(v)? {
         fields(
@@ -255,8 +272,8 @@ fn help_steps(v: &Value) -> Result<()> {
             &["title", "description", "details"],
             &["showStoreBadges"],
         )?;
-        string(&step["title"])?;
-        string(&step["description"])?;
+        display_text(&step["title"])?;
+        display_text(&step["description"])?;
         if let Some(b) = step.get("showStoreBadges")
             && !b.is_boolean()
         {
@@ -264,13 +281,14 @@ fn help_steps(v: &Value) -> Result<()> {
         }
         for detail in array(&step["details"])? {
             if detail.is_string() {
+                display_text(detail)?;
                 continue;
             }
             fields(detail, &["text", "links"], &[])?;
-            string(&detail["text"])?;
+            display_text(&detail["text"])?;
             for link in array(&detail["links"])? {
                 fields(link, &["label", "href"], &[])?;
-                string(&link["label"])?;
+                display_text(&link["label"])?;
                 string(&link["href"])?;
             }
         }
@@ -280,16 +298,16 @@ fn help_steps(v: &Value) -> Result<()> {
 fn validate_value(schema: &Value, v: &Value, categories: &BTreeSet<&str>) -> Result<()> {
     match string(&schema["kind"])? {
         "string" => {
-            string(v)?;
+            display_text(v)?;
         }
         "string-array" => {
             for x in array(v)? {
-                string(x)?;
+                display_text(x)?;
             }
         }
         "string-record" => {
             for x in object(v)?.values() {
-                string(x)?;
+                display_text(x)?;
             }
         }
         "data" if schema["validator"] == "webActivityHelpSteps" => help_steps(v)?,
@@ -341,7 +359,10 @@ fn expression<'a>(
 ) -> Result<Kinds> {
     use Kind::*;
     let kind = match v {
-        Value::String(_) => Text,
+        Value::String(text) => {
+            separator_spacing(text)?;
+            Text
+        }
         Value::Bool(_) => Bool,
         Value::Number(_) => Num,
         Value::Null => Null,

@@ -1,21 +1,26 @@
 use gpui_kit::{prelude::*, *};
 
-pub const CARD_GAP: f32 = 16.;
-pub const CARD_TITLE_GAP: f32 = 12.;
-pub const APP_CARD_GAP: f32 = 12.;
-pub const CONTENT_INSET: f32 = 16.;
+pub(crate) const fn grid_px(value: u16) -> f32 {
+    assert!(value.is_multiple_of(4), "off-grid spacing or corner radius");
+    value as f32
+}
+
+pub const CARD_GAP: f32 = grid_px(16);
+pub const CARD_TITLE_GAP: f32 = grid_px(12);
+pub const APP_CARD_GAP: f32 = grid_px(12);
+pub const CONTENT_INSET: f32 = grid_px(16);
 pub const LEGEND_DOT_SIZE: f32 = 8.;
-pub const LEGEND_LABEL_GAP: f32 = 8.;
+pub const LEGEND_LABEL_GAP: f32 = grid_px(8);
 pub const REGULAR_TEXT_WEIGHT: FontWeight = FontWeight::NORMAL;
 pub const SETTINGS_ROW_HEIGHT: f32 = 48.;
-pub const SUBHEADING_GAP: f32 = 8.;
-pub const SECTION_GROUP_GAP: f32 = 12.;
+pub const SUBHEADING_GAP: f32 = grid_px(8);
+pub const SECTION_GROUP_GAP: f32 = grid_px(12);
 pub const SIDEBAR_WIDTH: f32 = 108.;
-pub const SHELL_PADDING: f32 = 24.;
+pub const SHELL_PADDING: f32 = grid_px(24);
 pub const HOURLY_PLOT_MIN_HEIGHT: f32 = 128.;
 pub const HOURLY_BAR_WIDTH: f32 = 8.;
-pub const HOURLY_BAR_TOP_RADIUS: f32 = 4.;
-pub const HOURLY_AXIS_GAP: f32 = 8.;
+pub const HOURLY_BAR_TOP_RADIUS: f32 = grid_px(4);
+pub const HOURLY_AXIS_GAP: f32 = grid_px(8);
 pub const HOURLY_AXIS_FONT_SIZE: f32 = 12.;
 pub(crate) const CHART_TOOLTIP_WIDTH: Pixels = px(144.);
 const AXIS_LABEL_WEIGHT: FontWeight = FontWeight::MEDIUM;
@@ -151,4 +156,13 @@ pub fn page_actions() -> Div {
 /// Adjacent icon controls share an edge without overlapping their hit areas.
 pub fn icon_actions() -> Div {
     div().flex().flex_none().items_center().gap(px(0.))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[should_panic(expected = "off-grid spacing or corner radius")]
+    fn spacing_rejects_a_half_step() {
+        super::grid_px(6);
+    }
 }

@@ -78,7 +78,11 @@ fn hardcoded(root: &Path, c: &Catalog) -> Result<()> {
         .filter(|s| s.chars().count() >= 2)
         .collect();
     let mut files = Vec::new();
-    for path in ["apps/patina/src", "apps/patina-ui/src"] {
+    for path in [
+        "apps/patina/src",
+        "apps/patina-ui/src",
+        "crates/quietpro/src",
+    ] {
         walk(&root.join(path), &mut files)?;
     }
     for path in ["common.rs", "markdown_exporter.rs"] {
@@ -121,6 +125,8 @@ fn hardcoded(root: &Path, c: &Catalog) -> Result<()> {
         let mut found = Literals(BTreeSet::new());
         found.visit_file(&ast);
         for value in found.0 {
+            catalog::separator_spacing(&value)
+                .map_err(|e| format!("{}: {e} in {value:?}", file.display()))?;
             if labels.contains(value.as_str()) {
                 return Err(
                     format!("{}: untranslated native literal {value:?}", file.display()).into(),

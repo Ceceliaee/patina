@@ -9,7 +9,7 @@ use gpui_kit::{
 use std::ops::Range;
 
 const BUTTON_GROUP: &str = "quietpro-text-button";
-const CORNER_RADIUS: f32 = 12.;
+const CORNER_RADIUS: f32 = crate::layout::grid_px(12);
 
 pub trait ButtonSizeExt {
     fn control_size(self, size: ControlSize) -> Self;

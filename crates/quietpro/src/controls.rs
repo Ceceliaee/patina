@@ -27,8 +27,8 @@ pub(super) mod toast;
 pub(super) mod tooltip;
 pub(super) mod trend_chart;
 
-const CONTROL_HORIZONTAL_PADDING: f32 = 12.;
-const LABEL_ARROW_GAP: f32 = 8.;
+const CONTROL_HORIZONTAL_PADDING: f32 = crate::layout::grid_px(12);
+const LABEL_ARROW_GAP: f32 = crate::layout::grid_px(8);
 
 #[derive(Clone, Copy)]
 pub enum ControlSize {

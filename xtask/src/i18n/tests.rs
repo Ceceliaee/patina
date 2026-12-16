@@ -38,6 +38,50 @@ fn run_args(root: &Path, args: &[&str]) -> Result<()> {
     run(root, args.iter().map(|s| s.to_string()).collect())
 }
 
+#[test]
+fn ui_separators_use_single_spaces_in_messages_and_rust_literals() -> Result<()> {
+    let dir = input_root();
+    let root = dir.path();
+    let catalog = Catalog::load(root)?;
+    let mut messages = catalog.langs["en-US"].messages.clone();
+    for text in [" ･ ", "界 ･ 42s ･ 50%", "·-  -·", "A・B"] {
+        messages["native.sentence"]["body"]["parts"][1] = json!(text);
+        catalog.validate_messages("en-US", &messages)?;
+    }
+    for text in ["a･ b", "a ･b", "a  ･ b", "a ･  b", "a ･ b ･\tc"] {
+        messages["native.sentence"]["body"]["parts"][1] = json!(text);
+        let error = catalog.validate_messages("en-US", &messages).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("native.sentence: Expected one space")
+        );
+    }
+    for path in [
+        "apps/patina/src",
+        "apps/patina-ui/src",
+        "crates/quietpro/src",
+    ] {
+        fs::create_dir_all(root.join(path))?;
+    }
+    let export = root.join("crates/activity/src/data/export");
+    fs::create_dir_all(&export)?;
+    for name in ["common.rs", "markdown_exporter.rs"] {
+        fs::write(export.join(name), "")?;
+    }
+    let ui = root.join("crates/quietpro/src/label.rs");
+    fs::write(&ui, r#"fn label() { show(format!("{} \u{ff65}42s", 1)) }"#)?;
+    assert!(
+        hardcoded(root, &catalog)
+            .unwrap_err()
+            .to_string()
+            .contains("U+FF65")
+    );
+    fs::write(&ui, r#"fn label() { show(format!("{} ･ 42s", 1)) }"#)?;
+    hardcoded(root, &catalog)?;
+    hardcoded(repository(), &Catalog::load(repository())?)
+}
+
 fn filled(kit: &Kit) -> BTreeMap<String, String> {
     kit.units
         .iter()

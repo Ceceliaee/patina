@@ -9,9 +9,9 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-const RADIUS: f32 = 16.;
+const RADIUS: f32 = crate::layout::grid_px(16);
 pub const DIALOG_FRAME_INSET: f32 = CONTENT_INSET + 1.;
-pub const DIALOG_WINDOW_MARGIN: f32 = 24.;
+pub const DIALOG_WINDOW_MARGIN: f32 = crate::layout::grid_px(24);
 const MIN_WIDTH: f32 = 280.;
 
 /// Content-sized dialog surface. The caller owns body scrolling and task actions.
