@@ -273,35 +273,14 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
     .unwrap();
 }
 
-#[gpui_kit::test]
-fn app_usage_counts_foreground_returns_for_the_whole_day(cx: &mut TestAppContext) {
-    use crate::test_support::fixtures::next_request;
-
-    cx.update(gpui_kit::init);
-    let (client, requests) = Client::test_connection();
-    client.locale.set(patina_activity_model::Locale::ZhCn);
-    let date = 86_400_000;
-    let (window, _) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-            cx.new(|cx| {
-                History::new(
-                    client.clone(),
-                    date,
-                    Some(("editor".into(), "Editor".into())),
-                    win,
-                    cx,
-                )
-            })
-        })
-        .unwrap()
-    });
+fn app_usage_day(date: i64, hold_minutes: i64) -> patina_activity_model::HistoryDay {
     let mut day = history_day(date);
-    day.timeline_merge_gap_ms = 300_000;
+    day.timeline_merge_gap_ms = hold_minutes * 60_000;
     day.apps = vec![
         ("other".into(), "Other".into(), 3_600_000),
         ("editor".into(), "Editor".into(), 360_000),
     ];
-    // Separate list groups and member names, but the first two belong to one use.
+    // Separate groups and member names, with gaps of exactly 3 min and 3 min + 1 ms.
     for (id, start, end) in [
         (0, date - 60_000, date + 30_000),
         (1, date + 210_000, date + 240_000),
@@ -320,25 +299,59 @@ fn app_usage_counts_foreground_returns_for_the_whole_day(cx: &mut TestAppContext
             titles: vec![],
         });
     }
-    client.test_answer(
-        wait_for_day(cx, &client, &requests, date),
-        Reply::History(day),
-    );
-    cx.run_until_parked();
-    let icons = next_request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
-    client.test_answer(icons, Reply::Icons(vec![]));
-    cx.run_until_parked();
-    let check = |cx: &mut TestAppContext, rows: [bool; 4]| {
+    day
+}
+
+#[gpui_kit::test]
+fn app_usage_counts_foreground_returns_for_the_whole_day(cx: &mut TestAppContext) {
+    use crate::test_support::fixtures::next_request;
+
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.locale.set(patina_activity_model::Locale::ZhCn);
+    let date = 86_400_000;
+    let (window, history) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| {
+                History::new(
+                    client.clone(),
+                    date,
+                    Some(("editor".into(), "Editor".into())),
+                    win,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    let load = |cx: &mut TestAppContext, hold_minutes| {
+        client.test_answer(
+            wait_for_day(cx, &client, &requests, date),
+            Reply::History(app_usage_day(date, hold_minutes)),
+        );
+        cx.run_until_parked();
+        let icons = next_request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
+        client.test_answer(icons, Reply::Icons(vec![]));
+        cx.run_until_parked();
+    };
+    let check = |cx: &mut TestAppContext, usage: &str, rows: [bool; 4]| {
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
-            assert_eq!(win.find("detail-app-usage").label(), Some("3 次 ･ 6 分钟"));
+            assert_eq!(win.find("detail-app-usage").label(), Some(usage));
             for (id, visible) in rows.into_iter().enumerate() {
                 assert_eq!(win.try_find(("timeline-record", id)).is_some(), visible);
             }
         })
         .unwrap();
     };
-    check(cx, [true; 4]);
+    load(cx, 1);
+    check(cx, "4 次 ･ 6 分钟", [true; 4]);
+    cx.update(|cx| history.update(cx, History::refresh));
+    load(cx, 5);
+    check(cx, "2 次 ･ 6 分钟", [true; 4]);
+    cx.update(|cx| history.update(cx, History::refresh));
+    load(cx, 3);
+    check(cx, "3 次 ･ 6 分钟", [true; 4]);
     cx.update_window(window, |_, win, cx| {
         let title = win.find("Editor").bounds();
         let usage = win.find("detail-app-usage").bounds();
@@ -363,9 +376,9 @@ fn app_usage_counts_foreground_returns_for_the_whole_day(cx: &mut TestAppContext
     });
     client.test_answer(write, Reply::Done);
     cx.run_until_parked();
-    check(cx, [false, false, true, true]);
+    check(cx, "3 次 ･ 6 分钟", [false, false, true, true]);
     click_and_settle(cx, window, "zoom-less");
-    check(cx, [false; 4]);
+    check(cx, "3 次 ･ 6 分钟", [false; 4]);
 }
 
 #[gpui_kit::test]
@@ -392,6 +405,7 @@ fn detail_lists_keep_the_last_record_and_title_visible_across_pointer_moves(
         .unwrap()
     });
     let mut data = history_day(date);
+    data.timeline_merge_gap_ms = 60_000;
     for id in 0..32usize {
         let start = date + id as i64 * 60000;
         data.records.push(HistoryRecord {

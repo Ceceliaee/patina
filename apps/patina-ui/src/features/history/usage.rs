@@ -2,9 +2,6 @@ use super::{History, HistoryDay, Locale, Palette};
 use gpui_kit::{Div, FontWeight, Role, base::TestSupportExt, div, prelude::*, px};
 use patina_i18n::messages;
 
-// This definition is independent of the configurable timeline and list grouping.
-const RETURN_GAP_MS: i64 = 3 * 60_000;
-
 pub(super) struct DailyUsage {
     pub(super) count: Option<i64>,
     duration_ms: i64,
@@ -30,7 +27,7 @@ impl DailyUsage {
             if start >= end {
                 continue;
             }
-            if last_end.is_none_or(|previous| start - previous > RETURN_GAP_MS) {
+            if last_end.is_none_or(|previous| start - previous > day.timeline_merge_gap_ms) {
                 count += 1;
             }
             last_end = Some(last_end.unwrap_or(end).max(end));
