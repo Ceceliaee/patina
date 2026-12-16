@@ -40,7 +40,8 @@ declare global {
   var PatinaStatus: Readonly<{
     DEFAULT_STATUS_STATE: Readonly<StatusState>;
     STATUS_SCHEMA_VERSION: number;
-    observationBody(input: WebSyncObservation): string | null;
+    FAVICON_URL_MAX_CODE_UNITS: number;
+    observationBody(page: WebSyncPage | null, technical: WebSyncTechnical | null): string | null;
     pageKey(tab: WebSyncTab, lastSeenAt: number): Promise<string>;
     classifyBridgeResponse(response: Pick<Response, "ok" | "status">, data: unknown, jsonParsed: boolean): BridgeResult;
     normalizePort(value: unknown): string;

@@ -1,6 +1,7 @@
 // Target copies are generated from this shared source.
 (() => {
   const STATUS_SCHEMA_VERSION = 1;
+  const FAVICON_URL_MAX_CODE_UNITS = 8192;
   const ERROR_CODES = new Set<ErrorCode>([
     "none", "missing-token", "invalid-token", "web-recording-disabled", "http-error",
     "invalid-response", "service-rejected", "request-failed", "unknown-service-error", "payload-too-large",
@@ -35,13 +36,22 @@
     return typeof value === "string" ? value.trim() : "";
   }
 
-  // The HTTP reader enforces 64 KiB before the receiver can trim optional fields.
-  function observationBody(input: WebSyncObservation) {
-    const payload = { ...input };
+  // Project only wire fields. A stop has no page and consent governs the entire technical group.
+  function observationBody(page: WebSyncPage | null, technical: WebSyncTechnical | null) {
+    const payload = {
+      protocolVersion: 1,
+      url: page?.url ?? "about:blank",
+      incognito: false,
+      title: page?.title,
+      favIconUrl: page?.favIconUrl,
+      browserClientId: technical?.browserClientId,
+      browserKind: technical?.browserKind,
+      extensionVersion: technical?.extensionVersion,
+    };
     if (payload.title && payload.title.length > 512) {
       payload.title = Array.from(payload.title.slice(0, 1024)).slice(0, 512).join("");
     }
-    if (payload.favIconUrl && payload.favIconUrl.length > 8192) delete payload.favIconUrl;
+    if (payload.favIconUrl && payload.favIconUrl.length > FAVICON_URL_MAX_CODE_UNITS) delete payload.favIconUrl;
     const encoder = new TextEncoder();
     for (const field of ["favIconUrl", "title", null] as const) {
       const body = JSON.stringify(payload);
@@ -168,7 +178,8 @@
   }
 
   globalThis.PatinaStatus = Object.freeze({
-    DEFAULT_STATUS_STATE, STATUS_SCHEMA_VERSION, classifyBridgeResponse, normalizePort, normalizeToken,
+    DEFAULT_STATUS_STATE, STATUS_SCHEMA_VERSION, FAVICON_URL_MAX_CODE_UNITS,
+    classifyBridgeResponse, normalizePort, normalizeToken,
     normalizeStoredState, statusPatch, withPairingLock, observationBody, pageKey,
   });
 })();

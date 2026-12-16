@@ -46,6 +46,10 @@ pub struct WebActivityContext<'a> {
     pub titles: Option<&'a TitleRecordingRuntimeState>,
 }
 
+fn timely_observation(timestamp_ms: i64, received_ms: i64) -> bool {
+    (0..=5_000).contains(&received_ms.saturating_sub(timestamp_ms))
+}
+
 pub async fn record_active_tab(
     context: WebActivityContext<'_>,
     store: &impl WebActivityStore,
@@ -63,7 +67,7 @@ pub async fn record_active_tab(
     let mut last_accepted = runtime.ingest.lock().await;
     let _transition = tracking.transition.lock().await;
     let processed_at = crate::platform::clock::unix_timestamp_millis_i64();
-    if now_ms > processed_at || processed_at.saturating_sub(now_ms) > 5_000 {
+    if !timely_observation(now_ms, processed_at) {
         return Ok(WebActivityChange::None);
     }
     if !tracking.accepts_sample(generation) {
@@ -86,8 +90,7 @@ pub async fn record_active_tab(
         < native
             .map(|session| session.start_time)
             .unwrap_or(snapshot.sampled_at_ms)
-        || observed_at > now_ms
-        || now_ms.saturating_sub(observed_at) > 5_000
+        || !timely_observation(observed_at, now_ms)
     {
         return Ok(WebActivityChange::None);
     }
@@ -227,8 +230,7 @@ fn has_current_native_activity(
     snapshot.status.is_tracking_active
         && !window.is_afk
         && snapshot.probe_status == TrackingRuntimeProbeStatus::Ok
-        && now_ms >= snapshot.sampled_at_ms
-        && now_ms - snapshot.sampled_at_ms <= 8_000
+        && (0..=8_000).contains(&now_ms.saturating_sub(snapshot.sampled_at_ms))
         && (native_valid || snapshot.anonymous)
 }
 
@@ -322,6 +324,19 @@ mod tests {
     }
 
     #[test]
+    fn observation_and_queue_delays_reject_future_and_expired_timestamps() {
+        for (at, expected) in [
+            (10_001, false),
+            (10_000, true),
+            (5_000, true),
+            (4_999, false),
+            (i64::MIN, false),
+        ] {
+            assert_eq!(timely_observation(at, 10_000), expected, "{at}");
+        }
+    }
+
+    #[test]
     fn browser_eligibility_requires_coherent_fresh_native_facts_and_available_source_evidence() {
         use crate::engine::tracking::runtime_snapshot::TrackingRuntimeProbeStatus;
         let mut snapshot = edge_snapshot(2_000);
@@ -334,6 +349,7 @@ mod tests {
             Some("chrome"),
             &snapshot.source_window().exe_name
         ));
+        assert!(has_current_native_activity(&snapshot, 10_000));
         assert!(!has_current_native_activity(&snapshot, 10_001));
         assert!(!has_current_native_activity(&snapshot, 1_999));
         snapshot.probe_status = TrackingRuntimeProbeStatus::TimeoutFallback;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { deepStrictEqual } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -401,8 +402,31 @@ try { vm.runInContext('PatinaI18n.message("en-US", "error.httpError")', localeCo
 assert(missingParameterFailed, "Missing localization parameters must fail closed.");
 
 for (const target of ["chromium", "firefox"] as const) {
-  const statusContext = vm.createContext({ console, Date });
+  const statusContext = vm.createContext({ console, Date, TextEncoder });
   vm.runInContext(await readFile(join(roots[target], "background-status.js"), "utf8"), statusContext);
+  const body = vm.runInContext("PatinaStatus.observationBody", statusContext);
+  const page = { url: "https://page.example/?q=x#p", title: "Title", favIconUrl: "https://page.example/icon" };
+  const technical = { browserKind: "firefox", extensionVersion: "0.2.2", browserClientId: "fixture" };
+  const base = { protocolVersion: 1, incognito: false };
+  const extra = Object.freeze({ ...page, ...technical, tabId: 24, token: "private", eventReason: "manual" });
+  deepStrictEqual(JSON.parse(body(extra, null)), { ...base, ...page });
+  deepStrictEqual(JSON.parse(body(extra, extra)), { ...base, ...page, ...technical });
+  deepStrictEqual(JSON.parse(body(null, extra)), { ...base, url: "about:blank", ...technical });
+  deepStrictEqual(JSON.parse(body(null, null)), { ...base, url: "about:blank" });
+  const icons = ["a".repeat(8192), "😀".repeat(4096)];
+  for (const icon of icons) {
+    const withIcon = { ...page, favIconUrl: icon };
+    deepStrictEqual(JSON.parse(body(withIcon, null)), { ...base, ...withIcon });
+    const above = JSON.parse(body({ ...page, favIconUrl: icon + "a" }, null));
+    assert(!("favIconUrl" in above), target + " icon limit is in UTF-16 code units");
+  }
+  // The serialized size includes escaping, multibyte characters and technical fields.
+  const edge = { ...page, title: "界\n\"😀".repeat(120) };
+  const free = 65536 - Buffer.byteLength(JSON.stringify({ ...base, ...edge, ...technical }));
+  edge.url += "a".repeat(free);
+  deepStrictEqual(JSON.parse(body(edge, technical)), { ...base, ...edge, ...technical });
+  const over = { ...edge, url: edge.url + "b" };
+  deepStrictEqual(JSON.parse(body(over, technical)), { ...base, ...technical, url: over.url, title: over.title });
   const normalize = (value: Record<string, unknown>) => JSON.parse(JSON.stringify(
     vm.runInContext(`PatinaStatus.normalizeStoredState(${JSON.stringify(value)})`, statusContext),
   )) as { state: Record<string, unknown>; patch: Record<string, unknown>; removeKeys: string[] };

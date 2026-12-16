@@ -1,9 +1,7 @@
 importScripts("background-status.js");
 
-const PROTOCOL_VERSION = 1;
 const statusModel = globalThis.PatinaStatus;
 const EXTENSION_VERSION = chrome.runtime.getManifest().version;
-const FAVICON_DATA_URL_MAX_CHARS = 8192;
 const FAVICON_DATA_URL_MAX_BYTES = 6144;
 
 // The 200 ms coalescing window and the one-shot native retry have independent deadlines.
@@ -121,7 +119,7 @@ function chromeCachedFaviconUrl(pageUrl: string) {
 async function resolveFaviconSource(tab: WebSyncTab) {
   const raw = String(tab?.favIconUrl || "").trim();
   if (raw.startsWith("data:")) {
-    return raw.length <= FAVICON_DATA_URL_MAX_CHARS ? raw : undefined;
+    return raw.length <= statusModel.FAVICON_URL_MAX_CODE_UNITS ? raw : undefined;
   }
 
   const pageUrl = String(tab?.url || "").trim();
@@ -139,7 +137,7 @@ async function resolveFaviconSource(tab: WebSyncTab) {
     const blob = await response.blob();
     if (blob.size <= 0 || blob.size > FAVICON_DATA_URL_MAX_BYTES) return raw || undefined;
     const dataUrl = await blobToDataUrl(blob);
-    if (dataUrl.length > FAVICON_DATA_URL_MAX_CHARS) return raw || undefined;
+    if (dataUrl.length > statusModel.FAVICON_URL_MAX_CODE_UNITS) return raw || undefined;
     return dataUrl;
   } catch {
     return raw || undefined;
@@ -182,20 +180,13 @@ async function sendObservation(eventReason: WebSyncTrigger, generation: number, 
   const current = await getActiveTrackableTab(generation);
   if (generation !== observationGeneration) return;
   if (tab?.id !== current.tab?.id || tab?.windowId !== current.tab?.windowId || tab?.url !== current.tab?.url) return;
-  const payload: WebSyncObservation = {
-    protocolVersion: PROTOCOL_VERSION,
-    url: tab ? toTrackableUrl(tab.url) : "about:blank",
-    incognito: false,
-  };
-  if (current.tab) {
-    payload.title = current.tab.title;
-    payload.favIconUrl = current.tab.favIconUrl === tab!.favIconUrl ? favicon : undefined;
-  }
-  Object.assign(payload, {
+  const body = statusModel.observationBody(current.tab ? {
+    url: toTrackableUrl(current.tab.url),
+    title: current.tab.title,
+    favIconUrl: current.tab.favIconUrl === tab?.favIconUrl ? favicon : undefined,
+  } : null, {
     browserClientId: settings.clientId, browserKind: browserKind(), extensionVersion: EXTENSION_VERSION,
-  } satisfies WebSyncTechnical);
-
-  const body = statusModel.observationBody(payload);
+  });
   if (body === null) {
     await writeStatus(settings, generation, statusModel.statusPatch("error", "payload-too-large"));
     return;

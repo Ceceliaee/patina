@@ -113,10 +113,8 @@ interface WebSyncTechnical {
   extensionVersion: string;
 }
 
-interface WebSyncObservation {
-  protocolVersion: 1;
+interface WebSyncPage {
   url: string;
-  incognito: false;
   title?: string;
   favIconUrl?: string;
 }
