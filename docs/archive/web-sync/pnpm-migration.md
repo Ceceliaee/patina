@@ -4,7 +4,7 @@
 
 **决定在主仓的扩展目录采用 pnpm 12.15.0。** Windows 的重复安装中位数由 3.969 秒降至 1.955 秒。349 个项目依赖、477 条解析关系和两个未签名 ZIP 均与 npm 基线相同。桌面构建入口不变。
 
-26 项中 22 项完成。A4、B1、V2 的 Linux 部分及 V5 的其他环境验证保留空框，由 Ceceliaee 在[上架计划 M6 至 M8](../../working/web-sync/0.2.2-store-readiness-execution-plan.md#合仓后的待验收项)接手。全量审计仍报三项中危。当前开发包版本号为 `0.2.1`，本记录不能用于放行 `0.2.2`。原计划与[执行证据](#七执行证据)一并保留。
+26 项中 22 项完成。A4、B1、V2 的 Linux 部分及 V5 的其他环境验证保留空框，由 Ceceliaee 在[上架计划 M6 至 M8](0.2.2-store-readiness-execution-plan.md#合仓后的待验收项)接手。全量审计仍报三项中危。当前开发包版本号为 `0.2.1`，本记录不能用于放行 `0.2.2`。原计划与[执行证据](#七执行证据)一并保留。
 
 **只在 `extensions/web-sync/` 切换包管理器。** 开发者、CI 和 Firefox 审核员应能从同一份锁文件重建相同的扩展。桌面开发仍只需现有 Rust 工具链。本轮保留 JavaScript、TypeScript、Manifest V3 和现有构建方式，不升级 Node、依赖或产品版本。
 
@@ -68,7 +68,7 @@ npm run release:check
 - [x] C2 同步[发布流程检查](../../../extensions/web-sync/scripts/check-release-workflow.ts)与 Rust 断言。按完整命令或词边界匹配，避免 `pnpm run` 中的 `npm run` 子串造成误判。逐项换回旧安装命令、旧锁路径或跳过校验，确认用例失败。
 - [x] C3 在 [PR 准入](../../../xtask/src/ci/intake.rs)保护新锁、配置与执行钩子，保留旧锁重引入检查。同步[命令识别](../../../xtask/src/ci/intake/body.rs)、[反例](../../../xtask/src/ci/intake/tests.rs)、[PR 模板](../../../.github/pull_request_template.md)及[双语贡献指南](../../../CONTRIBUTING.md)。从主仓执行 `pnpm --dir extensions/web-sync run check`，从扩展执行 `pnpm run check`。拒绝旧 npm 命令和只显示帮助的命令，混合修改仍须提供桌面或文档证据。
 - [x] C4 同步[质量规则](../../quality.md#验证范围)、[扩展指引](../../../extensions/web-sync/AGENTS.md)、[中文](../../../extensions/web-sync/README.zh-CN.md)及[英文](../../../extensions/web-sync/README.md)入口、[开发](../../../extensions/web-sync/docs/development.md)、[发布](../../../extensions/web-sync/docs/release.md)、[素材索引](../../../extensions/web-sync/store-assets/README.md)、[商店文案](../../../extensions/web-sync/STORE_LISTING.md)和生成器报错提示。检查现行 `npm`、`npx`、旧锁与硬编码路径，保留历史记录、注册表名称及有效兼容字段。
-- [x] C5 更新[上架计划](../../working/web-sync/0.2.2-store-readiness-execution-plan.md)中尚待执行的候选、审计、复建和打包步骤。保留已完成的 npm 实测记录。版本一致性由项目清单与两个浏览器 manifest 验证，按新锁实际结构检查依赖，不假定锁文件包含扩展版本号。
+- [x] C5 更新[上架计划](0.2.2-store-readiness-execution-plan.md)中尚待执行的候选、审计、复建和打包步骤。保留已完成的 npm 实测记录。版本一致性由项目清单与两个浏览器 manifest 验证，按新锁实际结构检查依赖，不假定锁文件包含扩展版本号。
 
 ## 五、验收与失败处理
 
@@ -132,7 +132,7 @@ Windows 10.0.26100 x64，Node 24.23.0。两套 CLI 已就绪，在同机同盘�
 
 - C1 至 C5、V5。Verify 只为符合条件的扩展变更准备工具。CI 在临时目录用 npm 获取固定版本的原生 CLI，关闭自动和共享依赖缓存。打包作业重复生成和打包后仍无 `node_modules`。发布作业直接用 Node 两次验附件，不安装依赖。没有新增 Action。桌面发布工作流、Cargo 清单、锁与更新输入无改动。移除 PATH 中的 Node 后，离线 Cargo 元数据仍有相同的 14 个成员及版本。
 - V1。主仓和扩展目录两种检查入口、发布语言检查、商店素材检查及带版本和不带版本的候选检查均通过。Firefox lint 错误、警告、提示均为 0。主仓定向测试 32 项通过，xtask 的格式和 Clippy 通过。按[本机隔离范围](../../quality.md#验证范围)跳过聚合检查，未构建桌面应用。
-- V1 审计。生产依赖为空，`pnpm audit --prod --audit-level high` 退出 0。全量审计退出 1。旧 npm 报六个受影响节点，两种工具指向相同三条中危公告。开发工具 `web-ext → addons-linter → cheerio → cheerio-select → css-what@6.2.2` 处理选择器，另有经 `css-select` 的路径。三项分别涉及分隔符处理、深层解析和深层序列化。未进入任一 ZIP。公告给出的 8.1.0 超出当前 `^6.1.0` 范围，未强制跨主版本替换。用本机模拟审计服务校验 high 阈值，中危退出 0，高危、严重和服务异常均退出 1。风险处置见[上架计划 P4-06a](../../working/web-sync/0.2.2-store-readiness-execution-plan.md#82-自动检查与依赖审计)。
+- V1 审计。生产依赖为空，`pnpm audit --prod --audit-level high` 退出 0。全量审计退出 1。旧 npm 报六个受影响节点，两种工具指向相同三条中危公告。开发工具 `web-ext → addons-linter → cheerio → cheerio-select → css-what@6.2.2` 处理选择器，另有经 `css-select` 的路径。三项分别涉及分隔符处理、深层解析和深层序列化。未进入任一 ZIP。公告给出的 8.1.0 超出当前 `^6.1.0` 范围，未强制跨主版本替换。用本机模拟审计服务校验 high 阈值，中危退出 0，高危、严重和服务异常均退出 1。风险处置见[上架计划 P4-06a](0.2.2-store-readiness-execution-plan.md#82-自动检查与依赖审计)。
 - V2、V4、S1。Windows 基线、冻结安装候选、无项目依赖打包、主工作区和回退副本的 24 个生成文件、ZIP 字节和各 22 个有序条目全部相同。独立审核源码副本含 92 个文件，在主仓之外按说明安装、生成和打包，31 项输入未变，Firefox ZIP 相同。回退后 1,357 个原始文件全部一致，重新离线安装并通过 npm 基线检查。
 - V3。复核四语、权限、后台入口、Gecko ID 和禁入文件。按下表相同哈希复用[三浏览器无头记录](0.2.2-sync-reliability-execution-plan.md#执行证据)及[合仓模拟记录](../web-sync-integration.md#七执行证据)。前者覆盖配对、401 更正和两种清空方式，后者 12 路、152 次模拟请求覆盖私密页及 Firefox 同意变化。本轮未重跑真实浏览器。真实私密窗口、同意切换、Chrome 首报偶发超时留给上架 D3 和 P5。
 - V6。标签分流、草稿重跑、附件冲突和桌面 Latest 保护的离线检查通过。对工作流中的 AMO 元数据与 manifest 校验传入两组有效、七组无效样例，结果符合预期。没有调用远端发布和签名。

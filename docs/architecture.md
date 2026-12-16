@@ -90,6 +90,10 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 匿名活动由 `data/repositories/anonymous_activity.rs` 保存独立 UUID、时间边界与网页子集标记，不保存具名外键或身份。具名封口与匿名开始共享事务；暂停、空闲和恢复沿用追踪边界。匿名心跳只推进有效观察，关闭区间进入既有小时投影脏区维护。读侧使用 `activity:anonymous` 作为派生展示键，不能把该键当作可配置应用、域名或图标查询目标。备份合并按 UUID 幂等，恢复追踪不反向识别匿名事实；身份删除不触碰匿名时间，按时间清理与全量清理覆盖匿名记录。
 
+[标题开关](../crates/activity/src/engine/tracking/title_state.rs)沿用宿主已读到的偏好。无法确认时继续计时、暂缓采集标题并重读。重读结果只能填入未知状态，不能覆盖用户已保存的选择。
+
+匿名段结束写入失败时，[采样循环](../crates/activity/src/engine/tracking/runtime.rs)保留首次确认的截止点。重试前核对开放段，期间不启动具名会话，也不将后续等待时间算入原段。更早的有效截止证据仍可缩短区间。
+
 迁移 29 新建空表，只登记本次录制新建的匿名分段 UUID。网页切换或授权到期可以关闭分段，后续原生空闲截止仍可截短本次录制中已经关闭的分段。原生追踪结束或具名会话开始时清空登记。重启和备份恢复按来源的末次有效观察结束开放段，清空登记。已关闭的旧库事实和合并进来的历史保留原区间。
 
 新增事实表通过追加迁移进入现有库，不回填过去的排除空白。新版恢复不含匿名集合的历史 SQLite 快照时，匿名集合为空。旧程序不能被视为新 schema 的安全写入器；回退须使用升级前备份与对应版本的正式恢复路径，不能直接让旧程序续写升级后的数据库。
@@ -102,7 +106,7 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 
 跨启动、可重建的活动派生状态由 Rust `data/activity_read_model/*` 持有：
 
-- `recorded_app_catalog` 提供完整应用目录、搜索和 keyset 分页
+- [应用目录](../crates/activity/src/data/activity_read_model/catalog.rs)按应用键维护 `recorded_app_catalog`。与分类共用[应用身份索引](../crates/activity/src/data/activity_read_model/identities.rs)，覆盖本机及两类导入记录。目录按最近的有效事实选名，分类保留原有的名称排序规则
 - `activity_hourly_effective` 提供 Dashboard、History 汇总区和 Data 所需的有效活动聚合
 - revision、state 与 dirty 表和事实写入处于同一 SQLite 事务边界
 - 后台维护可以分批重建；状态不可信、范围脏或存在活动会话时，读取在同一快照内按范围回退到事实
@@ -172,7 +176,7 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 | 恢复方式 | 提交边界 | 提交前失败或中断 |
 | --- | --- | --- |
 | 覆盖 | [存储层](../crates/storage/src/location.rs)通过 SQLite 在线备份接口在一个事务内原地替换目标库 | 回滚后重开仍可读取原数据，允许重新恢复。[中断与重试用例](../crates/storage/src/location/restore_tests.rs) |
-| 合并 | 在目标库的同一事务内[映射会话身份并合并关联记录](../crates/activity/src/data/backup/merge.rs)，保留目标库已经存在的事实 | 即使最后一批记录写入失败，也要回滚本次全部插入。重试同一备份不能重复导入。[回滚与幂等用例](../crates/activity/src/data/backup/snapshot/merge_tests.rs) |
+| 合并 | 从候选库逐行读取会话与标题样本，在目标库的同一事务内[映射会话身份并合并关联记录](../crates/activity/src/data/backup/merge.rs)，保留目标库已经存在的事实 | 即使最后一批记录写入失败，也要回滚本次全部插入。重试同一备份不能重复导入。[回滚与幂等用例](../crates/activity/src/data/backup/snapshot/merge_tests.rs) |
 
 [完整快照](../crates/activity/src/data/backup/snapshot.rs)通过 `VACUUM INTO` 复制 SQLite 数据库，再将副本写入 ZIP。[服务设置](../crates/activity/src/recording/preferences.rs)中保存的网页同步和远程推送 Token 会随库复制。[WebDAV 密码](#webdav-凭据与跨资源保存)保存在库外。
 
@@ -200,6 +204,8 @@ helper 的未处理异常使用预留的固定大小共享记录保存异常码�
 #### 自动任务的共享边界
 
 [存储服务](../crates/activity/src/recording/storage.rs)定期唤醒已配置的备份和导出任务。两者的重试条件与中断恢复依据不同，不得合并为通用任务框架。
+
+只停用已有计划时沿用已保存的时间和目标，允许在磁盘离线或凭据不可读时保存。启用或切换目标时仍须校验目标。配置、受影响的运行账本和返回界面所需的回读在同一事务内完成，失败时一起回滚。
 
 - [备份调度](../crates/activity/src/engine/backup_scheduler.rs)负责时间声明、重试与调和决策。[自动备份](../crates/activity/src/data/scheduled_backup)及其[存储模块](../crates/activity/src/data/repositories/scheduled_backup.rs)负责配置、目标执行、运行账本和保留策略。
 - [导出调度](../crates/activity/src/engine/export_scheduler.rs)负责日历周期、到期槽位、补跑与重试。[导出存储](../crates/activity/src/data/repositories/scheduled_export.rs)管理配置与运行账本。[自动导出](../crates/activity/src/data/scheduled_export)负责文件生成、格式校验、不可覆盖发布和崩溃对账。

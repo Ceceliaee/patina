@@ -11,7 +11,7 @@
 | 扩展候选 | F05–F07 通过运行验证，F08 证明可重复打包，F09 通过离线正反例 | 只暂停受影响的候选。源码或工具变化后重验受影响的包 |
 | 扩展正式附件 | 三店同版公开后，F09 用实际 AMO 文件核验 | 内容不符时停止生成来源证明和发布附件 |
 
-本方案负责九项整改和验证交接。[商店准备计划](../working/web-sync/0.2.2-store-readiness-execution-plan.md)继续负责版本占用、公开桌面版联调、三浏览器实装、审核材料和候选签收。提交、推送、打标签、发布、商店上传与签名遵循[仓库授权规则](../../AGENTS.md#github-push-and-issue-rules)和[扩展发布流程](../../extensions/web-sync/docs/release.md)，本清单本身不授予操作权限。
+本方案负责九项整改和验证交接。[商店准备计划](web-sync/0.2.2-store-readiness-execution-plan.md)继续负责版本占用、公开桌面版联调、三浏览器实装、审核材料和候选签收。提交、推送、打标签、发布、商店上传与签名遵循[仓库授权规则](../../AGENTS.md#github-push-and-issue-rules)和[扩展发布流程](../../extensions/web-sync/docs/release.md)，本清单本身不授予操作权限。
 
 ## 从原始事实推导验收条件
 
@@ -118,11 +118,11 @@ pnpm --dir extensions/web-sync audit
 - [x] 登记复现输入、修复后结果和复验环境。开发包通过 `release:check` 仅覆盖当前版本。确定扩展版本后核对生成输出与[扩展更新日志](../../extensions/web-sync/CHANGELOG.md)已转交 P4。
 - [x] 依据[本机限制](../quality.md#验证范围)避开受火绒隔离的目标及聚合命令。独立检查[现行文档与归档增量](../documentation.md#验证文档)。仓库工具、正式版本说明校验、无头测试和标准归档增量命令交给 M6、M8 与 CI。
 - [x] **桌面交接。** 对照[版本选择与发布验证](../release.md#发布前的最低验证门槛)复核范围、版本文件和[中英文更新说明](../../CHANGELOG.md)，记录 F01–F04 处置结论。获准推送后，须按同一候选提交核验 [Verify 六项作业](../../xtask/src/release/gate.rs)。任何一项缺失或失败均暂缓发版。
-- [x] **扩展交接。** F03、F05–F09 证据与未执行的外部验收已交给[商店准备计划](../working/web-sync/0.2.2-store-readiness-execution-plan.md#2026-12-13-全仓审查交接)的 M6–M8、P2、P4–P7。维护者 Ceceliaee 按公开兼容版、最终候选和三店公开三个时间点验收。
+- [x] **扩展交接。** F03、F05–F09 证据与未执行的外部验收已交给[商店准备计划](web-sync/0.2.2-store-readiness-execution-plan.md#2026-12-13-全仓审查交接)的 M6–M8、P2、P4–P7。维护者 Ceceliaee 按公开兼容版、最终候选和三店公开三个时间点验收。
 
 ### 执行记录与归档
 
-以下为 2026-12-13 的本机结果。勾选表示该动作已有证据。标记转交的条目仅确认已登记责任人、触发条件和所缺证据，实际验收在[后续清单](../working/web-sync/0.2.2-store-readiness-execution-plan.md#2026-12-13-全仓审查交接)保持未勾选。
+以下为 2026-12-13 的本机结果。勾选表示该动作已有证据。标记转交的条目仅确认已登记责任人、触发条件和所缺证据，实际验收在[后续清单](web-sync/0.2.2-store-readiness-execution-plan.md#2026-12-13-全仓审查交接)保持未勾选。
 
 #### 本地输入
 
