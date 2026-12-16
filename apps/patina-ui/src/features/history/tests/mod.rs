@@ -593,3 +593,117 @@ fn overview_keeps_its_layout_and_only_restores_the_selected_day(cx: &mut TestApp
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn history_context_key_renames_and_escape_returns_to_the_app(cx: &mut TestAppContext) {
+    use crate::test_support::fixtures::next_request;
+    use patina_activity_model::{AppRule, ClassificationRules};
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let date = 86_400_000;
+    let (window, history) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| History::new(client.clone(), date, None, win, cx))
+        })
+        .unwrap()
+    });
+    let id = wait_for_day(cx, &client, &requests, date);
+    let mut data = history_day(date);
+    data.apps = vec![
+        ("editor.exe".into(), "Editor".into(), 60_000),
+        ("activity:anonymous".into(), "Anonymous".into(), 30_000),
+    ];
+    client.test_answer(id, Reply::History(data));
+    for _ in 0..3 {
+        cx.run_until_parked();
+        for message in requests.try_iter() {
+            if let FromWindow::Request(id, request) = message {
+                match *request {
+                    WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
+                    WindowRequest::HistoryModes(None) => {
+                        client.test_answer(id, Reply::HistoryModes(([0; 2], false)))
+                    }
+                    WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let focus = cx
+        .update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("open-history-activity:anonymous").is_none());
+            win.click("open-history-editor.exe", cx);
+            let focus = win.focused(cx).unwrap();
+            win.press("shift-f10", cx);
+            focus
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("quick-edit");
+        win.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let _ = requests.try_iter().count();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(history.read(cx).quick_edit.is_none());
+        assert!(win.try_find("quick-edit").is_none());
+        assert!(focus.is_focused(win));
+        win.press("menu", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let id = next_request(&requests, |r| matches!(r, WindowRequest::Rules));
+    client.test_answer(
+        id,
+        Reply::Rules(ClassificationRules {
+            websites: Default::default(),
+            web_enabled: false,
+            web_mode: false,
+            titles_enabled: true,
+            apps: vec![AppRule {
+                exe: "editor.exe".into(),
+                name: "Editor".into(),
+                original_name: Some("Editor".into()),
+                category: "other".into(),
+                color: String::new(),
+                track: true,
+                titles: true,
+                original: None,
+            }],
+            app_links: Default::default(),
+            categories: vec![],
+            category_colors: Default::default(),
+            category_color_overrides: Default::default(),
+            category_default_colors: Default::default(),
+        }),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.press("down", cx);
+        win.press("enter", cx);
+        win.render_frame(cx);
+        win.find("save-quick-name");
+        win.input("Writer", cx);
+        win.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let write = next_request(
+        &requests,
+        |r| matches!(r, WindowRequest::SaveRules(apps, None, _, _) if apps.len() == 1 && apps[0].name == "Writer" && apps[0].exe == "editor.exe"),
+    );
+    client.test_answer(write, Reply::Done);
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(history.read(cx).quick_edit.is_none());
+        assert!(focus.is_focused(win));
+    })
+    .unwrap();
+}

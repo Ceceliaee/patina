@@ -120,3 +120,55 @@ fn data_popovers_stop_at_scroll_limits(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert!(page.read(cx).quick_edit.is_none()));
 }
+
+#[gpui_kit::test]
+fn trend_row_context_menu_restores_its_keyboard_trigger(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, handle, "data.title");
+    for id in reads(&client, &requests) {
+        client.test_answer(id, trends("Editor"));
+    }
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.within("data-view").click(("segment", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(reads(&client, &requests).is_empty());
+    cx.run_until_parked();
+    let focus = cx
+        .update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click("series-Editor", cx);
+            win.focused(cx).unwrap()
+        })
+        .unwrap();
+    for key in ["menu", "shift-f10"] {
+        cx.update_window(handle, |_, win, cx| win.press(key, cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("quick-edit");
+            win.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("quick-edit").is_none());
+            assert!(focus.is_focused(win));
+        })
+        .unwrap();
+    }
+    cx.update_window(handle, |_, win, cx| {
+        win.right_click("series-Editor", cx);
+        win.render_frame(cx);
+        win.find("quick-edit");
+    })
+    .unwrap();
+}

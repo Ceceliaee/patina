@@ -3,6 +3,40 @@ use gpui_kit::{base::input::InputState, prelude::*, *};
 use patina_activity_model::{ClassificationRules, text};
 use std::rc::Rc;
 
+#[derive(Clone)]
+pub(crate) struct Trigger {
+    pub(crate) focus: FocusHandle,
+    bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
+}
+
+impl Trigger {
+    pub(crate) fn for_row(key: &str, win: &mut Window, cx: &mut App) -> Self {
+        win.use_keyed_state(
+            SharedString::from(format!("quick-edit-anchor-{key}")),
+            cx,
+            |_, cx| Self {
+                focus: cx.focus_handle().tab_stop(true),
+                bounds: Default::default(),
+            },
+        )
+        .read(cx)
+        .clone()
+    }
+
+    pub(crate) fn anchor(&self) -> impl IntoElement + use<> {
+        let bounds = self.bounds.clone();
+        canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+    }
+
+    pub(crate) fn position(&self, event: &KeyDownEvent) -> Option<Point<Pixels>> {
+        (matches!(event.keystroke.key.as_str(), "menu" | "contextmenu")
+            || (event.keystroke.key == "f10" && event.keystroke.modifiers.shift))
+            .then(|| self.bounds.get().bottom_left())
+    }
+}
+
 pub(crate) struct Closed(pub bool);
 pub(crate) struct QuickEdit {
     client: Rc<Client>,
@@ -35,6 +69,20 @@ impl QuickEdit {
                 .default_value(name)
                 .validate(|s, _| s.encode_utf16().count() <= 80)
         });
+        input.update(cx, |state, _| {
+            state.set_accessibility(
+                gpui_kit::base::input::InputAccessibility::new(Some(Role::TextInput)).with_label(
+                    Some(text(client.locale.get(), "mapping.quickRenameTitle").into()),
+                ),
+            );
+        });
+        cx.subscribe(&input, |this: &mut Self, _, event, cx| {
+            if matches!(event, gpui_kit::base::input::InputEvent::PressEnter { .. }) && this.rename
+            {
+                this.save(None, cx);
+            }
+        })
+        .detach();
         let read = client.load_classification_rules();
         cx.spawn(async move |view, cx| {
             let result = read.await;
@@ -151,10 +199,6 @@ impl Render for QuickEdit {
                     cx.emit(Closed(false));
                     cx.stop_propagation();
                 }
-                if e.keystroke.key == "enter" && this.rename {
-                    this.save(None, cx);
-                    cx.stop_propagation();
-                }
             }));
         let mut body = quietpro::popover_scroll_body("quick-edit-scroll");
         if self.rename {
@@ -212,8 +256,9 @@ impl Render for QuickEdit {
                         c,
                         self.rules.is_some(),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, win, cx| {
                         this.categories = true;
+                        win.focus(&this.focus, cx);
                         cx.notify();
                     })),
                 );

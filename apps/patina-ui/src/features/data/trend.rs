@@ -326,7 +326,7 @@ impl DataPage {
         index: usize,
         detail_date: i64,
         c: Palette,
-        win: &Window,
+        win: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let frame = self.frame.as_ref().expect("displayed detail frame");
@@ -382,20 +382,41 @@ impl DataPage {
             c,
         )
         .when(openable, |row| {
-            row.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, win, cx| {
-                    cx.stop_propagation();
-                    this.open_quick_edit(
-                        quick_key.clone(),
-                        quick_name.clone(),
-                        web,
-                        e.position,
-                        win,
-                        cx,
-                    );
-                }),
-            )
+            let anchor =
+                crate::features::page_controls::quick_edit::Trigger::for_row(&quick_key, win, cx);
+            let focus = anchor.focus.clone();
+            let keyboard_key = quick_key.clone();
+            let keyboard_name = quick_name.clone();
+            row.track_focus(&focus)
+                .child(anchor.anchor())
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, win, cx| {
+                    if let Some(position) = anchor.position(event) {
+                        cx.stop_propagation();
+                        this.open_quick_edit(
+                            keyboard_key.clone(),
+                            keyboard_name.clone(),
+                            web,
+                            position,
+                            win,
+                            cx,
+                        );
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, win, cx| {
+                        cx.stop_propagation();
+                        win.focus(&focus, cx);
+                        this.open_quick_edit(
+                            quick_key.clone(),
+                            quick_name.clone(),
+                            web,
+                            e.position,
+                            win,
+                            cx,
+                        );
+                    }),
+                )
         })
         .child(mark)
         .child(div().flex_1().min_w_0().text_color(c.text).child(

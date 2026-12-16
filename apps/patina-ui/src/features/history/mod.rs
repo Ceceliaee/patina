@@ -1095,7 +1095,10 @@ impl Render for History {
                     )
                     .into_any_element()
                 };
-                let mark = if !self.by_category && key != "activity:anonymous" {
+                let trigger = (!self.by_category && key != "activity:anonymous").then(|| {
+                    crate::features::page_controls::quick_edit::Trigger::for_row(key, win, cx)
+                });
+                let mark = if let Some(anchor) = &trigger {
                     let view = cx.entity().downgrade();
                     let accessible_target = target.clone();
                     let web = self.by_web;
@@ -1104,6 +1107,9 @@ impl Render for History {
                         open,
                         colors,
                     )
+                    .track_focus(&anchor.focus)
+                    .relative()
+                    .child(anchor.anchor())
                     .child(mark)
                     .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -1143,25 +1149,41 @@ impl Render for History {
                         mark,
                         colors,
                     )
-                    .when(
-                        !self.by_category && key != "activity:anonymous",
-                        |row| {
-                            row.on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, e: &MouseDownEvent, win, cx| {
+                    .when_some(trigger, |row, anchor| {
+                        let keyboard_key = quick_key.clone();
+                        let keyboard_name = quick_name.clone();
+                        let focus = anchor.focus.clone();
+                        row.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, e: &MouseDownEvent, win, cx| {
+                                cx.stop_propagation();
+                                win.focus(&focus, cx);
+                                this.open_quick_edit(
+                                    quick_key.clone(),
+                                    quick_name.clone(),
+                                    quick_web,
+                                    e.position,
+                                    win,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .on_key_down(cx.listener(
+                            move |this, event: &KeyDownEvent, win, cx| {
+                                if let Some(position) = anchor.position(event) {
                                     cx.stop_propagation();
                                     this.open_quick_edit(
-                                        quick_key.clone(),
-                                        quick_name.clone(),
+                                        keyboard_key.clone(),
+                                        keyboard_name.clone(),
                                         quick_web,
-                                        e.position,
+                                        position,
                                         win,
                                         cx,
                                     );
-                                }),
-                            )
-                        },
-                    ),
+                                }
+                            },
+                        ))
+                    }),
                 );
             }
             if distribution.is_none() && (self.error || (self.by_web && self.web_error)) {
