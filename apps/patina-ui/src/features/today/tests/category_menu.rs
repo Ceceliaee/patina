@@ -64,3 +64,79 @@ fn wheel_moves_only_overflowing_categories_and_keeps_the_menu_frame_in_place(
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn retry_after_refresh_only_writes_the_original_unchanged_category(cx: &mut TestAppContext) {
+    use patina_activity_model::AppEdit;
+    cx.update(gpui_kit::init);
+    for current in ["other", "changed", "work"] {
+        let (client, requests) = Client::test_connection();
+        let (window, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        let summary = |category: &str| {
+            let mut data = today_summary();
+            data.apps[0].category = category.into();
+            data.category_choices = vec![("work".into(), "Work".into())];
+            Reply::Today(data)
+        };
+        let answer_today = |cx: &mut TestAppContext, category: &str| {
+            cx.run_until_parked();
+            let id = next_request(&requests, |r| matches!(r, WindowRequest::Today));
+            client.test_answer(id, summary(category));
+            cx.run_until_parked();
+            let id = next_request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
+            client.test_answer(id, Reply::Icons(vec![]));
+            cx.run_until_parked();
+        };
+        let writes = || {
+            requests
+                .try_iter()
+                .filter_map(|m| match m {
+                    FromWindow::Request(id, r) => match *r {
+                        WindowRequest::Edit(app, AppEdit::Category(category)) => {
+                            assert_eq!(app, "editor.exe");
+                            assert_eq!(category, "work");
+                            Some(id)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        answer_today(cx, "other");
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.right_click("app-editor.exe", cx);
+            win.hover("category-menu", cx);
+            win.render_frame(cx);
+            win.click(("category", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let submitted = writes();
+        assert_eq!(submitted.len(), 1);
+        client.test_reject(submitted[0], RequestError::Busy);
+        answer_today(cx, "other");
+        click_and_settle(cx, window, "retry");
+        let pending = next_request(&requests, |r| matches!(r, WindowRequest::Today));
+        assert!(writes().is_empty());
+        client.test_answer(pending, summary(current));
+        cx.run_until_parked();
+        if current == "other" {
+            let retried = writes();
+            assert_eq!(retried.len(), 1);
+            client.test_answer(retried[0], Reply::Done);
+            answer_today(cx, "work");
+        }
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("retry").is_none());
+            assert_eq!(
+                win.try_find("cancel-category-retry").is_some(),
+                current == "changed"
+            );
+        })
+        .unwrap();
+        assert!(writes().is_empty());
+    }
+}

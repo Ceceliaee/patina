@@ -78,11 +78,22 @@ impl Today {
         let Some((id, _)) = self.summary().and_then(|d| d.category_choices.get(index)) else {
             return;
         };
-        let write = self
-            .client
-            .edit_app(popup.key.clone(), AppEdit::Category(id.clone()));
+        let Some(data) = self.summary() else { return };
+        let Some(app) = data
+            .apps
+            .iter()
+            .find(|app| app.key == popup.key && !app.anonymous)
+        else {
+            return;
+        };
+        let change = CategoryChange {
+            key: app.key.clone(),
+            from: app.category.clone(),
+            to: id.clone(),
+            day_end_ms: data.day_end_ms,
+        };
         self.dismiss(win, cx);
-        self.save(write, win, cx);
+        self.save_category(change, false, win, cx);
     }
 
     fn open_categories(&mut self, cx: &mut Context<Self>) {

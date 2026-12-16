@@ -40,6 +40,13 @@ pub(crate) struct TodaySnapshot {
     revision: u64,
 }
 
+struct CategoryChange {
+    key: String,
+    from: String,
+    to: String,
+    day_end_ms: i64,
+}
+
 impl TodaySnapshot {
     fn reusable(&self, client: &crate::client::Client) -> bool {
         let now = chrono::Local::now();
@@ -60,6 +67,8 @@ pub(crate) struct Today {
     overview_gap: Pixels,
     ranking_scroll: ScrollHandle,
     error: Option<&'static str>,
+    failed_category: Option<CategoryChange>,
+    category_conflict: bool,
     popup: Option<Popup>,
 }
 
@@ -134,6 +143,8 @@ impl Today {
             overview_gap: px(quietpro::CARD_GAP),
             ranking_scroll: ScrollHandle::new(),
             error: None,
+            failed_category: None,
+            category_conflict: false,
             popup: None,
         };
         view.refresh_after_press(repeat, commit, cx);
@@ -337,26 +348,59 @@ impl Today {
         }));
     }
 
-    fn save(
+    fn save_category(
         &mut self,
-        write: impl Future<Output = Result<(), patina_desktop_protocol::RequestError>> + 'static,
+        change: CategoryChange,
+        retry: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use patina_desktop_protocol::RequestError;
+        if self.writing {
+            return;
+        }
         self.writing = true;
         self.read = None;
+        self.failed_category = None;
+        self.category_conflict = false;
+        let client = self.client.clone();
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
-            let result = write.await;
-            let _ = view.update_in(cx, |this, win, cx| {
-                this.writing = false;
-                match result {
-                    Ok(()) => this.refresh(win.is_window_active(), cx),
-                    Err(e) => {
-                        eprintln!("save Today setting: {e}");
-                        this.error = Some("mapping.quickSaveFailed");
+            let result = async {
+                if retry {
+                    let current = client.load_today_summary().await?;
+                    let app = current
+                        .apps
+                        .iter()
+                        .find(|app| app.key == change.key && !app.anonymous);
+                    if app.is_some_and(|app| app.category == change.to) {
+                        return Ok(());
+                    }
+                    if current.day_end_ms != change.day_end_ms
+                        || !app.is_some_and(|app| app.category == change.from)
+                        || !current
+                            .category_choices
+                            .iter()
+                            .any(|(id, _)| id == &change.to)
+                    {
+                        return Err(RequestError::Conflict("category selection changed".into()));
                     }
                 }
+                client
+                    .edit_app(
+                        change.key.clone(),
+                        patina_activity_model::AppEdit::Category(change.to.clone()),
+                    )
+                    .await
+            }
+            .await;
+            let _ = view.update_in(cx, |this, win, cx| {
+                this.writing = false;
+                if let Err(e) = result {
+                    this.category_conflict = matches!(e, RequestError::Conflict(_));
+                    this.failed_category = Some(change);
+                }
+                this.refresh(win.is_window_active(), cx);
                 cx.notify();
             });
         })
@@ -374,7 +418,56 @@ impl Render for Today {
             Icon::Monitor,
             colors,
         ));
-        if let Some(error) = self.error {
+        if self.failed_category.is_some() {
+            let message = self.label(if self.category_conflict {
+                "settings.saveConflict"
+            } else {
+                "mapping.quickSaveFailed"
+            });
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        label(message.clone())
+                            .role(Role::Status)
+                            .aria_label(message)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .when(!self.category_conflict, |row| {
+                        row.child(
+                            quietpro::text_button(
+                                "retry",
+                                self.label("common.retry"),
+                                colors,
+                                !self.writing,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, win, cx| {
+                                    if let Some(change) = this.failed_category.take() {
+                                        this.save_category(change, true, win, cx);
+                                    }
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        quietpro::text_button(
+                            "cancel-category-retry",
+                            self.label("common.cancel"),
+                            colors,
+                            !self.writing,
+                        )
+                        .on_click(cx.listener(|this, _, win, cx| {
+                            this.failed_category = None;
+                            this.category_conflict = false;
+                            this.refresh(win.is_window_active(), cx);
+                        })),
+                    ),
+            );
+        } else if let Some(error) = self.error {
             page = page.child(div().flex().gap(px(12.)).child(self.label(error)).child(
                 quietpro::text_button("retry", self.label("common.retry"), colors, true).on_click(
                     cx.listener(|this, _, win, cx| this.refresh(win.is_window_active(), cx)),
