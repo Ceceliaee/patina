@@ -1,0 +1,10 @@
+{
+  "type": "snapshot",
+  "version": 1,
+  "machineId": "machine-example",
+  "sampledAtMs": 1781680000000,
+  "presence": "active",
+  "appName": "Reader",
+  "iconHash": "png:none",
+  "iconData": null
+}

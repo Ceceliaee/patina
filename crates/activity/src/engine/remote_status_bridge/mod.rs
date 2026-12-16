@@ -41,23 +41,23 @@ struct RemoteStatusBridgeRuntimeInner {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Presence {
+    Active,
+    Afk,
+}
+
 struct OutboundSnapshot {
     machine_id: String,
-    sampled_at_ms: i64,
-    presence: String,
-    app_name: String,
-    exe_name: String,
-    icon_hash: String,
-    icon_data: Option<String>,
+    sample: SampledAppStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SampledAppStatus {
     sampled_at_ms: i64,
-    presence: String,
+    presence: Presence,
     app_name: String,
-    exe_name: String,
     icon_hash: String,
     icon_data: Option<String>,
 }
@@ -208,7 +208,7 @@ async fn run_connection(
         None => sample_app_status(store.as_ref()).await?,
     };
     let initial_snapshot = outbound_snapshot(&settings.machine_id, initial_sample, true);
-    let mut last_sent_identity = snapshot_change_key(&initial_snapshot);
+    let mut last_sent_identity = sample_change_key(&initial_snapshot.sample);
     send_snapshot(&mut sink, initial_snapshot).await?;
 
     loop {
@@ -223,7 +223,7 @@ async fn run_connection(
                 )
                 .await?;
                 if let Some(snapshot) = next_snapshot {
-                    last_sent_identity = snapshot_change_key(&snapshot);
+                    last_sent_identity = sample_change_key(&snapshot.sample);
                     send_snapshot(&mut sink, snapshot).await?;
                 }
             }
@@ -234,7 +234,7 @@ async fn run_connection(
                     &settings.machine_id,
                     &last_sent_identity,
                 ).await?;
-                last_sent_identity = snapshot_change_key(&heartbeat_snapshot);
+                last_sent_identity = sample_change_key(&heartbeat_snapshot.sample);
                 send_snapshot(&mut sink, heartbeat_snapshot).await?;
             }
             next = socket_stream.next() => {
@@ -311,12 +311,11 @@ async fn sample_app_status(
     Ok(SampledAppStatus {
         sampled_at_ms: runtime_snapshot.sampled_at_ms,
         presence: if runtime_snapshot.status.is_tracking_active {
-            "active".to_string()
+            Presence::Active
         } else {
-            "afk".to_string()
+            Presence::Afk
         },
         app_name,
-        exe_name: runtime_snapshot.window.exe_name,
         icon_hash,
         icon_data,
     })
@@ -324,27 +323,21 @@ async fn sample_app_status(
 
 fn outbound_snapshot(
     machine_id: &str,
-    sample: SampledAppStatus,
+    mut sample: SampledAppStatus,
     include_icon_data: bool,
 ) -> OutboundSnapshot {
+    if !include_icon_data {
+        sample.icon_data = None;
+    }
     OutboundSnapshot {
         machine_id: machine_id.to_string(),
-        sampled_at_ms: sample.sampled_at_ms,
-        presence: sample.presence,
-        app_name: sample.app_name,
-        exe_name: sample.exe_name,
-        icon_hash: sample.icon_hash,
-        icon_data: if include_icon_data {
-            sample.icon_data
-        } else {
-            None
-        },
+        sample,
     }
 }
 
 fn sample_change_key(sample: &SampledAppStatus) -> SnapshotChangeKey {
     SnapshotChangeKey {
-        presence: sample.presence.clone(),
+        presence: sample.presence,
         app_name: sample.app_name.clone(),
         icon_hash: sample.icon_hash.clone(),
     }
@@ -356,17 +349,9 @@ async fn load_icon_for_exe(store: &dyn RemoteStatusBridgeStore, exe_name: &str) 
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SnapshotChangeKey {
-    presence: String,
+    presence: Presence,
     app_name: String,
     icon_hash: String,
-}
-
-fn snapshot_change_key(snapshot: &OutboundSnapshot) -> SnapshotChangeKey {
-    SnapshotChangeKey {
-        presence: snapshot.presence.clone(),
-        app_name: snapshot.app_name.clone(),
-        icon_hash: snapshot.icon_hash.clone(),
-    }
 }
 
 fn should_include_icon_data(
@@ -387,25 +372,25 @@ fn compute_icon_hash(icon_data: Option<&str>) -> String {
     format!("png:{:08x}", hasher.finalize())
 }
 
+fn snapshot_payload(snapshot: OutboundSnapshot) -> Value {
+    let sample = snapshot.sample;
+    json!({
+        "type": "snapshot",
+        "version": 1,
+        "machineId": snapshot.machine_id,
+        "sampledAtMs": sample.sampled_at_ms,
+        "presence": sample.presence,
+        "appName": sample.app_name,
+        "iconHash": sample.icon_hash,
+        "iconData": sample.icon_data,
+    })
+}
+
 async fn send_snapshot<S>(sink: &mut S, snapshot: OutboundSnapshot) -> Result<(), String>
 where
     S: futures_util::Sink<Message, Error = WsError> + Unpin,
 {
-    send_text(
-        sink,
-        json!({
-            "type": "snapshot",
-            "version": 1,
-            "machineId": snapshot.machine_id,
-            "sampledAtMs": snapshot.sampled_at_ms,
-            "presence": snapshot.presence,
-            "appName": snapshot.app_name,
-            "iconHash": snapshot.icon_hash,
-            "iconData": snapshot.icon_data,
-        })
-        .to_string(),
-    )
-    .await
+    send_text(sink, snapshot_payload(snapshot).to_string()).await
 }
 
 async fn send_text<S>(sink: &mut S, text: String) -> Result<(), String>
@@ -480,19 +465,17 @@ mod tests {
 
     #[test]
     fn snapshot_change_key_only_tracks_presence_app_and_icon() {
-        let snapshot = OutboundSnapshot {
-            machine_id: "machine".into(),
+        let sample = SampledAppStatus {
             sampled_at_ms: 1,
-            presence: "active".into(),
+            presence: Presence::Active,
             app_name: "Code".into(),
-            exe_name: "Code.exe".into(),
             icon_hash: "png:1".into(),
             icon_data: None,
         };
         assert_eq!(
-            snapshot_change_key(&snapshot),
+            sample_change_key(&sample),
             SnapshotChangeKey {
-                presence: "active".into(),
+                presence: Presence::Active,
                 app_name: "Code".into(),
                 icon_hash: "png:1".into(),
             }
@@ -500,19 +483,45 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_matches_the_worker_contract_and_never_omits_icon_data() {
+        let expected: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/remote-status-bridge-worker/fixtures/snapshot-v1.json"
+        )))
+        .unwrap();
+        let mut sample = SampledAppStatus {
+            sampled_at_ms: 1_781_680_000_000,
+            presence: Presence::Active,
+            app_name: "Reader".into(),
+            icon_hash: compute_icon_hash(None),
+            icon_data: None,
+        };
+        let emit = |s, first| snapshot_payload(outbound_snapshot("machine-example", s, first));
+        assert_eq!(emit(sample.clone(), true), expected);
+        sample.presence = Presence::Afk;
+        sample.icon_data = Some("data:image/png;base64,AA==".into());
+        sample.icon_hash = compute_icon_hash(sample.icon_data.as_deref());
+        let mut first = emit(sample.clone(), true);
+        assert_eq!(first["presence"], "afk");
+        assert_eq!(first["iconData"], "data:image/png;base64,AA==");
+        first["iconData"] = Value::Null;
+        assert_eq!(emit(sample, false), first);
+    }
+
+    #[test]
     fn icon_data_only_repeats_when_icon_hash_changes() {
         let previous = SnapshotChangeKey {
-            presence: "active".into(),
+            presence: Presence::Active,
             app_name: "Code".into(),
             icon_hash: "png:1".into(),
         };
         let same = SnapshotChangeKey {
-            presence: "afk".into(),
+            presence: Presence::Afk,
             app_name: "Code".into(),
             icon_hash: "png:1".into(),
         };
         let changed = SnapshotChangeKey {
-            presence: "afk".into(),
+            presence: Presence::Afk,
             app_name: "Code".into(),
             icon_hash: "png:2".into(),
         };

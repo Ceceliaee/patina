@@ -130,6 +130,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn accepts_desktop_v1_after_auth_and_reserves_offline_for_the_receiver() {
+        let bytes = include_bytes!("../fixtures/snapshot-v1.json");
+        assert_eq!(
+            handle_socket_message(false, "sample", bytes, 17),
+            SocketAction::Close(1008, "auth required")
+        );
+        let SocketAction::StoreSnapshot(state) = handle_socket_message(true, "", bytes, 17) else {
+            panic!("desktop snapshot rejected");
+        };
+        assert_eq!(state.last_received_at_ms, 17);
+        assert_eq!(state.presence, Presence::Active);
+        let mut input: Value = serde_json::from_slice(bytes).unwrap();
+        input.as_object_mut().unwrap().remove("iconData");
+        assert_eq!(parse_snapshot(&input, 17), Some(state));
+        input["presence"] = json!("offline");
+        assert!(parse_snapshot(&input, 17).is_none());
+    }
+
+    #[test]
     fn socket_protocol_requires_auth_before_writing_or_ping() {
         assert_eq!(
             handle_socket_message(false, "sample", br#"{"type":"ping"}"#, 0),
