@@ -64,6 +64,20 @@ for (const toolbar of [false, true]) {
   dom.window.close();
 }
 
+function hasInputLabel(input: HTMLInputElement, expected?: string) {
+  return Array.from(input.labels ?? []).some((label) => {
+    const caption = label.querySelector("[data-i18n]") ?? label;
+    const text = caption.textContent?.trim();
+    if (!text || (expected !== undefined && text !== expected.trim())) return false;
+    for (let part: Element | null = caption; part; part = part.parentElement) {
+      const style = part.ownerDocument.defaultView!.getComputedStyle(part);
+      if (part.hasAttribute("hidden") || part.getAttribute("aria-hidden") === "true" ||
+          style.display === "none" || style.visibility === "hidden") return false;
+    }
+    return true;
+  });
+}
+
 function staticContractErrors(optionsHtml: string, optionsScript: string, popupHtml: string) {
   const errors: string[] = [];
   const requireText = (source: string, expected: string, message: string) => {
@@ -367,6 +381,19 @@ for (const target of TARGETS) {
     });
     assert(large.dom.window.document.querySelector("#status")?.textContent === localeRegistry[language].ui["error.payloadTooLarge"],
       target + " must explain a local size rejection in " + language);
+    const doc = large.dom.window.document;
+    const ui = localeRegistry[language].ui;
+    const fields = Array.from(doc.querySelectorAll<HTMLInputElement>("input:not([type=hidden])"));
+    for (const field of fields) {
+      const text = field.id === "port" ? ui["options.portLabel"] : field.id === "token" ? ui["options.tokenLabel"] : undefined;
+      assert(hasInputLabel(field, text), target + " needs a visible label for " + field.id + " in " + language);
+    }
+    const port = doc.querySelector<HTMLInputElement>("#port")!;
+    const caption = doc.querySelector<HTMLElement>('[data-i18n="options.portLabel"]')!;
+    caption.hidden = true;
+    assert(!hasInputLabel(port), "Hidden text cannot replace the port label.");
+    caption.remove();
+    assert(!hasInputLabel(port), "An empty label must be rejected.");
     large.dom.window.close();
   }
   const options = await loadPage(target, "options", {
