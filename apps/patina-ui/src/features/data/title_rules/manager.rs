@@ -34,6 +34,21 @@ impl DataPage {
         // The remaining rows start after the seventh at their normal block position.
         // They extend the scroll area without adding to the dialog's natural height.
         let mut overflow_rows = div().absolute().left_0().right_0();
+        #[cfg(feature = "native-tests")]
+        {
+            let state = if matches!(rules.read_failure, Some(ReadFailure::History)) {
+                "blocked-history-error"
+            } else if rows
+                .iter()
+                .take(VISIBLE_RULES)
+                .any(|r| r.has_records.is_none())
+            {
+                "blocked-history-pending"
+            } else {
+                "blocked-history-ready"
+            };
+            list = list.role(Role::Group).accessibility_id(state);
+        }
         for (idx, row) in rows.iter().enumerate() {
             let unblock = row.clone();
             let mut actions = div().flex().flex_none().items_center().child(
@@ -61,7 +76,7 @@ impl DataPage {
                     "data.clearTitleRecords",
                     quietpro::Icon::BrushCleaning,
                     TitleRuleEdit::ClearHistory,
-                    row.has_records,
+                    row.has_records == Some(true),
                 ),
                 (
                     "title-rule-purge-disable",
@@ -72,7 +87,16 @@ impl DataPage {
                 ),
             ] {
                 let purge = row.clone();
-                let action = tr(key);
+                let action = if edit == TitleRuleEdit::ClearHistory && row.has_records.is_none() {
+                    let status = if rules.read_failure.is_some() {
+                        "data.titleError"
+                    } else {
+                        "common.loading"
+                    };
+                    format!("{} · {}", tr(key), tr(status))
+                } else {
+                    tr(key)
+                };
                 actions = actions.child(
                     quietpro::IconControl::new(
                         (id, idx),

@@ -1,8 +1,32 @@
 use super::{sample, session, time, Error, MIN};
 use patina_activity::{open_database, ActivityQueries, Locale};
+use patina_activity_model::window_titles::BlockedTitle;
 use patina_activity_model::window_titles::TitleRuleEdit::{
     Block, ClearHistory, ClearHistoryAndDisableAppTitles, Unblock,
 };
+
+#[path = "blocked/lookup.rs"]
+mod lookup;
+
+async fn resolved_rules(q: &ActivityQueries, locale: Locale) -> Result<Vec<BlockedTitle>, Error> {
+    let mut rows = q.blocked_titles(locale).await?;
+    let pending: Vec<_> = rows
+        .iter()
+        .filter(|row| row.has_records.is_none())
+        .map(|row| (row.app.clone(), row.title.clone()))
+        .collect();
+    assert!(rows.iter().all(|row| row.has_records != Some(false)));
+    if !pending.is_empty() {
+        let mut hits = q.blocked_title_history(pending).await?;
+        for row in &mut rows {
+            if row.has_records.is_none() {
+                row.has_records = Some(hits.remove(&(row.app.clone(), row.title.clone())));
+            }
+        }
+        assert!(hits.is_empty(), "history returned unrequested rules");
+    }
+    Ok(rows)
+}
 
 #[tokio::test]
 async fn exact_rules_survive_restart_and_clear_only_the_owners_matching_text() -> Result<(), Error>
@@ -85,9 +109,9 @@ async fn exact_rules_survive_restart_and_clear_only_the_owners_matching_text() -
     db.close().await;
     let db = open_database(&path).await?;
     let q = ActivityQueries::new(db.clone()).with_title_aliases(aliases);
-    let rules = q.blocked_titles(locale).await?;
+    let rules = resolved_rules(&q, locale).await?;
     assert_eq!(rules.len(), 1);
-    assert!(rules[0].has_records);
+    assert_eq!(rules[0].has_records, Some(true));
     assert_eq!((&*rules[0].name, &*rules[0].title), ("Editor", title));
     q.edit_title_rule("editor.exe", title, Unblock).await?;
     assert_eq!(
@@ -109,8 +133,8 @@ async fn exact_rules_survive_restart_and_clear_only_the_owners_matching_text() -
     )
     .await?;
     q.edit_title_rule("editor.exe", title, ClearHistory).await?;
-    let rule = &q.blocked_titles(locale).await?[0];
-    assert!(!rule.has_records && rule.captures_titles);
+    let rule = &resolved_rules(&q, locale).await?[0];
+    assert!(rule.has_records == Some(false) && rule.captures_titles);
     q.edit_title_rule("editor.exe", title, ClearHistoryAndDisableAppTitles)
         .await?;
     assert!(q.blocked_titles(locale).await?.is_empty());
@@ -194,11 +218,11 @@ async fn clearing_a_blocked_title_and_stopping_app_titles_commit_together() -> R
     .await?;
     let edit = || q.edit_title_rule(exe, "Dialog", ClearHistoryAndDisableAppTitles);
     assert!(edit().await.is_err());
-    let rules = q.blocked_titles(Locale::EnUs).await?;
+    let rules = resolved_rules(&q, Locale::EnUs).await?;
     assert_eq!(rules.len(), 3);
     assert!(rules
         .iter()
-        .all(|rule| rule.has_records && rule.captures_titles));
+        .all(|rule| rule.has_records == Some(true) && rule.captures_titles));
     let samples = || {
         sqlx::query_as::<_, (String, bool)>(
             "SELECT title,end_time IS NULL FROM session_title_samples WHERE session_id=? ORDER BY start_time",
@@ -218,10 +242,10 @@ async fn clearing_a_blocked_title_and_stopping_app_titles_commit_together() -> R
         .execute(&db)
         .await?;
     edit().await?;
-    let rules = q.blocked_titles(Locale::EnUs).await?;
+    let rules = resolved_rules(&q, Locale::EnUs).await?;
     assert_eq!(rules.len(), 1);
     assert_eq!((&*rules[0].app, &*rules[0].title), ("reader.exe", "Dialog"));
-    assert!(rules[0].has_records && rules[0].captures_titles);
+    assert!(rules[0].has_records == Some(true) && rules[0].captures_titles);
     assert_eq!(
         samples().await?,
         [
@@ -360,9 +384,9 @@ async fn unavailable_aliases_preserve_history_until_the_matching_title_can_be_ve
         },
     )
     .await?;
-    let rules = bad.blocked_titles(locale).await?;
+    let rules = resolved_rules(&bad, locale).await?;
     assert_eq!(rules.len(), 1);
-    assert!(rules[0].has_records);
+    assert_eq!(rules[0].has_records, Some(true));
     let range = Some((day, day));
     let report = bad.title_usage(range, locale, None).await?;
     assert_eq!(report.rows.len(), 1);
@@ -398,7 +422,10 @@ async fn unavailable_aliases_preserve_history_until_the_matching_title_can_be_ve
             .fetch_all(&db)
             .await?;
     assert_eq!(texts, ["", similar, "Budget"]);
-    assert!(!good.blocked_titles(locale).await?[0].has_records);
+    assert_eq!(
+        resolved_rules(&good, locale).await?[0].has_records,
+        Some(false)
+    );
     bad.edit_title_rule("editor.exe", "Budget", Unblock).await?;
     assert!(bad.blocked_titles(locale).await?.is_empty());
     Ok(())

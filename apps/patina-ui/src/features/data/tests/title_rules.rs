@@ -3,6 +3,8 @@ use super::*;
 use patina_activity_model::window_titles::{BlockedTitle, TitleRuleEdit};
 use title_usage::{assert_title_page_rows, next_title_read, title_report};
 
+mod history;
+
 #[gpui_kit::test]
 fn localized_purge_confirmation_wraps_inside_its_surface(cx: &mut TestAppContext) {
     use patina_activity_model::Locale;
@@ -39,7 +41,7 @@ fn localized_purge_confirmation_wraps_inside_its_surface(cx: &mut TestAppContext
             app: "reader.exe".into(),
             name: "Reader".into(),
             title: "Document".into(),
-            has_records: true,
+            has_records: Some(true),
             captures_titles: true,
         }]),
     );
@@ -150,7 +152,7 @@ fn blocked_titles_load_their_own_icons_and_keep_them_during_a_report_refresh(
             app: app.into(),
             name: "Chat".into(),
             title: title.into(),
-            has_records: false,
+            has_records: Some(false),
             captures_titles: true,
         })
         .collect();
@@ -279,7 +281,7 @@ fn blocked_title_list_fits_up_to_seven_rows_and_scrolls_to_the_eighth(cx: &mut T
                 } else {
                     format!("Document {i}")
                 },
-                has_records: true,
+                has_records: Some(true),
                 captures_titles: true,
             })
             .collect();
@@ -620,7 +622,7 @@ fn clearing_a_blocked_title_and_disabling_capture_removes_its_apps_rules(cx: &mu
         app: app.into(),
         name: name.into(),
         title: title.into(),
-        has_records,
+        has_records: Some(has_records),
         captures_titles: app == "reader.exe",
     });
     let remaining = rows[3..].to_vec();
@@ -751,7 +753,7 @@ fn clearing_a_blocked_title_and_disabling_capture_removes_its_apps_rules(cx: &mu
             assert!(win.try_find("title-rules-close").is_some());
             for (index, row) in remaining.iter().enumerate() {
                 assert_blocked_row(win, index, &row.name, &row.title);
-                assert_actions(win, index, row.has_records, row.app != "csrss.exe");
+                assert_actions(win, index, row.has_records.unwrap(), row.app != "csrss.exe");
             }
             assert!(
                 win.try_find(("blocked-title-row", remaining.len()))
@@ -897,14 +899,14 @@ fn title_rules_block_manage_and_clear_only_the_selected_title(cx: &mut TestAppCo
         app: "app0.exe".into(),
         name: "Reader".into(),
         title: "Document 0001".into(),
-        has_records: true,
+        has_records: Some(true),
         captures_titles: true,
     };
     let long = BlockedTitle {
         app: "other.exe".into(),
         name: "Other".into(),
         title: "A long title and a second line of meaningful text ".repeat(5),
-        has_records: true,
+        has_records: Some(true),
         captures_titles: true,
     };
     let mut rows = vec![sample.clone(), long.clone()];
@@ -1041,7 +1043,7 @@ fn title_rules_block_manage_and_clear_only_the_selected_title(cx: &mut TestAppCo
         assert_blocked_row(win, 1, &long.name, &long.title);
     })
     .unwrap();
-    rows[0].has_records = false;
+    rows[0].has_records = Some(false);
     client.test_answer(blocked_read(), Reply::BlockedTitles(rows.clone()));
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {

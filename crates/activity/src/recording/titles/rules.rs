@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Keys = BTreeMap<String, BTreeSet<String>>;
 
+mod list;
+pub(in crate::recording) use list::{history, list};
+
 pub(super) fn matches<'a>(
     rules: &'a BTreeSet<String>,
     visible: &'a str,
@@ -61,6 +64,13 @@ struct TitleFact {
     raw: String,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Open,
+    All,
+    Presence,
+}
+
 // Kind 0 is the native session's last observed title, kind 1 is a timed native
 // sample, and kind 2 is an exact imported activity with its own title.
 async fn visit_matching(
@@ -68,14 +78,16 @@ async fn visit_matching(
     keys: &Keys,
     mapping: &ClassificationSnapshot,
     aliases: Option<&AliasMap>,
-    only_open: bool,
+    scope: Scope,
     pending_names: &BTreeSet<i64>,
-    mut visit: impl FnMut(&str, &str, &TitleFact),
+    mut visit: impl FnMut(&str, &str, &TitleFact) -> bool,
 ) -> Result<(), String> {
-    let source_query = if only_open {
-        "SELECT exe_name FROM sessions WHERE end_time IS NULL"
-    } else {
-        "SELECT exe_name FROM sessions UNION SELECT exe_name FROM import_exact_sessions"
+    let source_query = match scope {
+        Scope::Open => "SELECT exe_name FROM sessions WHERE end_time IS NULL",
+        Scope::All => {
+            "SELECT exe_name FROM sessions UNION SELECT exe_name FROM import_exact_sessions"
+        }
+        Scope::Presence => list::SOURCES,
     };
     let sources: Vec<String> = sqlx::query_scalar(source_query)
         .fetch_all(&mut **tx)
@@ -83,7 +95,10 @@ async fn visit_matching(
         .map_err(|e| e.to_string())?;
     let owners: BTreeMap<_, _> = sources
         .into_iter()
-        .filter_map(|exe| {
+        .filter_map(|mut exe| {
+            if scope == Scope::Presence {
+                exe.make_ascii_lowercase();
+            }
             let owner = mapping.app_owner(&exe);
             let matching: Vec<_> = mapping
                 .title_rule_owners(&exe, &owner)
@@ -106,7 +121,11 @@ async fn visit_matching(
     } else {
         None
     };
-    let facts_sql = if only_open {
+    let facts_sql = if scope == Scope::Presence {
+        // A session and a sample with the same text and identity have the same
+        // display title. Keep imports separate: they never use local aliases.
+        list::PRESENCE_SQL
+    } else if scope == Scope::Open {
         "SELECT 0 AS kind,id,id AS session_id,exe_name AS exe,app_name AS name,window_title AS raw
            FROM sessions WHERE end_time IS NULL AND window_title <> ''
          UNION ALL SELECT 1,t.id,s.id,s.exe_name,s.app_name,t.title
@@ -126,14 +145,21 @@ async fn visit_matching(
              AND (?2 IS NULL OR instr(window_title, ?2)>0)"
     };
     let mut query = sqlx::query_as::<_, TitleFact>(facts_sql);
-    if !only_open {
+    if scope != Scope::Open {
         query = query.bind(exes).bind(single);
     }
     let mut facts = query.fetch(&mut **tx);
     let mut names = BTreeMap::new();
     let no_aliases = AliasMap::new();
     while let Some(fact) = facts.try_next().await.map_err(|e| e.to_string())? {
-        let Some(matching) = owners.get(&fact.exe) else {
+        let folded;
+        let exe = if scope == Scope::Presence {
+            folded = fact.exe.to_ascii_lowercase();
+            &folded
+        } else {
+            &fact.exe
+        };
+        let Some(matching) = owners.get(exe) else {
             continue;
         };
         let native = fact.kind != 2;
@@ -158,85 +184,14 @@ async fn visit_matching(
                     return Err("a matching session is still resolving its application name".into());
                 }
                 for key in matches(rules, title, native && aliases.is_none()) {
-                    visit(owner, key, &fact);
+                    if visit(owner, key, &fact) {
+                        return Ok(());
+                    }
                 }
             }
         }
     }
     Ok(())
-}
-
-pub(in crate::recording) async fn list(
-    q: &ActivityQueries,
-    locale: Locale,
-) -> Result<Vec<BlockedTitle>, String> {
-    let any: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM blocked_window_titles)")
-        .fetch_one(&q.pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    if !any {
-        return Ok(Vec::new());
-    }
-    let aliases = q.checked_title_aliases().await.ok();
-    let mut tx = q.pool.begin().await.map_err(|e| e.to_string())?;
-    let keys = load_keys(&mut tx).await?;
-    if keys.is_empty() {
-        return Ok(vec![]);
-    }
-    let snapshot = load_classification_snapshot(&mut *tx).await?;
-    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
-    visit_matching(
-        &mut tx,
-        &keys,
-        &snapshot,
-        aliases.as_deref(),
-        false,
-        &BTreeSet::new(),
-        |app, title, _| {
-            found.entry(app.into()).or_default().insert(title.into());
-        },
-    )
-    .await?;
-    // Activity identities remain available after all of a title's text has been removed.
-    let observed: Vec<(String, String)> = sqlx::query_as(
-        "SELECT exe_name, MAX(app_name) FROM (
-            SELECT exe_name, app_name FROM sessions UNION ALL
-            SELECT exe_name, app_name FROM import_exact_sessions
-         ) GROUP BY exe_name",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
-    tx.commit().await.map_err(|e| e.to_string())?;
-    let observed: BTreeMap<_, _> = observed
-        .into_iter()
-        .map(|(exe, name)| (canonical_exe(&exe), name))
-        .collect();
-    let mut rows = Vec::new();
-    for (app, titles) in keys {
-        let name = observed.get(&app).map(String::as_str).unwrap_or_default();
-        let name = TimelineApp::resolve(&snapshot, &app, name, locale)
-            .map(|v| v.name)
-            .unwrap_or_else(|| {
-                snapshot
-                    .app_appearance(&app)
-                    .0
-                    .unwrap_or(app.trim_end_matches(".exe"))
-                    .to_owned()
-            });
-        let captures_titles = snapshot.captures_app_titles(&app);
-        for title in titles {
-            rows.push(BlockedTitle {
-                app: app.clone(),
-                name: name.clone(),
-                has_records: found.get(&app).is_some_and(|set| set.contains(&title)),
-                captures_titles,
-                title,
-            });
-        }
-    }
-    rows.sort_by(|a, b| (&a.name, &a.title, &a.app).cmp(&(&b.name, &b.title, &b.app)));
-    Ok(rows)
 }
 
 pub(in crate::recording) async fn edit(
@@ -291,12 +246,15 @@ pub(in crate::recording) async fn edit(
         &keys,
         &snapshot,
         Some(aliases),
-        !clear,
+        if clear { Scope::All } else { Scope::Open },
         pending_names,
-        |_, _, fact| match fact.kind {
-            0 => sessions.push(fact.id),
-            1 => samples.push(fact.id),
-            _ => imports.push(fact.id),
+        |_, _, fact| {
+            match fact.kind {
+                0 => sessions.push(fact.id),
+                1 => samples.push(fact.id),
+                _ => imports.push(fact.id),
+            }
+            false
         },
     )
     .await?;
@@ -385,7 +343,12 @@ mod tests {
             .is_empty());
         let rules = q.blocked_titles(Locale::EnUs).await.unwrap();
         assert_eq!(rules.len(), 2);
-        assert!(rules.iter().all(|rule| rule.has_records));
+        let requested = rules
+            .iter()
+            .map(|rule| (rule.app.clone(), rule.title.clone()))
+            .collect();
+        let found = q.blocked_title_history(requested).await.unwrap();
+        assert_eq!(found.len(), 2);
         q.edit_title_rule("csrss.exe", "Private", TitleRuleEdit::ClearHistory)
             .await
             .unwrap();

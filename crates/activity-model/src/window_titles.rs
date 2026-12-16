@@ -154,7 +154,8 @@ pub struct BlockedTitle {
     pub app: String,
     pub name: String,
     pub title: String,
-    pub has_records: bool,
+    /// None until history has been checked. Only a complete search can return Some(false).
+    pub has_records: Option<bool>,
     pub captures_titles: bool,
 }
 

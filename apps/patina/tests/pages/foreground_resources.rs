@@ -11,6 +11,8 @@ use windows::Win32::System::{
     Variant::VARIANT,
     WindowsProgramming::{QueryInterruptTimePrecise, QueryUnbiasedInterruptTimePrecise},
 };
+#[path = "blocked_titles.rs"]
+mod blocked_titles;
 #[path = "foreground_churn.rs"]
 mod churn;
 #[path = "foreground_dense.rs"]
@@ -29,6 +31,17 @@ fn system_sleep_ms() -> u64 {
     unsafe {
         QueryInterruptTimePrecise().saturating_sub(QueryUnbiasedInterruptTimePrecise()) / 10_000
     }
+}
+
+fn write_foreground_fixture(root: &Path) -> Result<(), Error> {
+    let exe = r"C:\fixture\fixture.exe";
+    fs::write(
+        root.join("native-probe-fixture.json"),
+        serde_json::to_vec(
+            &json!({"foreground":{"hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,"window_class":"Fixture","title":"Fixture","exe_name":"fixture.exe","process_path":exe,"is_afk":false,"idle_time_ms":0},"names":{(exe):"Fixture"}}),
+        )?,
+    )?;
+    Ok(())
 }
 
 // All runs copy the same closed database. Only the recorder in each temporary profile writes to it.
@@ -332,13 +345,7 @@ fn measure(mode: &str) -> Result<(), Error> {
     fs::create_dir(&dir)?;
     let db = dir.join("patina.db");
     fs::copy(seed_path, &db)?;
-    let exe = r"C:\fixture\fixture.exe";
-    fs::write(
-        root.join("native-probe-fixture.json"),
-        serde_json::to_vec(
-            &json!({"foreground":{"hwnd":"0x42","root_owner_hwnd":"0x42","process_id":42,"window_class":"Fixture","title":"Fixture","exe_name":"fixture.exe","process_path":exe,"is_afk":false,"idle_time_ms":0},"names":{(exe):"Fixture"}}),
-        )?,
-    )?;
+    write_foreground_fixture(&root)?;
     let binary =
         env::var_os("PATINA_MEASURE_BINARY").unwrap_or_else(|| env!("CARGO_BIN_EXE_patina").into());
     let sampler = env::var_os("PATINA_MEASURE_SAMPLER").map_or_else(

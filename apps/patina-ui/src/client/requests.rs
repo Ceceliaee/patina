@@ -53,6 +53,14 @@ impl Client {
     + use<> {
         self.request(WindowRequest::BlockedTitles)
     }
+    pub(crate) fn blocked_title_history(
+        &self,
+        keys: Vec<(String, String)>,
+    ) -> impl Future<Output = Result<std::collections::BTreeSet<(String, String)>, RequestError>>
+    + 'static
+    + use<> {
+        self.request(WindowRequest::BlockedTitleHistory(keys))
+    }
     pub(crate) fn edit_title_rule(
         &self,
         app: String,

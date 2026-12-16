@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "27";
+pub const WIRE_VERSION: &str = "28";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -96,6 +96,7 @@ pub enum WindowRequest {
     Icons(Vec<String>),
     Edit(String, AppEdit),
     BlockedTitles,
+    BlockedTitleHistory(Vec<(String, String)>),
     EditTitleRule {
         app: String,
         title: String,
@@ -152,6 +153,7 @@ pub enum Reply {
     Preferences(model::AppPreferences),
     TitleUsage(model::window_titles::TitleReport),
     BlockedTitles(Vec<model::window_titles::BlockedTitle>),
+    BlockedTitleHistory(std::collections::BTreeSet<(String, String)>),
     TitleIntervals(Vec<model::window_titles::TitleInterval>),
     Trends(model::Trends),
     History(model::HistoryDay),
@@ -222,6 +224,7 @@ macro_rules! reply_types {
 }
 reply_types! {
     BlockedTitles(Vec<model::window_titles::BlockedTitle>),
+    BlockedTitleHistory(std::collections::BTreeSet<(String, String)>),
     TitleUsage(model::window_titles::TitleReport), TitleIntervals(Vec<model::window_titles::TitleInterval>), Login(LoginStatus),
     Storage(StorageReply), Update(patina_updater::Snapshot), Zoom(f32), HistoryModes(([u8;2],bool)),
     Rules(model::ClassificationRules), Deletion(model::DeletionImpact), Preferences(model::AppPreferences),

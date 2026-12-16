@@ -119,11 +119,20 @@ impl ActivityQueries {
         super::titles::intervals(self, range.into(), app, title, locale, last).await
     }
 
+    /// List all rules without waiting for Windows metadata or a full history search.
     pub async fn blocked_titles(
         &self,
         locale: Locale,
     ) -> Result<Vec<crate::domain::window_titles::BlockedTitle>, String> {
-        super::titles::rules::list(self, locale).await
+        super::titles::rules::list(self, locale, &self.aliases).await
+    }
+
+    /// Return only the requested, still-blocked (app, title) pairs that have history.
+    pub async fn blocked_title_history(
+        &self,
+        keys: Vec<(String, String)>,
+    ) -> Result<std::collections::BTreeSet<(String, String)>, String> {
+        super::titles::rules::history(self, keys).await
     }
 
     pub async fn edit_title_rule(

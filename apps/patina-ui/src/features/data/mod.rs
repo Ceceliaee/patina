@@ -166,6 +166,9 @@ impl DataPage {
 
     fn select_panel(&mut self, detailed: bool, kind: SeriesKind, cx: &mut Context<Self>) {
         let current = self.client.navigation.get();
+        if current.data_view == DataView::Titles && self.titles.rules.cancel_pending_open() {
+            cx.notify();
+        }
         let data_view = if detailed {
             DataView::Detail
         } else {

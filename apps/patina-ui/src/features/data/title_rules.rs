@@ -11,11 +11,18 @@ enum Screen {
     Purge(BlockedTitle, TitleRuleEdit),
 }
 
+enum ReadFailure {
+    List,
+    History,
+}
+
 pub(super) struct RuleControls {
     screen: Option<Screen>,
     rows: Option<Vec<BlockedTitle>>,
     reading: Option<Task<()>>,
-    failed: bool,
+    history: Option<Task<()>>,
+    read_failure: Option<ReadFailure>,
+    save_failed: bool,
     saving: bool,
     focus: FocusHandle,
     confirm_focus: FocusHandle,
@@ -40,7 +47,11 @@ impl RuleControls {
     }
 
     pub(super) fn block_failed(&self) -> bool {
-        self.failed && self.screen.is_none()
+        self.save_failed && self.screen.is_none()
+    }
+
+    pub(super) fn cancel_pending_open(&mut self) -> bool {
+        self.screen.is_none() && self.reading.take().is_some()
     }
 
     fn close_actions(&mut self) {
@@ -58,7 +69,9 @@ impl RuleControls {
             screen: None,
             rows: None,
             reading: None,
-            failed: false,
+            history: None,
+            read_failure: None,
+            save_failed: false,
             saving: false,
             focus: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
@@ -92,11 +105,7 @@ impl DataPage {
         .button(c)
         .selected(self.titles.rules.reading.is_some() && self.titles.rules.screen.is_none())
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            let rules = &mut this.titles.rules;
-            if event.keystroke.key == "escape"
-                && rules.screen.is_none()
-                && rules.reading.take().is_some()
-            {
+            if event.keystroke.key == "escape" && this.titles.rules.cancel_pending_open() {
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -111,6 +120,11 @@ impl DataPage {
 
     fn read_blocked_titles(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let opening = self.titles.rules.screen.is_none();
+        // Each list owns its own history request, even if the next list has identical keys.
+        self.titles.rules.history = None;
+        if self.titles.rules.rows.is_some() {
+            self.titles.rules.read_failure = None;
+        }
         let query = self.client.blocked_titles();
         self.titles.rules.reading = Some(cx.spawn_in(win, async move |view, cx| {
             let result = query.await;
@@ -124,14 +138,18 @@ impl DataPage {
                     }
                     this.show_title_rule(Screen::Manage, win, cx);
                 }
-                this.titles.rules.failed = result.is_err();
                 let icons = match result {
                     Ok(rows) => {
                         let icons = this.prepare_blocked_title_icons(&rows, cx);
+                        this.titles.rules.read_failure = None;
                         this.titles.rules.rows = Some(rows);
+                        this.check_blocked_title_history(cx);
                         icons
                     }
-                    Err(_) => None,
+                    Err(_) => {
+                        this.titles.rules.read_failure = Some(ReadFailure::List);
+                        None
+                    }
                 };
                 cx.notify();
                 icons
@@ -141,6 +159,50 @@ impl DataPage {
             }
             let _ = view.update(cx, |this, cx| {
                 this.titles.rules.reading = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn check_blocked_title_history(&mut self, cx: &mut Context<Self>) {
+        let rules = &mut self.titles.rules;
+        if rules.history.is_some() || rules.saving {
+            return;
+        }
+        let keys: Vec<_> = rules
+            .rows
+            .iter()
+            .flatten()
+            .filter(|row| row.has_records.is_none())
+            .map(|row| (row.app.clone(), row.title.clone()))
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let query = self.client.blocked_title_history(keys);
+        rules.read_failure = None;
+        rules.history = Some(cx.spawn(async move |view, cx| {
+            let result = query.await;
+            let _ = view.update(cx, |this, cx| {
+                let rules = &mut this.titles.rules;
+                rules.history = None;
+                if this.client.navigation.get().data_view != DataView::Titles
+                    || rules.screen.is_none()
+                {
+                    return;
+                }
+                match result {
+                    Ok(hits) => {
+                        for row in rules.rows.iter_mut().flatten() {
+                            if row.has_records.is_none() {
+                                row.has_records =
+                                    Some(hits.contains(&(row.app.clone(), row.title.clone())));
+                            }
+                        }
+                    }
+                    Err(_) => rules.read_failure = Some(ReadFailure::History),
+                }
                 cx.notify();
             });
         }));
@@ -158,7 +220,7 @@ impl DataPage {
             cx,
         );
         rules.screen = Some(screen);
-        rules.failed = false;
+        rules.save_failed = false;
         cx.notify();
     }
 
@@ -177,7 +239,9 @@ impl DataPage {
         rules.screen = None;
         let had_list = rules.rows.take().is_some();
         rules.reading = None;
-        rules.failed = false;
+        rules.history = None;
+        rules.read_failure = None;
+        rules.save_failed = false;
         if had_list {
             self.retain_data_icons();
         }
@@ -196,7 +260,7 @@ impl DataPage {
             return;
         }
         self.titles.rules.saving = true;
-        self.titles.rules.failed = false;
+        self.titles.rules.save_failed = false;
         self.titles.rules.reading = None;
         let trigger = win.focused(cx);
         self.titles.pending = None;
@@ -211,7 +275,11 @@ impl DataPage {
             let _ = view.update_in(cx, |this, win, cx| {
                 this.titles.rules.saving = false;
                 if result.is_err() {
-                    this.titles.rules.failed = true;
+                    this.titles.rules.save_failed = true;
+                    // A second edit may have cancelled the refresh after a previous write.
+                    if this.titles.rules.read_failure.is_none() {
+                        this.check_blocked_title_history(cx);
+                    }
                 } else if matches!(edit, TitleRuleEdit::Block { .. }) {
                     this.titles.remove_blocked_title(&app, &title);
                     if this.client.navigation.get().data_view == DataView::Titles
@@ -232,7 +300,7 @@ impl DataPage {
                             .iter_mut()
                             .find(|row| row.app == app && row.title == title)
                         {
-                            row.has_records = false;
+                            row.has_records = Some(false);
                         }
                     }
                     this.show_title_rule(Screen::Manage, win, cx);
@@ -322,7 +390,13 @@ impl DataPage {
             text: c.danger,
             ..c
         };
-        let mut header = div().flex().flex_none().items_center().gap(px(8.)).child(
+        let header = div();
+        #[cfg(feature = "native-tests")]
+        let header = header.id((
+            "title-rule-header",
+            matches!(screen, Screen::Manage) as usize,
+        ));
+        let mut header = header.flex().flex_none().items_center().gap(px(8.)).child(
             heading(title.clone())
                 .flex_1()
                 .min_w_0()
@@ -330,6 +404,28 @@ impl DataPage {
                 .test_support(),
         );
         if matches!(screen, Screen::Manage) {
+            #[cfg(feature = "native-tests")]
+            if rules.rows.is_some() && rules.reading.is_none() {
+                header = header
+                    .role(Role::Group)
+                    .accessibility_id("blocked-icons-ready");
+            }
+            if matches!(rules.read_failure, Some(ReadFailure::History)) {
+                header = header.child(
+                    quietpro::IconControl::new(
+                        "title-history-retry",
+                        format!("{} {}", tr("data.titleError"), tr("common.retry")),
+                        quietpro::Icon::RefreshCw,
+                    )
+                    .with_tooltip()
+                    .disabled(busy)
+                    .button(danger)
+                    .on_click(cx.listener(|this, _, win, cx| {
+                        win.focus(&this.titles.rules.close, cx);
+                        this.check_blocked_title_history(cx);
+                    })),
+                );
+            }
             header = header.child(
                 quietpro::IconControl::new(
                     "title-rules-close",
@@ -404,24 +500,35 @@ impl DataPage {
                     ),
             );
         }
-        if topmost && rules.failed {
-            let error = if matches!(screen, Screen::Manage) && rules.rows.is_none() {
-                "data.titleError"
-            } else {
-                "data.titleRuleSaveFailed"
-            };
-            surface = surface.child(label(tr(error)).test_support().text_color(c.danger));
-            if matches!(screen, Screen::Manage) && rules.rows.is_none() {
-                surface = surface.child(
+        if topmost && rules.save_failed {
+            surface = surface.child(
+                label(tr("data.titleRuleSaveFailed"))
+                    .test_support()
+                    .text_color(c.danger),
+            );
+        }
+        if topmost
+            && matches!(screen, Screen::Manage)
+            && matches!(rules.read_failure, Some(ReadFailure::List))
+        {
+            surface = surface
+                .child(
+                    label(tr("data.titleError"))
+                        .test_support()
+                        .text_color(c.danger),
+                )
+                .child(
                     quietpro::text_button(
                         "title-rules-retry",
                         tr("common.retry"),
                         c,
-                        rules.reading.is_none(),
+                        !busy && rules.reading.is_none(),
                     )
-                    .on_click(cx.listener(|this, _, win, cx| this.read_blocked_titles(win, cx))),
+                    .on_click(cx.listener(|this, _, win, cx| {
+                        win.focus(&this.titles.rules.close, cx);
+                        this.read_blocked_titles(win, cx);
+                    })),
                 );
-            }
         }
         let view = cx.weak_entity();
         let (layer, focus) = match screen {

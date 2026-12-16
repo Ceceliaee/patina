@@ -97,6 +97,7 @@ impl Dispatch {
             | WindowRequest::Trends(..)
             | WindowRequest::TitleUsage(..)
             | WindowRequest::BlockedTitles
+            | WindowRequest::BlockedTitleHistory(_)
             | WindowRequest::EditTitleRule { .. }
             | WindowRequest::TitleIntervals { .. }
             | WindowRequest::History { .. }
@@ -336,6 +337,11 @@ impl DesktopRequests {
             WindowRequest::BlockedTitles => Reply::BlockedTitles(
                 self.queries
                     .run(|q| async move { q.blocked_titles(locale).await })
+                    .await?,
+            ),
+            WindowRequest::BlockedTitleHistory(keys) => Reply::BlockedTitleHistory(
+                self.queries
+                    .run(|q| async move { q.blocked_title_history(keys).await })
                     .await?,
             ),
             WindowRequest::EditTitleRule { app, title, edit } => {
