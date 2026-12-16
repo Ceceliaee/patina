@@ -2,11 +2,30 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalChecksumText, compareAssetDigests } from "./release/release-policy.ts";
+import { canonicalChecksumText, compareAssetDigests, releaseNotesFor } from "./release/release-policy.ts";
 import { runRelease, versionForTag } from "./release/github-release.ts";
 import { checkFirefoxPayload } from "./release/verify-firefox.test.ts";
 
 checkFirefoxPayload();
+
+const draft = "## [Unreleased]\n\n- Draft\n";
+const notes = "## [1.2.3.4] - 2024-02-29\n\nRelease: Ready\n\n- Item\n";
+const prior = "## [1.2.3] - 2023-01-01\nRelease: Earlier\n";
+const sample = draft + notes + prior;
+assert.equal(releaseNotesFor(sample.replaceAll("\n", "\r\n"), "1.2.3.4", true), "Release: Ready\n\n- Item");
+assert.equal(releaseNotesFor(sample, "1.2.3"), "Release: Earlier");
+assert.equal(releaseNotesFor(sample, "1.2.4", true), "Candidate 1.2.4 (not yet released)\n\n- Draft");
+assert.throws(() => releaseNotesFor(sample, "1.2.4"));
+for (const invalid of [prior, "## [Unreleased]\n" + prior, draft + draft + prior]) {
+  assert.throws(() => releaseNotesFor(invalid, "1.2.4", true));
+}
+for (const invalid of [
+  notes + notes, notes.replace("2024", "2023"), notes.replace("02-29", "13-01"),
+  notes.replace("Ready", "TBD."), notes.replace("Ready", "待定。"), notes.replace("Ready", " "),
+  notes.replace("Ready", "Ready\nRelease: Again"), notes.replace("Release:", "## Added\nRelease:"),
+]) {
+  assert.throws(() => releaseNotesFor(draft + invalid + prior, "1.2.3.4", true));
+}
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const workspace = join(ROOT, "../..");

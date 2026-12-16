@@ -22,13 +22,12 @@ pnpm audit --prod --audit-level high
 pnpm audit
 ```
 
-- [日常 CI](../../../.github/workflows/verify.yml)使用扩展自己的工具链。`pnpm run check` 包含工具和浏览器脚本的严格类型检查。[本地发布检查](../scripts/release-check.ts)依次验证版本、完整检查、候选说明、两目标打包及可重复性，不调用 AMO 签名。指定版本时直接在脚本名后传参，如 `pnpm run release:check X.Y.Z`。
+- [候选检查](../scripts/release-check.ts)无需签名。指定版本可用 `pnpm run release:check X.Y.Z`。
 - 每次依赖变化和候选发布都要分别审计生产依赖与完整依赖树，记录范围、退出码和结果。审计服务不可用时记为未验证。生产依赖出现 high 或 critical 阻止发布。即使没有生产依赖，仍须核查开发工具告警、最新直接依赖、上游修复、输入和产物范围。禁止强制更新、破坏性降级或扩大运行时风险来消除告警。
-- 使用 `pnpm run extension:chromium:package` 生成 `dist/extensions/chromium/patina-chromium-extension-vX.Y.Z.zip`，Chrome 与 Edge 使用同一文件与哈希。`pnpm run extension:firefox:package` 生成 `dist/extensions/firefox/patina-firefox-extension-vX.Y.Z.zip`，供开发、临时调试和 AMO listed 提交。两个 ZIP 根目录必须直接包含 `manifest.json`。
-- 逐项核对[Chromium](../scripts/chromium-extension.ts)和[Firefox](../scripts/firefox-extension.ts)的文件白名单、图标、后台、权限、CSP 和内容。对照[语言源](../locales/registry.ts)独立核验四语目录 `_locales/{zh_CN,en,ru,es}/messages.json` 的路径与内容、共享目录生成结果、`default_locale: "en"` 和 `__MSG_...__` 字段。缺失、额外或漂移文件均阻止发布。禁止夹带源码父目录、密钥、依赖、截图、其他包或远程代码。
+- 通过[内容核对](../scripts/check-parity.ts)和[重建比对](../scripts/check-package-determinism.ts)后，Chrome 与 Edge 提交同一份 Chromium ZIP。Firefox 提交独立的未签名 ZIP。
 - 固定源码提交、工具链、文件清单、大小和 SHA-256。干净重建后比较结果，用同一组包在三种浏览器和四种语言下完成[审核步骤](reviewer-guide.md)，覆盖 Firefox 授权和拒绝两种情况。内容变化须重新验证。不得在审核期间用同版本替换上传内容。
 
-[双平台打包检查](../../../.github/workflows/web-sync-packages.yml)在主分支有相关变更时运行，也可在主分支手动执行。此作业不安装项目依赖，类型检查由日常 CI 执行。Windows 与 Linux 使用同一提交，各自重复打包，再比对两个目标的生成文件、两个 ZIP 和包内各项的 SHA-256。生成清单与归档文件名均以 `/` 分隔，按 UTF-16 码元排序。[可重复性检查](../scripts/check-package-determinism.ts)另设三种语言环境打包，并独立核对条目顺序，避免系统忽略语言变量时漏检。仅保留校验清单 7 天。重试时重新运行全部作业，避免混用不同轮次的清单。
+[跨平台打包检查](../../../.github/workflows/web-sync-packages.yml)比较 Windows 与 Linux 在同一提交上生成的文件和 ZIP。重试时重新运行全部作业，避免混用不同轮次的清单。
 
 ## 提交三家商店
 
@@ -52,7 +51,7 @@ pnpm audit
 
 扩展用 Node 的 `stripTypeScriptTypes` 从浏览器 TypeScript 源码生成 JavaScript，并用自定义脚本生成界面和语言文件。产物不压缩、不混淆、不合并成单一脚本。AMO 审核源码包应与候选版本一致，根目录对应 `extensions/web-sync/`。收录 `.node-version`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig.json`、`src/tsconfig.json`、`LICENSE`、`locales/`、`src/`、`scripts/` 和独立构建说明，排除凭据、个人配置、依赖目录和本地产物。
 
-把操作系统、工具版本、[安装方法](development.md#准备工具链)、以下步骤和输出路径写入随包说明。解压到空目录，用 Node.js 24.23.0 和 pnpm 12.15.0 在含 `package.json` 的目录执行。复建无需父仓、工作流或私有凭据。`pnpm run check` 还会读取主仓文件，留给完整检出环境验证。
+随包写明操作系统、[清单](../package.json)中锁定的 Node 和 pnpm 版本、[安装方法](development.md#准备工具链)、复建步骤与输出路径。解压到空目录，在含 `package.json` 的目录执行下列命令。复建无需父仓、工作流或凭据。完整的 `pnpm run check` 还会读取主仓文件。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -69,13 +68,9 @@ pnpm run extension:firefox:package
 
 **同一版本在三店全部审核通过并公开、维护者确认且授权齐备后，才可推送扩展标签。** 复核标签提交包含正式版本说明且所有构建输入与已验证候选一致。标签使用 `web-sync-vX.Y.Z` 或 `web-sync-vX.Y.Z.N`，标题为 `Patina Web Sync vX.Y.Z`，四段版本也保留末段。桌面 `vX.Y.Z` 标签禁止复用。
 
-1. [自动发布工作流](../../../.github/workflows/web-sync-release.yml)仅由扩展标签推送触发，无手动入口和 AMO 签名凭据。核对标签提交、版本、完整检查、四语审核与正式说明，再从已验证源码生成 Chromium ZIP。
-2. 通过 AMO 公开版本 API 取得下载地址和 SHA-256。必须为同版本 `listed`、文件状态 `public`。核验下载哈希后，[逐文件比对](../scripts/release/verify-firefox.ts)原始 XPI 与同标签重建的未签名 Firefox ZIP。只排除已核实的五个非空签名元数据文件。manifest 版本、Gecko ID 和完整 JSON 内容必须一致，其余运行文件逐字节一致。拒绝重复路径、缺失或多出的文件、未经确认的签名结构和任何运行内容差异。失败时在生成来源证明和写入 Release 前停止。保留原 XPI，不重新签名或打包。
-3. [附件验证](../scripts/release-assets.ts)只接受 `patina-chromium-extension-vX.Y.Z.zip`、`patina-firefox-extension-vX.Y.Z.xpi` 和覆盖两者的 `SHA256SUMS`。禁止混入未签名 Firefox ZIP、unlisted XPI 或桌面更新文件。两个二进制都须生成并验证 GitHub Artifact Attestation，绑定源码提交、标签和发布工作流。
-4. [发布预检与恢复](../scripts/release/github-release.ts)对照远端标签、草稿和已公开版本。用 `gh release view <tag> --json assets` 获取已有附件，不能只查已发布标签端点。查询失败、数据歧义和意外文件均停止。已有同名同哈希附件直接复用，只补缺失且已验证的文件。同名异哈希立即失败，禁止覆盖、删除再传或更换候选。通过预检后才可更新说明。
-5. 发布前后核对桌面 Latest 的稳定标签、安装包集合和 `latest.json` 指向。创建、编辑或公开草稿均使用 `--latest=false`。重新下载远端附件，核对名称、数量、大小、哈希、版本和 Gecko ID。新草稿回读通过后再公开并复核公开状态。重跑沿用同一候选和 AMO 文件。
+[发布工作流](../../../.github/workflows/web-sync-release.yml)从标签生成 Chromium ZIP，取用 AMO 上同版本已公开的 listed XPI，并[比对运行文件](../scripts/release/verify-firefox.ts)。保留签名原件。发现来源、哈希或内容不一致时停止，不能重签、重打或覆盖同名文件。
 
-完成签收须能同时证明候选身份、三店同版本公开、维护者确认、正确的标签提交和标题、完整公开附件、AMO 来源、校验和与来源证明、远端回读、桌面 Latest 未变及必要的接收端兼容。两端无需同日发布。
+重跑时固定候选与 AMO 文件，按[草稿和公开版本的恢复规则](../scripts/release/github-release.ts)复核远端。[附件](../scripts/release-assets.ts)、校验和与来源证明均须验收，并确认桌面 Latest 未变。保留三家商店的公开结果、维护者确认和接收端兼容证据。两端可以不同日发布。
 
 ## 历史证据
 
