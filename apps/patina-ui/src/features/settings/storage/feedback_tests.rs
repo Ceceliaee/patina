@@ -453,3 +453,242 @@ fn storage_actions_report_each_result_in_one_toast(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui_kit::test]
+fn cleanup_only_submits_the_confirmed_range(cx: &mut TestAppContext) {
+    use crate::test_support::{click_and_settle, fixtures::next_request};
+    use gpui_kit::test::TestWindowExt;
+    cx.update(gpui_kit::init);
+    for (days, step, count) in [(7, 0usize, 4), (180, 2usize, 1)] {
+        let (client, requests) = Client::test_connection();
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+                cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let id = next_request(&requests, |r| {
+            matches!(r, WindowRequest::Storage(Request::Info))
+        });
+        client.test_answer(id, Reply::Storage(StorageReply::Done));
+        cx.run_until_parked();
+        let submitted = || {
+            requests
+                .try_iter()
+                .filter_map(|msg| match msg {
+                    FromWindow::Request(_, request) => match *request {
+                        WindowRequest::Storage(Request::Cleanup(days)) => Some(days),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        click_and_settle(cx, window, "data-cleanup");
+        for _ in 0..count {
+            click_and_settle(cx, window, ("retention-step", step));
+        }
+        for action in ["escape", "cancel-storage-confirm", "accept-storage-confirm"] {
+            click_and_settle(cx, window, "settings.cleanupNow");
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                let card = view.read(cx);
+                let detail = &card.confirmation.as_ref().unwrap().detail;
+                assert!(detail.contains(&format!("{days} days ago")));
+                assert!(detail.contains("cannot be undone"));
+                assert!(card.cancel_confirmation.is_focused(win));
+                if action == "escape" {
+                    win.press(action, cx);
+                } else {
+                    win.click(action, cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(cx.update(|cx| view.read(cx).confirmation.is_none()));
+            if action == "accept-storage-confirm" {
+                assert_eq!(submitted(), [days]);
+            } else {
+                assert!(submitted().is_empty());
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn stopping_a_schedule_preserves_the_saved_target_and_plan(cx: &mut TestAppContext) {
+    use crate::test_support::{click_and_settle, fixtures::next_request};
+    use patina_activity_model::{backup_schedule::*, export_schedule::*};
+    cx.update(gpui_kit::init);
+    for mode in ["export", "local", "webdav"] {
+        let backup = mode != "export";
+        let remote = mode == "webdav";
+        let (client, requests) = Client::test_connection();
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+                cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let id = next_request(&requests, |r| {
+            matches!(r, WindowRequest::Storage(Request::Info))
+        });
+        client.test_answer(id, Reply::Storage(StorageReply::Done));
+        cx.run_until_parked();
+        click_and_settle(
+            cx,
+            window,
+            if backup {
+                "settings.backupExportAction"
+            } else {
+                "settings.dataExportAction"
+            },
+        );
+        if !backup {
+            let id = next_request(&requests, |r| {
+                matches!(r, WindowRequest::Storage(Request::ExportPreferences(None)))
+            });
+            client.test_answer(id, Reply::Storage(StorageReply::ExportPreferences(None)));
+            cx.run_until_parked();
+        }
+        click_and_settle(cx, window, "storage-header-action");
+        let id = next_request(&requests, |r| {
+            matches!(r, WindowRequest::Storage(Request::Schedule { .. }))
+        });
+        let snapshot = |enabled| {
+            if backup {
+                StorageReply::BackupSchedule(Box::new(ScheduledBackupSnapshot {
+                    config: ScheduledBackupConfig {
+                        enabled,
+                        cadence: ScheduledBackupCadence::Weekly,
+                        weekday: Some(5),
+                        local_time_minutes: 602,
+                        schedule_anchor_at_ms: 1,
+                        updated_at_ms: 1,
+                        target_generation: "first".into(),
+                        target: if remote {
+                            ScheduledBackupTarget::WebDav {
+                                target_identity: "server".into(),
+                            }
+                        } else {
+                            ScheduledBackupTarget::Local {
+                                target_dir: "old-path".into(),
+                            }
+                        },
+                    },
+                    default_local_target_dir: "fallback".into(),
+                    next_execution_at_ms: None,
+                    recent_success: None,
+                    recent_failure: None,
+                    active_run: None,
+                }))
+            } else {
+                StorageReply::ExportSchedule(Box::new(ScheduledExportSnapshot {
+                    config: ScheduledExportConfig {
+                        enabled,
+                        cadence: ScheduledExportCadence::Weekly,
+                        weekday: Some(5),
+                        local_time_minutes: 602,
+                        schedule_anchor_at_ms: 1,
+                        updated_at_ms: 1,
+                        target_dir: "old-path".into(),
+                        plan_generation: "first".into(),
+                        format: ScheduledExportFormat::Markdown,
+                        selected_fields: vec!["start_time".into()],
+                    },
+                    next_execution_at_ms: None,
+                    recent_success: None,
+                    recent_failure: None,
+                    active_run: None,
+                }))
+            }
+        };
+        client.test_answer(id, Reply::Storage(snapshot(true)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            view.update(cx, |card, cx| {
+                card.set(
+                    &card.schedule.directory,
+                    "settings.storage.dataDirectoryLabel",
+                    "new-path",
+                    win,
+                    cx,
+                );
+                card.schedule.weekly = false;
+                card.schedule.remote = !remote;
+                cx.notify();
+            });
+        })
+        .unwrap();
+        click_and_settle(cx, window, "schedule-enabled");
+        click_and_settle(cx, window, "common.save");
+        let id = requests
+            .try_iter()
+            .find_map(|msg| {
+                let FromWindow::Request(id, request) = msg else {
+                    return None;
+                };
+                if let WindowRequest::Storage(
+                    save @ (Request::SaveBackupSchedule(_) | Request::SaveExportSchedule(_)),
+                ) = &*request
+                {
+                    cx.update(|cx| {
+                        let card = view.read(cx);
+                        assert_eq!(card.failed(save, "stale"), card.tr("settings.saveFailed"));
+                    });
+                }
+                match *request {
+                    WindowRequest::Storage(Request::SaveBackupSchedule(input)) => {
+                        assert!(backup);
+                        assert!(!input.enabled);
+                        assert_eq!(input.local_time_minutes, 602);
+                        assert_eq!(input.weekday, Some(5));
+                        assert_eq!(
+                            input.target,
+                            if remote {
+                                ScheduledBackupTargetInput::WebDav
+                            } else {
+                                ScheduledBackupTargetInput::Local {
+                                    target_dir: "old-path".into(),
+                                }
+                            }
+                        );
+                        Some(id)
+                    }
+                    WindowRequest::Storage(Request::SaveExportSchedule(input)) => {
+                        assert!(!backup);
+                        assert!(!input.enabled);
+                        assert_eq!(input.local_time_minutes, 602);
+                        assert_eq!(input.weekday, Some(5));
+                        assert_eq!(input.format, ScheduledExportFormat::Markdown);
+                        assert_eq!(input.target_dir, "old-path");
+                        assert_eq!(input.selected_fields, ["start_time"]);
+                        Some(id)
+                    }
+                    _ => None,
+                }
+            })
+            .expect("stop saved schedule");
+        client.test_answer(id, Reply::Storage(snapshot(false)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let card = view.read(cx);
+            assert!(!card.schedule.enabled);
+            assert_eq!(card.schedule.remote, remote);
+        });
+        click_and_settle(cx, window, "common.save");
+        assert!(!requests.try_iter().any(|message| {
+            let FromWindow::Request(_, request) = message else {
+                return false;
+            };
+            matches!(
+                *request,
+                WindowRequest::Storage(
+                    Request::SaveBackupSchedule(_) | Request::SaveExportSchedule(_)
+                )
+            )
+        }));
+    }
+}
