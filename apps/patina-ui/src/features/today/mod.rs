@@ -70,6 +70,7 @@ pub(crate) struct Today {
     failed_category: Option<CategoryChange>,
     category_conflict: bool,
     popup: Option<Popup>,
+    detail_load: crate::features::history::DetailLoad,
 }
 
 pub(crate) type PressedToday = PressedDay<Today>;
@@ -94,7 +95,7 @@ impl PressedToday {
 
 impl Today {
     pub(crate) fn can_background_install(&self) -> bool {
-        !self.writing && self.popup.is_none()
+        !self.writing && self.popup.is_none() && !self.detail_load.opening()
     }
 
     pub(crate) fn prepare_on_press(
@@ -146,6 +147,7 @@ impl Today {
             failed_category: None,
             category_conflict: false,
             popup: None,
+            detail_load: Default::default(),
         };
         view.refresh_after_press(repeat, commit, cx);
         view
@@ -157,6 +159,7 @@ impl Today {
                 this.refresh(true, cx);
             } else {
                 this.read = None;
+                this.detail_load.cancel();
             }
         })
         .detach();
@@ -210,6 +213,7 @@ impl Today {
                         }) {
                             this.snapshot = None;
                             this.popup = None;
+                            this.detail_load.cancel();
                             cx.notify();
                         }
                     })

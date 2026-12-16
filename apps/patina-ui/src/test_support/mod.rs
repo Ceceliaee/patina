@@ -18,6 +18,34 @@ pub(crate) fn click_and_settle(
     cx.run_until_parked();
 }
 
+// The first click has already been dispatched to allow reads between clicks.
+pub(crate) fn second_click(
+    win: &mut gpui_kit::Window,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    cx: &mut gpui_kit::App,
+) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseUpEvent};
+    for event in [
+        MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    ] {
+        win.dispatch_event(event, cx);
+        win.render_frame(cx);
+    }
+}
+
 pub(crate) fn assert_hour_axis_fits(win: &gpui_kit::Window) {
     use gpui_kit::px;
     let labels = [0usize, 1, 2, 3].map(|i| win.find(("hour-label", i)).bounds());

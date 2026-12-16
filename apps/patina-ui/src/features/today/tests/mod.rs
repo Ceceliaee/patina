@@ -5,12 +5,12 @@ use crate::test_support::{
 };
 use crate::{client::Client, windows::main::MainWindow};
 use gpui_kit::{
-    AppContext, TestAppContext, px,
+    AnyWindowHandle, AppContext, TestAppContext, px,
     test::{ClickOptions, TestWindowExt},
 };
 use patina_activity_model::HistoryRecord;
 use patina_desktop_protocol::{FromWindow, Reply, RequestError, WindowRequest};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, rc::Rc, sync::mpsc::Receiver, time::Duration};
 
 mod category_menu;
 
@@ -357,34 +357,273 @@ fn pressing_a_cold_day_reads_its_icons_once_and_only_reuses_current_success(
     no_page_reads();
 }
 
+struct EditorRanking {
+    handle: AnyWindowHandle,
+    client: Rc<Client>,
+    requests: Receiver<FromWindow>,
+    end: i64,
+}
+
+impl EditorRanking {
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let (client, requests) = Client::test_connection();
+        let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+        cx.run_until_parked();
+        let data = today_summary();
+        let end = data.day_end_ms;
+        client.test_answer(
+            next_request(&requests, |r| matches!(r, WindowRequest::Today)),
+            Reply::Today(data),
+        );
+        cx.run_until_parked();
+        client.test_answer(
+            next_request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
+            Reply::Icons(vec![("editor.exe".into(), RANKING_ICON_PNG.into())]),
+        );
+        cx.run_until_parked();
+        Self {
+            handle,
+            client,
+            requests,
+            end,
+        }
+    }
+
+    fn double_click(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.handle, |_, win, cx| {
+            win.click_with_options("app-editor.exe", ClickOptions::default().with_count(2), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn pending_detail(&self, cx: &mut TestAppContext) -> u64 {
+        let read = |matches| next_request(&self.requests, matches);
+        self.client.test_answer(
+            read(|r| matches!(r, WindowRequest::HistoryModes(None))),
+            Reply::HistoryModes(([0; 2], false)),
+        );
+        self.client.test_answer(
+            read(|r| matches!(r, WindowRequest::DetailZoom(None))),
+            Reply::Zoom(24.),
+        );
+        let id = read(|r| {
+            matches!(
+                r, WindowRequest::History { app: Some(key), titles: true, web: false, .. }
+                if key == "editor.exe"
+            )
+        });
+        cx.run_until_parked();
+        self.assert_no_more_reads();
+        id
+    }
+
+    fn assert_no_more_reads(&self) {
+        for message in self.requests.try_iter() {
+            if let FromWindow::Request(_, req) = message {
+                assert!(
+                    !matches!(
+                        *req,
+                        WindowRequest::HistoryModes(_)
+                            | WindowRequest::DetailZoom(_)
+                            | WindowRequest::History { .. }
+                            | WindowRequest::Icons(_)
+                    ),
+                    "a second detail query was issued"
+                );
+            }
+        }
+    }
+
+    fn assert_closed(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("app-detail-popup").is_none());
+            assert!(win.try_find(("dialog-host", 0usize)).is_none());
+        })
+        .unwrap();
+    }
+
+    fn assert_complete(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find_all("app-detail-popup").len(), 1);
+            win.find("zoom-more");
+            win.find(("timeline-record", 7usize));
+            assert_eq!(
+                win.find("detail-app-usage").label().unwrap(),
+                "1 use ･ 1 min"
+            );
+        })
+        .unwrap();
+        self.assert_no_more_reads();
+    }
+}
+
+fn editor_day(end: i64) -> Reply {
+    let mut day = history_day(end - 86_400_000);
+    day.apps
+        .push(("editor.exe".into(), "Editor".into(), 60_000));
+    day.records.push(HistoryRecord {
+        name: "Editor".into(),
+        key: "editor.exe".into(),
+        category: "work".into(),
+        start: end - 120_000,
+        end: end - 60_000,
+        group_duration: 60_000,
+        group_id: 7,
+        current: false,
+        titles: vec![],
+    });
+    Reply::History(day)
+}
+
 #[gpui_kit::test]
-fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let (client, requests) = Client::test_connection();
-    let (handle, _) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
-    let request = |matches| next_request(&requests, matches);
+fn ranking_press_preloads_once_and_only_a_second_click_opens_the_ready_detail(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseUpEvent};
+    let ranking = EditorRanking::open(cx);
+    let press = |cx: &mut TestAppContext, click_count| {
+        cx.update_window(ranking.handle, |_, win, cx| {
+            win.hover("app-editor.exe", cx);
+            let position = win.find("app-editor.exe").bounds().center();
+            win.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    let release = |cx: &mut TestAppContext, click_count| {
+        cx.update_window(ranking.handle, |_, win, cx| {
+            win.render_frame(cx);
+            let position = win.find("app-editor.exe").bounds().center();
+            win.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            win.render_frame(cx);
+        })
+        .unwrap();
+    };
+
+    press(cx, 1);
+    let read = ranking.pending_detail(cx);
+    ranking.client.test_answer(read, editor_day(ranking.end));
     cx.run_until_parked();
-    let data = today_summary();
-    let end = data.day_end_ms;
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::Today)),
-        Reply::Today(data),
-    );
+    ranking.assert_closed(cx);
+    release(cx, 1);
     cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::Icons(_))),
-        Reply::Icons(vec![]),
-    );
+    cx.executor()
+        .advance_clock(crate::windows::double_click_interval() / 2);
     cx.run_until_parked();
-    cx.update_window(handle, |_, win, cx| {
-        win.render_frame(cx);
-        win.click_with_options("app-editor.exe", ClickOptions::default().with_count(2), cx);
+    ranking.assert_closed(cx);
+    press(cx, 2);
+    // The second press is already within the double-click interval, even if held.
+    cx.executor()
+        .advance_clock(crate::windows::double_click_interval());
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+    release(cx, 2);
+    ranking.assert_complete(cx);
+    cx.run_until_parked();
+    ranking.assert_no_more_reads();
+}
+
+#[gpui_kit::test]
+fn ranking_detail_opens_as_soon_as_the_read_finishes_within_the_grace_period(
+    cx: &mut TestAppContext,
+) {
+    let ranking = EditorRanking::open(cx);
+    ranking.double_click(cx);
+    let read = ranking.pending_detail(cx);
+    cx.executor().advance_clock(Duration::from_millis(75));
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+    ranking.client.test_answer(read, editor_day(ranking.end));
+    cx.run_until_parked();
+    ranking.assert_complete(cx);
+    click_and_settle(cx, ranking.handle, "close-detail");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+}
+
+#[gpui_kit::test]
+fn escape_cancels_the_wait_for_app_detail(cx: &mut TestAppContext) {
+    let ranking = EditorRanking::open(cx);
+    ranking.double_click(cx);
+    let read = ranking.pending_detail(cx);
+    cx.update_window(ranking.handle, |_, win, cx| win.press("escape", cx))
+        .unwrap();
+    ranking.client.test_answer(read, editor_day(ranking.end));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+}
+
+#[gpui_kit::test]
+fn opening_the_ranking_menu_cancels_a_pending_detail(cx: &mut TestAppContext) {
+    let ranking = EditorRanking::open(cx);
+    ranking.double_click(cx);
+    let read = ranking.pending_detail(cx);
+    cx.update_window(ranking.handle, |_, win, cx| {
+        win.right_click("app-editor.exe", cx);
+        win.find("category-menu");
     })
     .unwrap();
+    ranking.client.test_answer(read, editor_day(ranking.end));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+    cx.update_window(ranking.handle, |_, win, cx| {
+        win.find("category-menu");
+        win.press("escape", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("category-menu").is_none());
+    })
+    .unwrap();
+    ranking.assert_no_more_reads();
+}
+
+#[gpui_kit::test]
+fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mut TestAppContext) {
+    let ranking = EditorRanking::open(cx);
+    ranking.double_click(cx);
+    let read = ranking.pending_detail(cx);
+    cx.executor().advance_clock(Duration::from_millis(99));
+    cx.run_until_parked();
+    ranking.assert_closed(cx);
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    let EditorRanking {
+        handle,
+        client,
+        requests,
+        end,
+    } = ranking;
+    let request = |matches| next_request(&requests, matches);
     let bounds = |cx: &mut TestAppContext, ready: bool| {
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
             assert_eq!(win.try_find("zoom-more").is_some(), ready);
+            assert_eq!(win.try_find("detail-app-usage").is_some(), ready);
             [
                 "app-detail-popup",
                 "close-detail",
@@ -398,20 +637,6 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     };
     let initial = bounds(cx, false);
     assert!(initial[4].size.height > px(0.));
-    cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::HistoryModes(None))),
-        Reply::HistoryModes(([0; 2], false)),
-    );
-    cx.run_until_parked();
-    client.test_answer(
-        request(|r| matches!(r, WindowRequest::DetailZoom(None))),
-        Reply::Zoom(24.),
-    );
-    cx.run_until_parked();
-    let read = request(
-        |r| matches!(r, WindowRequest::History {app: Some(key), ..} if key == "editor.exe"),
-    );
     cx.executor().advance_clock(Duration::from_secs(2));
     assert_eq!(bounds(cx, false), initial);
     client.test_reject(read, RequestError::Busy);
@@ -436,19 +661,7 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     };
     click_and_settle(cx, handle, "detail-retry");
     let (retry_today, _) = pending_read(cx);
-    let mut day = history_day(end - 86_400_000);
-    day.records.push(HistoryRecord {
-        name: "Editor".into(),
-        key: "editor.exe".into(),
-        category: "work".into(),
-        start: end - 120_000,
-        end: end - 60_000,
-        group_duration: 60_000,
-        group_id: 7,
-        current: false,
-        titles: vec![],
-    });
-    client.test_answer(retry_today, Reply::History(day));
+    client.test_answer(retry_today, editor_day(end));
     cx.run_until_parked();
     assert_eq!(bounds(cx, true), initial);
     let displayed = |cx: &mut TestAppContext| {
@@ -457,12 +670,14 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
             (
                 win.find("date-picker").label().unwrap().to_owned(),
                 win.try_find(("timeline-record", 7usize)).is_some(),
+                win.find("detail-app-usage").label().unwrap().to_owned(),
             )
         })
         .unwrap()
     };
     let today = displayed(cx);
     assert!(today.1);
+    assert_eq!(today.2, "1 use ･ 1 min");
     click_and_settle(cx, handle, "prev-date");
     let (yesterday, yesterday_ms) = pending_read(cx);
     assert_eq!(bounds(cx, true), initial);
@@ -487,7 +702,10 @@ fn double_click_keeps_detail_geometry_through_read_retry_and_date_change(cx: &mu
     client.test_answer(retry, Reply::History(history_day(earlier_ms)));
     cx.run_until_parked();
     assert_eq!(bounds(cx, true), initial);
-    assert_eq!(displayed(cx), (earlier_date, false));
+    assert_eq!(
+        displayed(cx),
+        (earlier_date, false, "0 uses ･ 0 min".into())
+    );
     cx.update_window(handle, |_, win, cx| {
         win.find("No activity for this item on this day");
         win.click("close-detail", cx);

@@ -2,8 +2,54 @@ use super::*;
 use gpui_kit::base::TestSupportExt;
 use quietpro::{Icon, IconControl};
 
+impl DetailHost for History {
+    fn detail_load(&mut self) -> &mut DetailLoad {
+        &mut self.detail_load
+    }
+
+    fn detail_source(&self, key: &str, _: &App) -> Option<DetailSource> {
+        if self.by_category
+            || self.detail.is_some()
+            || self.quick_edit.is_some()
+            || self.overlay.is_some()
+        {
+            return None;
+        }
+        let day = if self.by_web {
+            self.web_data.as_ref()?
+        } else {
+            self.data.as_ref()?
+        };
+        let (_, name, _) = day.apps.iter().find(|app| app.0 == key)?;
+        Some(DetailSource {
+            client: self.client.clone(),
+            date: self.presented_date(),
+            name: name.clone(),
+            web: self.by_web,
+            icon: self
+                .icons
+                .get(key)
+                .map(|icon| (icon.image.clone(), icon.color)),
+        })
+    }
+
+    fn show_detail(
+        &mut self,
+        _: &str,
+        view: Entity<History>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.read = None;
+        self.detail_trigger = win.focused(cx);
+        win.focus(&self.detail_focus, cx);
+        self.detail = Some(view);
+        cx.notify();
+    }
+}
+
 impl History {
-    pub(crate) fn with_target_icon(mut self, icon: Option<(Arc<Image>, Option<u32>)>) -> Self {
+    pub(super) fn with_target_icon(mut self, icon: Option<(Arc<Image>, Option<u32>)>) -> Self {
         if let (Some((key, _)), Some((image, color))) = (&self.target, icon) {
             self.icons.insert(
                 key.clone(),

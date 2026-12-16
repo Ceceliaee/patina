@@ -11,6 +11,7 @@ use std::sync::mpsc::Receiver;
 use crate::windows::main::MainWindow;
 use gpui_kit::{px, test::TestWindowExt};
 use patina_desktop_protocol::RequestError;
+mod detail_press;
 mod scrolled_details;
 
 fn wait_for_day(

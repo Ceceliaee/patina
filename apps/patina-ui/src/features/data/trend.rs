@@ -5,6 +5,57 @@ use quietpro::{Icon, Palette};
 
 use super::heatmap::HeatmapView;
 
+impl DetailHost for DataPage {
+    fn detail_load(&mut self) -> &mut DetailLoad {
+        &mut self.detail_load
+    }
+
+    fn detail_source(&self, key: &str, _: &App) -> Option<DetailSource> {
+        if self.displayed_view() != DataView::Detail
+            || self.data_kind == SeriesKind::Category
+            || self.quick_edit.is_some()
+            || self.range_picker.is_some()
+            || self.detail.is_some()
+        {
+            return None;
+        }
+        let frame = self.frame.as_ref()?;
+        let series = frame.trend.series.iter().find(|series| series.key == key)?;
+        let date = frame
+            .request
+            .selection
+            .bounds(Local::now().date_naive())
+            .and_then(|(_, end)| noon(end))
+            .unwrap_or_else(|| Local::now().timestamp_millis());
+        Some(DetailSource {
+            client: self.client.clone(),
+            date,
+            web: self.data_kind == SeriesKind::Web,
+            name: series.name.clone(),
+            icon: self
+                .icon(key)
+                .and_then(|icon| Some((icon.image.clone(), icon.raster()?.color))),
+        })
+    }
+
+    fn show_detail(
+        &mut self,
+        _: &str,
+        view: Entity<History>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.detail_trigger = win.focused(cx);
+        win.focus(&self.detail_focus, cx);
+        self.detail = Some(view);
+        cx.notify();
+    }
+
+    fn select_detail_row(&mut self, key: &str, multi: bool, cx: &mut Context<Self>) {
+        self.choose_series(key, multi, cx);
+    }
+}
+
 pub(super) const TREND_ROW_HEIGHT: f32 = 44.;
 const TREND_ROW_GAP: f32 = 4.;
 
@@ -244,32 +295,6 @@ impl DataPage {
         cx.notify();
     }
 
-    fn open_trend_day(
-        &mut self,
-        day: i64,
-        target: Option<(String, String)>,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.detail_trigger = win.focused(cx);
-        win.focus(&self.detail_focus, cx);
-        self.detail = Some(cx.new(|cx| {
-            let icon = target.as_ref().and_then(|(key, _)| self.icon(key));
-            History::new_source(
-                self.client.clone(),
-                day,
-                target,
-                self.data_kind == SeriesKind::Web,
-                win,
-                cx,
-            )
-            .with_target_icon(
-                icon.and_then(|icon| Some((icon.image.clone(), icon.raster()?.color))),
-            )
-        }));
-        cx.notify();
-    }
-
     fn series_color(&self, s: &Series, c: Palette, win: &Window) -> Rgba {
         let icon = if self.data_kind == SeriesKind::Category {
             None
@@ -324,7 +349,6 @@ impl DataPage {
     fn trend_row(
         &self,
         index: usize,
-        detail_date: i64,
         c: Palette,
         win: &mut Window,
         cx: &mut Context<Self>,
@@ -336,7 +360,6 @@ impl DataPage {
         let web = self.data_kind == SeriesKind::Web;
         let all = frame.total;
         let key = s.key.clone();
-        let target = (s.key.clone(), s.name.clone());
         let chosen = self.selected.contains(&s.key);
         let ms = frame.series_totals[index];
         let accessible = format_text(
@@ -344,31 +367,16 @@ impl DataPage {
             "destinationDetail.open",
             &[("name", s.name.clone())],
         );
-        let view = cx.weak_entity();
-        let a11y_target = target.clone();
         let openable = !category && s.key != "activity:anonymous";
         let icon = self.series_icon(s, c, win);
         let mark = if openable {
-            quietpro::unframed_app_icon_button(
+            let button = quietpro::unframed_app_icon_button(
                 SharedString::from(format!("trend-open-{}", s.key)),
                 accessible,
                 c,
             )
-            .child(icon)
-            .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.open_trend_day(detail_date, Some(a11y_target.clone()), win, cx)
-                });
-            })
-            .on_click(cx.listener(move |this, event: &ClickEvent, win, cx| {
-                cx.stop_propagation();
-                if event.is_keyboard() || event.click_count() == 2 {
-                    this.open_trend_day(detail_date, Some(target.clone()), win, cx);
-                } else {
-                    this.choose_series(&target.0, event.modifiers().control, cx);
-                }
-            }))
-            .into_any_element()
+            .child(icon);
+            detail_button(button, &key, cx).into_any_element()
         } else {
             icon.into_any_element()
         };
@@ -471,12 +479,6 @@ impl DataPage {
         let tr = |k| text(locale, k);
         let frame = self.frame.as_ref().unwrap();
         let data = &frame.trend;
-        let detail_date = frame
-            .request
-            .selection
-            .bounds(Local::now().date_naive())
-            .and_then(|(_, end)| noon(end))
-            .unwrap_or_else(|| Local::now().timestamp_millis());
         let category = self.data_kind == SeriesKind::Category;
         let web = self.data_kind == SeriesKind::Web;
         let search_name = tr(if category {
@@ -556,7 +558,6 @@ impl DataPage {
                             .pb(px(TREND_ROW_GAP))
                             .child(this.trend_row(
                                 matches[row],
-                                detail_date,
                                 c,
                                 win,
                                 cx,

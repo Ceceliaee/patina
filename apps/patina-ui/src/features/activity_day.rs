@@ -62,8 +62,20 @@ impl<T: 'static> PressedDay<T> {
         failed: impl FnOnce(&T) -> bool,
         cx: &App,
     ) -> Option<Entity<T>> {
+        if day != Local::now().date_naive() {
+            return None;
+        }
+        self.commit_for_date(client, day, failed, cx)
+    }
+
+    pub(super) fn commit_for_date(
+        self,
+        client: &Client,
+        day: NaiveDate,
+        failed: impl FnOnce(&T) -> bool,
+        cx: &App,
+    ) -> Option<Entity<T>> {
         if self.day != day
-            || day != Local::now().date_naive()
             || self.version != (client.locale.get(), client.activity_revision.get())
             || self.started.elapsed() >= Duration::from_secs(30)
             || failed(self.view.read(cx))

@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::history::{DetailHost, DetailLoad, DetailSource, History, detail_button};
 use gpui_kit::base::input::{InputAccessibility, InputEvent, InputState};
 use patina_activity_model::AppEdit;
 mod menu;
@@ -6,42 +7,69 @@ mod menu;
 pub(super) struct Popup {
     pub(super) key: String,
     menu: Option<menu::Menu>,
-    detail: Option<Entity<crate::features::history::History>>,
+    detail: Option<Entity<History>>,
     name: Option<Entity<InputState>>,
     rename_error: bool,
     trigger: Option<FocusHandle>,
     focus: FocusHandle,
 }
 
+impl DetailHost for Today {
+    fn detail_load(&mut self) -> &mut DetailLoad {
+        &mut self.detail_load
+    }
+
+    fn detail_source(&self, key: &str, cx: &App) -> Option<DetailSource> {
+        let snapshot = self.snapshot.as_ref()?;
+        let now = chrono::Local::now().timestamp_millis();
+        if self.popup.is_some() || now >= snapshot.summary.day_end_ms {
+            return None;
+        }
+        let app = snapshot
+            .summary
+            .apps
+            .iter()
+            .find(|app| !app.anonymous && app.key == key)?;
+        let icon = snapshot.icons.get(key).and_then(|icon| {
+            let icon = icon.read(cx);
+            Some((icon.image.clone(), icon.prepared()?.color))
+        });
+        Some(DetailSource {
+            client: self.client.clone(),
+            date: now,
+            name: app.name.clone(),
+            web: false,
+            icon,
+        })
+    }
+
+    fn show_detail(
+        &mut self,
+        key: &str,
+        view: Entity<History>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(key, Some(view), win, cx);
+    }
+}
+
 impl Today {
-    fn show(&mut self, key: &str, classify: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(
+        &mut self,
+        key: &str,
+        detail: Option<Entity<History>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.detail_load.cancel();
         let trigger = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.popup = Some(Popup {
             key: key.into(),
             menu: None,
-            detail: (!classify).then(|| {
-                cx.new(|cx| {
-                    let icon = self.snapshot.as_ref().and_then(|s| {
-                        let icon = s.icons.get(key)?.read(cx);
-                        Some((icon.image.clone(), icon.prepared()?.color))
-                    });
-                    crate::features::history::History::new(
-                        self.client.clone(),
-                        chrono::Local::now().timestamp_millis(),
-                        Some((
-                            key.to_owned(),
-                            self.summary()
-                                .and_then(|d| d.apps.iter().find(|a| a.key == key))
-                                .map_or_else(|| key.to_owned(), |a| a.name.clone()),
-                        )),
-                        window,
-                        cx,
-                    )
-                    .with_target_icon(icon)
-                })
-            }),
+            detail,
             name: None,
             rename_error: false,
             trigger,
@@ -131,8 +159,6 @@ impl Today {
             quietpro::activity_display_color(source_color, colors.track, self.client.dark(window));
         let pointer = key.clone();
         let keyboard = key.clone();
-        let accessible_key = key.clone();
-        let view = cx.weak_entity();
         let anchor = window.use_keyed_state(
             SharedString::from(format!("menu-anchor-{key}")),
             cx,
@@ -162,7 +188,7 @@ impl Today {
         let icon = if app.anonymous {
             face.into_any_element()
         } else {
-            Button::new(SharedString::from(format!("app-{key}")))
+            let button = Button::new(SharedString::from(format!("app-{key}")))
                 .track_focus(&trigger)
                 .cursor_pointer()
                 .relative()
@@ -178,11 +204,6 @@ impl Today {
                         .absolute()
                         .inset_0(),
                 )
-                .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.show(&accessible_key, false, win, cx);
-                    });
-                })
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, win, cx| {
@@ -199,13 +220,8 @@ impl Today {
                         this.show_menu(&keyboard, keyboard_bounds.get().bottom_left(), win, cx);
                         cx.stop_propagation();
                     }
-                }))
-                .on_click(cx.listener(move |this, e: &ClickEvent, win, cx| {
-                    if e.is_keyboard() || e.click_count() == 2 {
-                        this.show(&key, false, win, cx);
-                    }
-                }))
-                .into_any_element()
+                }));
+            detail_button(button, &key, cx).into_any_element()
         };
         content_card(colors.border, colors.canvas)
             .id(SharedString::from(format!("row-{}", app.key)))

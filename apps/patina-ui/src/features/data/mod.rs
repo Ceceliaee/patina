@@ -1,7 +1,7 @@
 use crate::{
     client::Client,
     features::format::duration,
-    features::history::History,
+    features::history::{DetailHost, DetailLoad, DetailSource, History, detail_button},
     features::page_controls::{label, stamp},
 };
 use chrono::{Datelike, Days, Local, NaiveDate};
@@ -74,6 +74,7 @@ pub(crate) struct DataPage {
     trend_heat_mode_focus: [FocusHandle; 2],
     searches: [Entity<InputState>; 3],
     detail: Option<Entity<History>>,
+    detail_load: DetailLoad,
     detail_focus: FocusHandle,
     detail_trigger: Option<FocusHandle>,
 }
@@ -83,6 +84,7 @@ impl DataPage {
     pub(crate) fn can_background_install(&self) -> bool {
         self.quick_edit.is_none()
             && self.detail.is_none()
+            && !self.detail_load.opening()
             && self.range_picker.is_none()
             && self.titles.rules.can_background_install()
     }
@@ -150,6 +152,7 @@ impl DataPage {
     }
 
     fn select_titles(&mut self, cx: &mut Context<Self>) {
+        self.detail_load.cancel();
         let current = self.client.navigation.get();
         if current.data_view != DataView::Titles {
             self.client.remember_navigation(MainNavigation {
@@ -165,6 +168,7 @@ impl DataPage {
     }
 
     fn select_panel(&mut self, detailed: bool, kind: SeriesKind, cx: &mut Context<Self>) {
+        self.detail_load.cancel();
         let current = self.client.navigation.get();
         if current.data_view == DataView::Titles && self.titles.rules.cancel_pending_open() {
             cx.notify();
@@ -216,6 +220,7 @@ impl DataPage {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.detail_load.cancel();
         let trigger = win.focused(cx);
         let edit = cx.new(|cx| {
             crate::features::page_controls::quick_edit::QuickEdit::new(
@@ -298,6 +303,7 @@ impl DataPage {
             trend_heat_mode_focus: std::array::from_fn(|_| cx.focus_handle()),
             searches,
             detail: None,
+            detail_load: DetailLoad::default(),
             detail_focus: cx.focus_handle(),
             detail_trigger: None,
         };
@@ -320,6 +326,8 @@ impl DataPage {
         cx.observe_window_activation(win, |this: &mut Self, win, cx| {
             if win.is_window_active() {
                 this.refresh(cx);
+            } else {
+                this.detail_load.cancel();
             }
         })
         .detach();

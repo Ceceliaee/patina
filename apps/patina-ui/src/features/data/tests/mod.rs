@@ -298,6 +298,137 @@ fn saved_web_detail_checks_availability_before_its_first_query(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn trend_icon_press_selects_once_and_reuses_the_app_read_for_the_range_end(
+    cx: &mut TestAppContext,
+) {
+    use super::{DataPage, DataView, range_picker::RangeSelection};
+    use crate::test_support::{fixtures::history_day, second_click};
+    use gpui_kit::{MouseButton, test::TestEventExt};
+
+    cx.update(gpui_kit::init);
+    let date = Local::now().date_naive() - Days::new(3);
+    let end = super::noon(date).unwrap();
+    for (kind, key) in [
+        (SeriesKind::App, "editor.exe"),
+        (SeriesKind::Web, "docs.example"),
+    ] {
+        let (client, requests) = Client::test_connection();
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |win, cx| {
+                cx.new(|cx| {
+                    let mut page = DataPage::new(client.clone(), Default::default(), win, cx);
+                    page.ranges[DataView::Detail as usize].chosen =
+                        Some(RangeSelection::Custom(date - Days::new(2), date));
+                    page.select_panel(true, kind, cx);
+                    page
+                })
+            })
+            .unwrap()
+        });
+        for _ in 0..4 {
+            cx.run_until_parked();
+            for id in reads(&client, &requests) {
+                let Reply::Trends(mut data) = trends("First") else {
+                    unreachable!()
+                };
+                data.days[0] = end;
+                data.earliest = Some(end);
+                data.series.push(Series {
+                    key: key.into(),
+                    name: "Target".into(),
+                    daily: [(0, 30_000)].into(),
+                    color: 0xd48e21,
+                    custom_color: None,
+                    favicon: None,
+                });
+                client.test_answer(id, Reply::Trends(data));
+            }
+        }
+        let pending = || {
+            requests
+                .try_iter()
+                .filter_map(|message| match message {
+                    FromWindow::Request(id, req) => Some((id, *req)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let position = cx
+            .update_window(window, |_, win, cx| {
+                let icon = SharedString::from(format!("trend-open-{key}"));
+                win.hover(icon.clone(), cx);
+                let position = win.find(icon).bounds().center();
+                assert_eq!(win.find("series-First").selected(), Some(true));
+                win.pointer_down(position, MouseButton::Left, cx);
+                position
+            })
+            .unwrap();
+        let batch = pending();
+        cx.update_window(window, |_, win, cx| {
+            win.pointer_up(position, MouseButton::Left, cx);
+            assert_eq!(win.find("series-First").selected(), Some(false));
+            assert_eq!(
+                win.find(SharedString::from(format!("series-{key}")))
+                    .selected(),
+                Some(true)
+            );
+            assert!(win.try_find("app-detail-popup").is_none());
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(pending().is_empty());
+        if kind == SeriesKind::Web {
+            assert!(
+                batch.is_empty(),
+                "website selection must not preload an app"
+            );
+            cx.update_window(window, |_, win, cx| {
+                second_click(win, position, cx);
+                win.within("app-detail-popup").find("Target");
+            })
+            .unwrap();
+            continue;
+        }
+        let [
+            (modes, WindowRequest::HistoryModes(None)),
+            (zoom, WindowRequest::DetailZoom(None)),
+            (
+                read,
+                WindowRequest::History {
+                    day,
+                    app: Some(app),
+                    titles: true,
+                    web: false,
+                },
+            ),
+        ] = batch.as_slice()
+        else {
+            panic!("expected one app detail read on the first press")
+        };
+        assert_eq!(*day, end);
+        assert_eq!(app.as_str(), key);
+        client.test_answer(*modes, Reply::HistoryModes(([0; 2], true)));
+        client.test_answer(*zoom, Reply::Zoom(24.));
+        client.test_answer(*read, Reply::History(history_day(end - 12 * 3_600_000)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("app-detail-popup").is_none());
+            second_click(win, position, cx);
+            win.within("app-detail-popup").find("Target");
+            assert_eq!(win.find("date-picker").label().unwrap(), date.to_string());
+            win.find("detail-app-usage");
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(
+            pending().is_empty(),
+            "double-click repeated the detail read"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn data_presents_complete_frames_and_lays_out_the_year_on_entry(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();

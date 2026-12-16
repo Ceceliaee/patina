@@ -22,7 +22,7 @@ impl Today {
         if self.writing {
             return;
         }
-        self.show(key, true, win, cx);
+        self.show(key, None, win, cx);
         self.popup.as_mut().unwrap().menu = Some(Menu {
             position,
             category: None,

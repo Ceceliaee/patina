@@ -18,6 +18,8 @@ mod calendar;
 pub(crate) use cache::HistoryCache;
 mod detail;
 mod icons;
+mod opening;
+pub(crate) use opening::{DetailHost, DetailLoad, DetailSource, detail_button};
 mod records;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
@@ -29,6 +31,14 @@ use crate::features::page_controls::{label, stamp};
 
 pub(crate) type PressedHistory = PressedDay<History>;
 
+fn local_day(date: i64) -> Option<chrono::NaiveDate> {
+    Some(
+        chrono::DateTime::from_timestamp_millis(date)?
+            .with_timezone(&Local)
+            .date_naive(),
+    )
+}
+
 impl PressedHistory {
     pub(crate) fn into_history(
         self,
@@ -38,9 +48,7 @@ impl PressedHistory {
         win: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<History>> {
-        let day = chrono::DateTime::from_timestamp_millis(date)?
-            .with_timezone(&Local)
-            .date_naive();
+        let day = local_day(date)?;
         let view = self.commit(client, day, |v| v.error || v.web_error, cx)?;
         view.update(cx, |page, cx| {
             page.adopt_press_cache(cache);
@@ -100,6 +108,7 @@ pub(crate) struct History {
     writing_minimum: bool,
     titles: bool,
     detail: Option<Entity<History>>,
+    detail_load: DetailLoad,
     detail_focus: FocusHandle,
     detail_trigger: Option<FocusHandle>,
 }
@@ -107,6 +116,7 @@ impl History {
     pub(crate) fn can_background_install(&self) -> bool {
         self.quick_edit.is_none()
             && self.detail.is_none()
+            && !self.detail_load.opening()
             && self.drag.is_none()
             && !self.writing_minimum
     }
@@ -127,6 +137,7 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.detail_load.cancel();
         let trigger = win.focused(cx);
         let edit = cx.new(|cx| {
             crate::features::page_controls::quick_edit::QuickEdit::new(
@@ -271,33 +282,6 @@ impl History {
             )
     }
 
-    fn open_detail(
-        &mut self,
-        target: (String, String),
-        web: bool,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.read = None;
-        self.detail_trigger = win.focused(cx);
-        win.focus(&self.detail_focus, cx);
-        self.detail = Some(cx.new(|cx| {
-            let icon = self
-                .icons
-                .get(&target.0)
-                .map(|icon| (icon.image.clone(), icon.color));
-            Self::new_source(
-                self.client.clone(),
-                self.presented_date(),
-                Some(target),
-                web,
-                win,
-                cx,
-            )
-            .with_target_icon(icon)
-        }));
-        cx.notify();
-    }
     pub(crate) fn new(
         client: Rc<Client>,
         date: i64,
@@ -316,9 +300,7 @@ impl History {
         if cache.has_day(&client, date) {
             return None;
         }
-        let day = chrono::DateTime::from_timestamp_millis(date)?
-            .with_timezone(&Local)
-            .date_naive();
+        let day = local_day(date)?;
         Some(PressedHistory::new(&client, day, |commit| {
             cx.new(|cx| {
                 let mut page = Self::unstarted(client.clone(), date, None, false, cx);
@@ -397,6 +379,7 @@ impl History {
             writing_minimum: false,
             titles: detail,
             detail: None,
+            detail_load: DetailLoad::default(),
             detail_focus: cx.focus_handle(),
             detail_trigger: None,
         }
@@ -408,6 +391,7 @@ impl History {
                 this.refresh(cx);
             } else {
                 this.read = None;
+                this.detail_load.cancel();
                 if this.calendar.take().is_some() {
                     cx.notify();
                 }
@@ -460,6 +444,11 @@ impl History {
         let titles = self.titles;
         let web = self.web;
         let load_zoom = !self.zoom_loaded;
+        // The page opening the detail can supply the icon before the first day read starts.
+        let initial_icon = app
+            .as_ref()
+            .filter(|key| self.data.is_none() && self.icons.contains_key(*key))
+            .cloned();
         let read_day = {
             let client = client.clone();
             let app = app.clone();
@@ -518,7 +507,7 @@ impl History {
                     }
                 });
             }
-            let mut checked = HashSet::new();
+            let mut checked: HashSet<_> = initial_icon.into_iter().collect();
             let mut checked_at = Instant::now();
             loop {
                 if commit.committed().is_err() {
@@ -660,6 +649,7 @@ impl History {
         }));
     }
     fn change_day(&mut self, date: i64, cx: &mut Context<Self>) {
+        self.detail_load.cancel();
         self.date = date;
         self.records_view.close_details();
         self.favicon_read = None;
@@ -1017,6 +1007,7 @@ impl Render for History {
                                 quietpro::ControlSize::Medium,
                                 move |mode, _, cx| {
                                     let _ = view.update(cx, |this, cx| {
+                                        this.detail_load.cancel();
                                         this.by_category = mode == 1;
                                         this.by_web = mode == 2;
                                         this.remember_modes(cx);
@@ -1065,7 +1056,6 @@ impl Render for History {
                     .collect()
             };
             for (key, n, ms) in items {
-                let target = (key.clone(), n.clone());
                 let open = format_text(locale, "destinationDetail.open", &[("name", n.clone())]);
                 let ratio = ms as f32 / distribution_total.max(1) as f32;
                 let mark = if !self.by_category && key == "activity:anonymous" {
@@ -1100,10 +1090,7 @@ impl Render for History {
                     crate::features::page_controls::quick_edit::Trigger::for_row(key, win, cx)
                 });
                 let mark = if let Some(anchor) = &trigger {
-                    let view = cx.entity().downgrade();
-                    let accessible_target = target.clone();
-                    let web = self.by_web;
-                    quietpro::unframed_app_icon_button(
+                    let button = quietpro::unframed_app_icon_button(
                         SharedString::from(format!("open-history-{key}")),
                         open,
                         colors,
@@ -1111,18 +1098,8 @@ impl Render for History {
                     .track_focus(&anchor.focus)
                     .relative()
                     .child(anchor.anchor())
-                    .child(mark)
-                    .on_a11y_action(AccessibleAction::Click, move |_, win, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.open_detail(accessible_target.clone(), web, win, cx);
-                        });
-                    })
-                    .on_click(cx.listener(move |this, event: &ClickEvent, win, cx| {
-                        if event.is_keyboard() || event.click_count() == 2 {
-                            this.open_detail(target.clone(), web, win, cx);
-                        }
-                    }))
-                    .into_any_element()
+                    .child(mark);
+                    detail_button(button, key, cx).into_any_element()
                 } else {
                     mark
                 };

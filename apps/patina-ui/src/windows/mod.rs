@@ -13,6 +13,11 @@ use gpui_kit::{
 use patina_desktop_protocol::MainTarget;
 use std::rc::Rc;
 
+pub(crate) fn double_click_interval() -> std::time::Duration {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    std::time::Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
+}
+
 pub(crate) fn last_input() -> Option<u32> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     let mut input = LASTINPUTINFO {
