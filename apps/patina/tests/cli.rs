@@ -30,7 +30,7 @@ impl Drop for Host {
         }
     }
 }
-fn cli(root: &Path, args: &[&str], plan: Option<&Value>) -> (i32, Value) {
+fn cli_output(root: &Path, args: &[&str], plan: Option<&Value>) -> std::process::Output {
     let exe = Path::new(env!("CARGO_BIN_EXE_patina")).with_file_name("patina-cli.exe");
     let mut child = Command::new(&exe)
         .arg("--json")
@@ -50,7 +50,11 @@ fn cli(root: &Path, args: &[&str], plan: Option<&Value>) -> (i32, Value) {
             .write_all(plan.to_string().as_bytes())
             .unwrap()
     }
-    let out = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn cli(root: &Path, args: &[&str], plan: Option<&Value>) -> (i32, Value) {
+    let out = cli_output(root, args, plan);
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["protocol"], 1);
     (out.status.code().unwrap(), value)
@@ -363,7 +367,17 @@ fn paired_cli_lifecycle() {
     let list = run(&["classify", "list", "--kind", "website"]);
     let item = &list["items"][0];
     let plan = json!({"profile":list["profile"],"changes":[{"id":item["id"],"from":item["from"],"revision":item["revision"],"to":"development"}]});
-    let preview = invoke(&["classify", "preview"], Some(&plan));
+    let shown = cli_output(root, &["classify", "preview"], Some(&plan));
+    assert!(shown.status.success());
+    let reviewed = root.join("shown.json");
+    fs::write(&reviewed, shown.stdout).unwrap();
+    let verify = [
+        "classify",
+        "preview",
+        "--reviewed",
+        reviewed.to_str().unwrap(),
+    ];
+    let preview = invoke(&verify, Some(&plan));
     assert_eq!(run(&summary)["items"], before["items"]);
     let apply = [
         "classify",
@@ -372,6 +386,10 @@ fn paired_cli_lifecycle() {
         preview["preview"].as_str().unwrap(),
     ];
     assert_eq!(invoke(&apply, Some(&plan))["items"][0]["status"], "applied");
+    let (code, stale) = cli(root, &verify, Some(&plan));
+    assert_eq!(code, 5);
+    assert_eq!(stale["error"], "conflict");
+    assert!(stale["data"].is_null());
     assert_eq!(invoke(&apply, Some(&plan))["items"][0]["status"], "already");
     let after = run(&summary);
     assert_eq!(after["total_ms"], 1800000);

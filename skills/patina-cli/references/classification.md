@@ -1,18 +1,14 @@
 # Classification
 
-## Decide what belongs together
+## Select the scope
 
-Read `patina classify categories --json` for the catalog. To review assignments, run `patina classify list --json` with the scope below. Match `data.profile` across replies and pages. Stop and reload the intended profile if it changes. For a list-only request, return the requested rows and stop.
+Read `patina classify categories --json` for category IDs and labels. Use `patina classify list --json` for unclassified objects (`from` is `other`). Add `--kind app` or `--kind website` for one type. Use `--scope all` for existing assignments or verification. Match `data.profile` on the catalog and every list page. Reload the intended profile if it changes. Stop after a list-only request.
 
-- Default to unclassified items (`from` is `other`). For one type, add `--kind app` or `--kind website`. Use `--scope all` to review all apps and sites, revisit specific existing assignments or verify a save. State which scope you reviewed. Only propose changes within the user's request.
-- Follow the user's instructions first, then their existing categories and naming conventions. Use comparable assignments in the reviewed scope as evidence. If the user groups editors by project, keep that convention. Reuse an existing category when it fits.
-- Suggest a new category only when requested or when a distinct use has no good match. Match the user's language and level of detail. Avoid near-duplicates and respect requests to keep the existing set.
-- Judge apps and sites separately using their visible names and identifiers. A browser can serve many purposes. Avoid inferring its role from one site or assigning its category to every site. Leave ambiguous items unchanged and explain what would resolve them. Avoid reading titles to guess intent.
-- Preserve existing choices unless the user asked to revisit them. Omit unchanged rows. If nothing can be assigned, explain why and stop before preview.
+Follow the user's grouping and naming conventions. Reuse suitable categories. Suggest a new one only when requested or when a distinct use has no good match and the user allows additions. Judge apps and sites independently. One site rarely describes a whole browser. Leave ambiguous items unchanged and explain why. Avoid reading titles to guess intent. Omit unchanged rows and preserve choices outside the request.
 
-## Preview the exact changes
+## Preview the exact plan
 
-Use the profile and each object's `id`, `from` and `revision` from the classification list. Never construct IDs from activity results or names. Each change takes either `to` with an existing category ID or `create` with a new label. Keep reasons out of the JSON.
+Copy `profile` and each object's `id`, `from` and `revision` from the classification list. Never substitute activity IDs or display names. Use either `to` for an existing category ID or `create` for a new label. For example, replace these illustrative values with the actual results.
 
 ```json
 {
@@ -23,26 +19,28 @@ Use the profile and each object's `id`, `from` and `revision` from the classific
 }
 ```
 
-Use one spelling per new label, trimmed and free of control characters, at most 80 UTF-16 code units. Avoid case-insensitive collisions. Include each object once. Split more than 1,000 changes into batches. Serialize UTF-8 JSON to stdin or a private temporary file passed with `--file`. Never interpolate returned strings into shell code.
+Use one spelling per new label, trimmed and free of control characters, up to 80 UTF-16 code units. Avoid case-insensitive collisions. Include each ID once and split batches above 1,000 changes. Keep reasons outside the JSON.
 
-Run `patina classify preview --json` for each batch. Inspect `data.items` and `data.new_categories`. Separate conflicts and already matching items, then preview any revised input again. Retain each reviewed input and its `data.preview` digest.
+Run `patina classify preview --json` with UTF-8 JSON on stdin. Omitting `--file` and passing `--file -` both select stdin. If the shell may change the encoding, use a private UTF-8 file via `--file PATH`. Separate conflicts and already-matching rows. Preview any revised input again. Retain each batch's exact input, original successful stdout and relevant catalog labels.
 
-In chat, summarize the scope and counts, then show every proposed item with its current and proposed categories. Group by destination when useful. Distinguish duplicate names by identifier. Mark new categories, give reasons for non-obvious moves and explain unresolved cases. Explain that history is regrouped while app time stays the same. A website replaces the browser category only during linked intervals.
+Show the scope, counts and every proposed change in chat. Give the current and target categories, IDs for ambiguous names, new labels, reasons for non-obvious moves and unresolved cases. Explain that history is regrouped while app time stays the same. Sites replace the browser category only for linked intervals.
 
-## Honor the decision in chat
+## Respect the decision
 
-- **Preview only or no decision** — Stop after showing the plan. Discard cancelled plans.
-- **Revise without saving** — Change only the requested assignments, preview again and show the updated plan. Wait for approval.
-- **Save** — Apply only what the user approved. For “move the editor to Study and save the rest as shown”, update just that row in the reviewed plan. For “save only the editor”, exclude every other row. No second confirmation in Patina.
+Stop after preview unless the user explicitly approves saving. Discard cancelled plans. For a revision without save permission, preview and show the revised plan.
 
-The digest checks the input only. Before applying, run preview on the approved input and compare the actual items with the decision. Use the digest from this preview. If a reviewed assignment changed, the profile differs, a name or target changed unexpectedly, or a conflict appeared, show the differences and wait for a new decision. Never silently add newly discovered items or overwrite intervening manual edits.
+For “save only the editor” or an exact edit with save permission, build just the approved scope. Preview it separately and compare it with the user's decision. Use that batch's own input and response for verification. A changed scope has its own digest. Ask again only for an unresolved choice or unexpected change.
 
-## Save and verify
+## Verify and submit once
 
-Pass the same reviewed JSON to `patina classify apply --preview DIGEST --json` with the matching digest for each approved batch. Inspect every reply.
+Immediately before saving, recheck the profile and relevant catalog labels, including source names. The digest covers only the input. Stop for fresh review on any discrepancy, conflict or failed check. Never bypass a failed check by switching methods.
 
-- `pending` is a preview. Report `applied`, `already` and conflicts (`missing`, `changed`, `category_conflict`) separately. Exit 5 can include successful writes. If `data` is null, reload the context before proposing a correction.
-- Verify saved assignments on the same profile using `patina classify list --scope all --json` and the category list. Match each reviewed ID's current `from` to the previewed `to`, including generated IDs for new categories. Recheck the same historical range if relevant.
-- On exit 6 or a lost reply, reconcile first. Never replay a whole batch blindly or use old approval for a new proposal. State which results remain uncertain.
+- If `patina classify preview --help` lists `--reviewed`, keep the original successful stdout in a private UTF-8 file without reserializing it. Run `patina classify preview --reviewed SHOWN.json --json` on the exact approved input. This read-only check repeats the preview. Keep the original file separate from the new output.
+- Only on clients without that option, repeat `patina classify preview --json` on the same input. Require two successful protocol 1 replies with identical raw output, a valid matching digest, zero conflicts, every expected ID exactly once, only `pending` rows, and matching names, source and target IDs, target labels and `new_categories`.
 
-Remove temporary plan files you created when the review ends.
+Only after approval and successful verification, use the fresh `data.preview` as `DIGEST` in `patina classify apply --preview DIGEST --json` with the same approved input. Keep the exit code and reply before running other commands.
+
+- `pending` is only a preview. Report `applied`, `already` and conflicts (`missing`, `changed`, `category_conflict`) separately. Exit 5 can include writes. Preserve partial data even when `error` is present.
+- After any attempt, including null data, exit 6 or a lost reply, reconcile on the same profile using all pages of `patina classify list --scope all --json` and `patina classify categories --json`. Match each ID's current `from` to the approved `to` and check its label, including generated category IDs. A lost reply leaves attribution uncertain. Never replay a batch automatically.
+
+Remove only the temporary plan and preview files created for this review when it ends.

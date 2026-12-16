@@ -1,10 +1,12 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use patina_cli_protocol::{self as wire, Dimension, Error, Kind, Request};
+use patina_cli_protocol::{self as wire, Dimension, Error, Kind, Reply, Request};
 use std::{
     fs::File,
     io::{self, Read},
     path::PathBuf,
 };
+
+const DATE_HELP: &str = "Local dates, inclusive, up to 366 days. today, yesterday, this-week, last-week, this-month, last-month or YYYY-MM-DD[..YYYY-MM-DD].";
 
 #[derive(Parser)]
 #[command(
@@ -40,8 +42,7 @@ pub enum Command {
     Classify(Classify),
     /// Export activity to a new file. Sensitive columns require explicit selection.
     Export {
-        /// today, yesterday, this-week, last-week, this-month, last-month or YYYY-MM-DD[..YYYY-MM-DD].
-        #[arg(long, default_value = "today")]
+        #[arg(long, default_value = "today", help = DATE_HELP)]
         range: String,
         #[arg(long,value_parser=["csv","markdown","parquet","sqlite"])]
         format: String,
@@ -82,9 +83,9 @@ impl From<Page> for wire::Page {
 
 #[derive(Args)]
 pub struct Range {
-    /// Local dates, inclusive. today, yesterday, this-week, last-week, this-month, last-month or YYYY-MM-DD[..YYYY-MM-DD].
-    #[arg(long, alias = "date", default_value = "today")]
+    #[arg(long, alias = "date", default_value = "today", help = DATE_HELP)]
     range: String,
+    /// Local hours, end excluded. overnight 00–06, morning 06–12, afternoon 12–18, evening 18–24.
     #[arg(long,default_value="all", value_parser=["all","overnight","morning","afternoon","evening"])]
     period: String,
 }
@@ -172,7 +173,7 @@ pub enum Activity {
 
 #[derive(Args)]
 pub struct Input {
-    /// UTF-8 JSON file or - for stdin. Copy id, from and revision from list.
+    /// UTF-8 JSON file or - for stdin. Copy id, from and revision from list. Send 1 to 1000 changes.
     #[arg(long, default_value = "-")]
     file: PathBuf,
 }
@@ -184,17 +185,24 @@ impl Input {
         } else {
             Box::new(File::open(self.file).map_err(|_| Error::InvalidInput)?)
         };
-        let mut bytes = Vec::new();
-        stream
-            .take(wire::MAX_REQUEST as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::InvalidInput)?;
-        if bytes.len() > wire::MAX_REQUEST {
-            return Err(Error::TooLarge);
-        }
-        serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
-            .map_err(|_| Error::InvalidInput)
+        let bytes = read_limited(stream, wire::MAX_REQUEST)?;
+        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidInput)
     }
+}
+
+fn read_limited(stream: impl Read, limit: usize) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    stream
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::InvalidInput)?;
+    if bytes.len() > limit {
+        return Err(Error::TooLarge);
+    }
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        bytes.drain(..3);
+    }
+    Ok(bytes)
 }
 
 #[derive(Subcommand)]
@@ -213,9 +221,16 @@ pub enum Classify {
     /// Validate a plan without saving. Use either "to" (category ID) or "create" (new label).
     #[command(
         after_help = r#"Example: patina classify preview --file plan.json --json
+Example: patina classify preview --file plan.json --reviewed shown.json --json
 {"profile":"PROFILE","changes":[{"id":"app:editor.exe","from":"other","revision":"REV","create":"Research"}]}"#
     )]
-    Preview(Input),
+    Preview {
+        #[command(flatten)]
+        input: Input,
+        /// Require a fresh, conflict-free match with the reviewed --json output. Never saves.
+        #[arg(long, value_name = "FILE")]
+        reviewed: Option<PathBuf>,
+    },
     /// Submit the reviewed plan. Re-preview any changes before saving.
     #[command(
         after_help = "Example: patina classify apply --file plan.json --preview DIGEST --json"
@@ -230,8 +245,11 @@ pub enum Classify {
 }
 
 impl Command {
-    pub fn request(self) -> Result<Request, Error> {
-        Ok(match self {
+    pub fn execute(
+        self,
+        send: impl FnOnce(Request) -> Result<Reply, Error>,
+    ) -> Result<Reply, Error> {
+        let request = match self {
             Self::Version => unreachable!(),
             Self::Tracking(cmd) => match cmd {
                 Tracking::Status => Request::Status,
@@ -298,9 +316,23 @@ impl Command {
                     page: page.into(),
                 },
                 Classify::Categories => Request::Categories,
-                Classify::Preview(input) => Request::Preview {
+                Classify::Preview {
+                    input,
+                    reviewed: None,
+                } => Request::Preview {
                     plan: input.plan()?,
                 },
+                Classify::Preview {
+                    input,
+                    reviewed: Some(path),
+                } => {
+                    let file = File::open(path).map_err(|_| Error::InvalidInput)?;
+                    // Allow a UTF-8 BOM and one CRLF around the original CLI output.
+                    let shown = read_limited(file, wire::MAX_RESPONSE + 5)?;
+                    let plan = input.plan()?;
+                    let fresh = send(Request::Preview { plan: plan.clone() })?;
+                    return crate::review::verify(&shown, &plan, fresh);
+                }
                 Classify::Apply { input, preview } => Request::Apply {
                     plan: input.plan()?,
                     preview,
@@ -320,6 +352,87 @@ impl Command {
                 fields,
                 output: std::path::absolute(output).map_err(|_| Error::InvalidInput)?,
             },
-        })
+        };
+        send(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn help_examples_parse_without_contacting_the_desktop() {
+        let cli = Cli::command();
+        let classify = cli.find_subcommand("classify").unwrap();
+        for cmd in [
+            &cli,
+            classify.find_subcommand("preview").unwrap(),
+            classify.find_subcommand("apply").unwrap(),
+        ] {
+            let help = cmd.get_after_help().unwrap().to_string();
+            let mut examples = 0;
+            for line in help.lines().map(str::trim) {
+                let line = line.strip_prefix("Example: ").unwrap_or(line);
+                if line.starts_with("patina ") {
+                    Cli::try_parse_from(line.split_whitespace()).unwrap();
+                    examples += 1;
+                } else if line.starts_with('{') {
+                    let plan: serde_json::Value = serde_json::from_str(line).unwrap();
+                    assert!(plan["profile"].is_string());
+                    assert!(plan["changes"][0]["revision"].is_string());
+                }
+            }
+            assert!(examples > 0, "{help}");
+        }
+    }
+
+    #[test]
+    fn classification_accepts_default_and_explicit_stdin_with_global_json() {
+        for args in [
+            &["classify", "preview", "--json"][..],
+            &["classify", "preview", "--file", "-", "--json"],
+            &["--json", "classify", "preview", "--file=-"],
+            &["classify", "apply", "--preview", "digest", "--json"],
+            &[
+                "classify",
+                "apply",
+                "--file",
+                "-",
+                "--preview",
+                "digest",
+                "--json",
+            ],
+            &[
+                "classify",
+                "--json",
+                "apply",
+                "--preview=digest",
+                "--file=-",
+            ],
+        ] {
+            let cli =
+                Cli::try_parse_from(std::iter::once("patina").chain(args.iter().copied())).unwrap();
+            assert!(cli.json);
+            let file = match cli.command {
+                Command::Classify(Classify::Preview {
+                    input,
+                    reviewed: None,
+                }) => input.file,
+                Command::Classify(Classify::Apply { input, preview }) => {
+                    assert_eq!(preview, "digest");
+                    input.file
+                }
+                _ => panic!("unexpected command for {args:?}"),
+            };
+            assert_eq!(file.as_os_str(), "-");
+        }
+        assert!(
+            Cli::try_parse_from(["patina", "classify", "apply", "--file=-", "--json"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["patina", "classify", "preview", "--file=-", "--file=-"]).is_err()
+        );
     }
 }

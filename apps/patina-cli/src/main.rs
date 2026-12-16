@@ -1,6 +1,7 @@
 mod client;
 mod commands;
 mod output;
+mod review;
 
 use clap::{Parser, error::ErrorKind};
 use patina_cli_protocol::{Error, Reply};
@@ -34,7 +35,6 @@ fn main() -> ExitCode {
     }
     let result = args
         .command
-        .request()
-        .and_then(|request| client::execute(request, args.profile_parent));
+        .execute(|request| client::execute(request, args.profile_parent));
     output::print(result.unwrap_or_else(Reply::fail), json)
 }

@@ -52,22 +52,63 @@ fn display(value: &Value, out: &mut impl Write) -> io::Result<()> {
 }
 
 pub fn print(reply: Reply, json: bool) -> ExitCode {
-    let mut out = io::stdout().lock();
+    write_reply(
+        reply,
+        json,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    )
+}
+
+pub fn json_line(reply: &Reply) -> String {
+    serde_json::to_string(reply).expect("serializable CLI response")
+}
+
+fn write_reply(reply: Reply, json: bool, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     let result = if json {
-        writeln!(
-            out,
-            "{}",
-            serde_json::to_string(&reply).expect("serializable CLI response")
-        )
+        writeln!(out, "{}", json_line(&reply))
     } else {
-        display(&reply.data, &mut out)
+        display(&reply.data, out)
     };
     if let Some(error) = reply.error {
-        eprintln!("{}", hint(error));
+        let _ = writeln!(err, "{}", hint(error));
         return ExitCode::from(error.exit_code());
     }
     if result.is_err() {
         return ExitCode::from(Error::Failed.exit_code());
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn json_preserves_partial_writes_and_distinguishes_unknown_outcomes() {
+        let data = json!({"conflicts": 3, "items": [
+            {"id":"app:a", "status":"applied"},
+            {"id":"app:b", "status":"already"},
+            {"id":"app:c", "status":"missing", "from":null},
+            {"id":"app:d", "status":"changed"},
+            {"id":"app:e", "status":"category_conflict", "target_name":null}
+        ]});
+        for (error, code, result) in [
+            (Error::Conflict, 5, data),
+            (Error::Conflict, 5, Value::Null),
+            (Error::UnknownOutcome, 6, Value::Null),
+        ] {
+            let mut reply = Reply::fail(error);
+            reply.data = result;
+            let expected = serde_json::to_value(&reply).unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            assert_eq!(
+                write_reply(reply, true, &mut out, &mut err),
+                ExitCode::from(code)
+            );
+            assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), expected);
+            assert!(!err.is_empty());
+        }
+    }
 }

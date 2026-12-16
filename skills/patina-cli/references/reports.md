@@ -1,37 +1,39 @@
 # Usage analysis
 
-## Match the question to the data
+## Select the range and view
 
-Choose only the views needed. These examples use the installed client.
+Use local dates and state the actual interval. Follow the user's dates. For an unspecified weekly or monthly recap, use the last complete week (Monday through Sunday) or month. `this-week` and `this-month` run through today. For a year or custom period, use inclusive dates such as `--range 2024-01-01..2024-12-31`, up to 366 days per query. Stop at today for the current year and label the cutoff.
 
-| Question | Command |
+| Question | Example |
 | --- | --- |
-| Where did my time go today? | `patina activity summary --range today --by app --json` |
-| Which sites did I use most yesterday? | `patina activity summary --range yesterday --by website --limit 5 --json` |
-| How did last week vary by day? | `patina activity summary --range last-week --by category --interval day --json` |
-| How much did I use a particular app last month? | `patina activity search --range last-month --by app --query TEXT --json` |
-| What did I use yesterday from 9 to noon? | `patina activity timeline --date yesterday --from 09:00 --to 12:00 --json` |
+| Total recorded time | `patina activity summary --range last-week --by app --json` |
+| Most used sites | `patina activity summary --range yesterday --by website --limit 5 --json` |
+| Daily category trend | `patina activity summary --range last-month --by category --interval day --json` |
+| Time in a named app | `patina activity search --range last-week --by app --query TEXT --json` |
+| Sequence of activity | `patina activity timeline --range yesterday --from 09:00 --to 12:00 --json` |
 
-Search matches visible names by substring. Inspect the returned IDs before attributing a match. Narrow a timeline to one app with `--app ID` or request website intervals with `--web`. Timelines cover one local day and exclude the end time. For a recurring time of day, summaries accept `--period` with `overnight` (00–06), `morning` (06–12), `afternoon` (12–18) or `evening` (18–24).
+Replace placeholders with argument values. Search matches visible names by substring. Check IDs before attributing matches. Summaries can restrict each day with `--period overnight` (00–06), `morning` (06–12), `afternoon` (12–18) or `evening` (18–24).
 
-For an explicit title request, narrow `patina activity titles --range RANGE --json` with `--app ID` or `--query TEXT`. For exact intervals use `--app ID --title TEXT` without `--query`. Use activity IDs here. Classification IDs belong to a separate list.
+For an app timeline add `--app ID`. For site intervals use `--web`. A timeline covers one local day. Each row in `data.items` is clipped to the requested interval. Convert `start_ms` and exclusive `end_ms` from Unix milliseconds to local time. Use `duration_ms` for the elapsed time.
 
-## Build a report
+Only for explicit title requests, narrow `patina activity titles --range RANGE --json` by `--app ID` or `--query TEXT`. Exact title intervals take `--app ID --title TEXT` without `--query`. Use activity IDs here.
 
-Use local calendar dates and name the actual range. Follow any dates the user gave. For a weekly or monthly recap without dates, use the last complete week (Monday through Sunday) or month. `this-week` and `this-month` run through today. For a year or custom period use inclusive dates such as `--range 2024-01-01..2024-12-31` (up to 366 days per query). For the current year stop at today. Label partial periods with the cutoff.
+## Compare and report
 
-- **Daily** — Lead with recorded time and the main apps or categories. Use a timeline only when the question needs the sequence or timing.
-- **Weekly** — Highlight the leading uses of time. For a week-over-week report, query `last-week` and the preceding Monday–Sunday using explicit dates. Query apps and websites separately when both are requested.
-- **Monthly or annual** — Summarize the main shifts by category or app. Use `--interval day` to group into local weeks or months when a trend matters. Align each row's `daily_ms` with the local dates in `data.days_ms` by index.
+Use the app summary's `data.total_ms` once for overall recorded time. It covers all pages. Search totals only cover matches. A site used for 20 minutes during 30 minutes in a browser still accounts for 30 minutes of app time. For a site's share, specify whether the denominator is website time or total app time. Skip percentages if the denominator is zero.
 
-## Compare like with like
+For a week-over-week report, query `last-week` and the preceding Monday–Sunday by explicit dates. Query each requested dimension separately. Use `--limit` for rankings. To find the largest changes, collect **all pages of both periods** and join the union of IDs within each dimension. Only treat a missing ID as zero after confirming coverage. Report absolute change and compute percentage change only from a positive baseline.
 
-Read `data.total_ms` once per summary. It covers the full result across pages. Search totals cover matches only. Name the denominator for shares. A site's share of web time uses the website total. Its share of overall recorded time uses the app total. Skip percentages with a zero denominator.
+Match filters and elapsed dates. For unequal months distinguish total time from time per calendar day. Align `data.items[].daily_ms` with `data.days_ms` by index before grouping into weeks or months. Calculate in milliseconds before rounding to readable durations.
 
-Use `--limit` for a top list. For the largest increases or decreases, collect **all pages of both periods**. Match the union of IDs within each dimension. Count an absent ID as zero recorded time only after verifying coverage. When the baseline is zero, report the added time without a growth rate.
+Lead with the answer and supporting figures. Category history reflects current assignments. For habit claims, check recurrence across days, outliers and tracking gaps. Avoid inferring intent or productivity from names or missing time.
 
-Use the same filters for both periods. Compare completed periods or match elapsed dates for a period in progress. For unequal months, distinguish total change from change per calendar day. Compute differences before rounding. Give the absolute change and, when useful, the percentage relative to a positive baseline.
+## Export scope
 
-Lead with the answer and the few numbers that support it. Explain overlap when showing both views. For example, 20 minutes on a site during 30 minutes in a browser still accounts for 30 minutes of app time. Category history reflects current assignments.
+`patina export` writes whole records overlapping the requested dates, including records crossing midnight. It cannot limit the result to one app or part of a day. For that scope, use a filtered timeline and label any requested file as a derived report. The Markdown export sums overlapping raw records, so use the app summary for overall time.
 
-For habit questions, check how often a pattern recurs across days and whether one outlier drives the result. State the evidence and any tracking gaps. Avoid inferring intent, productivity or unrecorded activity from app names, anonymous time or gaps.
+Confirm the destination if missing. Use a new absolute local drive path in an existing directory outside the profile. Never overwrite.
+
+`patina export --range yesterday --format csv --fields app_name,duration_ms --output PATH --json`
+
+Choose `csv`, `markdown`, `parquet` or `sqlite`. The default includes app names and domains. Comma-separated `--fields` replaces the default set. Only include sensitive columns such as `window_title`, `page_title`, `url` or `favicon_url` when explicitly requested. Report `data.output` and `data.rows`. If the reply is lost, check the destination and disclose uncertainty. File existence alone cannot establish completeness.
