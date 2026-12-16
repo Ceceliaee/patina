@@ -107,10 +107,14 @@ function makeBrowserMock(target: typeof TARGETS[number], initial: StorageValues)
     }
     if (Object.keys(changes).length) listeners.forEach((listener) => listener(changes, "local"));
   }
-  const control = { fail: false, wait: null as Promise<void> | null };
+  const control = {
+    fail: false, wait: null as Promise<void> | null,
+    readError: "" as "" | "storage" | "tabs", privateTab: false, queryWait: null as Promise<void> | null,
+  };
   const storage = {
     local: {
       async get(keys: string[] | null) {
+        if (control.readError === "storage") throw new Error("Storage unavailable");
         return keys ? Object.fromEntries(keys.map((key) => [key, state[key]])) : { ...state };
       },
       async set(values: StorageValues) {
@@ -125,7 +129,11 @@ function makeBrowserMock(target: typeof TARGETS[number], initial: StorageValues)
   };
   const tabs = {
     onActivated: { addListener() {} }, onUpdated: { addListener() {} },
-    async query() { return [{ id: 1, windowId: 1, url: "https://example.com/path?q=1#part", title: "Example", incognito: false }]; },
+    async query() {
+      if (control.queryWait) await control.queryWait;
+      if (control.readError === "tabs") throw new Error("Current tab unavailable");
+      return [{ id: 1, windowId: 1, url: "https://example.com/path?q=1#part", title: "Example", incognito: control.privateTab }];
+    },
   };
   const runtimeBase = { async openOptionsPage() {} };
   const mock = { writes, state, control, change, messages: [] as unknown[] };
@@ -146,7 +154,7 @@ async function flush() {
   await Promise.resolve();
 }
 
-async function loadPage(target: typeof TARGETS[number], page: "options" | "popup", initial: Record<string, unknown>) {
+async function loadPage(target: typeof TARGETS[number], page: "options" | "popup", initial: Record<string, unknown>, readError: "" | "storage" | "tabs" = "") {
   const root = roots[target];
   const html = await readFile(join(root, `${page}.html`), "utf8");
   const dom = new JSDOM(html, {
@@ -155,6 +163,7 @@ async function loadPage(target: typeof TARGETS[number], page: "options" | "popup
     url: `https://patina-extension.invalid/${page}.html`,
   });
   const mock = makeBrowserMock(target, initial);
+  mock.control.readError = readError;
   Object.assign(dom.window, { TextEncoder });
   Object.defineProperty(dom.window.crypto, "subtle", {
     value: { async digest(algorithm: string, input: Uint8Array) { return createHash(algorithm).update(input).digest().buffer; } },
@@ -303,7 +312,53 @@ async function checkErrorRetention(target: typeof TARGETS[number]) {
   page.dom.window.close();
 }
 
+async function checkPopupRecovery(target: typeof TARGETS[number]) {
+  const pair = { port: "12345", token: "test-token", language: "zh-CN", lastStatus: "connected",
+    lastErrorCode: "none", lastErrorParams: {}, lastSeenAt: 1, statusSchemaVersion: 1 };
+  for (const source of ["storage", "tabs"] as const) {
+    const { dom, mock } = await loadPage(target, "popup", pair, source);
+    const doc = dom.window.document;
+    const action = doc.querySelector<HTMLButtonElement>("#send-tab")!;
+    const badge = doc.querySelector<HTMLElement>("#status-badge")!;
+    const verifyError = () => {
+      assert(badge.dataset.tone === "danger" && !action.disabled && action.dataset.mode === "reload",
+        `${target} must offer recovery after a ${source} error.`);
+      assert(!doc.body.textContent?.includes("example.com") && !doc.querySelector("#tab-url")?.textContent,
+        "A stale page must not remain visible on read failure.");
+    };
+    verifyError();
+    mock.control.readError = "";
+    action.click();
+    await flush();
+    assert(action.dataset.mode === "sync" && !action.disabled && badge.textContent === "已连接",
+      `${target} must recover without reopening the popup.`);
+    mock.control.readError = source;
+    action.click();
+    await flush();
+    verifyError();
+    mock.control.readError = "";
+    mock.control.privateTab = true;
+    action.click();
+    await flush();
+    assert(action.disabled && badge.textContent === "私密窗口" && !mock.messages.length,
+      "Reload and failed manual reads must never send the current tab.");
+    const late = Promise.withResolvers<void>();
+    mock.control.queryWait = late.promise;
+    mock.change({ lastSeenAt: 2 });
+    await flush();
+    mock.control.queryWait = null;
+    mock.control.privateTab = false;
+    mock.change({ lastSeenAt: 3 });
+    await flush();
+    late.reject(new Error("stale query"));
+    await flush();
+    assert(!action.disabled && badge.textContent === "已连接", "An old failure cannot replace a successful refresh.");
+    dom.window.close();
+  }
+}
+
 for (const target of TARGETS) {
+  await checkPopupRecovery(target);
   await checkPairing(target);
   await checkErrorRetention(target);
   for (const language of SUPPORTED_LOCALES) {

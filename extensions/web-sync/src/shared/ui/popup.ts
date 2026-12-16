@@ -49,15 +49,53 @@ function statusView(settings: StoredSettings, locale: WebSyncLocale) {
   return { badge: i18n.message(locale, key), tone, canSync: true };
 }
 
-async function render() {
+function showReadError(locale: WebSyncLocale, message: MessageKey) {
+  i18n.applyDocument(locale);
+  statusBadge.textContent = i18n.message(locale, "status.error");
+  statusBadge.dataset.tone = "danger";
+  tabLabel.textContent = i18n.message(locale, "popup.currentPageLabel");
+  tabTitle.textContent = i18n.message(locale, message);
+  tabUrl.textContent = "";
+  sendTabButton.textContent = i18n.message(locale, "options.reload");
+  sendTabButton.dataset.mode = "reload";
+  sendTabButton.disabled = false;
+  optionsButton.textContent = i18n.message(locale, "popup.settings");
+}
+
+async function render(send = false) {
   const version = ++renderVersion;
-  const settings = await statusModel.withPairingLock(readSettings);
-  const [activeTab] = await platform.queryTabs({ active: true, lastFocusedWindow: true });
+  let settings;
+  try {
+    settings = await statusModel.withPairingLock(readSettings);
+  } catch {
+    if (version === renderVersion) showReadError(i18n.normalizeLocale(document.documentElement.lang), "error.loadFailed");
+    return;
+  }
+  if (version !== renderVersion) return;
+  let activeTab;
+  try {
+    [activeTab] = await platform.queryTabs({ active: true, lastFocusedWindow: true });
+  } catch {
+    if (version === renderVersion) showReadError(settings.language, "error.unknownService");
+    return;
+  }
+  if (version !== renderVersion) return;
   const privateTab = activeTab?.incognito === true;
   const activeUrl = privateTab ? undefined : activeTab?.url;
   const trackable = isTrackableUrl(activeUrl);
   const configured = hasConfig(settings);
   const blockedByPage = Boolean(configured && !trackable);
+  if (send && configured && trackable && settings.lastStatus !== "needs-config") {
+    statusBadge.textContent = i18n.message(settings.language, "status.connecting");
+    statusBadge.dataset.tone = "neutral";
+    try {
+      await platform.sendMessage({ type: "patina-send-active-tab" });
+      if (version === renderVersion) await render();
+    } catch {
+      if (version === renderVersion) showReadError(settings.language, "error.unknownService");
+    }
+    return;
+  }
   if (configured && trackable && settings.lastStatus === "synced") {
     // Storage describes the last response. Only the live worker can confirm
     // that it still applies to this page, including after a background restart.
@@ -91,18 +129,10 @@ async function render() {
 
 optionsButton.addEventListener("click", () => { void platform.openOptionsPage(); });
 sendTabButton.addEventListener("click", async () => {
+  if (sendTabButton.disabled) return;
   if (sendTabButton.dataset.mode === "options") { void platform.openOptionsPage(); return; }
-  const settings = await statusModel.withPairingLock(readSettings);
-  const locale = i18n.normalizeLocale(settings.language);
-  statusBadge.textContent = i18n.message(locale, "status.connecting");
-  statusBadge.dataset.tone = "neutral";
-  try {
-    await platform.sendMessage({ type: "patina-send-active-tab" });
-    await render();
-  } catch {
-    statusBadge.textContent = i18n.message(locale, "status.error");
-    statusBadge.dataset.tone = "danger";
-  }
+  sendTabButton.disabled = true;
+  await render(sendTabButton.dataset.mode === "sync");
 });
 platform.onPageChanged(() => {
   if (statusBadge.dataset.tone === "success") {

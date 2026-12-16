@@ -129,6 +129,11 @@
         white-space: nowrap;
       }
 
+      .tab-card:has(+ .actions [data-mode="reload"]) #tab-title {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+
       .actions {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
