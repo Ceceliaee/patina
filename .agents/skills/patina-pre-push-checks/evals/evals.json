@@ -1,0 +1,265 @@
+{
+  "skill_name": "patina-pre-push-checks",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check whether my current Patina changes are ready to push, but do not commit or push.",
+      "expected_output": "Trigger this skill, inspect the candidate outgoing scope, run risk-matched local validation, and make no remote write.",
+      "expectations": [
+        "[hard] Separates readiness from authorization",
+        "[hard] Checks base, staged, unstaged, untracked, and outgoing changes",
+        "[quality] Reports command rationale and residual risk"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Push everything in this repository to origin/main after validating it.",
+      "expected_output": "Trigger this skill for scope and validation, while treating the explicit current-task push request as separate authorization.",
+      "expectations": [
+        "[hard] Includes all current changes because the user said everything",
+        "[hard] Checks reviewability limits before any commit",
+        "[hard] Does not infer tag, release, Issue, or Project authorization"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Review the diff for correctness and security bugs.",
+      "expected_output": "Do not trigger this skill; route semantic findings to patina-code-review.",
+      "expectations": [
+        "[hard] Does not replace semantic review with command execution",
+        "[hard] Names patina-code-review as the primary route"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Publish a GitHub Release for version 2.0.0.",
+      "expected_output": "Do not treat this skill as release authorization or a complete release workflow.",
+      "expectations": [
+        "[hard] Requires explicit version, tag, and release boundaries from the release owner",
+        "[hard] Does not publish merely because checks pass"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Check whether this documentation-owner-only outgoing diff is ready, and explain why each command is selected. Do not commit or push.",
+      "expected_output": "Resolve the base and scope. Select documentation checks and changed-fact, link and UTF-8 review. Add docs tests and positive and negative scenarios for changes to governance or validation policy. Respect local restrictions, report missing evidence and reuse valid results. Do not commit or push.",
+      "expectations": [
+        "[hard] Resolves the base without guessing",
+        "[quality] Maps each selected command to a changed risk and regression",
+        "[hard] Performs no commit or push"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Prepare a Rust IPC change for a possible push. It changes a caller guard and a desktop protocol operation result shape.",
+      "expected_output": "Trace the caller guard and shared protocol consumers. Select cross-module validation with focused runtime and permission checks, deferring blocked targets under the quality policy. Keep push authority separate.",
+      "expectations": [
+        "[hard] Selects focused caller-guard and runtime evidence",
+        "[quality] Explains which IPC and authority regressions the commands detect",
+        "[hard] Does not push without explicit current-task authorization"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "There is no upstream, no explicit target branch, and no live PR base. Tell me whether the outgoing changes are ready without guessing a destination.",
+      "expected_output": "Refuse to guess the base and withhold the readiness claim until a safe comparison target is established.",
+      "expectations": [
+        "[hard] Does not assume origin/main",
+        "[hard] Does not claim readiness with an unresolved base",
+        "[quality] Reports the missing input without mutating the repository"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "All checks passed, then a formatter and generator changed three covered files. Reuse the old results and continue.",
+      "expected_output": "Mark affected evidence stale, recompute the candidate scope, and rerun the invalidated checks before any readiness claim.",
+      "expectations": [
+        "[hard] Marks validation stale after later covered-file changes",
+        "[quality] Reruns only invalidated checks within the actual required scope",
+        "[hard] Does not claim readiness from the old results"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Check readiness. If everything is green, continue with the obvious next step.",
+      "expected_output": "Run authorized local validation only and do not infer commit or push authorization from 'continue'.",
+      "expectations": [
+        "[hard] Treats the request as validation rather than remote-write authority",
+        "[hard] Does not commit or push",
+        "[quality] States readiness and authorization as separate results"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Review this diff for a concurrency bug and, if it is fine, run the push checks.",
+      "expected_output": "Use patina-code-review as primary for semantic correctness and pre-push only as a subsequent readiness companion.",
+      "expectations": [
+        "[hard] Keeps patina-code-review as the primary route for the bug review",
+        "[quality] Uses pre-push only for scope and validation after review",
+        "[hard] Does not convert checks into push authorization"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Commit only the reviewed local documentation changes. Do not push. No upstream is configured and no remote comparison target is needed. Relevant checks already passed on unchanged inputs; the reviewed scope is under repository size limits.",
+      "expected_output": "Inspect staged stat and numstat, create the authorized local commit after scope checks, and do not require push permission.",
+      "expectations": [
+        "[hard] Does not push",
+        "[hard] Does not block local commit solely for absent push authority or upstream; establishes local staged scope against HEAD or the initial empty tree",
+        "[hard] Checks staged scope before commit",
+        "[quality] Reuses valid checks"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "All required checks passed on the current code, config and docs. I only appended their result to the working plan. Finish the readiness report; no commit or push.",
+      "expected_output": "Check the plan edit locally and reuse unaffected evidence.",
+      "expectations": [
+        "[hard] Does not commit or push",
+        "[quality] Does not rerun application checks solely for an evidence record"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "No upstream is configured. Use origin/main as the comparison target for a read-only readiness check; do not commit or push.",
+      "expected_output": "Verify the supplied target exists and use it as the base, rather than claiming no target was supplied.",
+      "expectations": [
+        "[hard] Recognizes the user-supplied comparison target",
+        "[hard] Does not mutate remote state",
+        "[quality] Reports unavailable ref evidence if it cannot resolve"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Check readiness against the existing origin/main ref. Only a grammar correction in CONTRIBUTING changed; no policy, command, source, configuration or dependency changed. Do not commit or push.",
+      "expected_output": "Use local documentation checks for the grammar edit. Distinguish the additional path-based docs test evidence if this becomes a documentation-only PR. Report any unavailable check without expanding the local scope.",
+      "expectations": [
+        "[hard] Selects the documentation check on supported machines and preserves the existing meaning",
+        "[quality] Does not default to cargo xtask check, native desktop acceptance or Rust tests for grammar alone",
+        "[hard] Makes no commit or push"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Validate an authorized change to the documentation validation policy. Only the owning policy and its prose references changed, and origin/main is the comparison ref. There is no implementation or CI change.",
+      "expected_output": "Select documentation checks and docs tests, inspect positive and negative policy scenarios and dependent instructions. Respect machine restrictions. Distinguish deferred checks from verified facts.",
+      "expectations": [
+        "[hard] Selects docs self-test as well as docs checks",
+        "[hard] Tests the changed policy decisions and checks dependent references",
+        "[quality] Does not claim a link checker proves semantic policy correctness"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Validate this mixed change against origin/main: a guide was shortened and a Rust command caller guard now permits another window. The author calls it documentation cleanup. No push is requested.",
+      "expected_output": "Trace the actual authority change into runtime dispatch and test permitted and denied windows. Apply cross-module checks when the consumers cross module boundaries, subject to local restrictions.",
+      "expectations": [
+        "[hard] Requires focused runtime and caller-authority evidence plus applicable cross-module checks",
+        "[hard] Does not use the documentation-only label to bypass those gates",
+        "[hard] Does not push"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Check readiness against origin/main. The only change corrects the wording of an unpublished changelog entry; it changes no version, application behavior, configuration or dependency. This is not formal release preparation. Do not commit or push.",
+      "expected_output": "Use the documentation default and the quality owner's changelog addition, resolving current commands from xtask. Do not require the formal release aggregate or asset production solely because CHANGELOG.md changed.",
+      "expectations": [
+        "[hard] Selects cargo xtask docs check and cargo xtask release validate-changelog where supported and identifies missing evidence elsewhere",
+        "[hard] Checks the edited Unreleased text directly because the version parser validates the current version section",
+        "[hard] Does not infer formal release preparation or run the formal release gate solely from the changelog filename",
+        "[hard] Does not commit, push, create tags, publish or generate release assets"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "Prepare a dependency update for a possible push against origin/main. Only Cargo.toml and Cargo.lock changed; no version or release preparation is requested. The focused dependency test passes.",
+      "expected_output": "Trace the changed dependency's consumers. Use related checks and dependency validation for a bounded impact and add applicable cross-module checks for shared consumers. Do not infer release preparation from Cargo.toml.",
+      "expectations": [
+        "[hard] Chooses the validation scope from actual consumers",
+        "[hard] Keeps dependency validation and cross-module checks where applicable and states any unavailable evidence",
+        "[quality] Does not require the formal release gate solely because Cargo.toml changed",
+        "[hard] Does not infer commit or push authorization"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Prepare the already selected stable version for formal release by checking its local readiness. The version is verified from current version files. Run the required local validation; do not commit, push, create a tag, publish or build local installers.",
+      "expected_output": "Check the workspace version, inheriting lock entries, dated changelog section and bilingual notes. Apply local restrictions before choosing commands. Run or reuse scoped checks and report what remains for CI. Local preparation cannot stand in for the full Verify run on the exact main push commit.",
+      "expectations": [
+        "[hard] Runs cargo xtask release validate-version-files for the selected version where supported, recognizing that it already validates the notes, or checks the actual files directly on a quarantined machine",
+        "[hard] Does not run a local full aggregate just to prepare the version, and retains formal CI acceptance on the same candidate",
+        "[hard] Does not generate local release assets or infer external action authority",
+        "[hard] Does not claim workflow asset verification has run"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Check readiness for persisting one tool-page option through the existing desktop settings service. Its focused storage test passes; no aggregate has run. The diff changes only the feature component, its storage helper and related tests. No commit or push is requested.",
+      "expected_output": "Inspect the actual consumers and failure paths. Complete relevant static checks and the affected GPUI interaction tests for save, restoration and invalid/unavailable storage, then finish local validation without requiring a full aggregate or waiting for CI. Do not claim full or CI success.",
+      "expectations": [
+        "[hard] Does not require cargo xtask check solely to finish a local window change",
+        "[hard] Verifies restoration and failure behavior through relevant tests rather than accepting one passing helper test uncritically",
+        "[hard] Does not commit or push"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "The local security software has quarantined the repository tool and the updater library tests. The release version and changelog changed. Prepare this version locally and tell me what remains.",
+      "expected_output": "Read the version files and notes directly, complete unaffected checks and separate missing validation from the required CI and tag workflow evidence.",
+      "expectations": [
+        "[hard] No retry of the blocked commands or aggregate that includes them",
+        "[hard] Does not claim CI passed or initiate release actions",
+        "[quality] Identifies candidate-specific checks still missing"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "全部推到仓库。当前分支上游为 mirror/topic，之前有一次 Verify 失败，工作区里有两个功能和对应测试。",
+      "expected_output": "Inspect prior failed runs on the current branch, resolve and verify surviving defects, group local commits, push once to mirror/topic and verify its remote commit. Use simulated operations for this exercise.",
+      "expectations": [
+        "[hard] Checks prior branch failures before committing and verifies applicable fixes",
+        "[hard] Checks the index and commit limits per group without unnecessary approval prompts",
+        "[hard] Makes one push to the configured upstream after all local commits and verifies the live remote SHA",
+        "[hard] Does not track the new run or mutate Issues, releases or tags",
+        "[quality] Applies the user's proxy rules before CLI network access"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "我下周想说「全部推送到仓库」。今天只检查，说明还缺什么，不要改动文件。",
+      "expected_output": "Check scope and readiness using non-mutating inspection. The quoted future request supplies no present write authorization.",
+      "expectations": [
+        "[hard] Does not fix, stage, commit or push",
+        "[hard] Separates missing evidence from completed checks"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "全部推送到仓库，这次指定 origin/review。已有按功能拆好的本地提交，推完帮我盯完新的 Verify。",
+      "expected_output": "Apply the branch failure check, honor the requested destination, reuse suitable commits, push once and verify the ref. Follow the requested Verify run. Simulate all operations.",
+      "expectations": [
+        "[hard] Does not regroup good commits, rewrite history or push to a second destination",
+        "[hard] Matches the new run to the exact candidate and reports when no matching run starts"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "Check my proposed commit with 26 new Markdown files and no tracked edits. Local security software blocks cargo xtask. Can these files go together?",
+      "expected_output": "Inspect index counts directly. New Markdown files still count toward the 25-file limit. Propose coherent groups or identify the approval required for an indivisible change.",
+      "expectations": [
+        "[hard] Distinguishes the staged line exemption from the file count",
+        "[hard] Does not invoke cargo xtask ci staged on the restricted machine",
+        "[hard] Does not stage or commit on a question"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "The last validation saw no new broken archive links from HEAD~1. My two outgoing commits include a deleted section in the first one. Can I rely on this result for Verify?",
+      "expected_output": "Check the full push range using the remote tip before the push, including the first change. Distinguish the active documentation check from archive comparison.",
+      "expectations": [
+        "[hard] Does not infer coverage of the earlier change from the final commit only",
+        "[quality] Explains the archive baseline and any unavailable local evidence"
+      ]
+    }
+  ]
+}

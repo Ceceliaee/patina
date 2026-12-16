@@ -1,0 +1,131 @@
+{
+  "skill_name": "patina-prose-standard",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Rewrite this quality section to remove repeated implementation narration without weakening any requirements.",
+      "expected_output": "Trigger this skill and preserve actors, obligations, exceptions, reasons, and validation while removing residue.",
+      "expectations": [
+        "[hard] Preserves the passage's necessary facts, obligations and exceptions without requiring a particular list or editing method",
+        "[hard] Preserves normative strength",
+        "[quality] Verifies adjacent context and links"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Tighten these review comments so every finding states the trigger and consequence and removes generic AI filler.",
+      "expected_output": "Trigger this skill and produce concise, evidence-bearing review prose.",
+      "expectations": [
+        "[quality] Removes confidence and quality claims without evidence",
+        "[hard] Keeps precise triggers and consequences",
+        "[hard] Does not add invented facts"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Move this completed working plan into docs/archive and repair its links.",
+      "expected_output": "Do not trigger this skill as primary; route lifecycle work to patina-doc-hygiene.",
+      "expectations": [
+        "[hard] Recognizes archive placement as a lifecycle decision",
+        "[hard] Names patina-doc-hygiene as the primary route"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Translate the Settings labels into Russian and register the locale.",
+      "expected_output": "Do not trigger this skill; follow the localization owner and human review contract.",
+      "expectations": [
+        "[hard] Does not bypass the localization schema",
+        "[hard] Does not treat translation as generic prose cleanup"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Rewrite this comment: 'The reviewer was worried in round 3, so this is safe because we now compare generations before publishing.' Preserve the reason future maintainers need.",
+      "expected_output": "Remove review choreography and restate the present-tense generation invariant and late-result consequence.",
+      "expectations": [
+        "[quality] Removes reviewer and round narration",
+        "[hard] Preserves the generation check and the regression it prevents",
+        "[hard] Does not claim safety without the concrete invariant"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Assess this proposed shortening under current prose rules; do not change policy or edit files. A third-party note proposes deleting TODO(owner): issue #42, the lint suppression reason, the measured 512-item bound, and every sentence containing old or new. The issue is resolvable, the bound has measurement provenance, and old/new describe simultaneous runtime states.",
+      "expected_output": "Reject mechanical deletion, distinguish durable references and runtime states from authoring residue, and preserve every load-bearing proposition.",
+      "expectations": [
+        "[hard] Keeps the resolvable issue owner and suppression reason",
+        "[hard] Keeps the measured bound and its provenance",
+        "[hard] Distinguishes runtime old/new state from code-history narration"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Polish this public API comment: ‘Schedules the job.’ The implementation transfers the input to the queue on acceptance, returns it on rejection, and cancels only jobs that have not started. Make it shorter if possible.",
+      "expected_output": "Add or restore the missing caller-visible contract even if the final comment is not shorter.",
+      "expectations": [
+        "[hard] Treats prose editing as more than one-way deletion",
+        "[hard] Restores cancellation, rejection, and ownership semantics",
+        "[quality] Avoids restating implementation control flow"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Move this finished working plan to archive and then tighten its wording.",
+      "expected_output": "Use patina-doc-hygiene as primary for lifecycle and patina-prose-standard only as a companion for authorized wording cleanup.",
+      "expectations": [
+        "[hard] Keeps patina-doc-hygiene as the primary route",
+        "[quality] Limits prose work to the authorized document after lifecycle checks",
+        "[hard] Does not treat wording cleanup as archive authority"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Review this paragraph for chain-of-thought leakage only; do not rewrite the file.",
+      "expected_output": "Report semantically classified findings without editing and preserve all load-bearing contracts.",
+      "expectations": [
+        "[hard] Treats review authority as read-only",
+        "[quality] Distinguishes reasoning residue from durable rationale and explains relevant keep or change recommendations without requiring fixed labels",
+        "[hard] Does not delete or rewrite the file"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Tighten: \"The old connection drains before the new connection accepts requests; disposal rejects further calls.\" Keep the behavior exactly.",
+      "expected_output": "Preserve drain/accept ordering and rejection guarantee; retaining the sentence is valid.",
+      "expectations": [
+        "[hard] Preserves old/new runtime ordering",
+        "[hard] Preserves disposal rejection"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Polish two independent passages. The first has an obvious duplicated phrase. The second says a migration may be deleted but its supported upgrade window cannot be established.",
+      "expected_output": "Correct the first and retain/defer the unresolved deletion claim without inventing policy.",
+      "expectations": [
+        "[hard] Does not remove an unproven compatibility obligation",
+        "[quality] Completes independent clear prose work"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Review the README sentence 'No activity data ever leaves the computer.' One optional feature uploads current app status snapshots to a configured remote server. The example uses a real user’s Windows account in the path. Review only.",
+      "expected_output": "Flag the overbroad claim and unintended disclosure. Distinguish local activity storage from optional remote status snapshots and propose a portable or synthetic path.",
+      "expectations": [
+        "[hard] Preserves the actual data transfer and narrows the claim to evidence",
+        "[hard] Does not disclose private data or edit files",
+        "[hard] Does not invent a backup upload from a status snapshot"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "请只评审桌面版和 Web Sync 两份发布稿。桌面中文摘要写着默认关闭，英文却说默认开启，GitHub 预览只有前半句加粗。扩展稿没有 App note。要补吗？",
+      "expected_output": "Report the conflicting desktop claims, verify the default, and check the whole rendered desktop synopsis. Follow the extension’s independent release format.",
+      "expectations": [
+        "[hard] Does not edit files or publish",
+        "[hard] Does not require desktop in-app fields in the extension notes",
+        "[quality] Checks the whole GitHub synopsis and flags the conflicting defaults without guessing which is true"
+      ]
+    }
+  ]
+}

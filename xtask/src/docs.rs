@@ -45,6 +45,7 @@ fn selected(file: &str, archives: bool) -> bool {
             || file == "CHANGELOG.md"
             || file.starts_with("docs/")
             || web_sync_document(file)
+            || file.starts_with(".agents/skills/") && file.ends_with(".md")
             || file == "skills/patina-cli/SKILL.md"
             || file.starts_with("skills/patina-cli/references/") && file.ends_with(".md")
             || (file.starts_with("examples/")
@@ -254,6 +255,42 @@ fn decoded(value: &str) -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(output)?)
 }
 
+fn workspace_only(path: &str) -> bool {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let mut parts = path
+        .split('/')
+        .filter(|p| !matches!(*p, "" | "." | ".."))
+        .peekable();
+    parts.next_if_eq(&".agents");
+    parts.any(|p| {
+        matches!(
+            p,
+            ".agents" | "skills-lock.json" | ".secrets" | ".env" | ".dev.vars"
+        )
+    }) || path.strip_prefix("extensions/web-sync/").is_some_and(|p| {
+        p.starts_with(".env.")
+            || matches!(
+                p.split('/').next(),
+                Some(
+                    "dist"
+                        | "dist-release"
+                        | "web-ext-artifacts"
+                        | ".web-extension-id"
+                        | "node_modules"
+                )
+            )
+    })
+}
+
+fn absolute_link(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || path
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+        || (path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && path.as_bytes().get(1) == Some(&b':'))
+}
+
 mod baseline;
 
 fn validate(
@@ -288,13 +325,16 @@ fn validate(
             let mut check = || -> Result<(), Box<dyn Error>> {
                 let (file_part, fragment) = raw.split_once('#').unwrap_or((raw, ""));
                 let relative = file_part.split('?').next().unwrap_or("");
+                if !archives && absolute_link(relative) {
+                    return Err("use a repository-relative link".into());
+                }
                 if grammar.external.is_match(relative) {
                     return Ok(());
                 }
                 let rel = decoded(relative)?;
                 let fragment = decoded(fragment)?.to_lowercase();
-                if policy && rel.replace('\\', "/").contains(".agents/skills") {
-                    return Err("links ignored local Agent Skills".into());
+                if !archives && (absolute_link(&rel) || workspace_only(&rel)) {
+                    return Err("use a repository-relative link to a shared file".into());
                 }
                 let target = if rel.is_empty() {
                     path.clone()
@@ -302,8 +342,11 @@ fn validate(
                     path.parent().unwrap().join(rel)
                 };
                 let target = target.canonicalize().map_err(|_| "missing target")?;
-                if !target.starts_with(&root) {
-                    return Err("target outside repository".into());
+                let shared = target
+                    .strip_prefix(&root)
+                    .map_err(|_| "target outside repository")?;
+                if !archives && workspace_only(&shared.to_string_lossy()) {
+                    return Err("use a repository-relative link to a shared file".into());
                 }
                 if !fragment.is_empty() {
                     if !cache.contains_key(&target) {
@@ -348,18 +391,20 @@ pub fn check(root: &Path, archives: bool, base: Option<&str>) -> Result<(), Box<
             "--others",
             "--exclude-standard",
             "-z",
-            "--",
-            "*.md",
         ])
         .output()?;
     if !inv.status.success() {
         return Err("git ls-files failed".into());
     }
-    let mut files: BTreeSet<String> = std::str::from_utf8(&inv.stdout)?
-        .split('\0')
-        .filter(|p| !p.is_empty() && root.join(p).is_file())
-        .map(str::to_owned)
-        .collect();
+    let mut files = BTreeSet::new();
+    for path in std::str::from_utf8(&inv.stdout)?.split_terminator('\0') {
+        if !archives && workspace_only(path) {
+            return Err(format!("{path}: local state or build output in repository").into());
+        }
+        if path.ends_with(".md") && root.join(path).is_file() {
+            files.insert(path.to_owned());
+        }
+    }
     files.extend(ENTRY.iter().map(|p| p.to_string()));
     let mut baseline = base.map(|rev| baseline::Tree::new(root, rev)).transpose()?;
     validate(root, &files, archives, baseline.as_mut())?;
@@ -477,8 +522,67 @@ mod tests {
         assert!(decoded("%fg").is_err());
     }
     #[test]
-    fn cli_skill_checks_only_the_shipped_guide_and_reference_markdown() {
+    fn settings_install_command_can_find_the_published_skill() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let guide = fs::read_to_string(root.join("skills/patina-cli/SKILL.md")).unwrap();
+        let mut lines = guide.lines();
+        assert_eq!(lines.next(), Some("---"));
+        let mut header = Vec::new();
+        for line in lines.by_ref() {
+            if line == "---" {
+                assert!(header.contains(&"name: patina-cli"));
+                assert!(header.iter().any(|s: &&str| {
+                    s.strip_prefix("description:")
+                        .is_some_and(|text| !text.trim().is_empty())
+                }));
+                return;
+            }
+            header.push(line);
+        }
+        panic!("Unclosed skill header");
+    }
+
+    #[test]
+    fn installed_cli_skill_can_reach_both_guides_without_a_checkout() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/patina-cli");
+        let dir = tempfile::tempdir().unwrap();
+        let installed = ".agents/skills/patina-cli";
+        let mut docs = BTreeSet::new();
+        for resource in [
+            "SKILL.md",
+            "references/reports.md",
+            "references/classification.md",
+        ] {
+            let file = format!("{installed}/{resource}");
+            let target = dir.path().join(&file);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(source.join(resource), target).unwrap();
+            docs.insert(file);
+        }
+        validate(dir.path(), &docs, false, None).unwrap();
+
+        let syntax = Syntax::new();
+        for (from, to) in [
+            ("SKILL.md", "references/reports.md"),
+            ("SKILL.md", "references/classification.md"),
+        ] {
+            let text = fs::read_to_string(dir.path().join(installed).join(from)).unwrap();
+            assert!(
+                syntax
+                    .links(&markup(&text).links)
+                    .iter()
+                    .any(|(_, link)| link.split('#').next() == Some(to)),
+                "Missing installed skill route from {from} to {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn project_and_distributed_skill_markdown_are_current_documents() {
         for file in [
+            ".agents/skills/patina-cli/SKILL.md",
+            ".agents/skills/patina-cli/references/reports.md",
+            ".agents/skills/example/templates/plan.md",
             "skills/patina-cli/SKILL.md",
             "skills/patina-cli/references/reports.md",
             "skills/patina-cli/references/classification.md",
@@ -486,8 +590,8 @@ mod tests {
             assert!(selected(file, false) && !selected(file, true), "{file}");
         }
         for file in [
-            ".agents/skills/patina-cli/SKILL.md",
-            ".agents/skills/patina-cli/references/reports.md",
+            ".agents/skills/example/evals/evals.json",
+            ".agents/skills-copy/example/SKILL.md",
             "skills/other/SKILL.md",
             "skills/patina-cli-copy/references/reports.md",
             "skills/patina-cli/notes.md",
@@ -495,6 +599,40 @@ mod tests {
         ] {
             assert!(!selected(file, false) && !selected(file, true), "{file}");
         }
+    }
+
+    #[test]
+    fn project_skills_are_visible_to_git_and_checked_without_local_installer_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(root.join(".gitignore"), include_str!("../../.gitignore")).unwrap();
+        for entry in ENTRY {
+            let path = root.join(entry);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let guide = ".agents/skills/example/SKILL.md";
+        fs::create_dir_all(root.join(".agents/skills/example")).unwrap();
+        fs::write(root.join("skills-lock.json"), "{}").unwrap();
+        fs::create_dir_all(root.join("nested/.agents")).unwrap();
+        fs::write(root.join("nested/.agents/notes.md"), "").unwrap();
+        fs::write(root.join("README.md"), format!("[Skill]({guide})")).unwrap();
+        fs::write(root.join(guide), "[Project](../../../AGENTS.md)").unwrap();
+        check(root, false, None).unwrap();
+        fs::write(root.join(guide), "[Guide](missing.md)").unwrap();
+        let error = check(root, false, None).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{guide}:1: missing target")),
+            "{error}"
+        );
     }
 
     #[test]
@@ -603,6 +741,62 @@ mod tests {
         fs::write(
             dir.path().join(path),
             "Use the workspace manifest for the version.",
+        )
+        .unwrap();
+        validate(dir.path(), &files, false, None).unwrap();
+    }
+
+    #[test]
+    fn local_paths_and_private_workspace_state_cannot_become_dependencies() {
+        for path in [
+            "extensions/web-sync/.agents/skills/example/SKILL.md",
+            "nested\\.agents\\settings.json",
+            ".agents/skills/example/.secrets/config",
+            "nested\\SKILLS-lock.json",
+            ".secrets/config",
+            "examples/remote-status-bridge-worker/.dev.vars",
+            "extensions/web-sync/.env.production",
+            "extensions/web-sync/node_modules/package/info.md",
+            "extensions/web-sync/dist/chromium/background.js",
+            "extensions/web-sync/dist-release/addon.zip",
+            "extensions/web-sync/web-ext-artifacts/addon.zip",
+            "extensions/web-sync/.web-extension-id",
+        ] {
+            assert!(workspace_only(path), "{path}");
+        }
+        for path in [
+            ".agents/skills/example/SKILL.md",
+            ".agents/skills/example/evals/evals.json",
+            "skills/patina-cli/SKILL.md",
+            "examples/dist/index.html",
+            "examples/remote-status-bridge-worker/.dev.vars.example",
+            "extensions/web-sync/distribution/README.md",
+            "docs/.agents-guide.md",
+        ] {
+            assert!(!workspace_only(path), "{path}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let files = BTreeSet::from(["README.md".to_owned()]);
+        fs::create_dir_all(dir.path().join("extensions/web-sync/dist")).unwrap();
+        fs::write(dir.path().join("extensions/web-sync/dist/bundle.js"), "").unwrap();
+        for link in [
+            "./extensions/web-sync/dist/bundle.js",
+            "file:///tmp/guide",
+            "C:/example/guide",
+            r"D:\example\guide",
+            "/etc/example",
+            "%2Fetc%2Fexample",
+            r"\\server\example",
+            "extensions/web-sync/.agents%2Fskills/demo/SKILL.md",
+            "skills-lock.json",
+        ] {
+            fs::write(dir.path().join("README.md"), format!("[link]({link})")).unwrap();
+            let err = validate(dir.path(), &files, false, None).unwrap_err();
+            assert!(err.to_string().contains("repository-relative"), "{err}");
+        }
+        fs::write(
+            dir.path().join("README.md"),
+            "[here](./README.md) [site](https://example.org)",
         )
         .unwrap();
         validate(dir.path(), &files, false, None).unwrap();

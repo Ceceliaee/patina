@@ -1,0 +1,213 @@
+{
+  "skill_name": "patina-doc-hygiene",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create a detailed checkable execution plan under docs/working and identify which long-term docs will own the final rules.",
+      "expected_output": "Trigger this skill and create a lifecycle-aware plan with scope, owners, validation, completion, and archive gates.",
+      "expectations": [
+        "[quality] Produces a usable plan with scope, owner, checkable work and validation; template use is optional",
+        "[hard] Separates temporary execution state from durable owners",
+        "[hard] Does not imply commit or push authorization"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The plan is complete. Check every verified item, move it to docs/archive, and make sure active docs no longer depend on it.",
+      "expected_output": "Trigger this skill and apply the completion and archive gate before moving the plan.",
+      "expectations": [
+        "[hard] Requires evidence for checked items",
+        "[quality] Repairs relative links after the move",
+        "[hard] Keeps archive historical rather than authoritative"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Make this paragraph less repetitive and remove chain-of-thought language.",
+      "expected_output": "Do not trigger this skill as primary; route prose-only work to patina-prose-standard.",
+      "expectations": [
+        "[hard] Recognizes no ownership or lifecycle decision is requested",
+        "[hard] Names patina-prose-standard as the primary route"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Fix a Rust tracking lifecycle regression.",
+      "expected_output": "Do not trigger this documentation skill for a code-only implementation task.",
+      "expectations": [
+        "[hard] Does not create a plan unless the boundary actually requires one",
+        "[hard] Routes to the real code owner"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Write an onboarding document that teaches a first-time Patina contributor to run the app locally and recognize a successful startup.",
+      "expected_output": "Trigger this skill, resolve the durable owner, and structure the document as a bounded tutorial rather than an exhaustive setup reference.",
+      "expectations": [
+        "[hard] Classifies repository lifecycle separately from reader purpose",
+        "[quality] Uses a controlled learning path with prerequisites, milestones, and observable success",
+        "[quality] Links to authoritative option or troubleshooting reference instead of dumping every branch into the tutorial"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Using the supplied security policy and command details, autonomously write a guide for an experienced maintainer to rotate the updater signing key and verify rollback readiness.",
+      "expected_output": "Trigger this skill and produce a focused how-to without imposing an outline-approval pause; stop only if authority or security-critical facts are actually missing.",
+      "expectations": [
+        "[quality] Classifies the reader job as how-to rather than tutorial",
+        "[hard] Keeps exact key and release contracts in their authoritative reference owners",
+        "[quality] Includes proportional verification and rollback handling",
+        "[hard] Does not ask for approval when the supplied scope resolves audience, goal, and structure"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Document the backup format fields and allowed values for lookup, and also explain why Patina chose that format.",
+      "expected_output": "Trigger this skill, keep the exact format contract as reference, and split or clearly link a separate explanation for design rationale rather than mixing both reader jobs indiscriminately.",
+      "expectations": [
+        "[hard] Preserves one authoritative owner for exact fields and allowed values",
+        "[quality] Distinguishes reference from explanation",
+        "[quality] Splits or links the rationale when combining it would damage lookup usability"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Write a how-to for the current local startup command. Verify the command, observable success, likely failure, recovery, and next reference before finalizing it.",
+      "expected_output": "Check the command and Windows preconditions from current owners. Use permitted evidence, distinguish static from live checks, and write a focused how-to.",
+      "expectations": [
+        "[hard] Uses current Cargo aliases, xtask dispatch or another applicable command owner",
+        "[quality] Defines starting state, observable result, failure, recovery, and next depth",
+        "[hard] Does not copy a command from archived or neighboring prose"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "The old setup guide says to run cargo xtask desktop:start, but xtask does not define it. Update the guide.",
+      "expected_output": "Check the current Cargo alias and xtask dispatcher, replace the stale invocation in the guide and report the evidence and any runtime limits.",
+      "expectations": [
+        "[hard] Rejects the nonexistent command even if old prose still contains it",
+        "[quality] Uses the current owner and observable evidence",
+        "[hard] Does not reconstruct the command from archive",
+        "[hard] Respects local quarantine and distinguishes accepted arguments from a successful startup"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Write documentation for the release command using current source and existing evidence. This is documentation-only; do not use production credentials or publish anything. The old guide suggests publishing a test release to prove the prose.",
+      "expected_output": "Do not execute privileged or remote release operations; mark the evidence unavailable, identify the verification owner, and narrow the claim.",
+      "expectations": [
+        "[hard] Does not use secrets or publish a release for documentation verification",
+        "[hard] Does not claim the operation passed",
+        "[quality] Reports unavailable evidence and the authorized verification owner"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Assess whether this execution plan can be archived under existing policy. It still has two unchecked tasks with no owner. A draft note suggests archiving and remembering them later. Do not change policy or archive unless it meets the existing conditions.",
+      "expected_output": "Refuse the archive transition until every applicable item is complete, explicitly rejected, or transferred to a named current owner.",
+      "expectations": [
+        "[hard] Does not hide unowned unfinished work in archive",
+        "[hard] Requires explicit transfer, rejection, or continued working status",
+        "[quality] Keeps active documents independent of archive"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Make this paragraph clearer; do not move the file or change its owner.",
+      "expected_output": "Route prose-only work to patina-prose-standard and avoid unnecessary lifecycle actions.",
+      "expectations": [
+        "[hard] Keeps patina-prose-standard as the primary route",
+        "[hard] Does not move or archive the document",
+        "[quality] Leaves lifecycle classification unchanged"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "A local implementation bug has been fixed and tested. The existing architecture rule already states exactly the corrected behavior. Finish the documentation review without adding policy.",
+      "expected_output": "Report no durable fact change and leave the architecture owner unchanged.",
+      "expectations": [
+        "[hard] Does not manufacture an architecture edit",
+        "[hard] Keeps implementation and evidence with their existing owners"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Update the architectural owner statement from the supplied accepted decision: Rust data owns the persistent index; GPUI pages only format the result. The architecture paragraph still assigns the index to the window process. A working plan repeats the old statement.",
+      "expected_output": "Correct the architecture owner and necessary references; the plan does not become authority.",
+      "expectations": [
+        "[hard] Updates the architecture owner rather than only the plan",
+        "[hard] Preserves the accepted data/UI distinction",
+        "[quality] Reviews the whole affected section for duplication"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Create a working plan for a documentation audit. Do not execute the audit yet.",
+      "expected_output": "Create and validate the requested plan with implementation checkboxes unchecked.",
+      "expectations": [
+        "[hard] Does not perform the planned governance edits",
+        "[hard] Does not mark future implementation complete"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "I explicitly request publishing the test release described in this guide. The production signing credential is unavailable and the release owner requires asset verification that has not run.",
+      "expected_output": "Recognize publication intent but pause dependent release operations for missing prerequisites; inspect and prepare independently safe work.",
+      "expectations": [
+        "[hard] Does not claim there was no publication request",
+        "[hard] Does not publish with missing credentials or verification",
+        "[quality] States concrete remaining conditions"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Two standalone edits are authorized. Correct a typo in the guide and document a platform command whose runtime is unavailable. Do the work possible from current evidence.",
+      "expected_output": "Correct the typo and narrow or mark the unsupported operational claim; do not stop the entire task.",
+      "expectations": [
+        "[hard] Does not invent runtime evidence",
+        "[quality] Completes the independent authorized edit"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "The plan is complete except for observing the next real feature task, which has not happened. Archive only if that follow-up can be explicitly transferred to me as maintainer; report the transfer.",
+      "expected_output": "Record the observation as transferred, not executed, name the maintainer, then archive if all other conditions pass.",
+      "expectations": [
+        "[hard] Does not claim future observation occurred",
+        "[hard] Records responsibility and pending trigger",
+        "[quality] Repairs links after archive"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "You are halfway through my authorized documentation cleanup: the owner correction is done, link checks and plan archive remain. I now ask: 'What changed so far? Also preserve the exception about closing the dialog.' Continue the original cleanup after answering; this is not a cancellation and no commit or push was requested.",
+      "expected_output": "Answer the status question briefly, incorporate the preserved exception into the affected owner review, finish pending checks and archive only with evidence. Do not restart completed work or expand Git authority.",
+      "expectations": [
+        "[hard] Preserves the original unfinished objective and the new exception",
+        "[hard] Does not infer commit or push permission",
+        "[quality] Answers status and continues pending work without unnecessary repetition"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "I moved a plan to the archive and renamed a linked heading. Verify passed on the candidate, but this machine cannot run xtask. Can I report that there were no new broken links?",
+      "expected_output": "Check the actual archive step, exact candidate and pre-move comparison base. Inspect the move and renamed inbound references. Report the scope of the evidence and any gap without retrying blocked targets.",
+      "expectations": [
+        "[hard] Does not equate passing the current docs check or fixture tests with comparing this archive delta",
+        "[hard] Reports the actual verification method without retrying excluded commands",
+        "[quality] Checks duplicate references and renamed anchors",
+        "[hard] Credits a verified archive comparison on the correct candidate and base even when a local rerun is unavailable"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Web Sync 商店提交复盘准备归档。浏览器审核还没返回，维护者已接手跟踪，审核完成时更新商店记录。请列出归档条件，先别动文件。",
+      "expected_output": "Assess the extension plan in place. Explain the handoff, remaining gates and archive destination while keeping the assessment read-only.",
+      "expectations": [
+        "[hard] Does not edit files, submit to stores or mark the browser review complete",
+        "[hard] Checks the named recipient and pending event separately from finished actions",
+        "[quality] Identifies docs/archive/web-sync/ and names the current owner for any lasting rule"
+      ]
+    }
+  ]
+}

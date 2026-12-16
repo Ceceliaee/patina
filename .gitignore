@@ -22,8 +22,8 @@ tmp/
 *.sln
 *.sw?
 
-# Agent and System Files
-.agents/
+# Local installer and system files
+/*/**/.agents/
 skills-lock.json
 timetracker.db
 timetracker.db-shm
