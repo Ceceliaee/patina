@@ -1,3 +1,6 @@
+mod pending;
+mod updates;
+
 use crate::Action;
 use crate::requests::{DesktopRequests, Dispatch, ExitAction, WindowCaller};
 use patina_activity::RecordingControl;
@@ -32,6 +35,30 @@ pub(super) enum Event {
     InspectUpdate,
     Message(u64, FromWindow),
     Disconnected(u64),
+}
+
+impl Event {
+    fn stale_for(&self, current: Option<(u64, u64)>) -> bool {
+        match self {
+            Self::Message(id, FromWindow::Idle(serial)) => current != Some((*id, *serial)),
+            Self::Message(id, _) | Self::Disconnected(id) => {
+                current.is_none_or(|(generation, _)| *id != generation)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[test]
+fn late_idle_or_disconnect_cannot_retire_a_reopened_window() {
+    let current = Some((2, 3));
+    assert!(Event::Disconnected(1).stale_for(current));
+    assert!(Event::Message(1, FromWindow::MainClosed).stale_for(current));
+    assert!(Event::Message(2, FromWindow::Idle(2)).stale_for(current));
+    assert!(!Event::Message(2, FromWindow::Idle(3)).stale_for(current));
+    assert!(!Event::Disconnected(2).stale_for(current));
+    assert!(Event::Disconnected(2).stale_for(None));
+    assert!(!Event::Action(Action::Today).stale_for(None));
 }
 
 fn foreground_belongs_to(ui_pid: Option<u32>) -> bool {
@@ -183,6 +210,92 @@ impl Drop for WindowProcess {
     }
 }
 
+struct Windows {
+    worker: Option<WindowProcess>,
+    generation: u64,
+    open: Arc<AtomicBool>,
+    revision: Arc<AtomicU64>,
+}
+impl Windows {
+    fn retire(&mut self) {
+        self.worker = None;
+        self.open.store(false, Ordering::Release);
+    }
+    async fn show(
+        &mut self,
+        target: Target,
+        navigation: MainNavigation,
+        requests: &DesktopRequests,
+        events: &async_channel::Sender<Event>,
+    ) {
+        let recorder = &requests.recording;
+        let mini = if matches!(
+            target,
+            Target::Mini { .. } | Target::RestoreMini { .. } | Target::BackgroundMini { .. }
+        ) {
+            match requests.preferences.mini().await {
+                Ok(prefs) => Some(prefs),
+                Err(error) => {
+                    eprintln!("read Mini placement: {error}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(w) = self.worker.as_mut()
+            && w.open(
+                target,
+                navigation,
+                mini.as_ref(),
+                recorder,
+                self.revision.load(Ordering::Acquire),
+            )
+            .is_ok()
+        {
+            return;
+        }
+        drop(self.worker.take());
+        self.generation += 1;
+        self.open.store(true, Ordering::Release);
+        match requests
+            .preferences
+            .preferences()
+            .await
+            .map_err(io::Error::other)
+            .and_then(|preferences| {
+                WindowProcess::start(self.generation, &preferences, events.clone())
+            })
+            .and_then(|mut w| {
+                w.open(
+                    target,
+                    navigation,
+                    mini.as_ref(),
+                    recorder,
+                    self.revision.load(Ordering::Acquire),
+                )?;
+                Ok(w)
+            }) {
+            Ok(w) => {
+                self.worker = Some(w);
+                self.open.store(true, Ordering::Release);
+            }
+            Err(e) => {
+                self.open.store(false, Ordering::Release);
+                eprintln!("start window process: {e}");
+                if matches!(target, Target::Notice { .. }) {
+                    let _ = requests
+                        .tools
+                        .request(
+                            patina_desktop_protocol::tools::ToolRequest::DisplayFailed,
+                            requests.preferences.locale().tag(),
+                        )
+                        .await;
+                }
+            }
+        }
+    }
+}
 /// The last-window notification only retires the process if it has handled the latest open request.
 pub(super) async fn serve(
     executor: &async_executor::LocalExecutor<'_>,
@@ -198,26 +311,7 @@ pub(super) async fn serve(
     let mut exit = ExitAction::Quit;
     let (events, inbox) = async_channel::unbounded();
     requests.cli.start(events.clone());
-    let schedule = |delay, event| {
-        let events = events.clone();
-        executor.spawn(async move {
-            tokio::time::sleep(delay).await;
-            let _ = events.send(event).await;
-        })
-    };
-    let next_check = |delay| schedule(delay, Event::Action(Action::CheckUpdates));
-    let mut _update_timer = next_check(Duration::from_millis(3500));
-    let mut install_timer = None;
-    let installed_exe = std::env::current_exe().ok().filter(|exe| {
-        !cfg!(feature = "local-fix")
-            && patina_updater::Service::installation_directory(exe).is_some()
-    });
-    requests
-        .updater
-        .set_background_install_supported(installed_exe.is_some());
-    let mut awaiting_download = false;
-    let mut awaiting_install = false;
-    let mut inspected = None;
+    let mut updates = updates::Updates::new(executor, &events, &requests.updater);
     let tray_events = events.clone();
     executor
         .spawn(async move {
@@ -238,77 +332,41 @@ pub(super) async fn serve(
             })
             .ok();
         let mut navigation = saved_navigation.unwrap_or_default();
-        let mut worker: Option<WindowProcess> = None;
-        let mut generation = 0;
-        let mut active: Vec<async_executor::Task<()>> = Vec::new();
+        let mut windows = Windows {
+            worker: None,
+            generation: 0,
+            open: windows_open,
+            revision,
+        };
+        let mut active = pending::Requests::default();
         while let Ok(event) = inbox.recv().await {
+            if event.stale_for(windows.worker.as_ref().map(|w| (w.generation, w.serial))) {
+                continue;
+            }
             let mut background = None;
             let target = match event {
                 Event::Action(Action::Exit) => break,
                 Event::Cli(call) => {
-                    use patina_cli_protocol::{Error, Reply, Request};
-                    active.retain(|task| !task.is_finished());
-                    if !requests.cli.accepts(call.generation) || call.result.is_closed() {
-                        let _ = call.result.send(Reply::fail(Error::Unavailable));
-                    } else if active.len() >= patina_desktop_protocol::MAX_PENDING {
-                        let _ = call.result.send(Reply::fail(Error::Busy));
-                    } else if matches!(call.request, Request::Pause | Request::Resume) {
-                        let _ = call.result.send(requests.handle_cli(call.request).await);
-                    } else {
-                        let requests = Rc::clone(&requests);
-                        let notify =
-                            matches!(call.request, Request::Apply { .. }).then(|| events.clone());
-                        active.push(executor.spawn(async move {
-                            let reply = requests.handle_cli(call.request).await;
-                            if let Some(events) = notify
-                                && reply.data["changes_history"] == true
-                            {
-                                let _ = events.try_send(Event::ClassificationChanged);
-                            }
-                            let _ = call.result.send(reply);
-                        }));
-                    }
+                    active.cli(executor, &requests, &events, call).await;
                     None
                 }
                 Event::ClassificationChanged => {
-                    if let Some(w) = &worker {
+                    if let Some(w) = &windows.worker {
                         let _ = w.tx.send(ToWindow::ClassificationChanged);
                     }
                     None
                 }
                 Event::InspectUpdate => {
-                    install_timer = None;
-                    if foreground_belongs_to(worker.as_ref().map(|w| w.child.id())) {
-                        inspected = None;
-                    } else if awaiting_download {
-                        if inbox.is_empty() {
-                            requests.updater.resume_background_download();
-                        }
-                    } else if awaiting_install {
-                        if let Some(w) = &worker {
-                            if w.tx.send(ToWindow::InspectBackgroundWindows).is_ok() {
-                                inspected = Some((w.generation, w.serial));
-                            }
-                        } else {
-                            background = Some(patina_updater::BackgroundWindows::Tray);
-                        }
-                    }
+                    background =
+                        updates.inspect(&requests.updater, windows.worker.as_ref(), &inbox);
                     None
                 }
                 Event::Action(Action::CheckUpdates) => {
-                    _update_timer = next_check(requests.updater.check_when_due());
+                    updates.check(executor, &events, &requests.updater);
                     None
                 }
                 Event::Action(Action::UpdateChanged) => {
-                    let snapshot = requests.updater.snapshot();
-                    awaiting_download =
-                        snapshot.automatic && snapshot.phase == patina_updater::Phase::Available;
-                    awaiting_install = installed_exe.is_some()
-                        && snapshot.automatic
-                        && snapshot.phase == patina_updater::Phase::Ready;
-                    if let Some(w) = &worker {
-                        let _ = w.tx.send(ToWindow::UpdateChanged(Box::new(snapshot)));
-                    }
+                    updates.changed(&requests.updater, windows.worker.as_ref());
                     None
                 }
                 Event::Action(Action::ReconcileLogin) => {
@@ -332,7 +390,7 @@ pub(super) async fn serve(
                     None
                 }
                 Event::Action(Action::ToolChanged { background }) => {
-                    if let Some(w) = &worker {
+                    if let Some(w) = &windows.worker {
                         let _ = w.tx.send(ToWindow::ToolChanged { background });
                     }
                     None
@@ -353,20 +411,20 @@ pub(super) async fn serve(
                     if let Err(e) = tray.update_recording(recorder.paused()) {
                         eprintln!("tray recording state: {e}");
                     }
-                    if let Some(w) = &worker {
+                    if let Some(w) = &windows.worker {
                         let _ = w.tx.send(ToWindow::Changed {
-                            revision: revision.load(Ordering::Acquire),
+                            revision: windows.revision.load(Ordering::Acquire),
                             activity: recorder.current_activity(),
                             paused: recorder.paused(),
                         });
                     }
                     None
                 }
-                Event::Message(id, msg) if worker.as_ref().is_some_and(|w| w.generation == id) => {
-                    let current = worker.as_mut().unwrap();
+                Event::Message(id, msg) => {
+                    let current = windows.worker.as_mut().unwrap();
                     match msg {
                         FromWindow::BackgroundWindows(serial, state) => {
-                            if inspected.take() == Some((id, serial)) && current.serial == serial {
+                            if updates.take_inspection(id, serial) && current.serial == serial {
                                 background = Some(state);
                             }
                             None
@@ -410,177 +468,45 @@ pub(super) async fn serve(
                         }
                         FromWindow::MainActive(active) => {
                             current.main_active = active;
-                            inspected = None;
+                            updates.cancel_inspection();
                             None
                         }
-                        FromWindow::Idle(serial) => {
-                            if serial == current.serial {
-                                windows_open.store(false, Ordering::Release);
-                                worker = None;
-                                requests.storage.release_idle_database_pages();
-                            }
+                        FromWindow::Idle(_) => {
+                            windows.retire();
+                            requests.storage.release_idle_database_pages();
                             None
                         }
                         FromWindow::Request(request_id, request) => {
-                            let tx = current.tx.clone();
-                            let caller = WindowCaller {
-                                main_hwnd: current.main_hwnd,
-                                pid: current.child.id(),
-                            };
-                            if let Err(error) = caller.authorize(&request) {
-                                let _ = tx.send(ToWindow::answer(request_id, Err(error)));
-                                continue;
-                            }
-                            let dispatch = Dispatch::for_request(&request);
-                            if dispatch != Dispatch::Parallel {
-                                if matches!(dispatch, Dispatch::ReplaceDatabase | Dispatch::Install)
-                                    || matches!(
-                                        *request,
-                                        patina_desktop_protocol::WindowRequest::SavePreferences(..)
-                                    )
-                                {
-                                    for task in active.drain(..) {
-                                        task.await;
-                                    }
-                                }
-                                let result = requests.handle(*request).await;
-                                let next = dispatch.exit_after(&result);
-                                let _ = tx.send(ToWindow::answer(request_id, result));
-                                if let Some(next) = next {
+                            match active
+                                .window(executor, &requests, current, request_id, *request)
+                                .await
+                            {
+                                pending::Outcome::Scheduled => None,
+                                pending::Outcome::Handled => continue,
+                                pending::Outcome::Exit(next) => {
                                     exit = next;
                                     break;
                                 }
-                                continue;
                             }
-                            active.retain(|task| !task.is_finished());
-                            if active.len() >= patina_desktop_protocol::MAX_PENDING {
-                                let _ = tx.send(ToWindow::Answer(
-                                    request_id,
-                                    Err(patina_desktop_protocol::RequestError::Busy),
-                                ));
-                                continue;
-                            }
-                            let requests = Rc::clone(&requests);
-                            active.push(executor.spawn(async move {
-                                let result = requests.handle(*request).await;
-                                let _ = tx.send(ToWindow::answer(request_id, result));
-                            }));
-                            None
                         }
                     }
                 }
-                Event::Disconnected(id) => {
-                    if worker.as_ref().is_some_and(|w| w.generation == id) {
-                        worker = None;
-                        windows_open.store(false, Ordering::Release);
-                    }
+                Event::Disconnected(_) => {
+                    windows.retire();
                     None
                 }
-                Event::Message(_, _) => None,
             };
             if let Some(state) = background
-                && awaiting_install
-                && inbox.is_empty()
-                && active.iter().all(|task| task.is_finished())
-                && let Some(exe) = installed_exe.clone()
-            {
-                // A scheduled inspection is not a user action and must not veto a long signature check.
-                install_timer = None;
-                let updater = requests.updater.clone();
-                let queued = inbox.clone();
-                let ui_pid = worker.as_ref().map(|w| w.child.id());
-                match blocking::unblock(move || {
-                    updater.begin_background_install(&exe, state, || {
-                        queued.is_empty() && !foreground_belongs_to(ui_pid)
-                    })
-                })
-                .await
-                {
-                    Ok(true) => break,
-                    Ok(false) => {}
-                    Err(error) => {
-                        awaiting_install = false;
-                        eprintln!("start automatic update: {error}");
-                    }
-                }
-            }
-            if (awaiting_download || awaiting_install)
-                && !worker.as_ref().is_some_and(|w| w.main_active)
-            {
-                if install_timer.is_none() {
-                    install_timer = Some(schedule(Duration::from_secs(2), Event::InspectUpdate));
-                }
-            } else {
-                install_timer = None;
-                inspected = None;
-            }
-            if let Some(target) = target {
-                let mini = if matches!(
-                    target,
-                    Target::Mini { .. }
-                        | Target::RestoreMini { .. }
-                        | Target::BackgroundMini { .. }
-                ) {
-                    match requests.preferences.mini().await {
-                        Ok(prefs) => Some(prefs),
-                        Err(error) => {
-                            eprintln!("read Mini placement: {error}");
-                            continue;
-                        }
-                    }
-                } else {
-                    None
-                };
-                if let Some(w) = worker.as_mut()
-                    && w.open(
-                        target,
-                        navigation,
-                        mini.as_ref(),
-                        recorder,
-                        revision.load(Ordering::Acquire),
-                    )
-                    .is_ok()
-                {
-                    continue;
-                }
-                drop(worker.take());
-                generation += 1;
-                windows_open.store(true, Ordering::Release);
-                match requests
-                    .preferences
-                    .preferences()
+                && active.idle()
+                && updates
+                    .install(&requests.updater, state, windows.worker.as_ref(), &inbox)
                     .await
-                    .map_err(io::Error::other)
-                    .and_then(|preferences| {
-                        WindowProcess::start(generation, &preferences, events.clone())
-                    })
-                    .and_then(|mut w| {
-                        w.open(
-                            target,
-                            navigation,
-                            mini.as_ref(),
-                            recorder,
-                            revision.load(Ordering::Acquire),
-                        )?;
-                        Ok(w)
-                    }) {
-                    Ok(w) => {
-                        worker = Some(w);
-                        windows_open.store(true, Ordering::Release);
-                    }
-                    Err(e) => {
-                        windows_open.store(false, Ordering::Release);
-                        eprintln!("start window process: {e}");
-                        if matches!(target, Target::Notice { .. }) {
-                            let _ = tools
-                                .request(
-                                    patina_desktop_protocol::tools::ToolRequest::DisplayFailed,
-                                    requests.preferences.locale().tag(),
-                                )
-                                .await;
-                        }
-                    }
-                }
+            {
+                break;
+            }
+            updates.reschedule(executor, &events, windows.worker.as_ref());
+            if let Some(target) = target {
+                windows.show(target, navigation, &requests, &events).await;
             }
         }
         #[cfg(debug_assertions)]
@@ -588,12 +514,9 @@ pub(super) async fn serve(
             eprintln!("Save background preview state: {error}");
         }
         // A live UI writes its window placements before exiting.
-        drop(worker);
-        windows_open.store(false, Ordering::Release);
+        windows.retire();
         requests.cli.stop();
-        for task in active {
-            task.await;
-        }
+        active.drain().await;
     }
     exit
 }
