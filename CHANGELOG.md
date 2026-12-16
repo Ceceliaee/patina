@@ -1,30 +1,35 @@
 # Changelog
 
-本文件是版本说明的唯一来源。
-
-格式遵循仓库内的 [`docs/release.md`](docs/release.md)。
-
-每个正式版本应同时维护：
-
-- `Release:` 给 GitHub Release 使用的简短摘要。
-- `App note:` 与中文发布摘要一致，`App note en:` 提供英文版，供应用内更新弹窗使用。
-- 分类条目保留完整版本记录，供后续追溯和维护使用。
+[版本与发布](docs/release.md)
 
 ## [Unreleased]
 
-Release: 待定。
-App note: 待定。
-App note en: TBD.
+Release: 批量整理分类时，可以用命令行检查分类名称或归属在审阅后是否有变。现在也能用键盘在「历史」和「趋势」中改名或设置分类。即使目标目录暂时不可用，也能关闭定时备份或定时导出。
+App note: 批量整理分类时，可以用命令行检查分类名称或归属在审阅后是否有变。现在也能用键盘在「历史」和「趋势」中改名或设置分类。即使目标目录暂时不可用，也能关闭定时备份或定时导出。
+App note en: Before saving a batch of category changes, you can use the CLI to check whether category names or assignments have changed since your review. You can also use the keyboard to rename items or change categories in History and Trends. Scheduled backups and exports can now be turned off even when the destination folder is unavailable.
 
 ### Added
 
+- 用命令行或更新后的 AI 助手技能批量整理分类时，可以在保存前复核方案。`patina classify preview --reviewed shown.json --json` 会将最新预览与先前保存的预览逐项核对。目标分类改名或对象归属变化时，复核会失败。这一步不会保存更改。
+- 在「历史」中选中应用或网站图标，或在「趋势」中选中可编辑的行，按菜单键或 `Shift+F10` 即可打开菜单，选择「更改名称」或「设置分类」。
+
 ### Changed
 
+- 打开「已屏蔽标题」后，无需等待历史记录查询完成就能查看列表或解除屏蔽。查到匹配记录后即可清理。
+
 ### Fixed
+
+- 启动时若暂时无法确认「全局标题」设置，Patina 会继续统计应用用时，确认允许后才记录窗口标题。
+- 匿名时段结束时若保存失败，Patina 会自动重试。恢复后从下一次有效采样继续计时，不补算等待期间的用时。
+- 目标目录不可用时也能关闭已保存的定时备份或定时导出，原有计划设置会保留。
+- 在「今天」修改应用分类后若保存失败，可以重试或取消。重试时若发现分类已被改动，会保留较新的选择。
 
 ### Removed
 
 ### Internal
+
+- 开发版改用 `cargo xtask cli` 调用当前工作树中唯一运行的预览及其配套客户端。热更新构建失败时仍可连接上一版，不会转连正式安装版。
+- Windows 原生验收继续检查每个测试筛选条件的实际通过数。安装器测试和正式打包共用 NSIS 安装包哈希及编译器版本校验。
 
 ## [2.2.0] - 2026-12-14
 
