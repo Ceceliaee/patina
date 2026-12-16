@@ -53,6 +53,14 @@ pub const CSV_ACTIVITY_VERSION: i64 = 31;
 pub const DOMAIN_FAVICONS_VERSION: i64 = 32;
 pub const TITLE_DICTIONARY_VERSION: i64 = 33;
 pub const UPGRADE_CLEANUP_VERSION: i64 = 34;
+pub const ACTIVITY_LOOKUP_VERSION: i64 = 35;
+pub const ACTIVITY_LOOKUP_SQL: &str = "
+CREATE INDEX IF NOT EXISTS idx_sessions_identity ON sessions(exe_name, app_name);
+CREATE INDEX IF NOT EXISTS idx_import_exact_sessions_identity ON import_exact_sessions(exe_name, app_name);
+CREATE INDEX IF NOT EXISTS idx_import_time_buckets_identity ON import_time_buckets(exe_name, app_name);
+CREATE INDEX IF NOT EXISTS idx_import_exact_sessions_end_start ON import_exact_sessions(end_time, start_time);
+ANALYZE import_exact_sessions;
+";
 pub const CSV_ACTIVITY_SQL: &str = "
 CREATE TABLE IF NOT EXISTS import_csv_activity (
     fingerprint TEXT PRIMARY KEY NOT NULL,
@@ -1396,6 +1404,11 @@ pub fn tracker_migrations() -> Vec<Migration> {
             version: UPGRADE_CLEANUP_VERSION,
             description: "bind upgrade snapshot cleanup to a local receipt",
             sql: "CREATE TABLE IF NOT EXISTS storage_upgrade_cleanup(id INTEGER PRIMARY KEY CHECK(id=1), receipt TEXT NOT NULL, blocked INTEGER NOT NULL DEFAULT 0)",
+        },
+        Migration {
+            version: ACTIVITY_LOOKUP_VERSION,
+            description: "index activity names and imported session ends",
+            sql: ACTIVITY_LOOKUP_SQL,
         },
     ]
 }

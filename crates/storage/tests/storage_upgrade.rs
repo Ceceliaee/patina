@@ -272,7 +272,7 @@ async fn failure_after_favicon_commit_retries_dictionary_and_preserves_original(
     let db = open_profile_database(&path).await?;
     assert_eq!(
         scalar(&db, "SELECT max(version) FROM _sqlx_migrations").await?,
-        schema::UPGRADE_CLEANUP_VERSION
+        schema::ACTIVITY_LOOKUP_VERSION
     );
     let dir = tempfile::tempdir()?;
     let restore = dir.path().join("restore.db");

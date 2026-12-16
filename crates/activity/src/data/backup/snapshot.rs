@@ -320,6 +320,7 @@ pub(super) async fn validate_current_schema(pool: &Pool<Sqlite>) -> Result<(), S
     let history = migration_metadata(pool).await?;
     if history.head != current_migration_head()
         || !history.supported
+        || !crate::data::schema_contracts::has_activity_lookup_indexes(pool).await?
         || !crate::data::schema_contracts::has_anonymous_live_segments(pool).await?
         || !crate::data::schema_contracts::has_blocked_window_titles(pool).await?
         || !crate::data::schema_contracts::has_domain_favicons(pool).await?
@@ -430,7 +431,11 @@ async fn verify_extracted_database(
         return Err("snapshot database metadata does not match its manifest".to_string());
     }
 
-    if history.head == current_migration_head() {
+    // Migration 35 only added indexes. Keep checking the same manifest
+    // counts on v34 snapshots before previewing or migrating the database.
+    if history.head == current_migration_head()
+        || (history.supported && history.head >= schema::UPGRADE_CLEANUP_VERSION)
+    {
         let pool = open_snapshot_pool(path, true).await?;
         let counts_result = read_counts(&pool).await;
         pool.close().await;
@@ -925,7 +930,10 @@ mod tests {
                     .fetch_one(&pool).await.unwrap();
                 assert_eq!(enabled, (1,1), "both resets must roll back together");
                 pool.execute("DROP TRIGGER reject_reset").await.unwrap();
+                pool.execute("UPDATE read_model_state SET state='ready'").await.unwrap();
                 restore::prepare_snapshot_restore(&pool, 10000, crate::data::backup::RestoreStrategy::Replace).await.unwrap();
+                let invalid: i64 = sqlx::query_scalar("SELECT count(*) FROM read_model_state WHERE state='invalid' AND last_error_code='database_restore'").fetch_one(&pool).await.unwrap();
+                assert_eq!(invalid, 2);
                 let enabled: (i64,i64) = sqlx::query_as("SELECT (SELECT enabled FROM scheduled_backup_config),(SELECT enabled FROM scheduled_export_config)")
                     .fetch_one(&pool).await.unwrap();
                 assert_eq!(enabled, (0,0));
@@ -1116,10 +1124,80 @@ mod tests {
         cleanup.expect("remove test directory");
     }
 
-    #[tokio::test]
-    async fn older_migration_prefix_is_verified_before_current_table_counts() {
+    async fn apply_migration_prefix(pool: &Pool<Sqlite>, head: i64) {
         use sqlx::migrate::{Migrate, Migration, MigrationType};
 
+        let mut connection = pool.acquire().await.expect("acquire source connection");
+        connection
+            .ensure_migrations_table("_sqlx_migrations")
+            .await
+            .expect("create migration history");
+        for migration in schema::tracker_migrations()
+            .into_iter()
+            .filter(|migration| migration.version <= head)
+        {
+            connection
+                .apply(
+                    "_sqlx_migrations",
+                    &Migration::new(
+                        migration.version,
+                        migration.description.into(),
+                        MigrationType::ReversibleUp,
+                        sqlx::SqlStr::from_static(migration.sql),
+                        false,
+                    ),
+                )
+                .await
+                .expect("apply supported migration");
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_counts_are_checked_before_and_after_activity_lookup_indexes() {
+        for head in [
+            schema::UPGRADE_CLEANUP_VERSION,
+            schema::ACTIVITY_LOOKUP_VERSION,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let pool = crate::data::sqlite_pool::open_single_connection_sqlite_pool(
+                &dir.path().join("source.db"),
+                true,
+            )
+            .await
+            .unwrap();
+            apply_migration_prefix(&pool, head).await;
+            pool.execute(
+                "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+                VALUES ('Reader','reader.exe',10,30,20)",
+            )
+            .await
+            .unwrap();
+            let path = dir.path().join("backup.zip");
+            write_snapshot_archive(&pool, &path, "test").await.unwrap();
+            pool.close().await;
+            let extracted = extract_snapshot_archive(&path, false).await.unwrap();
+            assert!(extracted.preview.restore_supported);
+            assert_eq!(i64::from(extracted.preview.schema_version), head);
+            assert_eq!(extracted.preview.session_count, 1);
+            let mut archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut manifest: SnapshotManifest =
+                serde_json::from_slice(&read_metadata_entry(&mut archive, MANIFEST_ENTRY).unwrap())
+                    .unwrap();
+            manifest.counts.sessions = 0;
+            for full in [false, true] {
+                let error = verify_extracted_database(&extracted.db_path, &manifest, full)
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error,
+                    "snapshot database metadata does not match its manifest"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn older_migration_prefix_is_verified_before_current_table_counts() {
         let work_dir = SnapshotTestDirectory::new("patina-old-snapshot-test");
         let db_path = work_dir.0.join("old.db");
         let mut pools = Vec::new();
@@ -1129,30 +1207,7 @@ mod tests {
                 .expect("open source database");
             pools.push(pool.clone());
             let old_head = schema::WEB_ACTIVITY_SESSION_MIGRATION_VERSION - 1;
-            let mut connection = pool.acquire().await.expect("acquire source connection");
-            connection
-                .ensure_migrations_table("_sqlx_migrations")
-                .await
-                .expect("create migration history");
-            for migration in schema::tracker_migrations()
-                .into_iter()
-                .filter(|migration| migration.version <= old_head)
-            {
-                connection
-                    .apply(
-                        "_sqlx_migrations",
-                        &Migration::new(
-                            migration.version,
-                            migration.description.into(),
-                            MigrationType::ReversibleUp,
-                            sqlx::SqlStr::from_static(migration.sql),
-                            false,
-                        ),
-                    )
-                    .await
-                    .expect("apply supported old migration");
-            }
-            drop(connection);
+            apply_migration_prefix(&pool, old_head).await;
             let history = migration_metadata(&pool).await.expect("read old prefix");
             assert_eq!(history.head, old_head);
             assert!(history.supported);

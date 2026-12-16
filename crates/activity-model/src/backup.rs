@@ -22,14 +22,6 @@ pub struct BackupSession {
 }
 
 #[derive(Clone, Debug)]
-pub struct BackupTitleSample {
-    pub session_id: i64,
-    pub title: String,
-    pub start_time: i64,
-    pub end_time: Option<i64>,
-}
-
-#[derive(Clone, Debug)]
 pub struct BackupSetting {
     pub key: String,
     pub value: String,
@@ -112,8 +104,6 @@ pub struct BackupToolDailyStats {
 #[derive(Clone, Debug, Default)]
 pub struct BackupRecords {
     pub free_focus_tasks: Vec<crate::free_focus::FreeFocusTask>,
-    pub sessions: Vec<BackupSession>,
-    pub title_samples: Vec<BackupTitleSample>,
     pub settings: Vec<BackupSetting>,
     pub icon_cache: Vec<BackupIconCache>,
     pub web_activity_segments: Vec<BackupWebActivitySegment>,

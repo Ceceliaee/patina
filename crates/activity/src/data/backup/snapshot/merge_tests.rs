@@ -159,6 +159,59 @@ async fn snapshot_preparation_seals_open_activity_using_source_evidence() {
 }
 
 #[tokio::test]
+async fn streamed_sessions_and_titles_cross_batch_boundaries_and_roll_back_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("candidate.db");
+    let source = crate::open_database(&path).await.unwrap();
+    let target = crate::open_database(&dir.path().join("target.db"))
+        .await
+        .unwrap();
+    source.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<260)
+        INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration)
+        SELECT i,'Reader','reader.exe',10*i,10*i+5,5 FROM n;
+        INSERT INTO session_title_samples(session_id,title,start_time,end_time)
+        SELECT id, printf('%04096d',1),start_time,end_time FROM sessions ORDER BY id;
+        INSERT INTO web_activity_segments(id,browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
+        VALUES(1,'client','chromium','reader.exe','example.com','example.com',2600,2605,5,2600,2605);
+        INSERT INTO web_activity_native_sessions(segment_id,session_id) VALUES(1,260)")
+        .await.unwrap();
+    source.close().await;
+    target.execute("INSERT INTO sessions(id,app_name,exe_name,start_time,end_time,duration)
+        VALUES(1,'Other','other.exe',1,2,1), (2,'Local','READER.EXE',1290,1295,5);
+        INSERT INTO session_title_samples(session_id,title,start_time,end_time) VALUES(2,'',1290,1295);
+        CREATE TRIGGER reject_end BEFORE INSERT ON session_title_intervals WHEN NEW.start_time=2600
+        BEGIN SELECT RAISE(ABORT,'last title refused'); END").await.unwrap();
+    let open = || open_snapshot_pool(&path, false);
+    let candidate = open().await.unwrap();
+    let err = restore::merge_snapshot_backup(candidate.clone(), &target)
+        .await
+        .unwrap_err();
+    assert!(candidate.is_closed());
+    assert!(err.contains("last title refused"), "{err}");
+    assert_eq!(count_table(&target, "sessions").await.unwrap(), 2);
+    assert_eq!(
+        count_table(&target, "session_title_samples").await.unwrap(),
+        1
+    );
+    target.execute("DROP TRIGGER reject_end").await.unwrap();
+    for _ in 0..2 {
+        restore::merge_snapshot_backup(open().await.unwrap(), &target)
+            .await
+            .unwrap();
+        let summary: (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*),sum(length(t.title)=4096),sum(t.title='' AND s.id=2),
+                    (SELECT count(*) FROM title_dictionary)
+             FROM sessions s JOIN session_title_samples t ON t.session_id=s.id AND s.start_time=t.start_time"
+        ).fetch_one(&target).await.unwrap();
+        assert_eq!(summary, (260, 259, 1, 2));
+        assert_eq!(count_table(&target, "sessions").await.unwrap(), 261);
+        let linked: i64 = sqlx::query_scalar("SELECT s.start_time FROM sessions s JOIN web_activity_native_sessions w ON w.session_id=s.id").fetch_one(&target).await.unwrap();
+        assert_eq!(linked, 2600);
+    }
+    target.close().await;
+}
+
+#[tokio::test]
 async fn snapshot_merge_preserves_all_record_domains_and_rolls_back_late_failure() {
     let dir = tests::SnapshotTestDirectory::new("snapshot-merge");
     let source_path = dir.0.join("source.db");

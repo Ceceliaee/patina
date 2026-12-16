@@ -217,6 +217,44 @@ async fn anonymous_facts_match_projection_and_partial_ranges_without_identity_or
 }
 
 #[tokio::test]
+async fn current_hour_skips_archived_imports_and_keeps_a_crossing_session() {
+    let pool = setup_pool().await;
+    pool.execute("INSERT INTO import_batches(id,imported_at,source_name,source_kind,source_fingerprint,exact_session_count,hour_bucket_count)
+        VALUES('batch',1,'file.csv','patina-csv','source',2001,0);
+        WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1999)
+        INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,start_time,end_time,duration)
+        SELECT 'batch','old-'||i,'Editor','editor.exe',i*100,i*100+50,50 FROM n;
+        INSERT INTO import_exact_sessions(batch_id,fingerprint,app_name,exe_name,start_time,end_time,duration)
+        VALUES('batch','crossing','Reader','reader.exe',3599990,3600010,20)").await.unwrap();
+    pool.execute(crate::data::schema::ACTIVITY_LOOKUP_SQL)
+        .await
+        .unwrap();
+    let from = HOUR_MS;
+    let to = 2 * HOUR_MS;
+    let mut explain = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN QUERY PLAN {FACT_CANDIDATES_SQL}"
+    )));
+    for v in [to, to, from, to, from, 0, to, from, to, from] {
+        explain = explain.bind(v);
+    }
+    let plan: Vec<String> = explain
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("detail"))
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("idx_import_exact_sessions_end_start")
+                && line.contains("end_time>?")),
+        "{plan:?}"
+    );
+    let rows = load_range(&pool, from, to, &[]).await.unwrap();
+    assert_eq!(total(&rows), 10);
+}
+
+#[tokio::test]
 async fn native_range_candidates_preserve_boundaries_and_choose_selective_indexes() {
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
@@ -885,9 +923,11 @@ async fn writes_during_backfill_survive_its_completion_and_restore_invalidation(
     assert_eq!(dirty.read_path, "facts");
     assert_eq!(total(&dirty), 2000);
     drain(&pool).await;
-    super::super::invalidate_all(&pool, "database_restore")
+    let mut tx = pool.begin().await.unwrap();
+    super::super::invalidate_all(&mut tx, "database_restore")
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     assert_eq!(
         load_range(&pool, 0, HOUR_MS, &[]).await.unwrap().read_path,
         "facts"

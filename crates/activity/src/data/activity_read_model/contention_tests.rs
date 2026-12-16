@@ -185,6 +185,118 @@ async fn wal_reader_retains_its_snapshot_without_stopping_recording_and_releases
 }
 
 #[tokio::test]
+async fn classification_during_recording_smoke() {
+    measure_classification_during_recording(&[500], 2).await;
+}
+
+#[tokio::test]
+#[ignore = "file-backed classification and catalog regression with a single recording connection"]
+async fn classification_during_recording() {
+    measure_classification_during_recording(&[300_000, 1_000_000], 20).await;
+}
+
+async fn measure_classification_during_recording(scales: &[i64], samples: i64) {
+    fn report(mut ms: Vec<f64>) -> serde_json::Value {
+        ms.sort_by(f64::total_cmp);
+        let n = ms.len();
+        serde_json::json!({
+            "n": n, "averageMs": ms.iter().sum::<f64>() / n as f64,
+            "p50Ms": ms[n.div_ceil(2)-1], "p95Ms": ms[(95*n).div_ceil(100)-1],
+            "maxMs": ms[n-1]
+        })
+    }
+    for &rows in scales {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::open_database(&dir.path().join("classification.db"))
+            .await
+            .unwrap();
+        let service = crate::Classification::new(pool.clone());
+        // Establish a valid empty catalog so the first pass measures dirty-key
+        // maintenance, separately from a full projection rebuild.
+        catalog::maintain_once(&pool).await.unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i+1<?)
+            INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+            SELECT 'Fixture','fixture-'||(i%50)||'.exe','',i*60000,i*60000+30000,30000 FROM n",
+        )
+        .bind(rows)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.execute("ANALYZE sessions").await.unwrap();
+        let mut reads = Vec::new();
+        let mut writes = Vec::new();
+        let mut batches = Vec::new();
+        for turn in 0..=samples {
+            let now = rows * 60000 + turn * 1000;
+            let read = async {
+                let start = Instant::now();
+                let rules = service.load_classification_rules().await.unwrap();
+                let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                assert_eq!(
+                    rules
+                        .apps
+                        .iter()
+                        .filter(|a| a.exe.starts_with("fixture-"))
+                        .count(),
+                    50
+                );
+                elapsed
+            };
+            let write = async {
+                let exe = format!("fixture-{turn}.exe");
+                let start = Instant::now();
+                sessions::start_session(&pool, "Fixture", &exe, "", now, now)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                start.elapsed().as_secs_f64() * 1000.
+            };
+            let refresh = async {
+                let start = Instant::now();
+                let changed = catalog::maintain_once(&pool).await.unwrap();
+                if turn == 0 {
+                    assert!(changed, "missing initial dirty keys");
+                }
+                start.elapsed().as_secs_f64() * 1000.
+            };
+            let (read_ms, write_ms, catalog_ms) = tokio::join!(biased; read, write, refresh);
+            assert!(
+                write_ms < 8000.,
+                "recording exceeded its seal budget: {write_ms} ms"
+            );
+            if turn == 0 {
+                eprintln!("first classification rows={rows} read_ms={read_ms} write_ms={write_ms} catalog_ms={catalog_ms}");
+            } else {
+                reads.push(read_ms);
+                writes.push(write_ms);
+                batches.push(catalog_ms);
+            }
+        }
+        let saved: (i64, i64) =
+            sqlx::query_as("SELECT count(*),sum(end_time IS NULL) FROM sessions")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(saved, (rows + samples + 1, 1));
+        catalog::maintain_once(&pool).await.unwrap();
+        let apps: i64 = sqlx::query_scalar("SELECT count(*) FROM recorded_app_catalog")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(apps, 50);
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "sessions": rows, "classification": report(reads), "recording": report(writes),
+                "catalog": report(batches), "diagnostics": sqlite_pool::diagnostics::snapshot(),
+            })
+        );
+        pool.close().await;
+    }
+}
+
+#[tokio::test]
 #[ignore = "file-backed mixed-workload performance measurement"]
 async fn file_database_mixed_workload_capacity() {
     const DAY: i64 = 86_400_000;

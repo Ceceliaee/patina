@@ -1,11 +1,20 @@
 use super::{
-    now_ms, RecordedAppCatalogCursorDto, RecordedAppCatalogPageDto, RecordedAppCatalogRowDto,
+    identities::{NORMALIZED_KEY_SQL, SOURCES},
+    now_ms,
 };
+#[cfg(test)]
+use super::{RecordedAppCatalogCursorDto, RecordedAppCatalogPageDto, RecordedAppCatalogRowDto};
+#[cfg(test)]
+use crate::domain::activity_read_model::normalize_app_key;
 use crate::domain::activity_read_model::{
-    activity_fact_requires_metadata_check, normalize_app_key, should_track_activity_fact,
+    activity_fact_requires_metadata_check, should_track_activity_fact,
 };
-use sqlx::{sqlite::SqliteRow, Pool, Row, Sqlite, Transaction};
+use futures_util::TryStreamExt;
+#[cfg(test)]
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Pool, Row, Sqlite, SqliteConnection, Transaction};
 
+#[cfg(test)]
 const CATALOG_PAGE_SQL: &str = "SELECT raw_exe_name, display_app_name app_name, last_seen_ms,
                 has_native_records, has_import_exact_records, has_import_bucket_records
          FROM recorded_app_catalog
@@ -24,6 +33,7 @@ struct CatalogFact {
     app_name: String,
     last_seen_ms: i64,
     origin_rank: i64,
+    record_id: i64,
 }
 
 struct CatalogProjection {
@@ -34,10 +44,6 @@ struct CatalogProjection {
     has_exact: bool,
     has_bucket: bool,
 }
-
-const NORMALIZED_KEY_SQL: &str = "CASE WHEN LOWER(TRIM(exe_name, ' \"')) LIKE '%.%'
-          THEN LOWER(TRIM(exe_name, ' \"'))
-          ELSE LOWER(TRIM(exe_name, ' \"')) || '.exe' END";
 
 pub(super) async fn maintain_once(pool: &Pool<Sqlite>) -> Result<bool, String> {
     let state = sqlx::query(
@@ -70,10 +76,20 @@ pub(super) async fn maintain_once(pool: &Pool<Sqlite>) -> Result<bool, String> {
         return Ok(false);
     }
 
-    for row in keys {
-        let app_key: String = row.get("app_key");
-        let generation: i64 = row.get("generation");
-        rebuild_key(pool, &app_key, generation).await?;
+    // Amortize SQLite commits, releasing the single connection between small
+    // groups so the recorder need not wait for all 64 dirty applications.
+    for group in keys.chunks(4) {
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|error| format!("failed to begin app catalog refresh: {error}"))?;
+        let revision = current_revision(&mut tx).await?;
+        for row in group {
+            rebuild_key(&mut tx, row.get("app_key"), row.get("generation"), revision).await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| format!("failed to commit app catalog refresh: {error}"))?;
     }
     Ok(true)
 }
@@ -166,27 +182,24 @@ async fn rebuild(pool: &Pool<Sqlite>) -> Result<(), String> {
         .map_err(|error| format!("failed to commit app catalog rebuild: {error}"))
 }
 
-async fn rebuild_key(pool: &Pool<Sqlite>, app_key: &str, generation: i64) -> Result<(), String> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|error| format!("failed to begin app catalog key rebuild: {error}"))?;
-    let current_generation = sqlx::query_scalar::<_, Option<i64>>(
+async fn rebuild_key(
+    db: &mut SqliteConnection,
+    app_key: &str,
+    generation: i64,
+    source_revision: i64,
+) -> Result<(), String> {
+    let current_generation = sqlx::query_scalar::<_, i64>(
         "SELECT generation FROM app_catalog_dirty_keys WHERE app_key = ?",
     )
     .bind(app_key)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *db)
     .await
     .map_err(|error| format!("failed to inspect app catalog key generation: {error}"))?;
     if current_generation != Some(generation) {
-        tx.rollback()
-            .await
-            .map_err(|error| format!("failed to close stale app catalog rebuild: {error}"))?;
         return Ok(());
     }
-    let source_revision = current_revision(&mut tx).await?;
     let timestamp_ms = now_ms();
-    let facts = load_trackable_catalog_facts(&mut tx, app_key).await?;
+    let facts = load_trackable_catalog_facts(db, app_key).await?;
     if let Some(projection) = summarize_catalog_facts(&facts) {
         sqlx::query(
             "INSERT INTO recorded_app_catalog(
@@ -213,82 +226,77 @@ async fn rebuild_key(pool: &Pool<Sqlite>, app_key: &str, generation: i64) -> Res
         .bind(projection.has_bucket)
         .bind(source_revision)
         .bind(timestamp_ms)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await
         .map_err(|error| format!("failed to write app catalog key: {error}"))?;
     } else {
         sqlx::query("DELETE FROM recorded_app_catalog WHERE app_key = ?")
             .bind(app_key)
-            .execute(&mut *tx)
+            .execute(&mut *db)
             .await
             .map_err(|error| format!("failed to delete orphaned app catalog key: {error}"))?;
     }
     sqlx::query("DELETE FROM app_catalog_dirty_keys WHERE app_key = ? AND generation = ?")
         .bind(app_key)
         .bind(generation)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await
         .map_err(|error| format!("failed to clear app catalog key generation: {error}"))?;
-    tx.commit()
-        .await
-        .map_err(|error| format!("failed to commit app catalog key rebuild: {error}"))
-}
-
-fn catalog_facts_sql() -> String {
-    format!(
-        "SELECT raw_exe_name, app_name, window_title, last_seen_ms, origin_rank, record_id
-         FROM (
-           SELECT exe_name raw_exe_name, app_name, window_title, start_time last_seen_ms, 0 origin_rank, id record_id,
-                  {NORMALIZED_KEY_SQL} app_key FROM sessions
-           UNION ALL
-           SELECT exe_name, app_name, window_title, start_time, 1, id, {NORMALIZED_KEY_SQL} FROM import_exact_sessions
-           UNION ALL
-           SELECT exe_name, app_name, '', bucket_start_time, 2, id, {NORMALIZED_KEY_SQL} FROM import_time_buckets
-         ) WHERE app_key = ?
-         ORDER BY last_seen_ms DESC, origin_rank ASC, record_id DESC"
-    )
+    Ok(())
 }
 
 async fn load_trackable_catalog_facts(
-    tx: &mut Transaction<'_, Sqlite>,
+    db: &mut SqliteConnection,
     app_key: &str,
 ) -> Result<Vec<CatalogFact>, String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(catalog_facts_sql()))
-        .bind(app_key)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(|error| format!("failed to load facts for app catalog key: {error}"))?;
-    Ok(map_trackable_catalog_rows(rows))
-}
-
-async fn load_trackable_catalog_facts_from_pool(
-    pool: &Pool<Sqlite>,
-    app_key: &str,
-) -> Result<Vec<CatalogFact>, String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(catalog_facts_sql()))
-        .bind(app_key)
-        .fetch_all(pool)
-        .await
-        .map_err(|error| format!("failed to load fallback facts for app catalog key: {error}"))?;
-    Ok(map_trackable_catalog_rows(rows))
-}
-
-fn map_trackable_catalog_rows(rows: Vec<SqliteRow>) -> Vec<CatalogFact> {
-    rows.into_iter()
-        .filter_map(|row| {
-            let raw_exe_name: String = row.get("raw_exe_name");
-            let app_name: String = row.get("app_name");
-            let window_title: String = row.get("window_title");
-            should_track_activity_fact(&raw_exe_name, &app_name, &window_title).then_some(
-                CatalogFact {
-                    raw_exe_name,
-                    app_name,
-                    last_seen_ms: row.get("last_seen_ms"),
-                    origin_rank: row.get("origin_rank"),
-                },
-            )
-        })
-        .collect()
+    let mut facts = Vec::new();
+    for source in SOURCES {
+        let mut spellings = std::collections::BTreeMap::<String, bool>::new();
+        for (raw, maximum) in source.names(db, Some(app_key)).await? {
+            *spellings.entry(raw.to_ascii_lowercase()).or_default() |= !maximum.is_empty();
+        }
+        for (spelling, has_names) in spellings {
+            let mut rows = sqlx::query(source.facts).bind(&spelling).fetch(&mut *db);
+            let mut seen = false;
+            // Only the most recent eligible observation and the most recent
+            // nonempty name per spelling can affect the final projection.
+            while let Some(row) = rows
+                .try_next()
+                .await
+                .map_err(|e| format!("read catalog facts: {e}"))?
+            {
+                let exe: &str = row.get(1);
+                if !exe.eq_ignore_ascii_case(&spelling) {
+                    continue;
+                }
+                let name: &str = row.get(2);
+                if !should_track_activity_fact(
+                    exe,
+                    name,
+                    row.get::<Option<&str>, _>(3).unwrap_or_default(),
+                ) {
+                    continue;
+                }
+                let named = !name.trim().is_empty();
+                if !seen || named {
+                    facts.push(CatalogFact {
+                        raw_exe_name: exe.to_owned(),
+                        app_name: name.to_owned(),
+                        last_seen_ms: row.get(4),
+                        origin_rank: source.rank,
+                        record_id: row.get(0),
+                    });
+                    seen = true;
+                }
+                if named || !has_names {
+                    break;
+                }
+            }
+        }
+    }
+    use std::cmp::Reverse;
+    facts.sort_by_key(|f| (Reverse(f.last_seen_ms), f.origin_rank, Reverse(f.record_id)));
+    Ok(facts)
 }
 
 fn summarize_catalog_facts(facts: &[CatalogFact]) -> Option<CatalogProjection> {
@@ -322,6 +330,7 @@ fn summarize_catalog_facts(facts: &[CatalogFact]) -> Option<CatalogProjection> {
     })
 }
 
+#[cfg(test)]
 pub(super) async fn load_page(
     pool: &Pool<Sqlite>,
     cursor: Option<RecordedAppCatalogCursorDto>,
@@ -445,7 +454,8 @@ pub(super) async fn load_page(
         let trackable = if activity_fact_requires_metadata_check(&item.raw_exe_name) {
             match normalize_app_key(&item.raw_exe_name) {
                 Some(app_key) => {
-                    let facts = load_trackable_catalog_facts_from_pool(pool, &app_key).await?;
+                    let mut connection = pool.acquire().await.map_err(|e| e.to_string())?;
+                    let facts = load_trackable_catalog_facts(&mut connection, &app_key).await?;
                     if let Some(projection) = summarize_catalog_facts(&facts) {
                         item.raw_exe_name = projection.raw_exe_name;
                         item.app_name = projection.display_app_name;
@@ -486,6 +496,7 @@ pub(super) async fn load_page(
     })
 }
 
+#[cfg(test)]
 async fn fetch_catalog_page_rows(
     pool: &Pool<Sqlite>,
     sql: &str,
@@ -555,6 +566,7 @@ async fn prune_untrackable_catalog_rows(tx: &mut Transaction<'_, Sqlite>) -> Res
     Ok(())
 }
 
+#[cfg(test)]
 fn escape_like_pattern(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -581,12 +593,74 @@ mod tests {
     async fn setup_pool() -> SqlitePool {
         crate::data::test_pool(&[
             CURRENT_BASELINE_SCHEMA_SQL,
+            crate::data::schema::SOFTWARE_REMINDER_RULES_SCHEMA_SQL,
             IMPORT_DATA_SCHEMA_SQL,
             IMPORT_DATA_ISOLATION_SCHEMA_SQL,
             ACTIVITY_READ_MODELS_SCHEMA_SQL,
             crate::data::schema::RECORDED_PROCESS_EXTENSIONS_SQL,
+            crate::data::schema::ACTIVITY_LOOKUP_SQL,
         ])
         .await
+    }
+
+    #[tokio::test]
+    async fn batched_refresh_skips_stale_keys_and_retries_failed_groups() {
+        let pool = setup_pool().await;
+        rebuild(&pool).await.unwrap();
+        pool.execute(
+            "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+             VALUES ('A','a.exe',0,10,10),('B','b.exe',10,20,10);
+             CREATE TRIGGER reject_second BEFORE INSERT ON recorded_app_catalog
+             WHEN NEW.app_key = 'b.exe' BEGIN SELECT RAISE(ABORT, 'rejected second'); END",
+        )
+        .await
+        .unwrap();
+        assert!(maintain_once(&pool)
+            .await
+            .unwrap_err()
+            .contains("rejected second"));
+        pool.execute("DROP TRIGGER reject_second").await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        rebuild_key(&mut tx, "absent.exe", 0, 0).await.unwrap();
+        rebuild_key(&mut tx, "a.exe", -1, 0).await.unwrap();
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM recorded_app_catalog), count(*) FROM app_catalog_dirty_keys",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(counts, (0, 2));
+        tx.commit().await.unwrap();
+        assert!(maintain_once(&pool).await.unwrap());
+        assert!(!maintain_once(&pool).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn dirty_key_retains_latest_spelling_name_priority_and_tie_order() {
+        let pool = setup_pool().await;
+        rebuild(&pool).await.unwrap();
+        pool.execute(
+            "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+            VALUES ('Old','EDITOR.EXE',0,10,10),('First','Editor.exe',10,20,10),
+                   ('Last','editor.EXE',10,20,10),('','editor.exe',30,40,10),
+                   ('Another','Other.exe',40,50,10)",
+        )
+        .await
+        .unwrap();
+        assert!(maintain_once(&pool).await.unwrap());
+        let projection: (String, String, i64) = sqlx::query_as(
+            "SELECT raw_exe_name,display_app_name,last_seen_ms
+            FROM recorded_app_catalog WHERE app_key='editor.exe'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(projection, ("editor.exe".into(), "Last".into(), 30));
+        let mut connection = pool.acquire().await.unwrap();
+        let facts = load_trackable_catalog_facts(&mut connection, "editor.exe")
+            .await
+            .unwrap();
+        assert_eq!(facts.len(), 2);
     }
 
     #[tokio::test]

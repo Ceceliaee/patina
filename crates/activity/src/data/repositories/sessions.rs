@@ -5,30 +5,40 @@ use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::HashMap;
 pub mod read;
 
-pub async fn fetch_all_for_backup(pool: &Pool<Sqlite>) -> Result<Vec<BackupSession>, String> {
-    let rows = sqlx::query(
+pub async fn merge_for_restore(
+    tx: &mut Transaction<'_, Sqlite>,
+    candidate: &Pool<Sqlite>,
+) -> Result<HashMap<i64, i64>, String> {
+    use futures_util::TryStreamExt;
+    let mut ids = HashMap::new();
+    let mut sessions = sqlx::query(
         "SELECT id, app_name, exe_name, window_title, start_time, end_time, duration,
                 continuity_group_start_time
-         FROM sessions
-         ORDER BY id ASC",
+         FROM sessions ORDER BY id ASC",
     )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("failed to read sessions for backup: {error}"))?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| BackupSession {
-            id: row.get("id"),
-            app_name: row.get("app_name"),
-            exe_name: row.get("exe_name"),
-            window_title: row.get("window_title"),
-            start_time: row.get("start_time"),
-            end_time: row.get("end_time"),
-            duration: row.get("duration"),
-            continuity_group_start_time: row.get("continuity_group_start_time"),
+    .try_map(|row: sqlx::sqlite::SqliteRow| {
+        Ok(BackupSession {
+            id: row.try_get("id")?,
+            app_name: row.try_get("app_name")?,
+            exe_name: row.try_get("exe_name")?,
+            window_title: row.try_get("window_title")?,
+            start_time: row.try_get("start_time")?,
+            end_time: row.try_get("end_time")?,
+            duration: row.try_get("duration")?,
+            continuity_group_start_time: row.try_get("continuity_group_start_time")?,
         })
-        .collect())
+    })
+    .fetch(candidate)
+    .try_chunks(128);
+    while let Some(batch) = sessions
+        .try_next()
+        .await
+        .map_err(|e| format!("read backup sessions: {}", e.1))?
+    {
+        insert_missing_for_restore(tx, &batch).await?;
+        resolve_restore_session_id_map(tx, &batch, &mut ids).await?;
+    }
+    Ok(ids)
 }
 
 pub async fn insert_missing_for_restore(
@@ -74,12 +84,11 @@ pub async fn insert_missing_for_restore(
     Ok(())
 }
 
-pub async fn resolve_restore_session_id_map(
+async fn resolve_restore_session_id_map(
     tx: &mut Transaction<'_, Sqlite>,
     sessions: &[BackupSession],
-) -> Result<HashMap<i64, i64>, String> {
-    let mut session_id_map = HashMap::new();
-
+    session_id_map: &mut HashMap<i64, i64>,
+) -> Result<(), String> {
     for session in sessions {
         let restored_id: Option<i64> = sqlx::query_scalar(
             "SELECT id
@@ -101,7 +110,7 @@ pub async fn resolve_restore_session_id_map(
         }
     }
 
-    Ok(session_id_map)
+    Ok(())
 }
 
 pub async fn normalize_closed_session_durations(pool: &Pool<Sqlite>) -> Result<u64, sqlx::Error> {
@@ -187,6 +196,7 @@ pub async fn end_active_sessions(
     Ok(did_end)
 }
 
+#[cfg(test)]
 pub async fn end_active_session_for_exe(
     pool: &Pool<Sqlite>,
     target_exe_name: &str,

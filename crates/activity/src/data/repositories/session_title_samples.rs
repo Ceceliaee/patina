@@ -1,36 +1,25 @@
-use crate::domain::backup::BackupTitleSample;
-use sqlx::{Pool, Row, Sqlite, Transaction};
+use futures_util::TryStreamExt;
+use sqlx::{Pool, Sqlite, Transaction};
 use std::collections::HashMap;
 
-pub async fn fetch_all_for_backup(pool: &Pool<Sqlite>) -> Result<Vec<BackupTitleSample>, String> {
-    let rows = sqlx::query(
-        "SELECT id, session_id, title, start_time, end_time
-         FROM session_title_samples
-         ORDER BY id ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|error| format!("failed to read title samples for backup: {error}"))?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| BackupTitleSample {
-            session_id: row.get("session_id"),
-            title: row.get("title"),
-            start_time: row.get("start_time"),
-            end_time: row.get("end_time"),
-        })
-        .collect())
-}
-
-pub async fn insert_missing_for_restore(
+pub async fn merge_for_restore(
     tx: &mut Transaction<'_, Sqlite>,
-    title_samples: &[BackupTitleSample],
+    candidate: &Pool<Sqlite>,
     session_id_map: &HashMap<i64, i64>,
 ) -> Result<(), String> {
-    for sample in title_samples {
-        let title = &sample.title;
-        let Some(restored_session_id) = session_id_map.get(&sample.session_id).copied() else {
+    // The view expands dictionary titles. Keep the source cursor on the
+    // separate candidate pool so repeated long titles never accumulate.
+    let mut samples = sqlx::query_as::<_, (i64, String, i64, Option<i64>)>(
+        "SELECT session_id, title, start_time, end_time
+         FROM session_title_samples ORDER BY id ASC",
+    )
+    .fetch(candidate);
+    while let Some((session_id, title, start_time, end_time)) = samples
+        .try_next()
+        .await
+        .map_err(|e| format!("read backup title samples: {e}"))?
+    {
+        let Some(restored_session_id) = session_id_map.get(&session_id).copied() else {
             continue;
         };
 
@@ -48,8 +37,8 @@ pub async fn insert_missing_for_restore(
         )
         .bind(restored_session_id)
         .bind(title)
-        .bind(sample.start_time)
-        .bind(sample.end_time)
+        .bind(start_time)
+        .bind(end_time)
         .execute(&mut **tx)
         .await
         .map_err(|error| format!("failed to merge restore title samples: {error}"))?;

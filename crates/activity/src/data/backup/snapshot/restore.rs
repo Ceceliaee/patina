@@ -91,6 +91,7 @@ pub(super) async fn prepare_snapshot_restore(
             .await
             .map_err(|error| format!("failed to begin restored schedule reset: {error}"))?;
         reset_scheduled_tasks_for_replace_in_tx(&mut tx).await?;
+        crate::data::activity_read_model::invalidate_all(&mut tx, "database_restore").await?;
         tx.commit()
             .await
             .map_err(|error| format!("failed to commit restored schedule reset: {error}"))?;
@@ -102,29 +103,27 @@ pub(crate) async fn merge_snapshot_backup(
     candidate_pool: sqlx::SqlitePool,
     pool: &sqlx::SqlitePool,
 ) -> Result<(), String> {
-    let records_result = load_backup_records(&candidate_pool).await;
-    let activity_rules_result =
-        crate::data::repositories::tools::fetch_all_activity_reminder_rules(&candidate_pool).await;
-    let import_result = load_external_import_backup_from_pool(&candidate_pool).await;
-    let anonymous_result = crate::data::repositories::anonymous_activity::read_range(
-        &candidate_pool,
-        i64::MIN,
-        i64::MAX,
-    )
-    .await;
-    let history_result = repositories::tools::focus_history::for_backup(&candidate_pool).await;
+    let result = merge_candidate(&candidate_pool, pool).await;
+    candidate_pool.close().await;
+    result
+}
+
+async fn merge_candidate(
+    candidate: &sqlx::SqlitePool,
+    pool: &sqlx::SqlitePool,
+) -> Result<(), String> {
+    let records = load_backup_records(candidate).await?;
+    let activity_rules = repositories::tools::fetch_all_activity_reminder_rules(candidate).await?;
+    let import_backup = load_external_import_backup_from_pool(candidate).await?;
+    let mut anonymous = repositories::anonymous_activity::read_range(candidate, i64::MIN, i64::MAX)
+        .await
+        .map_err(|error| format!("failed to read anonymous backup: {error}"))?;
+    let mut history = repositories::tools::focus_history::for_backup(candidate).await?;
     let blocked_titles =
         sqlx::query_as::<_, (String, String)>("SELECT app, title FROM blocked_window_titles")
-            .fetch_all(&candidate_pool)
-            .await;
-    candidate_pool.close().await;
-
-    let mut history = history_result?;
-    let records = records_result?;
-    let activity_rules = activity_rules_result?;
-    let import_backup = import_result?;
-    let mut anonymous =
-        anonymous_result.map_err(|error| format!("failed to read anonymous backup: {error}"))?;
+            .fetch_all(candidate)
+            .await
+            .map_err(|e| format!("read blocked titles: {e}"))?;
     let owned_anonymous = import_backup.owned_anonymous_ids();
     anonymous.retain(|row| !owned_anonymous.contains(&row.id));
     let _icon_maintenance =
@@ -134,8 +133,8 @@ pub(crate) async fn merge_snapshot_backup(
         .await
         .map_err(|error| format!("failed to start snapshot merge transaction: {error}"))?;
     repositories::tools::focus_history::detach_existing_tasks(&mut tx, &mut history).await?;
-    merge_backup_records_in_tx(&mut tx, &records).await?;
-    for (app, title) in blocked_titles.map_err(|e| format!("read blocked titles: {e}"))? {
+    merge_backup_records_in_tx(&mut tx, candidate, &records).await?;
+    for (app, title) in blocked_titles {
         sqlx::query(
             "INSERT INTO blocked_window_titles(app, title) VALUES (?, ?) ON CONFLICT(app, title) DO NOTHING",
         )

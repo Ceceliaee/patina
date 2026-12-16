@@ -80,7 +80,7 @@ pub(super) async fn load_in_tx(
             .await
             .map_err(|e| e.to_string())?;
     let web_mode = web_mode.as_deref() == Some("web");
-    let identities:Vec<(String,String)>=sqlx::query_as("SELECT exe_name,MAX(app_name) FROM (SELECT exe_name,app_name FROM sessions UNION ALL SELECT exe_name,app_name FROM import_exact_sessions UNION ALL SELECT exe_name,app_name FROM import_time_buckets UNION ALL SELECT substr(key,17),'' FROM settings WHERE key GLOB '__app_override::*') GROUP BY exe_name ORDER BY exe_name").fetch_all(&mut **tx).await.map_err(|e|e.to_string())?;
+    let mut names_by_exe = crate::data::activity_read_model::classification_names(tx).await?;
     let overrides: BTreeMap<String, String> = sqlx::query_as::<_, (String, String)>(
         "SELECT substr(key,17),value FROM settings WHERE key GLOB '__app_override::*'",
     )
@@ -97,13 +97,10 @@ pub(super) async fn load_in_tx(
     .map_err(|e| e.to_string())?
     .into_iter()
     .collect();
-    let mut names_by_exe = BTreeMap::<String, String>::new();
-    for (exe, name) in identities {
-        let exe = crate::domain::classification::canonical_exe(&exe);
-        let fallback = names_by_exe.entry(exe).or_default();
-        if name > *fallback {
-            *fallback = name;
-        }
+    for exe in overrides.keys() {
+        names_by_exe
+            .entry(crate::domain::classification::canonical_exe(exe))
+            .or_default();
     }
     for identity in app_links.keys().chain(app_links.values()) {
         names_by_exe.entry(identity.clone()).or_default();

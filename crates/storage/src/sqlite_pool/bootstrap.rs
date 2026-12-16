@@ -157,6 +157,55 @@ mod tests {
     use sqlx::Executor;
 
     #[tokio::test]
+    async fn activity_lookup_upgrade_preserves_facts_and_repairs_a_missing_index() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrator()
+            .await
+            .unwrap()
+            .run_to(schema::UPGRADE_CLEANUP_VERSION, &pool)
+            .await
+            .unwrap();
+        pool.execute(
+            "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+            VALUES ('Before', 'Old.EXE', 10, 30, 20)",
+        )
+        .await
+        .unwrap();
+        assert!(!crate::schema_contracts::has_activity_lookup_indexes(&pool)
+            .await
+            .unwrap());
+        for _ in 0..2 {
+            super::super::prepare_pool_schema(&pool, Path::new(":memory:"))
+                .await
+                .unwrap();
+            assert!(crate::schema_contracts::has_activity_lookup_indexes(&pool)
+                .await
+                .unwrap());
+            let saved: (String, String, i64) =
+                sqlx::query_as("SELECT app_name,exe_name,duration FROM sessions")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(saved, ("Before".into(), "Old.EXE".into(), 20));
+            pool.execute("DROP INDEX idx_sessions_identity")
+                .await
+                .unwrap();
+        }
+        pool.execute(
+            "CREATE INDEX idx_sessions_identity ON sessions(exe_name COLLATE NOCASE,app_name)",
+        )
+        .await
+        .unwrap();
+        assert!(!crate::schema_contracts::has_activity_lookup_indexes(&pool)
+            .await
+            .unwrap());
+    }
+
+    #[tokio::test]
     async fn title_rule_upgrade_keeps_history_and_rules_are_exact_per_application() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         let old = schema::tracker_migrations()

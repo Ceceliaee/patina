@@ -1,5 +1,7 @@
 mod catalog;
 mod hourly;
+mod identities;
+pub(crate) use identities::classification_names;
 mod web_categories;
 pub(crate) use hourly::{load_range_in_tx, load_range_with_web_in_tx};
 pub(crate) use web_categories::WebCategories;
@@ -10,8 +12,10 @@ mod contention_tests;
 mod name_enrichment_tests;
 
 use crate::data::sqlite_pool::maintenance::optimize_query_statistics;
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Sqlite};
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
@@ -22,6 +26,7 @@ const WORKER_IDLE_DELAY: Duration = Duration::from_secs(3);
 const MAX_IDLE_DELAY: Duration = Duration::from_secs(12);
 const STATISTICS_RECHECK: Duration = Duration::from_secs(3600);
 
+#[cfg(test)]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordedAppCatalogCursorDto {
@@ -29,6 +34,7 @@ pub struct RecordedAppCatalogCursorDto {
     pub raw_exe_name: String,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordedAppCatalogRowDto {
@@ -40,6 +46,7 @@ pub struct RecordedAppCatalogRowDto {
     pub has_import_bucket_records: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordedAppCatalogPageDto {
@@ -51,8 +58,10 @@ pub struct RecordedAppCatalogPageDto {
     pub source_revision: i64,
 }
 
+#[cfg(test)]
 use hourly::ActivityAggregateRecordDto;
 
+#[cfg(test)]
 fn aggregate_records_into_boundaries(
     records: Vec<ActivityAggregateRecordDto>,
     start_ms: i64,
@@ -105,6 +114,7 @@ fn aggregate_records_into_boundaries(
     Ok(result)
 }
 
+#[cfg(test)]
 fn validate_aggregate_boundaries(
     start_ms: i64,
     end_ms: i64,
@@ -121,12 +131,11 @@ fn validate_aggregate_boundaries(
     Ok(())
 }
 
-pub async fn invalidate_all(pool: &Pool<Sqlite>, reason: &'static str) -> Result<(), String> {
+pub(crate) async fn invalidate_all(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    reason: &'static str,
+) -> Result<(), String> {
     let now_ms = now_ms();
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|error| format!("failed to begin read model invalidation: {error}"))?;
     sqlx::query(
         "UPDATE read_model_state
          SET state = 'invalid', coverage_start_ms = NULL, coverage_end_ms = NULL,
@@ -134,12 +143,10 @@ pub async fn invalidate_all(pool: &Pool<Sqlite>, reason: &'static str) -> Result
     )
     .bind(reason)
     .bind(now_ms)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
-    .map_err(|error| format!("failed to invalidate activity read models: {error}"))?;
-    tx.commit()
-        .await
-        .map_err(|error| format!("failed to commit read model invalidation: {error}"))
+    .map(|_| ())
+    .map_err(|error| format!("failed to invalidate activity read models: {error}"))
 }
 
 pub(crate) async fn maintain(pool: sqlx::SqlitePool) -> Result<(), String> {

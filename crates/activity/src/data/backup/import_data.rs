@@ -306,7 +306,7 @@ mod tests {
         SOFTWARE_REMINDER_RULES_SCHEMA_SQL, TOOLS_TABLES_SCHEMA_SQL, WEB_ACTIVITY_SCHEMA_SQL,
         WEB_FAVICON_CACHE_SCHEMA_SQL,
     };
-    use crate::domain::backup::{BackupRecords, BackupSession};
+    use crate::domain::backup::BackupRecords;
     use sqlx::{Executor, Pool, Row, Sqlite};
 
     async fn setup_pool() -> Pool<Sqlite> {
@@ -381,28 +381,12 @@ mod tests {
         .unwrap();
     }
 
-    fn payload_with_native_session(exe_name: &str) -> BackupRecords {
-        BackupRecords {
-            free_focus_tasks: vec![],
-            sessions: vec![BackupSession {
-                id: 100,
-                app_name: "Backup Native".to_string(),
-                exe_name: exe_name.to_string(),
-                window_title: Some("Backup Window".to_string()),
-                start_time: 3_000,
-                end_time: Some(4_000),
-                duration: Some(1_000),
-                continuity_group_start_time: Some(3_000),
-            }],
-            title_samples: Vec::new(),
-            settings: Vec::new(),
-            icon_cache: Vec::new(),
-            web_activity_segments: Vec::new(),
-            web_favicon_cache: Vec::new(),
-            tool_reminders: Vec::new(),
-            tool_pomodoro_runs: Vec::new(),
-            tool_daily_stats: Vec::new(),
-        }
+    async fn native_source(exe_name: &str) -> Pool<Sqlite> {
+        let source = setup_pool().await;
+        sqlx::query("INSERT INTO sessions(id, app_name, exe_name, window_title, start_time, end_time,
+            duration, continuity_group_start_time) VALUES(100, 'Backup Native', ?, 'Backup Window', 3000, 4000, 1000, 3000)")
+            .bind(exe_name).execute(&source).await.unwrap();
+        source
     }
 
     #[tokio::test]
@@ -529,9 +513,13 @@ mod tests {
         .await;
 
         let mut tx = pool.begin().await.unwrap();
-        merge_backup_records_in_tx(&mut tx, &payload_with_native_session("backup.exe"))
-            .await
-            .unwrap();
+        merge_backup_records_in_tx(
+            &mut tx,
+            &native_source("backup.exe").await,
+            &BackupRecords::default(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let native_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
@@ -563,9 +551,13 @@ mod tests {
 
         let target = setup_pool().await;
         let mut tx = target.begin().await.unwrap();
-        merge_backup_records_in_tx(&mut tx, &payload_with_native_session("rolled-back.exe"))
-            .await
-            .unwrap();
+        merge_backup_records_in_tx(
+            &mut tx,
+            &native_source("rolled-back.exe").await,
+            &BackupRecords::default(),
+        )
+        .await
+        .unwrap();
         let error = merge_external_import_backup_in_tx(&mut tx, &backup)
             .await
             .unwrap_err();

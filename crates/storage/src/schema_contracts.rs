@@ -444,6 +444,27 @@ pub(super) async fn has_upgrade_cleanup(pool: &Pool<Sqlite>) -> Result<bool, Str
     .map_err(|e| e.to_string())
 }
 
+pub async fn has_activity_lookup_indexes(pool: &Pool<Sqlite>) -> Result<bool, String> {
+    sqlx::query_scalar(
+        "WITH expected(tbl, idx, first_col, second_col) AS (VALUES
+           ('sessions','idx_sessions_identity','exe_name','app_name'),
+           ('import_exact_sessions','idx_import_exact_sessions_identity','exe_name','app_name'),
+           ('import_time_buckets','idx_import_time_buckets_identity','exe_name','app_name'),
+           ('import_exact_sessions','idx_import_exact_sessions_end_start','end_time','start_time')
+         )
+         SELECT count(*)=4 FROM expected e
+         JOIN pragma_index_list(e.tbl) i ON i.name=e.idx
+         WHERE i.[unique]=0 AND i.partial=0
+           AND (SELECT count(*) FROM pragma_index_xinfo(e.idx) WHERE [key]=1)=2
+           AND (SELECT count(*) FROM pragma_index_xinfo(e.idx)
+                WHERE [key]=1 AND coll='BINARY' AND [desc]=0 AND
+                  ((seqno=0 AND name=e.first_col) OR (seqno=1 AND name=e.second_col)))=2",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("inspect activity lookup indexes: {e}"))
+}
+
 pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, String> {
     let scheduled_backup_migration_count = if has_scheduled_backup_schema(pool).await? {
         2
@@ -548,10 +569,15 @@ pub(super) async fn schema_revision_limit(pool: &Pool<Sqlite>) -> Result<usize, 
             revision_limit == crate::schema::DOMAIN_FAVICONS_VERSION as usize
                 && has_title_dictionary(pool).await?,
         );
-    Ok(revision_limit
+    let revision_limit = revision_limit
         + usize::from(
             revision_limit == crate::schema::TITLE_DICTIONARY_VERSION as usize
                 && has_upgrade_cleanup(pool).await?,
+        );
+    Ok(revision_limit
+        + usize::from(
+            revision_limit == crate::schema::UPGRADE_CLEANUP_VERSION as usize
+                && has_activity_lookup_indexes(pool).await?,
         ))
 }
 
