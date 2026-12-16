@@ -33,6 +33,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 fn tools(root: &Path) -> Result<()> {
     desktop_dependencies(root)?;
     super::docs::run(root, false)?;
+    super::release::check_current_notes(root)?;
     super::i18n::run(root, vec!["check".into()])?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
@@ -110,8 +111,14 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
             "patina-cli-protocol",
             "patina-ui",
             "patina-activity",
+            "patina-activity-model",
+            "patina-desktop-protocol",
+            "patina-i18n",
             "patina-plugin-host",
+            "patina-plugin-sdk",
+            "patina-storage",
             "patina-windows-integration",
+            "quietpro",
         ] {
             let output = Command::new(env!("CARGO"))
                 .current_dir(root)
@@ -174,15 +181,19 @@ fn forbidden_dependency(package: &str, name: &str) -> bool {
     let engine = matches!(name, "patina-plugin-host" | "wasmi" | "wasmtime" | "wasmer");
     name.contains("tauri")
         || match package {
-            "patina-ui" => storage || engine,
+            "patina-ui" | "quietpro" => storage || engine,
             "patina-cli" | "patina-cli-protocol" => {
                 gui || storage
                     || engine
-                    || matches!(
-                        name,
-                        "patina-desktop-protocol" | "patina-updater" | "patina-plugin-sdk"
-                    )
+                    || (name.starts_with("patina-")
+                        && name != package
+                        && name != "patina-cli-protocol")
             }
+            "patina-activity-model"
+            | "patina-desktop-protocol"
+            | "patina-i18n"
+            | "patina-plugin-sdk" => gui || storage || engine,
+            "patina-storage" => gui || engine || name == "patina-activity",
             "patina-activity" => gui,
             "patina-plugin-host" => gui || storage || name == "patina-desktop-protocol",
             "patina-windows-integration" => gui || storage || engine,
@@ -233,6 +244,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_and_headless_suites_keep_their_explicit_feature_gates() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for (project, suite, feature) in [
+            ("apps/patina", "cli", "native-tests"),
+            ("apps/patina", "lifecycle", "native-tests"),
+            ("apps/patina", "pages", "native-tests"),
+            ("apps/patina", "resources", "native-tests"),
+            ("apps/patina", "today", "native-tests"),
+            ("apps/patina", "updater", "ci-update-acceptance"),
+            ("crates/updater", "installer", "native-tests"),
+            ("crates/quietpro", "controls", "native-tests"),
+            ("crates/quietpro", "headless", "test-support"),
+        ] {
+            let manifest = root.join(project).join("Cargo.toml");
+            let package: toml::Value =
+                toml::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+            let target = package["test"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"].as_str() == Some(suite))
+                .unwrap_or_else(|| panic!("{project}: missing test {suite}"));
+            assert_eq!(
+                target["required-features"].as_array().unwrap(),
+                &[toml::Value::from(feature)],
+                "{project}: {suite}"
+            );
+            let features = package["features"].as_table().unwrap();
+            let mut todo = vec!["default"];
+            let mut visited = std::collections::BTreeSet::new();
+            while let Some(name) = todo.pop() {
+                if !visited.insert(name) {
+                    continue;
+                }
+                assert_ne!(name, feature, "{project}: {suite} enabled by default");
+                if let Some(items) = features.get(name).and_then(toml::Value::as_array) {
+                    todo.extend(items.iter().filter_map(toml::Value::as_str));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn desktop_inventory_counts_binary_targets_and_excludes_examples_and_tools() {
         let mut workspace = serde_json::json!({"workspace_root": "/repo", "packages": [
             {"name":"patina","manifest_path":"/repo/apps/patina/Cargo.toml","targets":[
@@ -273,8 +327,24 @@ mod tests {
         }
         for name in ["sqlx-core", "patina-activity", "wasmtime"] {
             assert!(forbidden_dependency("patina-ui", name));
+            assert!(forbidden_dependency("quietpro", name));
             assert!(forbidden_dependency("patina-windows-integration", name));
         }
+        for package in [
+            "patina-activity-model",
+            "patina-desktop-protocol",
+            "patina-i18n",
+            "patina-plugin-sdk",
+        ] {
+            assert!(!forbidden_dependency(package, "serde"));
+            for name in ["quietpro", "sqlx", "patina-storage", "wasmi", "gpui-kit"] {
+                assert!(forbidden_dependency(package, name));
+            }
+        }
+        assert!(!forbidden_dependency("patina-storage", "sqlx"));
+        assert!(forbidden_dependency("patina-storage", "patina-activity"));
+        assert!(!forbidden_dependency("patina-cli", "patina-cli-protocol"));
+        assert!(forbidden_dependency("patina-cli", "patina-activity-model"));
         for name in ["patina-ui", "gpui-kit"] {
             assert!(forbidden_dependency("patina-windows-integration", name));
             assert!(forbidden_dependency("patina-activity", name));

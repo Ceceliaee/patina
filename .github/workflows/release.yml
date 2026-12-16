@@ -103,9 +103,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
           if ((rustc -vV) -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
 
-      - name: Install NSIS
+      - name: Compile the release tool
         shell: pwsh
-        run: ./.github/scripts/setup-nsis.ps1
+        run: cargo install --locked --path xtask --root "$env:RUNNER_TEMP/patina-tools"
+
+      - name: Install NSIS
+        shell: bash
+        run: '"$RUNNER_TEMP/patina-tools/bin/xtask.exe" ci setup-nsis'
 
       - name: Install Minisign
         shell: pwsh
@@ -119,10 +123,6 @@ jobs:
           $minisign = Join-Path $toolsDir "minisign-win64/$architecture/minisign.exe"
           if (-not (Test-Path -LiteralPath $minisign -PathType Leaf)) { throw "Missing native Minisign binary" }
           "PATINA_MINISIGN=$minisign" >> $env:GITHUB_ENV
-
-      - name: Compile the release tool
-        shell: pwsh
-        run: cargo install --locked --path xtask --root "$env:RUNNER_TEMP/patina-tools"
 
       - name: Build and sign installer
         shell: pwsh

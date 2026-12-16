@@ -101,9 +101,11 @@ for (const [name, command] of Object.entries(packageJson.scripts ?? {})) {
   }
 }
 
-const bootstrap = await readFile(join(REPO_ROOT, "../../.github/scripts/setup-web-sync-pnpm.ps1"), "utf8");
-if (!bootstrap.split(/\r?\n/).includes(`$version = '${pnpmVersion}'`)
-  || !bootstrap.includes('npm install --prefix $prefix --no-save --no-package-lock --ignore-scripts --no-audit --no-fund "@pnpm/exe.$target@$version"')) {
+const bootstrapPath = ".github/scripts/setup-web-sync-pnpm.mjs";
+const bootstrap = await readFile(join(REPO_ROOT, "../..", bootstrapPath), "utf8");
+if (!bootstrap.split(/\r?\n/).includes(`const version = "${pnpmVersion}";`)
+  || !bootstrap.includes('npm, "install", "--prefix", prefix, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund"')
+  || !bootstrap.includes('`@pnpm/exe.${target}@${version}`')) {
   fail("The isolated CI bootstrap must install the pinned native pnpm CLI.");
 }
 
@@ -119,9 +121,9 @@ function checkWorkflow(workflow: string, content: string) {
       && step.includes("node-version-file: extensions/web-sync/.node-version\n")
       && step.includes("package-manager-cache: false\n") && !/node-version:/.test(step), workflow);
   }
-  const install = steps.filter((step) => step.includes(`run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'`));
+  const install = steps.filter((step) => step.includes(`run: node "$GITHUB_WORKSPACE/${bootstrapPath}"\n`));
   assert.equal(install.length, 1, `${workflow}: pnpm bootstrap count`);
-  assert.ok(install[0].includes("working-directory: ${{ runner.temp }}\n"), workflow);
+  assert.ok(install[0].includes("shell: bash\n        working-directory: ${{ runner.temp }}\n"), workflow);
   const commands = content.split("\n").map((line) => line.trim().replace(/^run: /, "")).filter((line) => /^pnpm\b/.test(line));
   if (verify) {
     assert.deepEqual(commands, ["pnpm install --frozen-lockfile", "pnpm run check"], workflow);
@@ -147,6 +149,8 @@ for (const workflow of EXPECTED_WORKFLOWS) {
     ["package-manager-cache: false", "cache-dependency-path: extensions/web-sync/package-lock.json"],
     ["pnpm install --frozen-lockfile", "npm ci"],
     ["pnpm install --frozen-lockfile", "pnpm install"],
+    ["working-directory: ${{ runner.temp }}", "working-directory: ."],
+    [`node "$GITHUB_WORKSPACE/${bootstrapPath}"`, `node $GITHUB_WORKSPACE/${bootstrapPath}`],
   ]) {
     if (content.includes(from)) {
       assert.throws(() => checkWorkflow(workflow, content.replace(from, to)), { name: "AssertionError" });

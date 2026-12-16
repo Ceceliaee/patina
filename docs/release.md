@@ -1,127 +1,29 @@
 # 版本与发布
 
-本地准备时核对版本、更新日志和本次改动的验证证据。运行仓库工具前先查[验证范围和本机限制](quality.md#验证范围)。正式发布要求同一候选提交通过 CI，推送、标签和发布各自遵守[授权边界](#授权与事项引用)。
-
-| 当前任务 | 阅读位置 |
-| --- | --- |
-| 只更新 changelog | [正文规则](#changelogmd-规则)、[完整对比基线](#发布对比基线)、[摘要与 i18n 边界](#release-与-app-note) |
-| 准备一个正式版本 | [发布流程](#默认发布流程)，按步骤查[SemVer](#版本升级策略)、[验收](#发布前的最低验证门槛)与[授权](#授权与事项引用) |
-| 处理失败发布 | [不可变规则](#已发布版本的不可变规则)和[补跑限制](#默认发布流程) |
-| 修改备份或存储升级路径 | [旧备份窗口](#旧备份读取器的丢弃窗口)、[存储升级](#存储位置配置的升级边界) |
-| 查附件、证明、镜像或伴生扩展 | [资产](#附件命名)、[扩展签收](#patina-web-sync-发布签收)、[镜像](#更新源与镜像规则) |
+从[完整发布范围](#发布对比基线)选择版本，按[本机限制](quality.md#验证范围)准备候选。桌面程序和 [Web Sync](#patina-web-sync-发布签收)独立发布。
 
 ## 默认发布流程
 
-1. 找到最近已发布版本，审查其后完整 commit 与 diff，再按实际范围选择 SemVer；不能只看最后一轮局部改动。
-2. 在本地同步所有版本文件并整理 changelog。长期政策文档不保存当前版本值。
-3. 本地核对版本文件、更新日志和中英文摘要，按[验证范围](quality.md#验证范围)运行或复用本次改动的定向检查。准备版本本身不触发本地全量测试。已知会被安全软件隔离的目标直接交给 CI，准备结果注明本地已验证项和待 CI 验证项。
-4. 获得当前任务的远程推送授权后推送准备提交。等该提交在 `main` 的 `Verify` 全绿。推送 `vX.Y.Z` 会自动触发公开发布，执行前须确认本次授权同时覆盖标签操作和发布。
-5. [`release.yml`](../.github/workflows/release.yml) 从 tag 对应 commit 校验版本与 changelog，拒绝已有 Release，生成并独立验证安装包、校验和与 updater manifest，完成 attestation 后以禁止覆盖的方式创建 GitHub Release。
-6. GitHub Release 成立后再同步 R2 镜像；镜像失败不能撤销、覆盖或改变 GitHub Release 主事实，updater 继续优先使用 GitHub endpoint。
-7. `workflow_dispatch` 只补跑已有 tag 且尚无 Release 的流程。补跑沿用原 tag 的工作流和源码。现行工作流从 `main` 取[候选核验逻辑](../xtask/src/release/gate.rs)，验证通过后才从标签对应的提交准备发布内容。Release 已存在时必须按不可变规则准备新版本。
+1. 核实上次正式发布后的全部变化。同步版本，完成中英文说明并验证受影响的行为。
+2. 推送前确认目标和授权。等待 `main` 上同一提交的 [Verify](../.github/workflows/verify.yml) 通过。推送版本标签会触发公开发布，事先分别取得标签和发布授权。
+3. [发布工作流](../.github/workflows/release.yml)从可信主线核验候选，用标签对应的提交构建、验签并发布。GitHub 发布成功后才同步镜像。
+4. 标签已存在且尚无 Release 时只能按原标签补跑。若需要修改源码，使用新版本。
 
 目标 tag 包含 `release.yml` 时，用 `gh workflow run release.yml --ref v<version> -f version=<version>` 补跑。对于仅含 `prepare-release.yml` 的历史 tag，若原发布运行仍可重试，用 `gh run rerun <run-id> --failed` 从原提交重试失败任务。[GitHub 运行重试说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
-默认协作在 tag 推送并确认发布 workflow 已触发后即可结束；只有用户要求或正在排查失败时才持续监看。扩展通过[独立工作流](../.github/workflows/web-sync-release.yml)发布。
-
 ## 稳定发布线
 
-- 公开稳定版本按标准 `SemVer` 管理。跨主版本升级的兼容范围与迁移步骤写入该版本的发布说明。
-- 默认通过推送 `vX.Y.Z` / `vX.Y.Z-prerelease` 版本 tag 自动触发 GitHub Actions 工作流 [release.yml](../.github/workflows/release.yml) 中的 `Publish Release` 流程；必要时也可手动触发已有 tag 的发布流程补跑
-
----
-
-## 版本号的单一来源
-
-每次发布时，下列位置必须保持同一个版本语义：
-
-- 根 `Cargo.toml` 的 `workspace.package.version`，由桌面程序和需要绑定产品版本的工作区包继承
-- 根 `Cargo.lock` 中所有继承产品版本的本地包条目
-- Git tag
-- GitHub Release 标题
-- 桌面更新清单 `latest.json`
-
-长期政策不保存当前版本副本。代码使用不带前缀的 SemVer 字符串，例如 `1.0.1`，对应标签 `v1.0.1` 和发布标题 `Patina v1.0.1`。[发布工具](../xtask/src/release)负责校验版本文件、标签、Release 和更新清单的一致性。
-
----
-
-## 版本格式规则
-
-长期采用 `SemVer`：
-
-`MAJOR.MINOR.PATCH`
-
-### 稳定版本
-
-公开稳定版本使用：
-
-- `1.0.0`
-- `1.0.1`
-- `1.1.0`
-
-### 预发布版本
-
-仅当明确需要测试版或候选版时，才使用预发布后缀：
-
-- `1.1.0-beta.1`
-- `1.1.0-beta.2`
-- `1.1.0-rc.1`
-
-默认按稳定版本准备和验收。只有用户明确要求测试版、候选版或灰度验证时才采用预发布流程。
-
-不应为了“先放着以后再改成 Latest”而默认把稳定 tag 做成预发布。GitHub Release 界面允许修改 `Pre-release / Latest` 标记，但本项目的长期默认是：稳定版本成熟后再发布稳定版本；如果确实需要预发布，就使用带语义后缀的版本号，例如 `1.6.0-rc.1`，正式发布再使用 `1.6.0`。
-
-### 不再推荐的格式
-
-不再新增类似 `1.1.0-1` 这种语义不清晰的后缀。
-
-原因：
-
-- 它对 release 读者不够直观
-- 无法一眼判断是稳定版、`beta` 还是 `rc`
-- 不利于 changelog、release 与更新通道统一
-
----
+[工作区清单](../Cargo.toml)持有产品版本。[版本工具](../xtask/src/release/version.rs)核对继承关系与锁文件。桌面标签加 `v` 前缀。默认使用稳定 SemVer，只有明确要求测试版、候选版或灰度验证时才用 `beta.1` 或 `rc.1` 等可辨认的预发布后缀。跨主版本升级在发布说明中交代兼容范围和迁移方法。
 
 ## 版本升级策略
 
 ### 稳定版本的兼容承诺
 
-根据改动对已发布版本的影响选择版本号：
-
-- `PATCH`：向后兼容的修复
-- `MINOR`：向后兼容的新功能
-- `MAJOR`：不兼容变化
-
-不兼容变化包括但不限于：
-
-- 破坏已发布版本的数据兼容性
-- 移除或改变用户已经依赖的核心行为
-- 改变安装、更新或备份恢复路径中已经公开承诺的语义
-- 需要用户手动迁移才能继续使用既有数据
-
-版本号不应在看完发布范围前预设。
-
-准备发布时，先按[发布对比基线](#发布对比基线)检查最近已发布版本之后的完整 commit、diff 和待提交发布准备内容。
-
-看完范围后，再按最终进入发布的实际变化选择 `PATCH`、`MINOR` 或 `MAJOR`。
-如果这一段时间里包含用户可感知的新入口、重要行为变化、关键 UX 改进或发布级结构收口，即使最后一轮改动只是小修，也不应只按最后一轮改动决定为 `PATCH`。
-如果范围内只有向后兼容的小范围修复、回归修复、构建修复或非行为级 UI 微调，才使用 `PATCH`。
+纯向后兼容的修复用 PATCH。兼容的新功能用 MINOR。不兼容的数据变化、移除用户依赖的核心行为、改变已承诺的安装更新或恢复语义，以及必须手动迁移才能继续使用的变化，都用 MAJOR。
 
 ## 已发布版本的不可变规则
 
-发布 tag 一旦存在，就冻结该版本的源码引用；即使 GitHub Release 尚未创建，也不得重指、强推或删除后重建该 tag 来替换源码。对应 GitHub Release 已公开时，才形成正式发布事实；`Publish Release` 工作流以成功创建该公开 Release 为发布完成边界。
-
-推送代码到 `main`、合并发布准备提交、更新版本文件或整理 changelog，都不等于版本已经正式发布。
-
-长期规则：
-
-- 已发布的稳定版本不得为了补进后到的小修而被原地覆盖，也不得删除 Release 后重发同版本稳定版
-- 如果 `1.0.1` 已发布，后续修复默认进入 `1.0.2`
-- 只有目标版本尚无 tag 和 GitHub Release 时，才可继续沿用同一版本号更改发布内容
-- tag 已存在而 Release 不存在的失败发布，只能按[发布流程](#默认发布流程) 从原 tag 补跑；源码变化必须使用新版本和新 tag。已有 Release 时不得补跑覆盖
-
----
+标签创建即冻结源码引用，禁止改指、强推或删除重建。GitHub Release 公开后才算正式发布，后到的修复进入新版本。仅当标签与 Release 均不存在时，才可原版本修改交付内容。
 
 ### 旧备份读取器的丢弃窗口
 
@@ -129,18 +31,7 @@
 
 SQLite 快照的 ZIP 格式沿用原契约。紧凑数据库超过 512 MiB 时，恢复端也需要支持[新的容量上限](architecture.md#备份与恢复)。为容量较小的旧读取器保留升级前可恢复的备份。
 
-当正式备份写入器从结构化 JSON ZIP 切换为 SQLite 数据快照时：
-
-- 新版本只写出当前 SQLite 快照，不再生成旧结构化备份。
-- 旧结构化备份读取器从首个正式写出 SQLite 快照的版本发布日期起进入 90 天丢弃窗口，只用于用户迁移既有备份。
-- 丢弃窗口表示兼容代码的最晚保留期，不是新的长期兼容承诺；窗口内不得继续扩展旧 payload 或旧 writer。
-- 90 天按正式发布事实计算，不允许按客户端系统时间在运行时自动拒绝旧备份。
-- 首发版本的 `CHANGELOG.md` 必须记录发布日期、旧读取器可删除日期，以及“恢复旧备份后立即创建新备份”的迁移步骤。
-- 丢弃窗口结束后的第一个正式版本应优先删除旧读取器、旧 CRC32/JSON payload 分派和仅服务旧 reader 的 fixtures；删除前必须确认迁移提醒已发布，且 SQLite 快照的备份、覆盖恢复和合并恢复均经过正式版本验证。
-- 如果退出条件尚未满足，可以延后删除，但必须记录具体阻断原因和新的复核版本；不能无说明地把窗口变成永久兼容层。
-- 用户界面只使用“覆盖”和“合并”描述恢复结果，不暴露内部格式代号，也不把合并称作兼容。
-
-首次 SQLite 快照正式发布为 [v1.8.5](https://github.com/Ceceliaee/patina/releases/tag/v1.8.5)，发布日期为 2026-07-20，90 天窗口截至 2026-10-18。当前源码已移除旧读取器；实际交付版本以 `CHANGELOG.md` 和公开 Release 为准。
+v1.8.5 于 2026-07-20 首次发布 SQLite 快照，旧结构化备份读取器的 90 天迁移窗口于 2026-10-18 结束。现行实现已移除旧读取器。恢复界面按结果区分覆盖与合并。
 
 持有旧结构化备份的用户应保留原文件，并通过仍含读取器的 [v1.9.10](https://github.com/Ceceliaee/patina/releases/tag/v1.9.10) 转换：
 
@@ -167,137 +58,29 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ## `CHANGELOG.md` 规则
 
-`CHANGELOG.md` 是仓库内版本说明的长期单一来源。
-
-### 文件位置
-
-- 固定放在仓库根目录：[`CHANGELOG.md`](../CHANGELOG.md)
-
-### 基本结构
-
-长期使用以下结构：
-
-```md
-# Changelog
-
-## [Unreleased]
-
-Release: 待定。
-App note: 待定。
-App note en: TBD.
-### Added
-### Changed
-### Fixed
-### Removed
-### Internal
-
-## [1.0.1] - 2026-05-22
-
-Release: 用一小段概括本版的主要变化。
-App note: 用一小段概括本版的主要变化。
-App note en: Summarize the main changes in a short paragraph.
-### Added
-- 写明新增功能的入口和用途。
-```
+[更新日志](../CHANGELOG.md)是发布正文来源。结构、日期、必填摘要、可见分类与条数上限由[发布解析器](../xtask/src/release/changelog.rs)校验。
 
 ### `Release:` 与 `App note:`
 
-每个正式版本节顶部必须包含以下摘要字段：
+摘要用用户熟悉的词依次概括新增、改变、修复和去除，跳过空类别。新稿的 `Release:` 和 `App note:` 默认用同一段中文，`App note en:` 传达相同事实。已发布版本保留原文。
 
-- `Release:`：给 GitHub Release 使用的简短摘要
-- `App note:`：给简体中文更新弹窗使用的同一段摘要
-- `App note en:`：该摘要的英文版本，供英文界面及其他非中文界面回退使用
-
-这些字段是随版本发布的正文数据：内容由 `CHANGELOG.md` 持有，解析与发布产物生成由 [`xtask/src/release`](../xtask/src/release) 持有，不进入 `locales/` 消息资源。仅修改正文按[工程质量的默认门槛与风险路由](./quality.md#验证范围) 运行文档与 changelog 检查，不触发 i18n 生成。承载正文的界面标题、按钮和无障碍文案仍遵守[本地化契约](./localization.md)；修改正文解析、语言选择或展示行为时，仍须按实际代码与本地化风险验证。
-
-写法要求：
-
-- 摘要按「新增 → 改变 → 修复 → 去除」的顺序写成一小段，每个有内容的类别只概括主要变化，跳过空类别。用用户熟悉的词，让摘要在更新弹窗里也能独立读懂。三个摘要字段均不设固定字数或字符数上限。
-- 新编写或修订的版本摘要中，`Release:` 与 `App note:` 默认使用完全相同的中文正文；精简时同步修改，已发布版本不追溯改写。
-- 中英文字段必须表达同一组发布事实；updater 按界面语言选择，俄语和西班牙语等没有独立字段的界面回退到英文
+摘要随版本发布，单改正文无需生成翻译资源。承载更新说明的标题、按钮与辅助名称遵循[本地化](localization.md)。解析或展示变化另按实际风险验证。
 
 ### 分类规则
 
-摘要下方按同一顺序分组：新增（`Added`）、改变（`Changed`）、修复（`Fixed`）、去除（`Removed`）。每条说明一个具体变化，按需补充页面、使用方式或适用条件。正式版本省略空组。`Internal` 放在最后，供维护者查阅。
+每条说明一个可感知的结果。新增能力归 Added，行为或默认值变化归 Changed，上一发布版本确有的问题归 Fixed，真正移除的能力归 Removed。正式版本略去空组。Internal 只保留解释稳定性、性能或验收边界所需的内容。
 
-默认写作口径：
-- 只写“相对上一个已发布版本”的真实变化，不写本轮开发中出现过、但最终没有进入发布结果的中间尝试或回退
-- 准备正式版本时按[发布对比基线](#发布对比基线)核对完整范围；摘要覆盖整段最终结果，不只总结最后一轮局部改动
-- 优先写用户能感知到的结果，不先写实现手段、模块名或重构过程
-- 写入 `Unreleased` 时，按[引用核对规则](../CONTRIBUTING.md#73-引用-issue但不要自动关闭)逐条查找并核实对应的 GitHub issue 和 PR。各分类中确认一致的条目都要标注引用，修复的问题在对应的 `Fixed` 条目中引用。
-- 当引用适用于整条 changelog 条目时，沿用 `1.9.3` 的格式：正文结束后另写 `Refs ...`，不加括号，例如 `- 修复……。Refs [#1](https://github.com/Ceceliaee/patina/issues/1)`
-- 只有当条目继续描述另一个独立结果、而引用必须明确限定在前一段结果时，才在对应句末使用括号形式 `(Refs ...)`；遇到这种情况应优先拆成两条，避免引用范围含混
-- 上述引用格式适用于 `Unreleased` 和后续版本；不得仅为统一格式改写已经发布的历史版本
-- `Added` 只写新增能力或新增入口，不把“补了支持逻辑”误写成新增功能
-- `Changed` 只写用户可感知的行为调整、体验变化或默认值变化
-- `Fixed` 只写相对上个已发布版本确实存在的问题修复，不把架构整理、测试补齐或“本轮顺手优化”写成修复
-- `Removed` 只写相对上个已发布版本真实移除的能力、入口或行为；如果某项改动在发布前已回退，就不要写进 `Removed`
-- `Internal` 只写对发布理解有帮助的架构、工程、验证或发布流程改进；控制在少量高价值条目，不要写成 commit 清单
-- 如果一条内容需要用户先理解仓库结构、模块名或历史执行计划才看得懂，默认应该继续改写
+写入 Unreleased 时逐条核实对应 Issue 和 PR。整条适用时在句末另写 `Refs #1`，只限定其中一句时用 `(Refs #1)`。发布前重新核对关联。
 
 ### 发布对比基线
 
-正式版本的 changelog 必须基于“上一个已发布版本到本次发布”的完整对比来写。
+以最近已发布的桌面标签为基准，排除 `web-sync-v*`。检查 `git log <基准>..HEAD`、`git diff --stat <基准>..HEAD`、关键差异和未提交的发布准备内容。合入扩展历史时用 `--first-parent` 区分主线和导入历史。只记录最终交付的变化，排除中途回退和仅在开发中出现的问题。
 
-默认流程：
-
-1. 先确认最近一个已发布的桌面标签，例如 `v1.4.2`。排除 `web-sync-v*` 扩展标签。
-2. 查看完整提交范围 `git log v1.4.2..HEAD`。合并扩展历史时用 `git log --first-parent v1.4.2..HEAD` 区分导入点与旧扩展提交。仅纳入桌面实际交付的变化。
-3. 查看完整文件范围：`git diff --stat v1.4.2..HEAD` 与必要的关键文件 diff。
-4. 用这段范围的最终交付结果整理 `Added / Changed / Fixed / Removed / Internal`。
-5. 再检查当前未提交的发布准备改动，例如版本号、文案和资源文件，确认是否也应计入本版本说明。
-
-写作判断：
-
-- 如果某个问题只在本轮开发过程中短暂出现，发布前已经被修正，且上一个已发布版本并不存在这个问题，不写进 `Fixed`。
-- 如果某个能力在上一个已发布版本没有、本次发布后用户可以使用，应写进 `Added` 或 `Changed`，即使它不是最后一轮提交。
-- 如果某项内部改动解释了本次发布的性能、稳定性或验证边界，可写进 `Internal`；否则不要把 commit 清单搬进 changelog。
-- 如果 changelog 与 `git diff vX.Y.Z..HEAD` 读出来的发布范围不一致，应先改 changelog，再继续发布。
-
-### 维护规则
-
-开发进行中：
-
-- 新变化先写进 `Unreleased`
-- `Unreleased` 的 `Release:` 与 `App note:` 可以先写 `待定。`
-
-准备发布时：
-
-- 将 `Unreleased` 整理成正式版本节
-- 基于上一个已发布版本之后的完整 commit 与 diff 范围整理内容，确认没有遗漏已经进入发布结果的用户变化、发布级修复或重要内部收口
-- 对照最终交付结果复核每条引用，补上遗漏的关联，移除因范围变化而不再匹配的引用
-- 补上版本号与日期
-- 完成[三个摘要字段](#release-与-app-note)，核对中英文发布事实一致
-- 新建空的 `Unreleased`
-
----
+开发时在 Unreleased 累积变化，允许摘要待定。发布前整理为带版本和日期的正式节，完成摘要并重建空的 Unreleased。
 
 ## GitHub Release 规则
 
-### 标题规则
-
-统一使用：
-
-- `Patina v1.0.1`
-- `Patina v1.1.0-beta.1`
-
-### 正文来源
-
-GitHub Release 正文必须来自 `CHANGELOG.md` 对应版本节，但不是机械整段复制。
-
-推荐结构：
-
-1. 将对应版本节的 `Release:` 总括语作为首段，整段加粗。加粗格式由发布工具生成。
-2. 全量带出对应版本节 `Added / Changed / Fixed / Removed` 中的用户可感知变化
-3. 必要时补充验证、安装包与已知注意事项
-
-对应版本节的 `Added / Changed / Fixed / Removed` 四部分合计至少 1 条。patch 版本最多 7 条，minor 版本最多 14 条。major 版本沿用 7 条上限，预发布版本按目标正式版本计数。摘要与 `Internal` 不计入条数。
-
-默认不要：
-
-- 整段复制完整 changelog
-- 把 `Internal` 直接搬进 release 正文
-- 用内部重构术语替代用户语言
+[正文生成器](../xtask/src/release/changelog.rs)把总括语整段加粗，展开面向用户的分类并附两个架构的下载入口。Internal 不公开。预览正文时核对摘要是否能独立读懂，确认安装和升级注意事项没有遗漏。
 
 ### 应用内更新说明
 
@@ -305,70 +88,25 @@ GitHub Release 正文必须来自 `CHANGELOG.md` 对应版本节，但不是机�
 
 ### 附件命名
 
-对外显示名称保持 `Patina`。
+[打包和资产验证](../xtask/src/release/)负责安装包名称、双架构清单、最终公开文件的摘要和签名匹配。[发布工作流](../.github/workflows/release.yml)只发布两个签名 NSIS 安装包、`SHA256SUMS.txt` 和 `latest.json`。
 
-GitHub Release 中的 Windows 安装包附件统一使用无空格文件名，例如：
-
-- `Patina_<version>_x64-setup.exe`
-- `Patina_<version>_arm64-setup.exe`
-
-应用内更新直接验证并安装签名 NSIS `.exe`，不使用旧 ZIP 安装包格式；更新器仅启用该发行路径需要的功能。备份 ZIP 由独立的备份格式契约处理，与更新安装格式无关。
-
-每次正式发布还必须携带根级 `SHA256SUMS.txt`：
-
-- 校验文件按 x64、ARM64 顺序恰好记录两个最终公开安装包，不记录构建中间路径或更新清单。
-- 记录格式固定为 64 位小写 SHA-256、两个空格和无路径前缀的安装包文件名，并以单个 LF 换行结束。
-- SHA-256 必须在公开文件完成复制与重命名后，分别从 `dist-release/` 中两个最终公开安装包重新读取计算。
-- 发布工作流必须同时比较签名输入安装包与最终公开安装包的摘要；字节不一致时不得发布。
-- `SHA256SUMS.txt` 只证明文件字节一致性，不单独证明发布者身份或软件绝对安全。
-
-最终公开安装包还必须生成 GitHub Artifact Attestation：
-
-- 两个安装包分别生成 attestation；每个 subject 必须是 `dist-release/` 下对应最终公开安装包的明确路径，不能是原始 bundle 路径或目录 glob。
-- attestation 必须在独立发布资产校验通过后、GitHub Release 对外发布前生成；生成失败必须阻断 Release。
-- attestation 用于把安装包摘要与 Patina 仓库、源码引用和发布工作流关联，不替代 Minisign 更新签名或 Windows Authenticode。当前发布流程不使用 Windows Authenticode。
-
-桌面安装包与更新清单只由[桌面工作流](../.github/workflows/release.yml)发布。
-
-Patina Release 发布 x64 与 ARM64 两个主应用安装包、`SHA256SUMS.txt` 和更新清单 `latest.json`。不附带浏览器扩展。
-
-浏览器扩展的用户配置说明由 Patina README 与 Patina 设置页承载。Patina 设置页应指向可访问的扩展专属下载页或商店入口，保留旧客户端使用的下载页，禁止将手动安装指向桌面 Latest，并继续说明本机端口与 token 配置步骤。
-
-双架构使用同一版本和源码引用，分别构建 `x86_64-pc-windows-msvc` 与 `aarch64-pc-windows-msvc`。一份 `latest.json` 同时包含 `windows-x86_64` 与 `windows-aarch64`，任一路构建、验证或证明失败均阻断公开发布。应用自动更新按已安装应用架构选包；ARM 设备上的 x64 应用继续取得 x64 更新，不自动迁移架构。
-
-发布说明通过 Windows 下载表提供两个安装包的直链与架构标签，不重复展示校验步骤；`SHA256SUMS.txt` 和 GitHub Artifact Attestation 仍由发布资产与工作流承载。ARM64 以原生 CI、自动化测试和资产验证为发布门槛，不以实体设备人工验收作为发布前置，也不将自动化覆盖之外的真实桌面行为描述为已验证。
+校验和用于核对文件字节。Artifact Attestation 关联仓库、源码和工作流。客户端用 Minisign 验证更新包与目标版本、架构的绑定。三者均不表示 Windows Authenticode 签名。ARM64 以原生 CI 和资产验证为门槛，实机未验证的行为应明确保留。
 
 <a id="patina-web-sync-跨仓签收契约"></a>
 
 #### Patina Web Sync 发布签收
 
-桌面用 `vX.Y.Z`，扩展用 `web-sync-vX.Y.Z`，两端无需同日发布。变更[本机协议](web-sync-protocol.md)时先公开兼容的桌面接收端，再用同一候选包联调。普通扩展发布不能依赖尚未公开的接收端行为。
+扩展商店和下载入口保持独立，保留旧客户端下载路径。协议变化先发布兼容的桌面接收端，再用同一扩展候选联调。普通扩展发布不得依赖未公开的桌面行为。
 
 按[扩展发布与签收](../extensions/web-sync/docs/release.md#发布扩展附件)核实候选提交、三店同版本公开、维护者确认、AMO 来源、附件、证明与远端回读。扩展发布必须保留桌面 Latest 及其更新清单。扩展验收不属于桌面安装包的发布步骤。
 
 ### 更新源与镜像规则
 
-GitHub Release 继续作为正式发布源、主下载入口和主更新清单来源。
-
-原生更新器与 Tauri v1.10.0 都先读取 GitHub Release 的 `latest.json`。原生更新器识别 v1.10.0 旧格式清单时，仅在已安装同版或更高版本时报告已是最新。提供安装必须使用含应用标识、架构、包大小和签名的原生清单。如果配置了 Cloudflare R2 备用镜像，R2 只承担更新兜底职责：
-
-- R2 endpoint 排在 GitHub endpoint 之后
-- R2 版 `latest.json` 中的安装包 URL 指向 `desktop/releases/v<version>/` 下的镜像对象
-- R2 只接收稳定版；同步串行执行，拒绝用较低版本覆盖当前清单，也拒绝替换同版本的不同资产。
-- 两个安装包上传并回读成功后，将镜像清单写入根路径的 `latest.json`。清单回读成功后，才清理 `desktop/releases/` 下旧版本的安装包。历史 `releases/` 对象继续保留。
-- R2 不同步浏览器扩展包
-- GitHub Releases 继续保留完整历史版本
-- R2 未配置、同步失败或被停用时，不改变 GitHub Release 的主发布事实
-
-不要把 R2 当作完整历史发布仓库，也不要让 R2 同步反过来阻塞已经完成的 GitHub Release 主发布。
-
----
+GitHub Release 保留完整历史，是主更新源。旧清单只能确认已安装同版或更高版本，不能用于提供原生安装。[R2 同步](../xtask/src/release/delivery.rs)只镜像桌面稳定版，回读新包后再发布清单，确认清单后再清理旧镜像。不得回退版本或用内容不同的文件覆盖同版本资产。镜像失败不影响已公开的 Release。
 
 ### Windows 安装与更新
 
 手动确认「重启安装」或满足[后台自动安装条件](architecture.md#桌面更新)后，更新器将通过验签的安装包交给安装器。安装器沿用原目录，等待旧宿主退出并核对正常退出回执，自动完成安装，再用原资料打开新版。普通手动安装提供目录选择。
-
-Windows 应用 ID 为 `Ceceliaee.Patina`。开始菜单和已安装的应用均显示为 Patina。[`release.yml`](../.github/workflows/release.yml) 发布 NSIS 安装包和原生更新清单 `latest.json`，沿用 `vX.Y.Z` 标签和 `Patina vX.Y.Z` 发布标题。
 
 Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个升级版本须高于 1.10.0，并使用旧客户端信任的签名密钥。安装器按旧版的 `/UPDATE` 参数读取 Windows 安装登记，在原位置替换程序。旧数据库和备份目录继续使用自定义位置或旧默认位置 `%APPDATA%/Patina/`。资料位置冲突、数据库不可用或旧版仍有待完成的数据搬移时，安装停止并保留旧程序。新安装的默认位置见[桌面资料目录](architecture.md#运行身份与持久化隔离)。
 
@@ -376,50 +114,16 @@ Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个
 
 从 Tauri 版升级时，应用内更新和手动打开安装包都按旧安装登记确认目录。安装器沿用已保存的自启偏好。如果 v1.10.0 资料从未保存过这项偏好，就沿用该版的默认值「开」。新程序就位后，安装器交接启动项，保留 Windows 已作出的禁用决定。核对新登记后再移除属于旧安装的命令和已退役的批准记录。交接失败可重新打开安装包重试。已经升级的用户手动打开 Patina 时也会按原偏好补回缺项。[安装器](../packaging/windows/patina.nsi) · [启动项交接](../apps/patina/src/upgrade.rs)
 
-[`crates/updater/config.json`](../crates/updater/config.json) 拥有更新源及公钥：先检查 GitHub Releases，访问或解析失败再尝试 R2。两个通道发布同版本、同字节的资产。清单包含 `schema: 1`、`application`、SemVer `version`、可选 `notes`，以及按 `windows-x86_64`、`windows-aarch64` 索引的 `platforms`；每个包提供 HTTPS `url`、字节数 `size` 和 Base64 编码的完整 Minisign `signature`。
+[更新器配置](../crates/updater/config.json)持有端点和公钥。稳定版不接受预发布更新。已签名的版本与架构必须和下载目标一致，防止用旧包或另一平台包替代当前更新。
 
-安装包签名使用预哈希 Minisign，签名的 trusted comment 必须严格等于 `patina-desktop <version> <platform>`。客户端同时验证包字节和该签名注释，防止把旧版本、其他架构或 Tauri 安装包改名后作为当前桌面版的更新。版本不高于当前版本时不提供安装；稳定版不接受预发布版。更新签名与 Windows Authenticode 是不同契约。
-
-构建需要仓库指定的 Rust 工具链、目标 Windows 架构及插件使用的 Wasm 目标，并需要 NSIS 和 Minisign。使用与应用公钥匹配的私钥，在仓库根目录为各架构选择独立的空输出目录。
-
-```powershell
-cargo xtask release package --target x64 --output target/bundles/x64 --makensis $makensis --minisign $minisign --signing-key $signingKey --base-url $assetBaseUrl
-cargo xtask release package --target arm64 --output target/bundles/arm64 --makensis $makensis --minisign $minisign --signing-key $signingKey --base-url $assetBaseUrl
-```
-
-[`cargo xtask release package`](../xtask/src/release/package.rs) 同时构建指定架构的桌面程序和命令行客户端，核对两者的 PE 架构与 SHA-256 后生成 NSIS 安装包。宿主、窗口和探测进程使用 `patina.exe`，控制台使用 `patina.com`。两者一并暂存、备份、安装和回滚。升级保留命令行开关，卸载清除本安装登记的用户 PATH 项，保留用户预先添加的路径与活动资料。工具用应用公钥复验安装包签名后写入更新清单。安装验收可使用 `--unsigned`，保留双程序和内部校验文件。安装器的 Windows 发布者和文件公司名称为 `Ceceliaee`。
-
-工作流在各架构的 Windows runner 上调用同一个打包工具，合并清单后独立验证，再为两个最终安装包生成证明。签名步骤使用 `PATINA_SIGNING_PRIVATE_KEY` 和 `PATINA_SIGNING_PRIVATE_KEY_PASSWORD`。前者保存 Base64 编码的 Minisign 私钥文件，后者经进程标准输入交给签名器。工具回收临时私钥文件。
+[打包工具](../xtask/src/release/package.rs)与[安装器](../packaging/windows/patina.nsi)将 GUI 程序和命令行客户端一起交付和回滚。升级保留命令行开关，卸载只移除本安装登记的 PATH 项，保留预先存在的路径和用户资料。私钥及密码仅进入受控签名步骤。
 
 ## 发布前的最低验证门槛
 
-本地准备时核对根 `Cargo.toml` 的版本、`Cargo.lock` 中继承该版本的本地包，以及 `CHANGELOG.md` 的版本节、日期与中英文摘要。能运行仓库工具的环境可使用：
+可用环境从仓库根运行 `cargo xtask release validate-version-files <version>`。受限环境直接核对清单、锁文件、日期和中英文摘要，标明缺少的验证。
 
-- `cargo xtask release validate-version-files <version>`
-- `cargo xtask release validate-changelog <version>`
-
-受拦截开发机按[工程质量](quality.md#验证范围)直接核对上述文件。`Publish Release` 会在生成资产前校验 tag 对应的版本文件并解析该版本的更新日志。
-
-正式发布的全量门槛由 [Verify](../.github/workflows/verify.yml) 执行，覆盖 `cargo xtask check` 的仓库工具、原生工作区和依赖审计，并增加双架构原生验收。目标提交必须在本仓库 `main` 的 push 事件上通过 `Verify`。发布工作流按 tag 的完整提交 SHA 查验最近一次对应运行及其全部作业；记录缺失、运行未结束、作业未全绿或查询失败时停止。通过后，版本、changelog 和安装包均取自该提交。
-
-`Verify commit` 核验候选提交。`Repo checks` 检查仓库工具并审计依赖。`Headless checks` 在 x64 和 arm64 上检查格式、运行 workspace 单元、契约和无头控件交互测试，并运行 Clippy。`Windows E2E` 在两种架构上运行原生窗口交互和安装、升级、卸载验收。发布门禁要求同一候选提交的六个任务全部成功。能运行仓库工具的环境可用 `cargo xtask release sync-version <version>` 同步工作区与锁文件中的产品版本。
-
-任一架构的安装包签名失败时，停止发布。两个架构的资产生成后，GitHub Actions 必须在创建 GitHub Release 前完成独立校验。校验失败时同样停止发布。
-
-- `cargo xtask release verify <version> <bundle-dir> <output-dir> <repository> v<version>`
-
-独立校验命令重新读取磁盘产物。`<bundle-dir>` 下的 `x64/` 和 `arm64/` 各含 `patina.exe`、`patina.com`、`programs.sha256`、签名安装包和该架构的 `latest.json`。校验器核对两程序的 PE 架构与内部摘要、输入与最终安装包的 SHA-256、完整 `SHA256SUMS.txt`、清单版本、平台、字节数和下载 URL，并使用应用公钥验证安装包签名及版本、架构注释。发布后从 GitHub 下载四个公开附件，逐一比对本地产物摘要。回读失败时停止镜像同步，保留已发布资产。
-
-默认不在本地手工生成 `dist-release`、安装包或更新清单。
-`cargo xtask release` 的 `write-release-notes`、`package` 和 `prepare` 子命令
-默认属于 GitHub Actions 工作流 [`release.yml`](../.github/workflows/release.yml)
-中的 `Publish Release` 流程，只有在明确需要排查发布流水线问题时才例外。
-浏览器商店提交、AMO 公开 listed XPI 获取与扩展 GitHub Release 不属于 Patina 主应用发布流程。
-
-如果改动触及 [`architecture.md`](./architecture.md) 中的高风险区、tracking 主链、读模型边界或运行时契约，不应跳过这些最低门槛。
-
----
+[发布门禁](../xtask/src/release/gate.rs)按完整提交核对主线推送触发的最近一次 Verify 及其全部必需作业。证据缺失、未完成或失败均不可发布。两个架构分别构建、签名，合并后独立回读验证并生成证明。除明确排查流水线问题外，资产生成与密钥操作留给发布工作流。
 
 ### 授权与事项引用
 
-远程 push、commit scope、Issue 引用和自动关闭关键词统一由根 [`AGENTS.md`](../AGENTS.md) 与 [`CONTRIBUTING.md`](../CONTRIBUTING.md) 拥有。发布流程只增加两项边界：普通分支 push 授权不包含创建或推送 tag，普通仓库 push 也不包含发布 GitHub Release；这两项必须在当前任务中获得各自明确授权。
+[操作授权](../AGENTS.md#github-push-and-issue-rules)分别覆盖分支推送、标签和公开发布。提交范围与事项引用见[贡献指南](../CONTRIBUTING.md#43-write-clear-commits)。

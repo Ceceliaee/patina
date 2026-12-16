@@ -34,15 +34,45 @@ fn generated(p: &str) -> bool {
             .contains(&ext.to_ascii_lowercase().as_str())
         })
 }
-fn size(changes: &[Change]) -> Result<()> {
-    let files: Vec<_> = changes.iter().filter(|f| !generated(&f.path)).collect();
-    let lines: usize = files
-        .iter()
-        .fold(0usize, |n, f| n.saturating_add(f.add).saturating_add(f.del));
-    if lines > 1000 || files.len() > 25 {
-        return Err(format!("oversized-manual-diff: {lines} changed lines in {} files (maximum 1000 lines, 25 files)",files.len()).into());
+#[derive(Clone, Copy)]
+enum Scope {
+    Staged,
+    PullRequest,
+}
+
+fn review_size(changes: &[Change], scope: Scope) -> Result<()> {
+    let mut lines = 0usize;
+    let mut files = 0usize;
+    for file in changes {
+        let manual = !generated(&file.path);
+        if manual || matches!(scope, Scope::Staged) {
+            files += 1;
+        }
+        let exempt =
+            matches!(scope, Scope::Staged) && (file.status == b'A' || file.path.ends_with(".md"));
+        if manual && !exempt {
+            lines = lines.saturating_add(file.add).saturating_add(file.del);
+        }
+    }
+    if lines > 1000 || files > 25 {
+        let reason = match scope {
+            Scope::Staged => "staged split review required",
+            Scope::PullRequest => "oversized-manual-diff",
+        };
+        return Err(format!(
+            "{reason}: {lines} changed lines in {files} files (maximum 1000 lines, 25 files)"
+        )
+        .into());
     }
     Ok(())
+}
+
+fn size(changes: &[Change]) -> Result<()> {
+    review_size(changes, Scope::PullRequest)
+}
+
+pub(super) fn staged(root: &Path) -> Result<()> {
+    review_size(&git::diff_stats(root, "--cached")?, Scope::Staged)
 }
 fn ui(path: &str) -> bool {
     (path.starts_with("apps/patina-ui/src/features/")
@@ -91,7 +121,7 @@ fn governance(p: &str) -> bool {
         .or_else(|| p.strip_prefix("extensions/"))
         .unwrap_or(p);
     p.starts_with(".github/workflows/")
-        || p == ".github/scripts/setup-web-sync-pnpm.ps1"
+        || p == ".github/scripts/setup-web-sync-pnpm.mjs"
         || p.starts_with("xtask/")
         || p.starts_with(".cargo/")
         || p == "rust-toolchain.toml"

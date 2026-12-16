@@ -5,6 +5,7 @@ mod gate;
 mod package;
 mod version;
 
+pub(crate) use assets::sha256_file;
 use patina_updater::Target;
 use semver::Version;
 use std::{env, error::Error, fs, path::Path};
@@ -61,6 +62,11 @@ fn asset_url(version: &Version, repo: &str, target: Target) -> Result<String> {
     ))
 }
 
+pub(crate) fn check_current_notes(root: &Path) -> Result<()> {
+    changelog::for_release(root, &version::current(root)?)?;
+    Ok(())
+}
+
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -69,21 +75,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         ["validate-version-files", value] => {
             let ver = version(value)?;
             version::validate(root, &ver)?;
-            changelog::read(root, &ver)?;
+            changelog::for_release(root, &ver)?;
         }
         ["validate-changelog" | "print-release-notes", ..] if args.len() <= 2 => {
             let ver = match args.get(1) {
                 Some(text) => version(text)?,
                 None => version::current(root)?,
             };
-            let notes = changelog::read(root, &ver)?;
             if args[0] == "print-release-notes" {
-                print!("{}", notes.public(&ver)?);
+                print!("{}", changelog::read(root, &ver)?.public(&ver)?);
+            } else {
+                changelog::for_release(root, &ver)?;
             }
         }
         ["write-release-notes", value, file] => {
             let ver = version(value)?;
-            let notes = changelog::read(root, &ver)?.public(&ver)?;
+            let notes = changelog::for_release(root, &ver)?.public(&ver)?;
             let path = root.join(file);
             fs::create_dir_all(
                 path.parent()
@@ -109,7 +116,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 return Err("Release version differs from tag".into());
             }
             let config = patina_updater::Config::bundled();
-            let notes = changelog::read(root, &ver)?.app();
+            let notes = changelog::for_release(root, &ver)?.app();
             let inputs =
                 assets::read_build_installers(root.join(input).as_path(), &ver, repo, &config)?;
             let output = root.join(output);

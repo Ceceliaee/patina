@@ -67,7 +67,7 @@ npm run release:check
 - [x] C1 按表更新三个扩展相关入口。若引入 Action，审查后固定完整提交 SHA，并更新[工作流测试](../../../xtask/src/release/workflow_tests.rs)。覆盖桌面单改、扩展单改、协议混改、未准入 PR、失败检查和候选提交变化。
 - [x] C2 同步[发布流程检查](../../../extensions/web-sync/scripts/check-release-workflow.ts)与 Rust 断言。按完整命令或词边界匹配，避免 `pnpm run` 中的 `npm run` 子串造成误判。逐项换回旧安装命令、旧锁路径或跳过校验，确认用例失败。
 - [x] C3 在 [PR 准入](../../../xtask/src/ci/intake.rs)保护新锁、配置与执行钩子，保留旧锁重引入检查。同步[命令识别](../../../xtask/src/ci/intake/body.rs)、[反例](../../../xtask/src/ci/intake/tests.rs)、[PR 模板](../../../.github/pull_request_template.md)及[双语贡献指南](../../../CONTRIBUTING.md)。从主仓执行 `pnpm --dir extensions/web-sync run check`，从扩展执行 `pnpm run check`。拒绝旧 npm 命令和只显示帮助的命令，混合修改仍须提供桌面或文档证据。
-- [x] C4 同步[质量规则](../../quality.md#验证范围)、[扩展指引](../../../extensions/web-sync/AGENTS.md)、[中文](../../../extensions/web-sync/README.zh-CN.md)及[英文](../../../extensions/web-sync/README.md)入口、[开发](../../../extensions/web-sync/docs/development.md)、[发布](../../../extensions/web-sync/docs/release.md)、[素材索引](../../../extensions/web-sync/store-assets/README.md)、[商店文案](../../../extensions/web-sync/STORE_LISTING.md)和生成器报错提示。检查现行 `npm`、`npx`、旧锁与硬编码路径，保留历史记录、注册表名称及有效兼容字段。
+- [x] C4 同步[质量规则](../../quality.md#验证范围)、当时的扩展指引（`extensions/web-sync/AGENTS.md`）、[中文](../../../extensions/web-sync/README.zh-CN.md)及[英文](../../../extensions/web-sync/README.md)入口、[开发](../../../extensions/web-sync/docs/development.md)、[发布](../../../extensions/web-sync/docs/release.md)、[素材索引](../../../extensions/web-sync/store-assets/README.md)、[商店文案](../../../extensions/web-sync/STORE_LISTING.md)和生成器报错提示。检查现行 `npm`、`npx`、旧锁与硬编码路径，保留历史记录、注册表名称及有效兼容字段。
 - [x] C5 更新[上架计划](0.2.2-store-readiness-execution-plan.md)中尚待执行的候选、审计、复建和打包步骤。保留已完成的 npm 实测记录。版本一致性由项目清单与两个浏览器 manifest 验证，按新锁实际结构检查依赖，不假定锁文件包含扩展版本号。
 
 ## 五、验收与失败处理

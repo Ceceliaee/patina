@@ -19,18 +19,23 @@ pub fn read(root: &Path, version: &Version) -> Result<Notes> {
     parse(&fs::read_to_string(root.join("CHANGELOG.md"))?, version)
 }
 
+pub(super) fn for_release(root: &Path, version: &Version) -> Result<Notes> {
+    let text = fs::read_to_string(root.join("CHANGELOG.md"))?;
+    let heading = format!("## [{version}]");
+    if text.lines().filter(|s| s.starts_with(&heading)).count() != 1 {
+        return Err(format!("Expected one CHANGELOG.md section for {version}").into());
+    }
+    let notes = parse(&text, version)?;
+    if notes.english.is_none() {
+        return Err(format!("Missing App note en in {version}").into());
+    }
+    Ok(notes)
+}
+
 pub fn parse(text: &str, version: &Version) -> Result<Notes> {
     let prefix = format!("## [{version}] - ");
     let mut lines = text.lines();
-    if !lines.any(|line| {
-        line.strip_prefix(&prefix).is_some_and(|date| {
-            date.len() == 10
-                && date.bytes().enumerate().all(|(i, b)| match i {
-                    4 | 7 => b == b'-',
-                    _ => b.is_ascii_digit(),
-                })
-        })
-    }) {
+    if !lines.any(|line| line.strip_prefix(&prefix).is_some_and(valid_date)) {
         return Err(format!("CHANGELOG.md lacks dated section for {version}").into());
     }
     let mut fields = std::collections::HashMap::new();
@@ -71,7 +76,10 @@ pub fn parse(text: &str, version: &Version) -> Result<Notes> {
             .get(key)
             .ok_or_else(|| format!("Missing {key} in {version}"))?;
         if matches!(
-            s.trim_end_matches('.').to_uppercase().as_str(),
+            s.trim_end_matches(['.', '。'])
+                .trim_end()
+                .to_uppercase()
+                .as_str(),
             "" | "待定" | "TBD" | "TODO"
         ) {
             return Err(format!("Unfinished {key} in {version}").into());
@@ -87,6 +95,30 @@ pub fn parse(text: &str, version: &Version) -> Result<Notes> {
             .transpose()?,
         sections,
     })
+}
+
+fn valid_date(text: &str) -> bool {
+    let mut parts = text.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || ![year, month, day]
+            .iter()
+            .all(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    icu_datetime::input::Date::try_new_gregorian(
+        year.parse().unwrap(),
+        month.parse().unwrap(),
+        day.parse().unwrap(),
+    )
+    .is_ok()
 }
 
 impl Notes {

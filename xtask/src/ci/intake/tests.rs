@@ -227,7 +227,7 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     }
     for path in [
         ".github/workflows/web-sync-release.yml",
-        ".github/scripts/setup-web-sync-pnpm.ps1",
+        ".github/scripts/setup-web-sync-pnpm.mjs",
         "pnpm-workspace.yaml",
         "extensions/.pnpmfile.cjs",
         "extensions/web-sync/package.json",
@@ -456,6 +456,37 @@ fn workspace_and_test_manifest_changes_cannot_weaken_validation() {
     }
 }
 #[test]
+fn staged_exemptions_do_not_change_the_external_gate_or_file_limit() {
+    let mut files = vec![
+        Change {
+            add: 1001,
+            ..change("docs/guide.md")
+        },
+        Change {
+            add: 1001,
+            status: b'A',
+            ..change("new.rs")
+        },
+        Change {
+            add: 998,
+            del: 2,
+            ..change("existing.rs")
+        },
+    ];
+    assert!(review_size(&files, Scope::Staged).is_ok());
+    for file in &files[..2] {
+        assert!(size(std::slice::from_ref(file)).is_err());
+    }
+    files[2].del += 1;
+    assert!(review_size(&files, Scope::Staged).is_err());
+    files[2].del -= 1;
+    files.extend((0..22).map(|n| change(&format!("docs/{n}.md"))));
+    assert!(review_size(&files, Scope::Staged).is_ok());
+    files.push(change("cover.png"));
+    assert!(review_size(&files, Scope::Staged).is_err());
+}
+
+#[test]
 fn trusted_intake_reads_git_blobs_without_checking_out_or_executing_head() -> Result<()> {
     let root = tempfile::tempdir()?;
     let root = root.path();
@@ -520,5 +551,17 @@ fn trusted_intake_reads_git_blobs_without_checking_out_or_executing_head() -> Re
     );
     run(root, &args(good))?;
     assert!(!root.join("apps/patina/tests/pages.rs").exists());
+    let path = root.join("apps/patina/src/lib.rs");
+    fs::write(&path, "fn a() {}\n".repeat(1000))?;
+    let check = || super::super::run(root, &["staged".to_owned()]);
+    check()?;
+    git_cmd(&["add", "apps/patina/src/lib.rs"])?;
+    fs::write(&path, "mod window_process;\n")?;
+    assert!(
+        check()
+            .unwrap_err()
+            .to_string()
+            .contains("1001 changed lines")
+    );
     Ok(())
 }

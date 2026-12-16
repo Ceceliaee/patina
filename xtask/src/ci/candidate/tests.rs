@@ -196,7 +196,7 @@ fn web_sync_checks_follow_the_whole_verified_diff() {
     mixed.pull.as_mut().unwrap().base = git(&["rev-parse", "HEAD"]);
     assert!(!web_sync_changed(root, &mixed, Some(&desktop.head)).unwrap());
     let before = git(&["rev-parse", "HEAD"]);
-    let bootstrap = commit(".github/scripts/setup-web-sync-pnpm.ps1");
+    let bootstrap = commit(".github/scripts/setup-web-sync-pnpm.mjs");
     assert!(web_sync_changed(root, &bootstrap, Some(&before)).unwrap());
 }
 

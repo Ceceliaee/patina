@@ -36,6 +36,7 @@ jobs:
       pull-requests: read
     outputs:
       head_sha: ${{ steps.verify.outputs.head_sha }}
+      base_sha: ${{ steps.verify.outputs.base_sha }}
       web_sync: ${{ steps.verify.outputs.web_sync }}
     steps:
       - name: Checkout trusted workflow revision
@@ -65,6 +66,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.candidate.outputs.head_sha }}
+          fetch-depth: 0
           # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
           allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
           persist-credentials: false
@@ -84,6 +86,23 @@ jobs:
       - name: Check repository tooling
         run: cargo xtask check tools
 
+      - name: Check newly broken archive references
+        shell: bash
+        env:
+          PR_BASE: ${{ needs.candidate.outputs.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$PUSH_BASE" == 0000000000000000000000000000000000000000 ]]; then
+              exec cargo xtask docs check --all-archives
+            fi
+            base="$PUSH_BASE"
+          else
+            base=$(git merge-base "$PR_BASE" HEAD)
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          cargo xtask docs check --archives --base "$base"
+
       - name: Verify dependency advisories
         shell: pwsh
         run: |
@@ -100,9 +119,9 @@ jobs:
 
       - name: Set up pnpm for Web Sync
         if: needs.candidate.outputs.web_sync == 'true'
-        shell: pwsh
+        shell: bash
         working-directory: ${{ runner.temp }}
-        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
 
       - name: Install Web Sync dependencies
         if: needs.candidate.outputs.web_sync == 'true'
@@ -207,49 +226,10 @@ jobs:
           if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
 
       - name: Install NSIS for lifecycle tests
-        shell: pwsh
-        run: ./.github/scripts/setup-nsis.ps1
+        run: cargo xtask ci setup-nsis
 
       - name: Verify Windows scrolling, Direct3D textures and idle probe resources
-        shell: pwsh
-        run: |
-          . ./.github/scripts/native-test.ps1
-          Invoke-NativeTest --locked -p gpui-pre-windows --lib smooth_scroll::tests
-          Invoke-NativeTest --locked -p gpui-pre-windows --lib direct_manipulation::tests
-          Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::first_pages_fit_the_tile_and_later_pages_use_the_full_size '--' --exact --test-threads=1
-          Invoke-NativeTest --locked -p gpui-pre-windows --lib directx_atlas::tests::test_remove_deallocates_tile_space_for_reuse '--' --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test resources idle_metadata_workers_release_resources_and_serve_the_first_new_request '--' --ignored --exact --test-threads=1
+        run: cargo xtask ci windows resources
 
       - name: Verify update interactions and installer lifecycle
-        shell: pwsh
-        run: |
-          . ./.github/scripts/native-test.ps1
-          $env:PATINA_TEST_MAKENSIS = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
-          Invoke-NativeTest --locked -p patina --features 'distribution,native-tests' --test pages resident::fresh_profile_registers_at_login_and_respects_opt_out '--' --ignored --exact --test-threads=1
-          cargo build --locked -p patina --bin patina -p patina-cli --bin patina-cli
-          if ($LASTEXITCODE -ne 0) { throw "Desktop program build failed" }
-          Invoke-NativeTest --locked -p patina --features native-tests --test cli paired_cli_lifecycle '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test cli resources::shell_entry '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test cli resources::cli_resident_resources '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --lib cli::registration::isolated_registry_round_trip '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test pages services::settings_services '--' --ignored --exact --test-threads=1
-          foreach ($case in @(
-            "page_header_layout",
-            "classification_draft_survives_system_close_and_discard_keeps_recording",
-            "tools::plugin_home_and_reminder_preferences_keep_keyboard_selections",
-            "tools::mini_opens_the_selected_tool_and_keeps_dirty_settings",
-            "tools::in_window_reminder_uses_the_selected_delivery",
-            "tools::separate_reminder_survives_window_release"
-          )) {
-            Invoke-NativeTest --locked -p patina --features native-tests --test pages $case '--' --ignored --exact --test-threads=1
-          }
-          Invoke-NativeTest --locked -p patina --features native-tests --test pages resident::settings_compensate_and_reopen '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test pages resident::equivalent_default_login_entries '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --lib login::interrupted_cleanup_preserves_both_commands_and_can_retry '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test today mini::top_dock_pin_keyboard_and_reopen '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina --features native-tests --test lifecycle '--' --ignored --test-threads=1
-          Invoke-NativeTest --locked -p patina --features ci-update-acceptance --test updater native_update_download_confirmation_and_navigation '--' --ignored --exact --test-threads=1
-          Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer native_install_upgrade_shutdown_and_uninstall '--' --ignored --exact --test-threads=1
-          $env:PATINA_TEST_RELEASE_BIN_DIR = (Resolve-Path 'target/debug').Path
-          $env:PATINA_TEST_CLI_PROFILE_MARKER = '1'
-          Invoke-NativeTest --locked -p patina-updater --features native-tests --test installer handoff::published_profile_copy_survives_install_upgrade_and_uninstall '--' --ignored --exact --test-threads=1
+        run: cargo xtask ci windows lifecycle

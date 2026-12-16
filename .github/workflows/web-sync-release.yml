@@ -48,9 +48,9 @@ jobs:
           package-manager-cache: false
 
       - name: Set up pnpm for Web Sync
-        shell: pwsh
+        shell: bash
         working-directory: ${{ runner.temp }}
-        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1"'
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
 
       - name: Resolve version
         id: release

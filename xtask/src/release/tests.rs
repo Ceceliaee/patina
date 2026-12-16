@@ -210,6 +210,59 @@ fn signed_bundles_require_both_programs_for_each_architecture() -> Result<()> {
     Ok(())
 }
 #[test]
+fn release_gate_requires_finished_bilingual_notes_without_breaking_old_readers() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let file = root.join("CHANGELOG.md");
+    let old = "## [1.0.0] - 2026-01-01\nRelease: 中文\nApp note: 中文\n### Fixed\n- 修复\n";
+    let entry = "## [2.0.0] - 2026-02-01\nRelease: 中文\nApp note: 中文\nApp note en: English\n### Added\n- 新增\n";
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace.package]\nversion = '2.0.0'\n",
+    )?;
+    let write = |section: &str| {
+        fs::write(
+            &file,
+            format!("## [Unreleased]\nRelease: 待定。\n{section}{old}"),
+        )
+    };
+    write(entry)?;
+    check_current_notes(root)?;
+    write(&entry.replace("2026-02-01", "2024-02-29"))?;
+    check_current_notes(root)?;
+    assert_eq!(changelog::read(root, &version("1.0.0")?)?.app(), "中文");
+    for bad in [
+        entry.replace("2026-02-01", "2026-02-29"),
+        entry.replace("2026-02-01", "2026-04-31"),
+        entry.replace("2026-02-01", "2026-2-01"),
+        entry.replace("2026-02-01", "+026-02-01"),
+        entry.replace("App note en: English\n", ""),
+        entry.replace("English", " "),
+        entry.replace("English", "TBD."),
+        entry.replace("中文", "待定。"),
+        entry.replace("English", "English\nApp note en: Other"),
+        entry.repeat(2),
+    ] {
+        write(&bad)?;
+        assert!(check_current_notes(root).is_err(), "{bad}");
+        assert!(run(root, &["validate-changelog".into(), "2.0.0".into()]).is_err());
+        assert!(
+            run(
+                root,
+                &[
+                    "write-release-notes".into(),
+                    "2.0.0".into(),
+                    "result.md".into()
+                ]
+            )
+            .is_err()
+        );
+        assert!(!root.join("result.md").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn release_notes_validate_limits_and_visible_sections() -> Result<()> {
     let v = version("2.0.0")?;
     let source = "## [2.0.0] - 2026-01-01\nRelease: Stable\nApp note: 中文\nApp note en: English\n### Changed\n- First\n### Internal\n- Hidden\n### Removed\n- Old\n";

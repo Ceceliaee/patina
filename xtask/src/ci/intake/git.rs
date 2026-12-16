@@ -84,14 +84,28 @@ pub(super) fn metadata(names: &[u8], counts: &[u8]) -> Result<Vec<Change>> {
     Ok(files)
 }
 
+pub(super) fn diff_stats(root: &Path, range: &str) -> Result<Vec<Change>> {
+    let diff = |format| {
+        git(
+            root,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                format,
+                "-z",
+                range,
+                "--",
+            ],
+        )
+    };
+    metadata(&diff("--name-status")?, &diff("--numstat")?)
+}
+
 pub(super) fn changes(root: &Path, base: &str, head: &str) -> Result<Vec<Change>> {
     let range = format!("{base}...{head}");
-    let names = git(
-        root,
-        &["diff", "--no-renames", "--name-status", "-z", &range],
-    )?;
-    let counts = git(root, &["diff", "--no-renames", "--numstat", "-z", &range])?;
-    let mut files = metadata(&names, &counts)?;
+    let mut files = diff_stats(root, &range)?;
     super::size(&files)?;
     for f in files
         .iter_mut()

@@ -18,6 +18,17 @@ fn workflows_pin_reviewed_actions() {
         "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
         "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5",
     ];
+    let uses =
+        regex::Regex::new(r#"(?im)^[ \t]*(?:-[ \t]+)?["']?uses["']?[ \t]*:[ \t]*([^\n\r]*)"#)
+            .unwrap();
+    for sample in [
+        "  - uses: example/tool@main",
+        "    uses: example/tool@main",
+        "    'uses': example/tool@main",
+    ] {
+        assert_eq!(&uses.captures(sample).unwrap()[1], "example/tool@main");
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
     for name in [
         "pr-intake",
         "verify",
@@ -25,17 +36,69 @@ fn workflows_pin_reviewed_actions() {
         "web-sync-release",
         "web-sync-packages",
     ] {
-        let source = workflow(name);
-        let actions: Vec<_> = source
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix("uses: "))
-            .collect();
-        assert!(!actions.is_empty(), "{name}");
-        for action in actions {
+        assert!(
+            uses.is_match(&workflow(name)),
+            "{name}: expected pinned actions"
+        );
+    }
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("yml" | "yaml")
+        ) {
+            continue;
+        }
+        let source = fs::read_to_string(&path).unwrap();
+        for found in uses.captures_iter(&source) {
+            let action = found[1].trim_end();
             assert!(
                 reviewed.contains(&action),
-                "{name}: review new action revision {action}"
+                "{}: review new action revision {action}",
+                path.display()
             );
+        }
+    }
+}
+
+#[test]
+fn windows_jobs_install_nsis_before_testing_or_signing() {
+    let verify = workflow("verify");
+    let acceptance = verify.split_once("\n  native-acceptance:\n").unwrap().1;
+    let release = workflow("release");
+    let build = release
+        .split_once("\n  windows-build:\n")
+        .unwrap()
+        .1
+        .split_once("\n  publish:\n")
+        .unwrap()
+        .0;
+    for (job, commands) in [
+        (
+            acceptance,
+            [
+                "run: cargo xtask ci setup-nsis\n",
+                "run: cargo xtask ci windows resources\n",
+                "run: cargo xtask ci windows lifecycle\n",
+            ],
+        ),
+        (
+            build,
+            [
+                "cargo install --locked --path xtask",
+                r#"run: '"$RUNNER_TEMP/patina-tools/bin/xtask.exe" ci setup-nsis'"#,
+                "xtask.exe\" release package",
+            ],
+        ),
+    ] {
+        assert!(!job.contains("continue-on-error"));
+        let mut tail = job;
+        for cmd in commands {
+            assert_eq!(job.matches(cmd).count(), 1, "{cmd}");
+            tail = tail
+                .split_once(cmd)
+                .unwrap_or_else(|| panic!("out of order: {cmd}"))
+                .1;
         }
     }
 }
@@ -43,14 +106,17 @@ fn workflows_pin_reviewed_actions() {
 #[test]
 fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
     let bootstrap = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/setup-web-sync-pnpm.ps1"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/setup-web-sync-pnpm.mjs"),
     )
     .unwrap();
     for required in [
-        "Join-Path $env:RUNNER_TEMP 'web-sync-pnpm'",
-        "npm install --prefix $prefix --no-save --no-package-lock --ignore-scripts --no-audit --no-fund \"@pnpm/exe.$target@$version\"",
-        "(Join-Path $bin $cli) --version",
-        "$env:GITHUB_PATH",
+        r#"mkdtempSync(join(RUNNER_TEMP, "web-sync-pnpm-"))"#,
+        "execFileSync(process.execPath, [",
+        r#"npm, "install", "--prefix", prefix, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund""#,
+        "`@pnpm/exe.${target}@${version}`",
+        r#"execFileSync(cli, ["--version"], { cwd: prefix, env,"#,
+        "if (actual !== version) throw",
+        r#"appendFileSync(GITHUB_PATH, `${bin}\n`)"#,
     ] {
         assert!(bootstrap.contains(required), "{required}");
     }
@@ -59,8 +125,9 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
     )
     .unwrap();
     let setup = concat!(
-        "working-directory: ${{ runner.temp }}\n",
-        "        run: '& \"$env:GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ps1\"'"
+        "shell: bash\n",
+        "        working-directory: ${{ runner.temp }}\n",
+        "        run: node \"$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs\"\n"
     );
     for name in ["verify", "web-sync-release", "web-sync-packages"] {
         let flow = workflow(name);
@@ -86,7 +153,11 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
             ),
             ("pnpm install --frozen-lockfile", "npm ci"),
             ("pnpm install --frozen-lockfile", "pnpm install"),
-            ("setup-web-sync-pnpm.ps1", "other.ps1"),
+            ("setup-web-sync-pnpm.mjs", "other.mjs"),
+            (
+                "working-directory: ${{ runner.temp }}",
+                "working-directory: .",
+            ),
         ] {
             if flow.contains(from) {
                 assert!(!valid(&flow.replace(from, to)), "{name}: {to}");
@@ -124,6 +195,7 @@ fn web_sync_only_runs_after_intake_on_the_verified_checkout() {
         "ref: ${{ github.workflow_sha }}",
         "fetch-depth: 0",
         "run: cargo xtask ci candidate",
+        "base_sha: ${{ steps.verify.outputs.base_sha }}",
         "web_sync: ${{ steps.verify.outputs.web_sync }}",
     ] {
         assert!(candidate.contains(required), "{required}");
@@ -133,15 +205,21 @@ fn web_sync_only_runs_after_intake_on_the_verified_checkout() {
     for required in [
         "needs: candidate",
         "ref: ${{ needs.candidate.outputs.head_sha }}",
+        "fetch-depth: 0",
         "persist-credentials: false",
         "Verified candidate HEAD mismatch",
         "cargo xtask check tools",
+        "PR_BASE: ${{ needs.candidate.outputs.base_sha }}",
+        "PUSH_BASE: ${{ github.event.before }}",
+        "base=\"$PUSH_BASE\"",
+        "git merge-base \"$PR_BASE\" HEAD",
+        "cargo xtask docs check --archives --base \"$base\"",
         "cargo xtask audit",
         "uses: actions/setup-node@",
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
         "working-directory: ${{ runner.temp }}",
-        ".github/scripts/setup-web-sync-pnpm.ps1",
+        ".github/scripts/setup-web-sync-pnpm.mjs",
         "run: pnpm install --frozen-lockfile\n",
         "run: pnpm run check\n",
     ] {
@@ -179,7 +257,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "branches: [main]",
         "paths:",
         "\"extensions/web-sync/**\"",
-        "\".github/scripts/setup-web-sync-pnpm.ps1\"",
+        "\".github/scripts/setup-web-sync-pnpm.mjs\"",
         "workflow_dispatch:",
         "permissions:\n  contents: read",
         "if: github.repository == 'Ceceliaee/patina' && github.ref == 'refs/heads/main'",
@@ -189,7 +267,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
         "working-directory: ${{ runner.temp }}",
-        ".github/scripts/setup-web-sync-pnpm.ps1",
+        ".github/scripts/setup-web-sync-pnpm.mjs",
         "working-directory: extensions/web-sync",
         "pnpm_config_verify_deps_before_run: 'false'",
         "(git rev-parse HEAD) -cne $env:GITHUB_SHA",
