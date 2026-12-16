@@ -23,7 +23,8 @@ const MAX_EXPORT_NAME_CANDIDATES: u8 = 99;
 pub async fn get_snapshot(app: &StorageJobs) -> Result<ScheduledExportSnapshot, String> {
     let pool = app.pool.clone();
     let config = load_or_create_config(app, &pool).await?;
-    snapshot_from_config(&pool, config).await
+    let mut db = pool.acquire().await.map_err(|e| e.to_string())?;
+    snapshot_from_config(&mut db, config).await
 }
 
 pub async fn save_config(
@@ -32,11 +33,12 @@ pub async fn save_config(
 ) -> Result<ScheduledExportSnapshot, String> {
     input.validate_shape()?;
     input.selected_fields = validate_fields(&input.selected_fields)?;
-    let target_dir = normalize_target_directory(&input.target_dir, true)?;
-    input.target_dir = target_dir.to_string_lossy().to_string();
-
     let pool = app.pool.clone();
     let current = load_or_create_config(app, &pool).await?;
+    if input.enabled || current.materially_differs_from(&input) {
+        let target_dir = normalize_target_directory(&input.target_dir, true)?;
+        input.target_dir = target_dir.to_string_lossy().to_string();
+    }
     let now_ms = current_time_ms();
     let changed = current.materially_differs_from(&input);
     let cancel_active = changed || (current.enabled && !input.enabled);
@@ -60,8 +62,9 @@ pub async fn save_config(
         },
         updated_at_ms: now_ms,
     };
-    repository::save_config_with_cancellation(
-        &pool,
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    repository::save_config_in_tx(
+        &mut tx,
         &next,
         cancel_active.then_some((
             "configuration_changed",
@@ -70,7 +73,9 @@ pub async fn save_config(
         )),
     )
     .await?;
-    snapshot_from_config(&pool, next).await
+    let snapshot = snapshot_from_config(&mut tx, next).await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(snapshot)
 }
 
 pub async fn tick(app: &StorageJobs) -> Result<bool, String> {
@@ -79,6 +84,9 @@ pub async fn tick(app: &StorageJobs) -> Result<bool, String> {
     if !config.enabled {
         return Ok(false);
     }
+    // Resolve legacy destinations only before execution. Reading or stopping a plan
+    // must not require either the old or the new directory to be writable.
+    let config = migrate_legacy_default_directory(app, &pool, config).await?;
     let now = Local::now();
     let now_ms = now.timestamp_millis().max(0);
     let anchor_local = Local
@@ -299,7 +307,6 @@ async fn load_or_create_config(
     pool: &Pool<Sqlite>,
 ) -> Result<ScheduledExportConfig, String> {
     if let Some(config) = repository::load_config(pool).await? {
-        let config = migrate_legacy_default_directory(app, pool, config).await?;
         validate_fields(&config.selected_fields)?;
         return Ok(config);
     }
@@ -368,21 +375,25 @@ fn matches_existing_directory(configured: &str, expected: &Path) -> bool {
 }
 
 async fn snapshot_from_config(
-    pool: &Pool<Sqlite>,
+    db: &mut SqliteConnection,
     config: ScheduledExportConfig,
 ) -> Result<ScheduledExportSnapshot, String> {
     let next_execution_at_ms = next_slot_after(Local::now().naive_local(), &config)
         .and_then(|slot| local_datetime_ms(slot.local_datetime()));
     Ok(ScheduledExportSnapshot {
         recent_success: repository::load_recent_by_status(
-            pool,
+            &mut *db,
             &config.plan_generation,
             "succeeded",
         )
         .await?,
-        recent_failure: repository::load_recent_by_status(pool, &config.plan_generation, "failed")
-            .await?,
-        active_run: repository::load_active(pool).await?,
+        recent_failure: repository::load_recent_by_status(
+            &mut *db,
+            &config.plan_generation,
+            "failed",
+        )
+        .await?,
+        active_run: repository::load_active(db).await?,
         config,
         next_execution_at_ms,
     })

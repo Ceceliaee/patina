@@ -20,7 +20,8 @@ const CLEANUP_RETRY_INTERVAL_MS: i64 = 30 * 60 * 1000;
 pub async fn get_snapshot(app: &StorageJobs) -> Result<ScheduledBackupSnapshot, String> {
     let pool = app.pool.clone();
     let config = load_or_create_config(app, &pool).await?;
-    snapshot_from_config(&pool, config, default_local_target_dir(app)?).await
+    let mut db = pool.acquire().await.map_err(|e| e.to_string())?;
+    snapshot_from_config(&mut db, config, app).await
 }
 
 pub async fn save_config(
@@ -29,7 +30,21 @@ pub async fn save_config(
 ) -> Result<ScheduledBackupSnapshot, String> {
     input.validate()?;
     let pool = app.pool.clone();
+    let current = load_or_create_config(app, &pool).await?;
+    let schedule_changed = current.schedule_changed_from(&input);
+    // Stopping an existing plan must work even with a missing drive or credential.
+    let stopping = !input.enabled && !schedule_changed;
     let next_target = match &input.target {
+        ScheduledBackupTargetInput::Local { target_dir }
+            if stopping && current.target.local_target_dir() == Some(target_dir.as_str()) =>
+        {
+            current.target.clone()
+        }
+        ScheduledBackupTargetInput::WebDav
+            if stopping && current.target.target_identity().is_some() =>
+        {
+            current.target.clone()
+        }
         ScheduledBackupTargetInput::Local { target_dir } => {
             let normalized = normalize_target_directory(target_dir)?;
             ScheduledBackupTarget::Local {
@@ -43,21 +58,10 @@ pub async fn save_config(
             }
         }
     };
-    let current = load_or_create_config(app, &pool).await?;
     let now_ms = now_ms();
     let target_changed = current.target != next_target;
-    let schedule_changed = current.schedule_changed_from(&input);
     let should_cancel_active =
         target_changed || schedule_changed || (current.enabled && !input.enabled);
-    if should_cancel_active {
-        repository::cancel_active_runs(
-            &pool,
-            "configuration_changed",
-            "The scheduled backup configuration changed before this run completed.",
-            now_ms,
-        )
-        .await?;
-    }
     let next = ScheduledBackupConfig {
         enabled: input.enabled,
         cadence: input.cadence,
@@ -76,14 +80,27 @@ pub async fn save_config(
         },
         updated_at_ms: now_ms,
     };
-    repository::save_config(&pool, &next).await?;
-    snapshot_from_config(&pool, next, default_local_target_dir(app)?).await
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    repository::save_config_with_cancellation(
+        &mut tx,
+        &next,
+        should_cancel_active.then_some((
+            "configuration_changed",
+            "The scheduled backup configuration changed before this run completed.",
+        )),
+    )
+    .await?;
+    // A failed readback must not leave a committed change behind a failed Save.
+    let snapshot = snapshot_from_config(&mut tx, next, app).await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(snapshot)
 }
 
 pub async fn tick(app: &StorageJobs) -> Result<bool, String> {
     let pool = app.pool.clone();
     let mut config = load_or_create_config(app, &pool).await?;
-    if matches!(config.target, ScheduledBackupTarget::WebDav { .. })
+    if config.enabled
+        && matches!(config.target, ScheduledBackupTarget::WebDav { .. })
         && refresh_webdav_target_after_settings_change(app).await?
     {
         config = load_or_create_config(app, &pool).await?;
@@ -192,38 +209,31 @@ pub async fn refresh_webdav_target_after_settings_change(
         .await?
         .map(|target| crate::data::repositories::remote_backup_settings::target_identity(&target));
 
-    match next_identity {
+    let cancellation = match next_identity {
         Some(next_identity) if next_identity == *target_identity => return Ok(false),
         Some(next_identity) => {
-            repository::cancel_active_runs(
-                &pool,
-                "configuration_changed",
-                "The WebDAV backup target changed before this run completed.",
-                now_ms,
-            )
-            .await?;
             config.target = ScheduledBackupTarget::WebDav {
                 target_identity: next_identity,
             };
-            config.target_generation = new_generation();
-            config.schedule_anchor_at_ms = now_ms;
-            config.updated_at_ms = now_ms;
+            (
+                "configuration_changed",
+                "The WebDAV backup target changed before this run completed.",
+            )
         }
         None => {
-            repository::cancel_active_runs(
-                &pool,
+            config.enabled = false;
+            (
                 "webdav_not_configured",
                 "The WebDAV backup target was removed before this run completed.",
-                now_ms,
             )
-            .await?;
-            config.enabled = false;
-            config.target_generation = new_generation();
-            config.schedule_anchor_at_ms = now_ms;
-            config.updated_at_ms = now_ms;
         }
-    }
-    repository::save_config(&pool, &config).await?;
+    };
+    config.target_generation = new_generation();
+    config.schedule_anchor_at_ms = now_ms;
+    config.updated_at_ms = now_ms;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    repository::save_config_with_cancellation(&mut tx, &config, Some(cancellation)).await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -291,7 +301,7 @@ async fn load_or_create_config(
     if let Some(config) = repository::load_config(pool).await? {
         return Ok(config);
     }
-    let target = default_local_target_dir(app)?;
+    let target = app.backups.to_string_lossy().into_owned();
     let now = Local::now();
     let config = ScheduledBackupConfig {
         enabled: false,
@@ -307,31 +317,24 @@ async fn load_or_create_config(
     Ok(config)
 }
 
-fn default_local_target_dir(app: &StorageJobs) -> Result<String, String> {
-    let dir = &app.backups;
-    Ok(normalize_target_directory(&dir.to_string_lossy())?
-        .to_string_lossy()
-        .to_string())
-}
-
 async fn snapshot_from_config(
-    pool: &Pool<Sqlite>,
+    db: &mut sqlx::SqliteConnection,
     config: ScheduledBackupConfig,
-    default_local_target_dir: String,
+    app: &StorageJobs,
 ) -> Result<ScheduledBackupSnapshot, String> {
     let next_execution_at_ms = next_slot_after(Local::now().naive_local(), &config)
         .and_then(|slot| local_datetime_ms(slot.local_datetime()));
     let recent_success =
-        repository::load_recent_by_status(pool, &config.target_generation, "succeeded").await?;
+        repository::load_recent_by_status(&mut *db, &config.target_generation, "succeeded").await?;
     let recent_failure =
-        repository::load_recent_by_status(pool, &config.target_generation, "failed").await?;
+        repository::load_recent_by_status(&mut *db, &config.target_generation, "failed").await?;
     Ok(ScheduledBackupSnapshot {
         config,
-        default_local_target_dir,
+        default_local_target_dir: app.backups.to_string_lossy().into_owned(),
         next_execution_at_ms,
         recent_success,
         recent_failure,
-        active_run: repository::load_active(pool).await?,
+        active_run: repository::load_active(db).await?,
     })
 }
 

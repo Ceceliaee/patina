@@ -42,12 +42,23 @@ pub async fn save_config_with_cancellation(
     config: &ScheduledExportConfig,
     cancellation: Option<(&str, &str, i64)>,
 ) -> Result<(), String> {
-    config.validate_shape()?;
-    let fields = serde_json::to_string(&config.selected_fields)
-        .map_err(|error| format!("failed to encode scheduled export fields: {error}"))?;
     let mut tx = pool.begin().await.map_err(|error| {
         format!("failed to begin scheduled export configuration update: {error}")
     })?;
+    save_config_in_tx(&mut tx, config, cancellation).await?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("failed to commit scheduled export configuration: {error}"))
+}
+
+pub async fn save_config_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    config: &ScheduledExportConfig,
+    cancellation: Option<(&str, &str, i64)>,
+) -> Result<(), String> {
+    config.validate_shape()?;
+    let fields = serde_json::to_string(&config.selected_fields)
+        .map_err(|error| format!("failed to encode scheduled export fields: {error}"))?;
     if let Some((error_code, error_message, now_ms)) = cancellation {
         sqlx::query(
             "UPDATE scheduled_export_runs
@@ -59,7 +70,7 @@ pub async fn save_config_with_cancellation(
         .bind(error_code)
         .bind(error_message)
         .bind(now_ms)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(|error| format!("failed to cancel scheduled export runs: {error}"))?;
     }
@@ -90,12 +101,9 @@ pub async fn save_config_with_cancellation(
     .bind(&config.plan_generation)
     .bind(config.schedule_anchor_at_ms)
     .bind(config.updated_at_ms)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(|error| format!("failed to save scheduled export configuration: {error}"))?;
-    tx.commit()
-        .await
-        .map_err(|error| format!("failed to commit scheduled export configuration: {error}"))?;
     Ok(())
 }
 
@@ -163,7 +171,9 @@ pub async fn load_period(
     row.map(run_from_row).transpose()
 }
 
-pub async fn load_active(pool: &Pool<Sqlite>) -> Result<Option<ScheduledExportRun>, String> {
+pub async fn load_active<'a>(
+    pool: impl sqlx::Executor<'a, Database = Sqlite>,
+) -> Result<Option<ScheduledExportRun>, String> {
     let row = sqlx::query(run_select_sql!(
         "WHERE status IN ('running', 'retry_wait') ORDER BY updated_at_ms DESC LIMIT 1"
     ))
@@ -173,8 +183,8 @@ pub async fn load_active(pool: &Pool<Sqlite>) -> Result<Option<ScheduledExportRu
     row.map(run_from_row).transpose()
 }
 
-pub async fn load_recent_by_status(
-    pool: &Pool<Sqlite>,
+pub async fn load_recent_by_status<'a>(
+    pool: impl sqlx::Executor<'a, Database = Sqlite>,
     generation: &str,
     status: &str,
 ) -> Result<Option<ScheduledExportRun>, String> {

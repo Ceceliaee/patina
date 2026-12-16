@@ -24,8 +24,8 @@ pub async fn load_config(pool: &Pool<Sqlite>) -> Result<Option<ScheduledBackupCo
     row.map(config_from_row).transpose()
 }
 
-pub async fn save_config(
-    pool: &Pool<Sqlite>,
+pub async fn save_config<'a>(
+    db: impl sqlx::Executor<'a, Database = Sqlite>,
     config: &ScheduledBackupConfig,
 ) -> Result<(), String> {
     config.validate()?;
@@ -58,7 +58,7 @@ pub async fn save_config(
     .bind(&config.target_generation)
     .bind(config.schedule_anchor_at_ms)
     .bind(config.updated_at_ms)
-    .execute(pool)
+    .execute(db)
     .await
     .map_err(|error| format!("failed to save scheduled backup configuration: {error}"))?;
     Ok(())
@@ -517,8 +517,8 @@ fn ensure_single_transition(affected: u64, action: &str) -> Result<(), String> {
     }
 }
 
-pub async fn load_recent_by_status(
-    pool: &Pool<Sqlite>,
+pub async fn load_recent_by_status<'a>(
+    pool: impl sqlx::Executor<'a, Database = Sqlite>,
     generation: &str,
     status: &str,
 ) -> Result<Option<ScheduledBackupRun>, String> {
@@ -533,7 +533,9 @@ pub async fn load_recent_by_status(
     row.map(run_from_row).transpose()
 }
 
-pub async fn load_active(pool: &Pool<Sqlite>) -> Result<Option<ScheduledBackupRun>, String> {
+pub async fn load_active<'a>(
+    pool: impl sqlx::Executor<'a, Database = Sqlite>,
+) -> Result<Option<ScheduledBackupRun>, String> {
     let row = sqlx::query(run_select_sql!(
         "WHERE status IN ('running', 'retry_wait') ORDER BY updated_at_ms DESC LIMIT 1"
     ))
@@ -543,8 +545,19 @@ pub async fn load_active(pool: &Pool<Sqlite>) -> Result<Option<ScheduledBackupRu
     row.map(run_from_row).transpose()
 }
 
-pub async fn cancel_active_runs(
-    pool: &Pool<Sqlite>,
+pub async fn save_config_with_cancellation(
+    tx: &mut Transaction<'_, Sqlite>,
+    config: &ScheduledBackupConfig,
+    cancellation: Option<(&str, &str)>,
+) -> Result<(), String> {
+    if let Some((code, message)) = cancellation {
+        cancel_active_runs(tx, code, message, config.updated_at_ms).await?;
+    }
+    save_config(&mut **tx, config).await
+}
+
+async fn cancel_active_runs(
+    tx: &mut Transaction<'_, Sqlite>,
     error_code: &str,
     error_message: &str,
     now_ms: i64,
@@ -559,7 +572,7 @@ pub async fn cancel_active_runs(
     .bind(error_code)
     .bind(error_message)
     .bind(now_ms)
-    .execute(pool)
+    .execute(&mut **tx)
     .await
     .map_err(|error| format!("failed to cancel obsolete scheduled backup runs: {error}"))?;
     Ok(())

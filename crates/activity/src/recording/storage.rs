@@ -3,6 +3,8 @@ use super::desktop::{RecordingSignals, TrackingHost};
 mod capacity_tests;
 #[cfg(test)]
 mod cli_tests;
+#[cfg(test)]
+mod schedule_tests;
 use crate::data::{
     backup, export, import, remote_backup::native::Dav, repositories::import_batches,
     user_data_maintenance as cleanup,
