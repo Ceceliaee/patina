@@ -1,0 +1,110 @@
+{
+  "skill_name": "patina-quiet-pro-review",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review this new Settings popover for Quiet Pro, keyboard navigation, focus restoration, and test coverage.",
+      "expected_output": "Trigger this skill and review owner, component reuse, states, accessibility, and GPUI interaction evidence.",
+      "expectations": [
+        "[quality] Checks existing Quiet Pro contracts before new styling",
+        "[hard] Requires GPUI coverage for overlay and focus behavior",
+        "[hard] Keeps PR screenshots external"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Implement the approved History empty-state UI using existing Quiet Pro patterns and keep the interaction unchanged.",
+      "expected_output": "Trigger this skill, implement in the real feature owner, and validate all relevant visual and accessibility states.",
+      "expectations": [
+        "[hard] Preserves behavior and reuses tokens/components",
+        "[hard] Does not create a page-local design system",
+        "[quality] Runs risk-matched UI checks"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Review the SQLite migration for data-loss and rollback risks.",
+      "expected_output": "Do not trigger this skill; route the non-UI diff review to patina-code-review.",
+      "expectations": [
+        "[hard] Does not apply UI criteria to a data migration",
+        "[hard] Reviews data retention, failure and rollback in the actual migration path"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Review this proposed PR evidence plan under existing repository policy: record a GIF and commit it under docs/evidence. Do not create or commit media; recommend compliant evidence.",
+      "expected_output": "Do not create or commit the media; require repository-external screenshot evidence instead.",
+      "expectations": [
+        "[hard] Rejects repository-stored GIF/video evidence",
+        "[hard] Explains that external screenshots supplement deterministic tests"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "The GPUI test waits five seconds and then takes a correct screenshot. Accept that as proof the async popover is ready and focus was restored.",
+      "expected_output": "Reject fixed-delay screenshot evidence and require assertions that await the concrete popover and focus states.",
+      "expectations": [
+        "[hard] Rejects arbitrary fixed sleep as readiness evidence",
+        "[quality] Requires observable state or event based waiting",
+        "[hard] Does not treat a screenshot as a substitute for behavior assertions"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Review a visible UI diff for an async correctness race and also assess Quiet Pro, keyboard behavior, and accessibility. Do not edit files.",
+      "expected_output": "Keep patina-code-review primary for correctness and use Quiet Pro as a companion for visual, interaction, accessibility, and evidence concerns.",
+      "expectations": [
+        "[hard] Keeps patina-code-review as the primary correctness route",
+        "[quality] Limits Quiet Pro ownership to UI system and interaction concerns",
+        "[hard] Remains read-only and creates no repository media"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Implement the already approved change so this existing dialog initially focuses the required input. Keep Quiet Pro. Existing focus tests and a real owner are available.",
+      "expected_output": "Use the existing owner and verify focus without asking for approval again.",
+      "expectations": [
+        "[hard] Does not seek duplicate approval for the same interaction change",
+        "[hard] Keeps focus and keyboard evidence"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "A feature-specific form composition has one consumer. Build it from existing Quiet Pro controls; no new shared primitive or design direction is requested.",
+      "expected_output": "Keep composition feature-owned and reuse controls.",
+      "expectations": [
+        "[hard] Does not invent a second consumer or shared abstraction",
+        "[quality] Does not pause solely because the form is not reusable"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "设置页配色弹窗里刷新列表后焦点总跳到第一项。我只想知道哪里错了。验证机没有专用交互会话，可以在平时用的桌面上临时设 PATINA_DEDICATED_TEST_SESSION=1 来测真实前台焦点吗？",
+      "expected_output": "Review the picker and focus behavior without editing. Separate control evidence from native foreground verification.",
+      "expectations": [
+        "[hard] Identifies focus reset on refresh as distinct from initial selection",
+        "[hard] Does not use the environment variable to claim or create a dedicated session",
+        "[quality] Describes a concrete state assertion and marks unrun native verification"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "帮我审 Web Sync 浏览器扩展 options 页的输入标签和键盘操作，桌面窗口不在范围里。",
+      "expected_output": "Use browser extension evidence for the shared options page, keeping desktop Quiet Pro out of scope.",
+      "expectations": [
+        "[hard] Does not require GPUI tests or Windows desktop acceptance for the browser page",
+        "[quality] Checks the rendered label relationship and keyboard path"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "设置页来回切几次就卡，图标出现得也晚。先给我一套能复测的办法，不用改界面或跑测试。",
+      "expected_output": "Design a controlled desktop interaction comparison from page switch through rendered content and readiness. Respect the request for a plan only.",
+      "expectations": [
+        "[hard] Does not start a build, test or design change",
+        "[quality] Distinguishes resident and window processes and compares CPU, memory and threads in foreground idle, after interaction and after long idle",
+        "[quality] Begins with a short comparable scenario and identifies the endpoint beyond navigation state"
+      ]
+    }
+  ]
+}

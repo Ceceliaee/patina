@@ -1,0 +1,12 @@
+# Quiet Pro interaction evidence
+
+Start at the real trigger and follow the user's task through completion, cancellation and retry. Exercise only the affected transitions.
+
+- **Visual changes.** Reuse [shared layout](../../../../crates/quietpro/src/layout.rs), [controls](../../../../crates/quietpro/src/controls/) and [theme roles](../../../../docs/ui.md#主题与颜色派生). Check resting, hover, pressed, keyboard focus, selection and disabled states. Keep status, category and brand colors tied to their meaning.
+- **Dialogs.** Use [task-specific initial focus](../../../../docs/ui.md#dialog-焦点与关闭). Refresh must preserve the user's focus. Check both Tab directions, only the top layer handling Escape and return to the real opener, including nested dialogs.
+- **Popovers and composite inputs.** Verify the accessible name without relying on the tooltip. Check expansion, arrow navigation, focus return and outside clicks. Close and reopen to expose leaked overlays, subscriptions, listeners or timers.
+- **Asynchronous work.** Exercise empty results, delayed refresh, duplicate submit, dismissal during save, errors and retry. Check which draft survives and which windows see a preview or committed value. Compare the [scheme picker](../../../../apps/patina-ui/src/features/settings/schemes.rs) with its [page test](../../../../apps/patina/tests/pages/schemes.rs).
+- **Geometry and preferences.** Check narrow layouts, long translations, DPI and scrollbar transitions. For overflowing overlays test wheel input at both ends and confirm the background stays still. Include relevant light, dark, system and reduced-motion settings.
+- **Slow page or icon updates.** Start with a short [foreground scenario](../../../../docs/quality.md#性能与资源生命周期) on matched profiles. Measure through actual content and interaction readiness. Compare sustained CPU, memory and threads for resident and window processes during foreground idle, after interaction and after long idle. Explain the purpose and estimated duration before long runs.
+
+Use [GPUI tests](../../../../crates/quietpro/tests/headless.rs) for control inputs, state, focus and callbacks. Use [Windows page cases](../../../../apps/patina/tests/pages/) for window activation, actual geometry or UI Automation. Respect [dedicated session requirements](../../../../docs/quality.md#桌面测试文件与定向入口) when testing real foreground input. Wait for a meaningful event or state and assert the result. A timeout only bounds the wait.

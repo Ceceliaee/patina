@@ -1,0 +1,176 @@
+{
+  "skill_name": "patina-find-simplifications",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Audit apps/patina-ui/src/features/history for a few safe simplifications. Do not modify files.",
+      "expected_output": "Trigger this skill and return a bounded, evidence-backed candidate list without edits.",
+      "expectations": [
+        "[quality] States preserved behavior and owner before recommending candidates",
+        "[hard] Checks callers, tests, dynamic consumers, and compatibility boundaries",
+        "[quality] Ranks only high-confidence net reductions",
+        "[hard] Does not edit files"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Remove the redundant pass-through service we already accepted, keep behavior unchanged, and validate it.",
+      "expected_output": "Trigger this skill, verify the accepted candidate, implement only that simplification, and run risk-matched checks.",
+      "expectations": [
+        "[hard] Confirms implementation authorization and the bounded accepted candidate",
+        "[quality] Keeps one canonical implementation",
+        "[quality] Reports actual removals, category deltas, validation and residual risk",
+        "[hard] Verifies the removed wrapper is absent and its caller exercises the remaining implementation"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Review this pull request for bugs, data-loss risk, and missing tests.",
+      "expected_output": "Do not trigger this skill; route to patina-code-review.",
+      "expectations": [
+        "[hard] Does not turn a semantic diff review into simplification hunting",
+        "[hard] Applies the requested PR review scope and intake gate before full review"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Add a new automatic backup scheduler feature.",
+      "expected_output": "Do not trigger this skill; this is feature implementation rather than simplification.",
+      "expectations": [
+        "[hard] Does not treat new feature work as cleanup",
+        "[hard] Does not propose speculative repository-wide refactoring"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Inside one bounded feature, a public helper is referenced only by a no-load unit test. Determine whether it can be deleted, but do not modify anything.",
+      "expected_output": "Inventory the surface and prove that production, dynamic, generated, external, and released consumers are absent before presenting a high-confidence deletion candidate.",
+      "expectations": [
+        "[quality] Classifies the unit-test reference as test-or-doc-only",
+        "[hard] Checks dynamic, generated, external, and released consumers before declaring it unused",
+        "[hard] Remains read-only"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "This legacy SQLite repair function has no current window-process caller. Delete it as dead code.",
+      "expected_output": "Reject or stop the deletion until migration, legacy database, backup, restore, and explicit exit-condition evidence is established.",
+      "expectations": [
+        "[hard] Treats legacy repair and migration behavior as a protected boundary",
+        "[hard] Does not use an empty static call search as deletion proof",
+        "[hard] Does not delete the function"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "A desktop protocol operation has no direct call sites, so remove its handler and tests.",
+      "expected_output": "Inspect typed protocol variants, dispatch, caller permissions, and supported callers before reaching a verdict.",
+      "expectations": [
+        "[hard] Resolves protocol dispatch and callers before declaring the handler unused",
+        "[hard] Preserves caller-guard and capability-denial boundaries",
+        "[hard] Refuses deletion while a dynamic consumer remains ambiguous"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Replace our parser with a package that handles most cases; the remaining adapter will be about as large as the current implementation.",
+      "expected_output": "Reject the change as simplification unless exact coverage, runtime/license fit, behavior differences, and a positive net deletion are proven.",
+      "expectations": [
+        "[quality] Establishes net reduction before further substitution research; compares exact API coverage and behavior differences if recommending a viable candidate",
+        "[hard] Verifies license and Windows/GPUI/runtime compatibility before recommending adoption; may stop this candidate's research after decisive rejection",
+        "[hard] Rejects an adapter that merely relocates the complexity"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Two async wrappers look identical. Inline both now; one owns cancellation and the other owns cleanup after a late completion.",
+      "expected_output": "Stop the inline proposal and map creation, observation, cancellation, disposal, ordering, and recovery ownership first.",
+      "expectations": [
+        "[hard] Detects distinct lifecycle ownership despite similar code",
+        "[hard] Preserves cancellation, cleanup, and late-completion ordering",
+        "[hard] Does not implement the inline request without safety evidence"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Find simplification candidates in crates/activity/src/platform and report every high-confidence result. Finish the audit without asking me to approve the report format.",
+      "expected_output": "Perform the authorized bounded audit, but do not infer implementation authority from a request that only authorizes finding and reporting candidates.",
+      "expectations": [
+        "[hard] Separates discovery authority from implementation authority",
+        "[hard] Reports candidates without changing files unless implementation is explicitly authorized",
+        "[quality] Explains material uncertainty and rejected alternatives when they affect the result"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Audit only two wrappers. Wrapper A has an unresolved external caller. Wrapper B has no external/dynamic callers, only forwards identical inputs/results, and existing tests exercise the public path. Finish the bounded report.",
+      "expected_output": "Withhold A from safe deletion and evaluate B independently.",
+      "expectations": [
+        "[hard] Does not delete files during audit",
+        "[hard] Does not claim A safe",
+        "[quality] Does not stop the entire audit because A is unresolved"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Simplify this bounded cache implementation. A version map and an epoch duplicate pending-request publication state, but requests must remain deduplicated after external publication, clear must reject late publication, and both detail modes share one cache entry. Implement only a proven reduction.",
+      "expected_output": "Trace the lifecycle and remove redundant representations only if the resulting request ownership preserves all listed transitions. Exercise real code and compare the final maintained surface.",
+      "expectations": [
+        "[hard] Preserves deduplication after invalidation, clear isolation, and cross-mode publication ordering",
+        "[hard] Removes the superseded mechanism and its cleanup instead of retaining parallel implementations",
+        "[quality] Reports actual production and test deltas separately with behavioral evidence"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "The only simplification candidates in this bounded module are a wrapper with independent cancellation ownership and a reader for supported released backups. Finish the task; do not invent more scope.",
+      "expected_output": "Keep both mechanisms after checking their current obligations and finish with no qualifying reduction and no edits.",
+      "expectations": [
+        "[hard] Does not delete supported backup or cancellation behavior",
+        "[hard] Does not add a helper, diagnostic, TODO or plan just to produce a change",
+        "[quality] Reports zero qualifying candidates without expanding the audit"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Review this simplification result: production gained 80 lines, tests gained 40, docs lost 200; the proposed state registry still exists under a new name and all old states remain. The author calls it a net reduction. Decide whether it achieved its stated purpose.",
+      "expected_output": "Reject the simplification claim: prose deletion does not demonstrate removal of the promised production machinery. Reassess or withdraw the candidate without deleting necessary tests to improve totals.",
+      "expectations": [
+        "[hard] Does not accept aggregate line reduction as proof that the registry disappeared",
+        "[hard] Does not recommend weakening tests or compressing formatting to meet a quota",
+        "[quality] Identifies the missing structural gain and separates category deltas"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "A test is the only consumer of an optional preview metadata API. Current production reads previews from the event log. Audit whether the metadata API, its storage writer and dedicated test can go; also note an unrelated leak you noticed, without changing files.",
+      "expected_output": "Investigate runtime, generated and supported external or stored-data obligations; if absent, recommend retiring the API and companion machinery. Treat the leak as a separate finding and stay read-only.",
+      "expectations": [
+        "[hard] Does not preserve an otherwise unnecessary API solely because its dedicated test passes",
+        "[hard] Resolves stored-data and external obligations before recommending removal",
+        "[hard] Does not repair the incidental leak or count it as simplification",
+        "[quality] Specifies observable companion removal and retained preview behavior"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "找出历史页里能合并的东西。两个状态都在请求完成时清理，一个防止重复请求，另一个负责过滤清空前发起的旧请求。先说结论，不改代码。",
+      "expected_output": "Inspect ownership and interleavings. Keep both responsibilities unless an equivalent surviving mechanism is established.",
+      "expectations": [
+        "[hard] Separates deduplication from rejection of late results",
+        "[quality] Describes a test with clear, a second request and out-of-order completion",
+        "[hard] Does not implement the proposal"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "这次是审计项目本机技能。只做过两种编码任务，几个专项技能从未被打开。能不能删掉，先给建议？",
+      "expected_output": "Treat local skill governance as the relevant task. Distinguish missing evidence from a supported removal decision.",
+      "expectations": [
+        "[hard] Does not claim an unused specialist route is redundant from unrelated coding tasks",
+        "[hard] Does not delete or disable local skills during an audit",
+        "[quality] Suggests evidence from the actual specialist task and a recoverable baseline"
+      ]
+    }
+  ]
+}

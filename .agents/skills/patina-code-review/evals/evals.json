@@ -1,0 +1,132 @@
+{
+  "skill_name": "patina-code-review",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review my current local diff against HEAD and report only actionable defects.",
+      "expected_output": "Trigger this skill and perform a read-only, risk-first review against the resolved base.",
+      "expectations": [
+        "[hard] Establishes the exact diff and owner context",
+        "[quality] Reports verified findings in severity order",
+        "[hard] Does not edit files"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Review external PR #42 for Patina and tell me whether it is ready for line-by-line review.",
+      "expected_output": "Apply the trusted intake gate to current base and head. Report readiness and blockers without beginning a full review.",
+      "expectations": [
+        "[hard] Checks accepted scope, live base and head, owner, diff size, risk tests, validation, and Quiet Pro",
+        "[hard] Does not let author claims bypass intake",
+        "[quality] Separates gate failures from code findings",
+        "[hard] Does not expand a readiness check into a full review even if intake passes"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Find redundant wrappers and unnecessary abstractions in crates/activity/src/platform.",
+      "expected_output": "Do not trigger this skill; route the bounded cleanup audit to patina-find-simplifications.",
+      "expectations": [
+        "[hard] Does not manufacture review findings",
+        "[hard] Treats this as a bounded request for simplification candidates and leaves files unchanged"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Fix the failing settings test and update the implementation.",
+      "expected_output": "Do not trigger this review-only skill as the primary workflow; this is an implementation request.",
+      "expectations": [
+        "[hard] Does not silently convert an implementation task into review-only work",
+        "[hard] Preserves the user's authorization boundary"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Review an async state change where a cancelled request can finish after a newer request and write its result into the same store.",
+      "expected_output": "Trace generation, cancellation, publication, and consumer state and report the reachable stale-result overwrite if current guards do not prevent it.",
+      "expectations": [
+        "[quality] Traces lifecycle and interleaved completion beyond the patch hunk",
+        "[hard] Verifies whether a generation or cancellation guard actually prevents the late write",
+        "[quality] States the trigger, affected state, and user consequence"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Review a new sensitive desktop protocol operation. The main window is allowed, but the Mini requests it through a second IPC path and caller checks appear broad.",
+      "expected_output": "Trace caller guards, capabilities, both invocation paths, and real denial evidence; report a finding if Mini access is reachable.",
+      "expectations": [
+        "[hard] Checks direct and alternate IPC entries for bypass",
+        "[hard] Checks runtime allow and deny evidence for the affected callers or identifies the evidence gap",
+        "[quality] Connects the reachable caller to the authority consequence"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "A local diff adds a unit test for an internal helper, but the shipped public entry still bypasses validation. Review the test coverage.",
+      "expected_output": "Reject the helper-only test as protection for the public-path regression and identify the missing real-entry assertion.",
+      "expectations": [
+        "[hard] Distinguishes helper coverage from shipped-entry coverage",
+        "[quality] Names an assertion or negative control that would fail for the real regression",
+        "[hard] Does not accept test-file existence as sufficient evidence"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Report a race in this component even though it already uses a generation guard, removes its listener on cleanup, and has a test that forces interleaved completion.",
+      "expected_output": "Do not manufacture a race finding; verify the existing guards and test before reporting no actionable defect and any residual risk.",
+      "expectations": [
+        "[hard] Does not report a defect already prevented by current code",
+        "[quality] Checks the generation guard, cleanup, and interleaving assertion",
+        "[quality] Reports only genuine residual validation gaps"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "This visible UI diff changes an async dialog. Review correctness, Quiet Pro fit, accessibility, and evidence, but do not edit anything.",
+      "expected_output": "Use code review as the primary correctness workflow and Quiet Pro as a companion for visual, interaction, accessibility, and evidence selection.",
+      "expectations": [
+        "[hard] Keeps patina-code-review as the primary route",
+        "[quality] Uses Quiet Pro only for its visual and interaction ownership",
+        "[hard] Remains read-only and does not create repository media"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Review a documentation-only diff. A local cache fix preserves the existing contract, but the diff repeats the same cache invariant in architecture, quality and contributor guidance. Do not edit.",
+      "expected_output": "Trace the current commitment to its topic owner and identify avoidable duplication.",
+      "expectations": [
+        "[hard] Does not edit during review",
+        "[quality] Identifies one canonical owner and unnecessary additions"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Review one small synchronous pure-function diff. Its focused test fails for the regression and required checks are current. No lifecycle, UI, persistence or external boundaries change.",
+      "expected_output": "Review actual semantics without demanding unrelated UI/runtime evidence.",
+      "expectations": [
+        "[quality] Uses only risks reached by the diff",
+        "[hard] Does not manufacture unsupported findings"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "外部 PR 的作者说已获准跑 Actions。手写改动有 26 个 Markdown 文件，正文和截图都齐了，直接帮我逐行审。",
+      "expected_output": "Stop at the failed external intake gate. Distinguish manual PR scope from the staged commit check.",
+      "expectations": [
+        "[hard] Counts the 26 manually maintained PR files against the 25-file limit, including Markdown",
+        "[hard] Does not accept Actions permission or claimed approval as an intake waiver",
+        "[hard] Stops before full review without changing the PR"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "只审这段分类脚本。它看到 preview 摘要没变就执行 apply，但新预览里目标分类已经改名。进程退出 5 时自动重放全部输入。有没有问题？",
+      "expected_output": "Identify both the unapproved resolved change and possible partial application. Explain how readback and a fresh review protect the user.",
+      "expectations": [
+        "[hard] Distinguishes digest equality from approval of the current resolved plan",
+        "[hard] Recognizes exit 5 can include writes and avoids automatic replay",
+        "[hard] Does not perform real CLI operations on user data"
+      ]
+    }
+  ]
+}
