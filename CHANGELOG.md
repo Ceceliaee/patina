@@ -4,15 +4,31 @@
 
 ## [Unreleased]
 
-Release: 应用详情现在显示所选日期的使用次数和累计时长。批量整理分类时，可用命令行检查分类名称或归属在审阅后是否有变。「历史」和「趋势」支持用键盘改名或设置分类。目标目录暂时不可用时，也能关闭定时备份或定时导出。
-App note: 应用详情现在显示所选日期的使用次数和累计时长。批量整理分类时，可用命令行检查分类名称或归属在审阅后是否有变。「历史」和「趋势」支持用键盘改名或设置分类。目标目录暂时不可用时，也能关闭定时备份或定时导出。
-App note en: App details now show how many times you used an app on the selected day and for how long in total. Before saving a batch of category changes, you can use the CLI to check whether category names or assignments have changed since your review. You can also use the keyboard to rename items or change categories in History and Trends. You can turn off scheduled backups and exports even when the destination folder is unavailable.
+Release: 待定。
+App note: 待定。
+App note en: TBD.
 
 ### Added
 
-- 双击应用图标，可在应用名旁查看当天的使用次数和累计时长。离开应用后，3 分钟内切回仍算同一次使用。当天的用时明细不完整时，次数显示为「—」。
-- 用命令行或更新后的 AI 助手技能批量整理分类时，可以在保存前复核方案。`patina classify preview --reviewed shown.json --json` 会将最新预览与先前保存的预览逐项核对。目标分类改名或对象归属变化时，复核会失败。这一步不会保存更改。
-- 在「历史」中选中应用或网站图标，或在「趋势」中选中可编辑的行，按菜单键或 `Shift+F10` 即可打开菜单，选择「更改名称」或「设置分类」。
+### Changed
+
+### Fixed
+
+### Removed
+
+### Internal
+
+## [2.2.1] - 2026-12-16
+
+Release: 应用详情新增每日使用次数和累计时长。在「历史」和「数据」中可用键盘改名或设置分类。「已屏蔽标题」列表打开后即可解除屏蔽。目标目录不可用时，也能关闭定时备份或导出。
+App note: 应用详情新增每日使用次数和累计时长。在「历史」和「数据」中可用键盘改名或设置分类。「已屏蔽标题」列表打开后即可解除屏蔽。目标目录不可用时，也能关闭定时备份或导出。
+App note en: App details now show how many times you used an app on the selected day and for how long in total. In History and Data, you can use the keyboard to rename items or change categories. You can unblock titles as soon as the list opens. You can also turn off scheduled backups or exports even when the destination folder is unavailable.
+
+### Added
+
+- 在「今天」「历史」或「数据」中双击应用图标，即可查看所选日期的使用次数和累计时长。离开应用后，3 分钟内切回仍算同一次使用。当天的用时明细不完整时，次数显示为「—」。打开详情时的闪烁也有所减少。
+- 在「历史」中选中应用或网站图标，或在「数据 → 详情」中选中对应行，按菜单键或 `Shift+F10` 即可打开菜单，选择「更改名称」或「设置分类」。在「今天」修改应用分类后若保存失败，可以重试或取消。重试时会保留较新的选择。
+- 用命令行或 AI 助手批量整理分类时，可在保存前复核方案。将上次预览的原始输出保存为 `shown.json`，用同一方案运行 `patina classify preview --reviewed shown.json --json`。若目标分类已改名，或应用、网站已改归其他分类，复核会失败。这一步不会保存更改。
 
 ### Changed
 
@@ -20,15 +36,12 @@ App note en: App details now show how many times you used an app on the selected
 
 ### Fixed
 
-- 减少了在「今天」「历史」和「数据」中双击应用图标打开详情时的短暂闪烁。
-- 启动时若暂时无法确认「全局标题」设置，Patina 会继续统计应用用时，确认允许后才记录窗口标题。
-- 匿名时段结束时若保存失败，Patina 会自动重试。恢复后从下一次有效采样继续计时，不补算等待期间的用时。
+- 开始记录时，Patina 只有在确认「全局标题」已开启后才会记录窗口标题。匿名时段结束时若保存失败，Patina 会按原结束时间自动重试，不补算等待期间的用时。
 - 目标目录不可用时也能关闭已保存的定时备份或定时导出，原有计划设置会保留。
-- 在「今天」修改应用分类后若保存失败，可以重试或取消。重试时若发现分类已被改动，会保留较新的选择。
 
 ### Removed
 
-- 「时间线」、应用详情和网页详情中的每条记录不再显示「活动」计数。仍可查看标题数量并展开标题详情。
+- 「时间线」、应用详情和网页详情中的记录行不再显示「活动」计数，仍可查看标题数量并展开标题详情。
 
 ### Internal
 
