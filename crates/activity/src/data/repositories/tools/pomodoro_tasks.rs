@@ -110,6 +110,7 @@ pub(crate) async fn pause_active(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) async fn recover_single_active(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let rows = sqlx::query(

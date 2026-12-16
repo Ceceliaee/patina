@@ -19,7 +19,9 @@ mod tests;
 pub(super) struct NameResolver {
     pending: Arc<Semaphore>,
     native: Arc<Semaphore>,
+    #[cfg(test)]
     pending_limit: usize,
+    #[cfg(test)]
     native_limit: usize,
     stats: Arc<NameResolutionCounters>,
 }
@@ -48,6 +50,7 @@ impl Drop for PendingNameGuard {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct NameResolutionDiagnostics {
     pub pending: usize,
@@ -66,7 +69,9 @@ impl NameResolver {
         Self {
             pending: Arc::new(Semaphore::new(pending)),
             native: Arc::new(Semaphore::new(native)),
+            #[cfg(test)]
             pending_limit: pending,
+            #[cfg(test)]
             native_limit: native,
             stats: Arc::default(),
         }
@@ -123,6 +128,7 @@ impl NameResolver {
         }))
     }
 
+    #[cfg(test)]
     fn diagnostics(&self) -> NameResolutionDiagnostics {
         NameResolutionDiagnostics {
             pending: self.pending_limit - self.pending.available_permits(),
@@ -150,10 +156,6 @@ impl NameResolver {
 fn resolver() -> &'static NameResolver {
     static RESOLVER: OnceLock<NameResolver> = OnceLock::new();
     RESOLVER.get_or_init(|| NameResolver::new(PENDING_LIMIT, NATIVE_CONCURRENCY))
-}
-
-pub(crate) fn diagnostics() -> NameResolutionDiagnostics {
-    resolver().diagnostics()
 }
 
 pub(super) fn schedule(confirm: SessionNameWrite, process_path: &str, app_user_model_id: &str) {

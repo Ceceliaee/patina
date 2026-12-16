@@ -4,7 +4,9 @@ use crate::domain::classification::{
     CATEGORY_LABEL_OVERRIDE_KEY_PREFIX, DELETED_CATEGORY_KEY_PREFIX,
 };
 pub use crate::domain::classification::{APP_OVERRIDE_KEY_PREFIX, WEB_DOMAIN_OVERRIDE_KEY_PREFIX};
-use sqlx::{Pool, Row, Sqlite, Transaction};
+#[cfg(test)]
+use sqlx::Pool;
+use sqlx::{Row, Sqlite, Transaction};
 
 const CATEGORY_DEFAULT_COLOR_ASSIGNMENT_KEY_PREFIX: &str = "__category_default_color_assignment::";
 const MIGRATION_KEY_PREFIX: &str = "__classification_manual_confirmation_migration::";
@@ -43,6 +45,7 @@ pub async fn load_classification_snapshot<'a>(
     ))
 }
 
+#[cfg(test)]
 pub async fn commit_classification_setting_mutations(
     pool: &Pool<Sqlite>,
     mutations: &[ClassificationSettingMutation],

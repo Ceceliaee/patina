@@ -1,11 +1,18 @@
 use crate::domain::activity_read_model::ANONYMOUS_ACTIVITY_KEY;
+#[cfg(test)]
 use crate::domain::web_activity::normalize_domain;
 use serde::Serialize;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use sqlx::{Pool, QueryBuilder, Row, Sqlite};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
+#[cfg(test)]
 const MAX_WEB_ACTIVITY_BUCKETS: usize = 400;
+#[cfg(test)]
 const MAX_WEB_ACTIVITY_DOMAINS: usize = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -16,6 +23,7 @@ pub struct WebActivityAggregateRecordDto {
     pub duration_ms: i64,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebActivityDomainCoverageDto {
@@ -23,6 +31,7 @@ pub struct WebActivityDomainCoverageDto {
     pub earliest_recorded_start_ms: i64,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebActivityAggregateRangeDto {
@@ -34,6 +43,7 @@ pub struct WebActivityAggregateRangeDto {
     pub snapshot_now_ms: i64,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnonymousWebAggregateRecordDto {
@@ -41,6 +51,7 @@ pub struct AnonymousWebAggregateRecordDto {
     pub duration_ms: i64,
 }
 
+#[cfg(test)]
 fn normalize_activity_domain(value: &str) -> Option<String> {
     if let Some(root) = crate::domain::web_links::group_domain(value) {
         Some(crate::domain::web_links::group_key(&root))
@@ -59,6 +70,7 @@ struct WebActivitySegmentSlice {
     end_ms: i64,
 }
 
+#[cfg(test)]
 fn validate_aggregate_input(
     start_ms: i64,
     end_ms: i64,
@@ -171,6 +183,7 @@ pub(crate) fn aggregate_website_snapshot(
     aggregate_segments(segments, boundaries)
 }
 
+#[cfg(test)]
 fn normalize_domain_filter(
     normalized_domain: Option<&str>,
     normalized_domains: Option<&[String]>,
@@ -198,6 +211,7 @@ fn normalize_domain_filter(
     Ok(Some(unique.into_iter().collect()))
 }
 
+#[cfg(test)]
 pub async fn load_web_activity_aggregate_range_from_pool(
     pool: &Pool<Sqlite>,
     start_ms: i64,

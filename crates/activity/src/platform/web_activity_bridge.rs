@@ -1,7 +1,9 @@
 use crate::domain::settings::WebActivityBridgeSettings;
+#[cfg(test)]
+use crate::platform::web_activity_bridge_lifecycle::WebActivityBridgeRuntimeSnapshot;
 use crate::platform::web_activity_bridge_lifecycle::{
     classify_bind_error, is_retryable_bind_error, unix_now_ms, WebActivityBridgeLifecycle,
-    WebActivityBridgeRetryPolicy, WebActivityBridgeRuntimeSnapshot,
+    WebActivityBridgeRetryPolicy,
 };
 use serde_json::{json, Value};
 use std::future::Future;
@@ -18,7 +20,6 @@ const WEB_ACTIVITY_BRIDGE_HTTP_BODY_MAX_BYTES: usize = 64 * 1024;
 const WEB_ACTIVITY_BRIDGE_HTTP_HEADER_MAX_BYTES: usize = 16 * 1024;
 const WEB_ACTIVITY_BRIDGE_MAX_ACTIVE_CLIENTS: usize = 8;
 const WEB_ACTIVITY_BRIDGE_CLIENT_TIMEOUT_MS: u64 = 10_000;
-pub const WEB_ACTIVITY_BRIDGE_SETTINGS_CHANGED_EVENT: &str = "app-settings-changed";
 
 pub type WebActivityBridgeHttpFuture =
     Pin<Box<dyn Future<Output = WebActivityBridgeHttpResponse> + Send>>;
@@ -72,8 +73,9 @@ struct WebActivityBridgeRuntimeInner {
     server_task: Option<tokio::task::JoinHandle<()>>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, serde::Serialize)]
-pub struct WebActivityBridgeConnectionStats {
+struct WebActivityBridgeConnectionStats {
     pub active_clients: usize,
     pub active_client_limit: usize,
     pub rejected_clients: u64,
@@ -154,22 +156,6 @@ impl WebActivityBridgeRuntimeState {
     pub fn current_settings(&self) -> WebActivityBridgeSettings {
         lock_inner(&self.inner).settings.clone()
     }
-
-    pub fn connection_stats(&self) -> WebActivityBridgeConnectionStats {
-        self.client_tracker
-            .stats(lock_inner(&self.lifecycle).snapshot())
-    }
-}
-
-pub fn inactive_connection_stats() -> WebActivityBridgeConnectionStats {
-    WebActivityBridgeConnectionStats {
-        active_clients: 0,
-        active_client_limit: WEB_ACTIVITY_BRIDGE_MAX_ACTIVE_CLIENTS,
-        rejected_clients: 0,
-        timed_out_clients: 0,
-        request_timeout_ms: WEB_ACTIVITY_BRIDGE_CLIENT_TIMEOUT_MS,
-        runtime: WebActivityBridgeRuntimeSnapshot::default(),
-    }
 }
 
 impl WebActivityClientTracker {
@@ -191,6 +177,7 @@ impl WebActivityClientTracker {
         stats.timed_out_clients = stats.timed_out_clients.saturating_add(1);
     }
 
+    #[cfg(test)]
     fn stats(&self, runtime: WebActivityBridgeRuntimeSnapshot) -> WebActivityBridgeConnectionStats {
         let stats = lock_inner(&self.stats);
         WebActivityBridgeConnectionStats {

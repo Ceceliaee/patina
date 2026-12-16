@@ -29,6 +29,7 @@ pub struct HistoryRangeRows {
     pub title_samples: Vec<TitleSampleRow>,
 }
 
+#[cfg(test)]
 pub async fn load_history_range(
     pool: &Pool<Sqlite>,
     start_ms: i64,
@@ -166,6 +167,7 @@ pub async fn earliest_activity_start(pool: &Pool<Sqlite>) -> Result<Option<i64>,
     .await
 }
 
+#[cfg(test)]
 pub async fn recorded_executable_names(pool: &Pool<Sqlite>) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT DISTINCT exe_name FROM (

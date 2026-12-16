@@ -12,6 +12,7 @@ pub(crate) enum TrackingStage {
     Transition = 5,
     Snapshot = 6,
     Waiting = 7,
+    #[cfg(test)]
     Stopped = 8,
 }
 
@@ -29,7 +30,7 @@ impl Default for TrackingProgress {
     fn default() -> Self {
         Self {
             clock: Instant::now(),
-            stage: AtomicU64::new(0),
+            stage: AtomicU64::new(TrackingStage::Starting as u64),
             last_observed: AtomicU64::new(0),
             last_committed: AtomicU64::new(0),
             committed_batches: AtomicU64::new(0),

@@ -33,7 +33,9 @@ pub use backup_restore::{
     fetch_all_reminders_for_backup, insert_missing_for_restore,
 };
 
-use read::{fetch_latest_pomodoro, fetch_pomodoro_by_id};
+use read::fetch_latest_pomodoro;
+#[cfg(test)]
+use read::fetch_pomodoro_by_id;
 
 pub(crate) async fn delete_focus_data(pool: &Pool<Sqlite>) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -62,6 +64,7 @@ pub async fn load_tool_runtime_settings(
     Ok(ToolRuntimeSettings::default())
 }
 
+#[cfg(test)]
 pub async fn start_pomodoro(
     pool: &Pool<Sqlite>,
     focus_ms: i64,
@@ -109,6 +112,7 @@ pub async fn start_pomodoro(
     fetch_pomodoro_by_id(pool, result.last_insert_rowid()).await
 }
 
+#[cfg(test)]
 pub async fn pause_pomodoro(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), String> {
     let Some(run) = fetch_latest_pomodoro(pool).await? else {
         return Ok(());
@@ -138,6 +142,7 @@ pub async fn pause_pomodoro(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn resume_pomodoro(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), String> {
     let Some(run) = fetch_latest_pomodoro(pool).await? else {
         return Ok(());
@@ -157,6 +162,7 @@ pub async fn resume_pomodoro(pool: &Pool<Sqlite>, now_ms: i64) -> Result<(), Str
     .await
 }
 
+#[cfg(test)]
 pub async fn skip_pomodoro_phase(
     pool: &Pool<Sqlite>,
     date_key: &str,

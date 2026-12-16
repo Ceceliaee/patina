@@ -596,6 +596,7 @@ pub struct WebLinksSnapshot {
     pub favicons: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
 pub async fn snapshot(pool: &sqlx::Pool<Sqlite>) -> Result<WebLinksSnapshot, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let snapshot = snapshot_in_tx(&mut tx).await?;

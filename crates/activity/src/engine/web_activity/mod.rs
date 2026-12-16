@@ -28,6 +28,7 @@ pub trait WebActivityStore: Send + Sync {
         input: &WebActivitySegmentInput,
         now_ms: i64,
     ) -> Result<WebActivityChange, String>;
+    #[cfg(test)]
     async fn seal_active_segment(&self, now_ms: i64) -> Result<bool, String>;
 }
 
@@ -265,6 +266,7 @@ pub async fn expire_active_segment(
     store.expire_active_segment(now_ms).await
 }
 
+#[cfg(test)]
 pub async fn seal_active_segment(
     store: &impl WebActivityStore,
     now_ms: i64,

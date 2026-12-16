@@ -66,6 +66,7 @@ pub(crate) async fn pause_active(tx: &mut Transaction<'_, Sqlite>, now: i64) -> 
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) async fn recover_single_active(pool: &Pool<Sqlite>, now: i64) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let rows = sqlx::query("SELECT * FROM tool_free_focus WHERE status='running' AND deleted_at IS NULL ORDER BY updated_at DESC,id DESC")

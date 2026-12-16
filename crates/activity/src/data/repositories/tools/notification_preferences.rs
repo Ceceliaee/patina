@@ -3,6 +3,7 @@ use sqlx::{Pool, Sqlite};
 
 const KEY: &str = "tools_notification_preferences";
 
+#[cfg(test)]
 pub async fn appearance(
     pool: &Pool<Sqlite>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {

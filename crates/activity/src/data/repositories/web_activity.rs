@@ -211,6 +211,7 @@ pub async fn upsert_active_segment(
     })
 }
 
+#[cfg(test)]
 pub async fn end_active_segment(
     pool: &Pool<Sqlite>,
     timestamp_ms: i64,
@@ -303,6 +304,7 @@ pub async fn end_active_segment_for_source(
     Ok(true)
 }
 
+#[cfg(test)]
 pub async fn end_active_segment_for_domain(
     pool: &Pool<Sqlite>,
     normalized_domain: &str,

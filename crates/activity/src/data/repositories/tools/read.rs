@@ -330,6 +330,7 @@ pub(crate) async fn fetch_visible_reminders(
     rows.into_iter().map(map_reminder_row).collect()
 }
 
+#[cfg(test)]
 pub(super) async fn fetch_pomodoro_by_id(
     pool: &Pool<Sqlite>,
     id: i64,

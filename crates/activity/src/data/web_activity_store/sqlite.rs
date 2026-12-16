@@ -83,6 +83,7 @@ impl WebActivityStore for SqliteWebActivityStore {
             .map_err(|error| error.to_string())
     }
 
+    #[cfg(test)]
     async fn seal_active_segment(&self, now_ms: i64) -> Result<bool, String> {
         web_activity::end_active_segment(&self.pool, now_ms)
             .await

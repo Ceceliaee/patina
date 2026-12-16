@@ -58,6 +58,7 @@ pub(crate) struct WebActivityBridgeLifecycle {
 }
 
 impl WebActivityBridgeLifecycle {
+    #[cfg(test)]
     pub(crate) fn snapshot(&self) -> WebActivityBridgeRuntimeSnapshot {
         self.snapshot.clone()
     }

@@ -1,21 +1,9 @@
 //! Activity recording, native probes and local data services.
-#[allow(
-    dead_code,
-    reason = "shared repositories also serve the main desktop views"
-)]
 mod data;
 use patina_activity_model as domain;
 mod recording;
 use recording::{analysis, desktop, history, recent, today, tools};
-#[allow(
-    dead_code,
-    reason = "shared engine diagnostics are available to diagnostics"
-)]
 mod engine;
-#[allow(
-    dead_code,
-    reason = "shared native probes include full application diagnostics"
-)]
 mod platform;
 pub use data::classification_deletion::Impact as DeletionImpact;
 pub use domain::classification::default_category_color;
