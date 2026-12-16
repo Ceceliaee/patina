@@ -69,6 +69,7 @@ impl History {
     ) -> Div {
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
+        let icon_size = px(if self.web { 20. } else { 22. });
         let icon = self.icons.get(key).map_or_else(
             || {
                 quietpro::glyph(
@@ -79,10 +80,10 @@ impl History {
                     },
                     colors.secondary,
                 )
-                .size(px(20.))
+                .size(icon_size)
                 .into_any_element()
             },
-            |icon| img(icon.image.clone()).size(px(20.)).into_any_element(),
+            |icon| img(icon.image.clone()).size(icon_size).into_any_element(),
         );
         let mut timeline_section = div()
             .flex()
@@ -95,18 +96,20 @@ impl History {
                     .items_center()
                     .flex_none()
                     .h(px(32.))
-                    .gap(px(12.))
+                    .mr(px(44.))
+                    .min_w_0()
+                    .child(div().size(icon_size).flex_none().child(icon))
                     .child(
-                        div()
-                            .flex()
-                            .flex_1()
+                        heading(name.to_owned())
+                            .test_support()
+                            .ml(px(if self.web { 12. } else { 8. }))
                             .min_w_0()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(icon)
-                            .child(heading(name.to_owned()).min_w_0().truncate()),
+                            .truncate()
+                            .when(!self.web, |title| {
+                                title.text_size(px(18.)).line_height(px(24.))
+                            }),
                     )
-                    .mr(px(44.)),
+                    .children(self.app_usage().map(|usage| usage.render(locale, colors))),
             )
             .child(
                 div()

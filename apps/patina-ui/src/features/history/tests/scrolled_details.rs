@@ -1,6 +1,7 @@
 use super::*;
 use gpui_kit::{
-    Context, Entity, IntoElement, Render, ScrollDelta, Window, div, point, prelude::*, size,
+    Context, Entity, IntoElement, Render, ScrollDelta, SharedString, Window, div, point,
+    prelude::*, size,
 };
 use patina_activity_model::views::history::HistoryRecord;
 
@@ -125,7 +126,12 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
                     }
                     WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(24.)),
                     WindowRequest::Icons(_) => client.test_answer(id, Reply::Icons(vec![])),
-                    WindowRequest::History { day: date, web, .. } => {
+                    WindowRequest::History {
+                        day: date,
+                        web,
+                        titles,
+                        ..
+                    } => {
                         let mut data = history_day(date);
                         let count = match (date == first, web) {
                             (true, false) => 24,
@@ -147,7 +153,11 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
                                 end: start + 360_000,
                                 group_duration: 360_000,
                                 group_id: i as usize,
-                                titles: vec![],
+                                titles: if titles && i == 1 {
+                                    vec![(start, start + 360_000, "Draft".into(), None)]
+                                } else {
+                                    vec![]
+                                },
                                 current: false,
                             });
                         }
@@ -208,9 +218,18 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
     })
     .unwrap();
     let initial = height(cx);
-    cx.run_until_parked();
+    answer(cx);
+    let check_labels = |win: &mut Window| {
+        let plain = win.within(("timeline-record", 0usize));
+        assert!(plain.try_find("Act 1").is_none());
+        assert!(plain.try_find(("record-details-trigger", 0usize)).is_none());
+        let titled = win.within(("timeline-record", 1usize));
+        titled.find("Titles 1");
+        titled.find(("record-details-trigger", 1usize));
+    };
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
+        check_labels(win);
         let list = win.find("timeline-record-list").bounds();
         let gutter = win.find("history-records-scrollbar").bounds();
         assert_eq!(gutter.origin, list.top_right());
@@ -243,6 +262,7 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
     assert_eq!(height(cx), initial, "completed previous date");
     cx.update_window(window, |_, win, cx| {
         win.render_frame(cx);
+        check_labels(win);
         win.find(("timeline-record", 6usize));
         assert!(
             win.within("history-records-scrollbar")
@@ -254,19 +274,115 @@ fn switching_record_days_and_sources_keeps_the_dialog_height(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn app_usage_counts_foreground_returns_for_the_whole_day(cx: &mut TestAppContext) {
+    use crate::test_support::fixtures::next_request;
+
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    client.locale.set(patina_activity_model::Locale::ZhCn);
+    let date = 86_400_000;
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| {
+                History::new(
+                    client.clone(),
+                    date,
+                    Some(("editor".into(), "Editor".into())),
+                    win,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    let mut day = history_day(date);
+    day.timeline_merge_gap_ms = 300_000;
+    day.apps = vec![
+        ("other".into(), "Other".into(), 3_600_000),
+        ("editor".into(), "Editor".into(), 360_000),
+    ];
+    // Separate list groups and member names, but the first two belong to one use.
+    for (id, start, end) in [
+        (0, date - 60_000, date + 30_000),
+        (1, date + 210_000, date + 240_000),
+        (2, date + 420_001, date + 660_001),
+        (3, day.end - 60_000, day.end + 60_000),
+    ] {
+        day.records.push(HistoryRecord {
+            key: "editor".into(),
+            name: format!("Member {id}"),
+            category: "work".into(),
+            start,
+            end,
+            group_duration: end - start,
+            group_id: id,
+            current: id == 3,
+            titles: vec![],
+        });
+    }
+    client.test_answer(
+        wait_for_day(cx, &client, &requests, date),
+        Reply::History(day),
+    );
+    cx.run_until_parked();
+    let icons = next_request(&requests, |r| matches!(r, WindowRequest::Icons(_)));
+    client.test_answer(icons, Reply::Icons(vec![]));
+    cx.run_until_parked();
+    let check = |cx: &mut TestAppContext, rows: [bool; 4]| {
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.find("detail-app-usage").label(), Some("3 次 ･ 6 分钟"));
+            for (id, visible) in rows.into_iter().enumerate() {
+                assert_eq!(win.try_find(("timeline-record", id)).is_some(), visible);
+            }
+        })
+        .unwrap();
+    };
+    check(cx, [true; 4]);
+    cx.update_window(window, |_, win, cx| {
+        let title = win.find("Editor").bounds();
+        let usage = win.find("detail-app-usage").bounds();
+        assert!(((usage.left() - title.right()) - px(33.)).abs() <= px(1.));
+        win.hover("detail-app-usage", cx);
+    })
+    .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("quietpro-text-tooltip").label(),
+            Some("当天使用次数和累计使用时长")
+        );
+    })
+    .unwrap();
+    click_and_settle(cx, window, "detail-min-more");
+    let write = next_request(&requests, |r| {
+        matches!(r, WindowRequest::HistoryMinimum(true, 60))
+    });
+    client.test_answer(write, Reply::Done);
+    cx.run_until_parked();
+    check(cx, [false, false, true, true]);
+    click_and_settle(cx, window, "zoom-less");
+    check(cx, [false; 4]);
+}
+
+#[gpui_kit::test]
 fn detail_lists_keep_the_last_record_and_title_visible_across_pointer_moves(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let date = 86_400_000;
+    let long_name = "Editor ".repeat(32);
     let (window, _) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
             let page = cx.new(|cx| {
                 History::new(
                     client.clone(),
                     date,
-                    Some(("editor".into(), "Editor".into())),
+                    Some(("editor".into(), long_name.clone())),
                     win,
                     cx,
                 )
@@ -299,6 +415,7 @@ fn detail_lists_keep_the_last_record_and_title_visible_across_pointer_moves(
                 .collect(),
         });
     }
+    data.records[1].titles.clear();
     client.test_answer(
         wait_for_day(cx, &client, &requests, date),
         Reply::History(data),
@@ -309,7 +426,20 @@ fn detail_lists_keep_the_last_record_and_title_visible_across_pointer_moves(
         cx.simulate_window_scale_factor_change(window, scale);
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
+            let title = win.find(SharedString::from(long_name.clone())).bounds();
+            let usage = win.find("detail-app-usage");
+            assert_eq!(usage.label(), Some("1 use ･ 25 min"));
+            let bounds = usage.bounds();
+            assert!(title.size.width > px(0.) && title.right() + px(32.) <= bounds.left());
+            assert!(bounds.right() < win.find("close-detail").bounds().left());
+            assert!((title.center().y - bounds.center().y).abs() <= px(1.));
             if scale == 1. {
+                win.within(("timeline-record", 0usize)).find("Titles 12");
+                assert!(
+                    win.within(("timeline-record", 1usize))
+                        .try_find("Act 1")
+                        .is_none()
+                );
                 let records = win.find("detail-record-list").bounds();
                 let gutter = win.find("detail-records-scrollbar").bounds();
                 assert_eq!(gutter.top(), records.top());

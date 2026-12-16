@@ -7,8 +7,10 @@
   "destinationDetail.details": {"$type":"message","body":{"$op":"if","when":{"$op":"eq","left":{"$op":"arg","name":"mode"},"right":"app"},"then":"Detalles de la app","else":"Detalles del sitio web"}},
   "destinationDetail.focusedDate": "Fecha seleccionada",
   "destinationDetail.fragmentCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," ",{"$op":"plural","arg":"count","cases":{"one":"fragmento","other":"fragmentos","many":"fragmentos"}},""]}},
+  "destinationDetail.hourUnit": "h",
   "destinationDetail.loading": "Cargando detalles",
   "destinationDetail.minimumDuration": "Duración mínima de actividad",
+  "destinationDetail.minuteUnit": "min",
   "destinationDetail.nextDay": "Día siguiente",
   "destinationDetail.noActivity": "No hay actividad de este elemento en este día",
   "destinationDetail.noActivityAtMinimum": {"$type":"message","body":{"$op":"concat","parts":["No hay actividad de al menos ",{"$op":"arg","name":"minutes"}," ",{"$op":"plural","arg":"minutes","cases":{"one":"minuto","other":"minutos","many":"minutos"}},""]}},
@@ -21,6 +23,7 @@
   "destinationDetail.recordedDuration": "Registrado hoy",
   "destinationDetail.records": "Registros de actividad",
   "destinationDetail.retry": "Reintentar",
+  "destinationDetail.secondUnit": "s",
   "destinationDetail.timeline": "Cronología diaria",
   "destinationDetail.timelineAria": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"name"}," cronología diaria de ",{"$op":"arg","name":"dateKey"},""]}},
   "destinationDetail.timelineDecreaseHours": "Reducir ventana de la cronología",
@@ -30,5 +33,8 @@
   "destinationDetail.timelineWindowHours": "Duración de la ventana de la cronología",
   "destinationDetail.timelineZoom": "Escala de la cronología",
   "destinationDetail.titleDetails": "Detalles de títulos",
-  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Ocultar","else":"Mostrar"}," detalles de títulos de ",{"$op":"arg","name":"name"},""]}}
+  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Ocultar","else":"Mostrar"}," detalles de títulos de ",{"$op":"arg","name":"name"},""]}},
+  "destinationDetail.usageHint": "Número de usos y tiempo total del día",
+  "destinationDetail.usageUnavailable": "Número de usos del día no disponible",
+  "destinationDetail.usageUnit": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"one":"uso","other":"usos","many":"usos"}}}
 }

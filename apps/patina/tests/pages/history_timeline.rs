@@ -96,7 +96,7 @@ pub(super) fn check_records(hwnd: HWND) -> Result<(), Error> {
             .CurrentBoundingRectangle()?
     };
     assert_eq!(before.right - before.left, after.right - after.left);
-    assert!(after.bottom - after.top < before.bottom - before.top);
+    assert_eq!(after.bottom - after.top, before.bottom - before.top);
     record_mode(hwnd, "Apps")?;
     wait("app records restored", || named(hwnd, "Studio ･ 45m"))?;
     click(hwnd, "Previous day")?;
@@ -462,6 +462,9 @@ pub(super) fn check_app_detail(hwnd: HWND) -> Result<(), Error> {
     key(hwnd, 36)?;
     wait("detail pans to day start", || named(hwnd, "00:00 – 01:00"))?;
     wait("records restored", || named(hwnd, "Studio ･ 45m"))?;
+    let labels = names(hwnd);
+    assert!(labels.iter().any(|label| label.starts_with("Titles ")));
+    assert!(!labels.iter().any(|label| label.starts_with("Act ")));
     hover_track(hwnd, &track, 0.25)?;
     wait("detail segment hover", || {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {

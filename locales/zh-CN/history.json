@@ -1,7 +1,6 @@
 {
   "history.activeDuration": "活跃时长",
   "history.activeSpan": "起止",
-  "history.activitySegmentCount": {"$type":"message","body":{"$op":"concat","parts":["活动 ",{"$op":"arg","name":"count"},""]}},
   "history.appDistribution": "应用分布",
   "history.dailyHourlyActivity": "当日活动",
   "history.dayDistribution": "当日分布",

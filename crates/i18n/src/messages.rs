@@ -207,7 +207,9 @@ pub fn date_today(locale: Locale) -> String { super::format_text(locale, "date.t
 pub fn date_yesterday(locale: Locale) -> String { super::format_text(locale, "date.yesterday", &[]) }
 pub fn destination_detail_current(locale: Locale) -> String { super::format_text(locale, "destinationDetail.current", &[]) }
 pub fn destination_detail_day_error(locale: Locale) -> String { super::format_text(locale, "destinationDetail.dayError", &[]) }
+pub fn destination_detail_hour_unit(locale: Locale) -> String { super::format_text(locale, "destinationDetail.hourUnit", &[]) }
 pub fn destination_detail_minimum_duration(locale: Locale) -> String { super::format_text(locale, "destinationDetail.minimumDuration", &[]) }
+pub fn destination_detail_minute_unit(locale: Locale) -> String { super::format_text(locale, "destinationDetail.minuteUnit", &[]) }
 pub fn destination_detail_next_day(locale: Locale) -> String { super::format_text(locale, "destinationDetail.nextDay", &[]) }
 pub fn destination_detail_no_activity(locale: Locale) -> String { super::format_text(locale, "destinationDetail.noActivity", &[]) }
 pub fn destination_detail_no_activity_at_minimum(locale: Locale, minutes: i64) -> String { super::format_text(locale, "destinationDetail.noActivityAtMinimum", &[("minutes", minutes.to_string())]) }
@@ -217,6 +219,10 @@ pub fn destination_detail_object_type_web(locale: Locale) -> String { super::for
 pub fn destination_detail_open(locale: Locale, name: &str) -> String { super::format_text(locale, "destinationDetail.open", &[("name", name.to_owned())]) }
 pub fn destination_detail_previous_day(locale: Locale) -> String { super::format_text(locale, "destinationDetail.previousDay", &[]) }
 pub fn destination_detail_records(locale: Locale) -> String { super::format_text(locale, "destinationDetail.records", &[]) }
+pub fn destination_detail_second_unit(locale: Locale) -> String { super::format_text(locale, "destinationDetail.secondUnit", &[]) }
+pub fn destination_detail_usage_hint(locale: Locale) -> String { super::format_text(locale, "destinationDetail.usageHint", &[]) }
+pub fn destination_detail_usage_unavailable(locale: Locale) -> String { super::format_text(locale, "destinationDetail.usageUnavailable", &[]) }
+pub fn destination_detail_usage_unit(locale: Locale, count: i64) -> String { super::format_text(locale, "destinationDetail.usageUnit", &[("count", count.to_string())]) }
 pub fn dialog_confirm(locale: Locale) -> String { super::format_text(locale, "dialog.confirm", &[]) }
 pub fn dialog_confirm_danger(locale: Locale) -> String { super::format_text(locale, "dialog.confirmDanger", &[]) }
 pub fn export_collapse_field_group(locale: Locale) -> String { super::format_text(locale, "export.collapseFieldGroup", &[]) }
@@ -323,7 +329,6 @@ pub fn export_time_range_mode_year(locale: Locale) -> String { super::format_tex
 pub fn export_title(locale: Locale) -> String { super::format_text(locale, "export.title", &[]) }
 pub fn history_active_duration(locale: Locale) -> String { super::format_text(locale, "history.activeDuration", &[]) }
 pub fn history_active_span(locale: Locale) -> String { super::format_text(locale, "history.activeSpan", &[]) }
-pub fn history_activity_segment_count(locale: Locale, count: f64) -> String { super::format_text(locale, "history.activitySegmentCount", &[("count", count.to_string())]) }
 pub fn history_app_distribution(locale: Locale) -> String { super::format_text(locale, "history.appDistribution", &[]) }
 pub fn history_daily_hourly_activity(locale: Locale) -> String { super::format_text(locale, "history.dailyHourlyActivity", &[]) }
 pub fn history_day_distribution(locale: Locale) -> String { super::format_text(locale, "history.dayDistribution", &[]) }

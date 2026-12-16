@@ -7,8 +7,10 @@
   "destinationDetail.details": {"$type":"message","body":{"$op":"if","when":{"$op":"eq","left":{"$op":"arg","name":"mode"},"right":"app"},"then":"应用详情","else":"网页详情"}},
   "destinationDetail.focusedDate": "聚焦日期",
   "destinationDetail.fragmentCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," 个片段"]}},
+  "destinationDetail.hourUnit": "小时",
   "destinationDetail.loading": "正在读取详情",
   "destinationDetail.minimumDuration": "最短活动时长",
+  "destinationDetail.minuteUnit": "分钟",
   "destinationDetail.nextDay": "下一日",
   "destinationDetail.noActivity": "当天没有该对象的活动记录",
   "destinationDetail.noActivityAtMinimum": {"$type":"message","body":{"$op":"concat","parts":["没有达到 ",{"$op":"arg","name":"minutes"}," 分钟的活动记录"]}},
@@ -21,6 +23,7 @@
   "destinationDetail.recordedDuration": "当天时长",
   "destinationDetail.records": "活动记录",
   "destinationDetail.retry": "重试",
+  "destinationDetail.secondUnit": "秒",
   "destinationDetail.timeline": "日内时间轴",
   "destinationDetail.timelineAria": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"name"}," 在 ",{"$op":"arg","name":"dateKey"}," 的日内时间轴"]}},
   "destinationDetail.timelineDecreaseHours": "缩短时间轴窗口",
@@ -30,5 +33,8 @@
   "destinationDetail.timelineWindowHours": "时间轴窗口时长",
   "destinationDetail.timelineZoom": "时间轴缩放",
   "destinationDetail.titleDetails": "标题详情",
-  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"关闭","else":"查看"}," ",{"$op":"arg","name":"name"}," 的标题详情"]}}
+  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"关闭","else":"查看"}," ",{"$op":"arg","name":"name"}," 的标题详情"]}},
+  "destinationDetail.usageHint": "当天使用次数和累计使用时长",
+  "destinationDetail.usageUnavailable": "当天使用次数不可用",
+  "destinationDetail.usageUnit": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"other":"次"}}}
 }

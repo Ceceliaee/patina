@@ -7,8 +7,10 @@
   "destinationDetail.details": {"$type":"message","body":{"$op":"if","when":{"$op":"eq","left":{"$op":"arg","name":"mode"},"right":"app"},"then":"App details","else":"Website details"}},
   "destinationDetail.focusedDate": "Focused date",
   "destinationDetail.fragmentCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," ",{"$op":"plural","arg":"count","cases":{"one":"fragment","other":"fragments"}},""]}},
+  "destinationDetail.hourUnit": "h",
   "destinationDetail.loading": "Loading details",
   "destinationDetail.minimumDuration": "Minimum activity duration",
+  "destinationDetail.minuteUnit": "min",
   "destinationDetail.nextDay": "Next day",
   "destinationDetail.noActivity": "No activity for this item on this day",
   "destinationDetail.noActivityAtMinimum": {"$type":"message","body":{"$op":"concat","parts":["No activity lasting at least ",{"$op":"arg","name":"minutes"}," ",{"$op":"plural","arg":"minutes","cases":{"one":"minute","other":"minutes"}},""]}},
@@ -21,6 +23,7 @@
   "destinationDetail.recordedDuration": "Recorded today",
   "destinationDetail.records": "Activity records",
   "destinationDetail.retry": "Retry",
+  "destinationDetail.secondUnit": "s",
   "destinationDetail.timeline": "Daily timeline",
   "destinationDetail.timelineAria": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"name"}," daily timeline for ",{"$op":"arg","name":"dateKey"},""]}},
   "destinationDetail.timelineDecreaseHours": "Shorten timeline window",
@@ -30,5 +33,8 @@
   "destinationDetail.timelineWindowHours": "Timeline window duration",
   "destinationDetail.timelineZoom": "Timeline zoom",
   "destinationDetail.titleDetails": "Title details",
-  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Hide","else":"Show"}," title details for ",{"$op":"arg","name":"name"},""]}}
+  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Hide","else":"Show"}," title details for ",{"$op":"arg","name":"name"},""]}},
+  "destinationDetail.usageHint": "Daily use count and total time spent",
+  "destinationDetail.usageUnavailable": "Daily use count unavailable",
+  "destinationDetail.usageUnit": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"one":"use","other":"uses"}}}
 }

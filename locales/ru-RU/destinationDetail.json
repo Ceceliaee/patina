@@ -7,8 +7,10 @@
   "destinationDetail.details": {"$type":"message","body":{"$op":"if","when":{"$op":"eq","left":{"$op":"arg","name":"mode"},"right":"app"},"then":"Сведения о приложении","else":"Сведения о сайте"}},
   "destinationDetail.focusedDate": "Выбранная дата",
   "destinationDetail.fragmentCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," ",{"$op":"plural","arg":"count","cases":{"one":"фрагмент","other":"фрагмента","many":"фрагментов","few":"фрагмента"}},""]}},
+  "destinationDetail.hourUnit": "ч",
   "destinationDetail.loading": "Загрузка сведений",
   "destinationDetail.minimumDuration": "Минимальная длительность активности",
+  "destinationDetail.minuteUnit": "мин",
   "destinationDetail.nextDay": "Следующий день",
   "destinationDetail.noActivity": "За этот день нет активности выбранного объекта",
   "destinationDetail.noActivityAtMinimum": {"$type":"message","body":{"$op":"concat","parts":["Нет активности длительностью от ",{"$op":"arg","name":"minutes"}," мин."]}},
@@ -21,6 +23,7 @@
   "destinationDetail.recordedDuration": "Время за день",
   "destinationDetail.records": "Записи активности",
   "destinationDetail.retry": "Повторить",
+  "destinationDetail.secondUnit": "с",
   "destinationDetail.timeline": "Шкала дня",
   "destinationDetail.timelineAria": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"name"}," — шкала дня: ",{"$op":"arg","name":"dateKey"},""]}},
   "destinationDetail.timelineDecreaseHours": "Сократить интервал шкалы времени",
@@ -30,5 +33,8 @@
   "destinationDetail.timelineWindowHours": "Длительность интервала шкалы",
   "destinationDetail.timelineZoom": "Масштаб шкалы времени",
   "destinationDetail.titleDetails": "Сведения о заголовках",
-  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Скрыть","else":"Показать"}," сведения о заголовках: ",{"$op":"arg","name":"name"},""]}}
+  "destinationDetail.toggleTitleDetails": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"if","when":{"$op":"arg","name":"expanded"},"then":"Скрыть","else":"Показать"}," сведения о заголовках: ",{"$op":"arg","name":"name"},""]}},
+  "destinationDetail.usageHint": "Число использований и общее время за день",
+  "destinationDetail.usageUnavailable": "Число использований за день недоступно",
+  "destinationDetail.usageUnit": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"one":"раз","other":"раза","many":"раз","few":"раза"}}}
 }

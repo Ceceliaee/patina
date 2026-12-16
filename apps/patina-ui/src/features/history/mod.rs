@@ -22,6 +22,7 @@ mod records;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
 mod timeline;
+mod usage;
 
 const HOUR: i64 = 3_600_000;
 use crate::features::page_controls::{label, stamp};

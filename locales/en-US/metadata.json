@@ -391,7 +391,6 @@
     "history.noData": "1a73dee2567f8521",
     "history.timeline": "342f67a59bc980a5",
     "history.emptyDay": "f2249eccb854e78d",
-    "history.activitySegmentCount": "a1ce26c660a5356c",
     "history.titleRowCount": "aed5ef950572e74f",
     "history.titleDetails": "6e7d5d3c3157c46a",
     "history.untilNow": "97a17fd37cd1c104",
@@ -1076,6 +1075,12 @@
     "mapping.webSort": "3844f64dad536a05",
     "mapping.sortDomain": "4d68826be45faa0d",
     "update.automatic": "a6ed1127a774b05e",
-    "update.status": "29caaf8b82be6f3a"
+    "update.status": "29caaf8b82be6f3a",
+    "destinationDetail.hourUnit": "782976ae22cc6d9c",
+    "destinationDetail.minuteUnit": "5979abb60423a32b",
+    "destinationDetail.secondUnit": "2721e3380759d54f",
+    "destinationDetail.usageHint": "04cf91b4e9710fea",
+    "destinationDetail.usageUnavailable": "761cd8ba90ce6960",
+    "destinationDetail.usageUnit": "d3b0824e269bbcd7"
   }
 }

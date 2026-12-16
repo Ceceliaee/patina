@@ -36,7 +36,6 @@ pub(super) struct RecordGroup {
     start: i64,
     end: i64,
     duration: i64,
-    count: usize,
     current: bool,
     titles: Vec<TitleRun>,
 }
@@ -65,7 +64,6 @@ pub(super) fn groups_in_range(
                     start,
                     end,
                     duration: 0,
-                    count: 0,
                     current: false,
                     titles: Vec::new(),
                 },
@@ -74,7 +72,6 @@ pub(super) fn groups_in_range(
         });
         group.end = group.end.max(end);
         group.duration += end - start;
-        group.count += 1;
         titles.record_activity(start, end);
         group.current |= record.current && record.end <= range.1;
         for (a, b, title, url) in &record.titles {
@@ -408,7 +405,11 @@ impl History {
             let locale = self.client.locale.get();
             let (left, right) = self.viewport(day);
             let message = if day.records.is_empty() {
-                text(locale, "destinationDetail.noActivity")
+                if self.app_usage().is_some_and(|usage| usage.count.is_none()) {
+                    text(locale, "destinationDetail.usageUnavailable")
+                } else {
+                    text(locale, "destinationDetail.noActivity")
+                }
             } else if !day.records.iter().any(|r| r.end > left && r.start < right) {
                 text(locale, "destinationDetail.noActivityInWindow")
             } else {
@@ -536,23 +537,15 @@ impl History {
                     .line_height(px(20.))
                     .font_weight(FontWeight::MEDIUM),
             );
-        if !anonymous {
-            let mut counts = format_text(
+        if !anonymous && self.data_has_titles && !group.titles.is_empty() {
+            let title_count = format_text(
                 locale,
-                "history.activitySegmentCount",
-                &[("count", group.count.to_string())],
+                "history.titleRowCount",
+                &[("count", group.titles.len().to_string())],
             );
-            if self.data_has_titles && !group.titles.is_empty() {
-                let titles = format_text(
-                    locale,
-                    "history.titleRowCount",
-                    &[("count", group.titles.len().to_string())],
-                );
-                counts.push_str(" ･ ");
-                counts.push_str(&titles);
-            }
             identity = identity.child(
-                label(counts)
+                label(title_count)
+                    .test_support()
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(colors.secondary)
@@ -748,7 +741,7 @@ mod tests {
             ),
             (0, 240_000, 180_000)
         );
-        assert_eq!((visible[0].count, visible[0].titles.len()), (2, 1));
+        assert_eq!(visible[0].titles.len(), 1);
         assert_eq!(visible[1].id, 2);
         assert_eq!(groups(&day, 0).len(), 3);
         assert!(groups(&day, 181_000).is_empty());

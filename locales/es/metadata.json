@@ -396,7 +396,6 @@
     "export.toggleField": "01dd857307f204fa",
     "history.activeDuration": "ef165dedadb23335",
     "history.activeSpan": "f0add4fa8986ab2c",
-    "history.activitySegmentCount": "a1ce26c660a5356c",
     "history.appDistribution": "25a7ddb8f4d41e2f",
     "history.dailyHourlyActivity": "cf7b8070b7e05e93",
     "history.dayDistribution": "7e272502cdb5bb35",
@@ -1076,6 +1075,12 @@
     "mapping.webSort": "3844f64dad536a05",
     "mapping.sortDomain": "4d68826be45faa0d",
     "update.automatic": "a6ed1127a774b05e",
-    "update.status": "29caaf8b82be6f3a"
+    "update.status": "29caaf8b82be6f3a",
+    "destinationDetail.hourUnit": "782976ae22cc6d9c",
+    "destinationDetail.minuteUnit": "5979abb60423a32b",
+    "destinationDetail.secondUnit": "2721e3380759d54f",
+    "destinationDetail.usageHint": "04cf91b4e9710fea",
+    "destinationDetail.usageUnavailable": "761cd8ba90ce6960",
+    "destinationDetail.usageUnit": "d3b0824e269bbcd7"
   }
 }

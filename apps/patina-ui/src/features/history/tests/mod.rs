@@ -260,6 +260,8 @@ fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
         cx.update_window(window, |_, win, cx| {
             assert_eq!(history.read(cx).data.as_ref().unwrap().start, date);
             assert_eq!(history.read(cx).web_data.is_some(), enabled == Some(true));
+            win.render_frame(cx);
+            assert!(win.try_find("detail-app-usage").is_none());
             win.remove_window();
         })
         .unwrap();
@@ -311,6 +313,12 @@ fn late_history_response_cannot_replace_the_selected_day(cx: &mut TestAppContext
         assert_eq!(view.read(cx).date, second);
         assert_eq!(view.read(cx).data.as_ref().unwrap().start, second);
     });
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("detail-app-usage").label(), Some("— uses ･ 1 min"));
+        win.find("Daily use count unavailable");
+    })
+    .unwrap();
 
     cx.update(|cx| view.update(cx, |history, cx| history.change_day(first, cx)));
     let closing = wait_for_day(cx, &client, &requests, first);

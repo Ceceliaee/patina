@@ -1,7 +1,6 @@
 {
   "history.activeDuration": "Active time",
   "history.activeSpan": "Start–end",
-  "history.activitySegmentCount": {"$type":"message","body":{"$op":"concat","parts":["Act ",{"$op":"arg","name":"count"},""]}},
   "history.appDistribution": "App Distribution",
   "history.dailyHourlyActivity": "Daily Activity",
   "history.dayDistribution": "Day Distribution",
