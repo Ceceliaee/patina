@@ -27,20 +27,7 @@ Choose the path for your task:
 
 ## 1. Start Here
 
-Read the owner for the change you are making.
-
-- [`docs/product.md`](docs/product.md)
-- [`docs/documentation.md`](docs/documentation.md)
-- [`docs/quality.md`](docs/quality.md)
-- [`docs/architecture.md`](docs/architecture.md)
-- [`docs/localization.md`](docs/localization.md)
-- [`docs/web-sync-protocol.md`](docs/web-sync-protocol.md)
-- [`docs/ui.md`](docs/ui.md) for UI work
-- [`docs/release.md`](docs/release.md) for release work
-
-The active top-level files under `docs/` are the current sources of truth.
-Files under `docs/archive/` are historical context and should not be used as the
-default implementation basis.
+Find the [current references for your change](docs/documentation.md#知识的归属). The archive records past decisions.
 
 ## 2. Project Priorities
 
@@ -89,94 +76,9 @@ For larger work, discuss the direction first when the change:
 
 ### 3.3 Pull Request Intake Gate
 
-A pull request is ready for maintainer review only after it passes the project
-intake gate.
+Before marking a draft ready, link one accepted issue or explicit maintainer decision, complete the [template](.github/pull_request_template.md), and include only the changes and focused tests needed for that problem. Discuss large features first. A reviewer must be able to verify scope, placement and [risk coverage](docs/quality.md#外部-pr-的风险与证据) without rewriting the contribution. Keep existing tests reachable. Changes to gates, workflows or budgets need a separate maintenance request.
 
-For Patina, pull request scope means:
-
-```text
-one accepted problem
-+ the smallest set of necessary code changes
-+ validation that covers the new risk
-```
-
-"Related to the feature" is not enough. Every changed file and behavior must be
-necessary for the accepted problem, must sit under the correct owner, and must
-fit the owning area's architecture, UI system, and validation expectations.
-
-Before requesting review, confirm:
-
-- the change is linked to an accepted issue or explicit
-  maintainer-approved scope;
-- the pull request solves one coherent problem only;
-- every changed file is necessary for that problem;
-- new behavior is placed under the real owner, not the easiest temporary
-  directory;
-- UI changes follow Quiet Pro and include externally hosted screenshots;
-- the change does not add standalone CSS, hardcoded visual styles, or a new
-  visual direction outside the design system;
-- user-facing labels, placeholders, titles, and accessibility text are added to
-  the relevant copy owner instead of inline UI text literals;
-- tracking, SQLite, backup, restore, cleanup, export, migration, settings
-  persistence, screen capture, and local or network interface changes include
-  focused tests;
-- quality gate scripts, CI workflows, bundle budgets, and hotspot budgets are
-  not changed inside a feature pull request unless the maintainer explicitly
-  asked for that maintenance work;
-- existing tests and checks remain reachable from the normal `cargo xtask check`
-  validation chain; new focused tests may extend that chain but must not replace
-  or remove existing validation;
-- the diff is small enough to review, or has been split by behavior, owner, or
-  independently verifiable stage.
-
-Large features should be discussed before implementation. A pull request whose
-main implementation, UI, owner placement, or tests must be rewritten by the
-maintainer is not a mergeable contribution. It may be marked `Needs Author
-Changes` or `Not Accepted` instead of receiving a full line-by-line review.
-
-The maintainer may stop the first review at the intake gate. This is meant to
-save time for both sides: fix the scope, split, owner placement, UI, or tests
-first, then request review again.
-
-For external pull requests, accepted scope is authorization, not self-reporting.
-It must be traceable to an accepted issue or explicit
-maintainer-approved scope. PR body text, comments, linked issues, and author
-claims provide context but cannot bypass the intake gate.
-
-Automated intake has no label-based bypass. Oversized pull requests must be
-split by behavior, owner, or independently verifiable stage. Risk-bearing
-changes must include focused tests that match the changed risk area, or be
-handled by an explicit maintainer-owned follow-up outside the external pull
-request. Wrong owner placement, retired directories, unowned shared styles,
-hardcoded Quiet Pro escapes, and incomplete contributor checklist items remain
-hard failures.
-
-External PRs may contain at most 1,000 changed lines and 25 changed files of
-manually maintained content. The documentation/new-file exception in the
-commit rules does not waive these PR limits. Encoding damage and changes that
-weaken required gates also block intake.
-
-The intake gate runs in its own `PR Intake` workflow because it needs pull
-request-only context: the three-dot base/head PR diff and PR body. The workflow
-checks out the trusted base revision and inspects the pull request head without
-executing contributor-modified gate code or package scripts. Normal `Verify`
-checks run for pull requests only after `PR Intake` succeeds. Focused tests
-are matched by risk area. For example, export implementation changes need
-`tests/export*` or Rust export tests; settings persistence changes need
-settings or persistence tests. A Rust test counts only when it is reachable
-from the repository's normal `cargo xtask check` validation chain. An unrelated or
-unregistered test file does not satisfy the risk gate. A separate Rust test file
-must be Cargo-discoverable or referenced by the crate's module tree; inline Rust
-tests must add an actual test function. Deleting old assertions or
-editing a broad smoke test without adding positive coverage for the changed risk
-area does not satisfy the gate.
-
-GitHub may still ask a maintainer to approve Actions for first-time external
-contributors. That approval only allows workflows to start; it is not scope
-approval and does not bypass intake.
-
-Draft pull requests do not run the intake job. Complete the template and obtain
-scope approval before marking the pull request ready for review.
+[PR Intake](.github/workflows/pr-intake.yml) uses the trusted base to check the [diff](xtask/src/ci/intake.rs) and [submission](xtask/src/ci/intake/body.rs). Split external PRs above 1,000 manually maintained changed lines or 25 manually maintained files. Commit exceptions do not apply. Labels, author claims and approval to run Actions cannot grant scope. Fix failed intake before full review or [Verify](.github/workflows/verify.yml).
 
 ### 3.4 Install Dependencies
 
@@ -188,7 +90,7 @@ Check [local restrictions](docs/quality.md#验证范围) before choosing command
 cargo xtask dev
 ```
 
-The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`.\patina tracking status`](docs/cli.md#连接开发版) from the repository root in another PowerShell window. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
+The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`cargo xtask cli tracking status`](docs/cli.md#连接开发版) from this checkout in another terminal. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
 
 ## 4. Branch And Commit Workflow
 
@@ -237,162 +139,33 @@ open a follow-up issue instead of expanding the current diff.
 
 ### 4.3 Write Clear Commits
 
-Prefer small, understandable commits with concise messages:
+Inspect `git diff --cached --stat` and `git diff --cached --numstat` before committing. Where [local checks](docs/quality.md#验证范围) permit, `cargo xtask ci staged` checks the index. Review splits above 1,000 manually maintained additions plus deletions or 25 files. Documentation and wholly new files are exempt only from the commit line count. Isolate generated output, bulk assets, lockfiles and mechanical migrations when practical.
 
-```text
-feat: add local websocket settings
-fix: revoke websocket clients when token changes
-docs: add pull request contribution guide
-```
-
-Common prefixes:
-
-- `feat:` for a user-facing capability;
-- `fix:` for a bug fix;
-- `docs:` for documentation-only changes;
-- `refactor:` for behavior-preserving structure improvements;
-- `test:` for test-only changes;
-- `chore:` for maintenance work;
-- `release:` for release preparation.
-
-Before creating a commit, inspect the staged scope:
-
-```bash
-git diff --cached --stat
-git diff --cached --numstat
-```
-
-Commit reviewability rules:
-
-- More than 1,000 changed lines of manually maintained content, counting
-  additions and deletions, triggers mandatory split review.
-- Touching more than 25 files also triggers mandatory split review.
-- Split by behavior, owner, or independently reviewable stage by default.
-- An oversized commit requires explicit approval after explaining why it
-  cannot reasonably be split. Commit approval does not waive the external PR
-  intake size gate; discuss an indivisible PR scope before implementation.
-- Documentation and wholly new files are exempt from the per-commit
-  1,000-line limit, not the 25-file limit or external PR intake. Do not split
-  a single document, new file, or tightly coupled new files merely for line count.
-- Lockfiles, generated files, snapshots, bulk assets, and mechanical migration
-  output may be excluded from the manually maintained line count.
-- Isolate excluded generated or mechanical changes in a separate commit when
-  practical.
-- Do not satisfy the limit by arbitrarily splitting files.
-- Keep each commit buildable or independently verifiable where practical.
-- One task may produce multiple commits and should not be compressed
-  into one oversized commit.
-- Keep subjects focused and changes related unless the user requests one commit.
-
-Do not use issue-closing keywords such as `Closes`, `Fixes`, or `Resolves`
-unless the maintainer explicitly asks to close the issue. Put
-[verified references](#73-reference-issues-without-closing-them) in a separate
-commit-body paragraph, never in the subject. Use a concise
-conventional subject, and do not rewrite pushed history to normalize older
-subjects. For example:
-
-```text
-Refs #4
-```
+Split by behavior or independently verifiable stage. If an oversized commit is indivisible, explain why and obtain explicit approval. Use a concise conventional subject such as `fix: restore keyboard focus after closing settings`. Put [verified references](#73-reference-issues-without-closing-them) in their own body paragraph. Leave published history intact.
 
 ## 5. Implementation Boundaries
 
-### 5.1 Use Owner-First Placement
+Use the [placement map](docs/architecture.md#代码落点) and [Quiet Pro](docs/ui.md) to choose the component responsible for the behavior. Follow [localization](docs/localization.md#修改或新增文案) for visible text. Agree on changes to visual direction before implementation.
 
-Choose the owner before choosing a file. Use the [placement map](docs/architecture.md#代码落点).
+<a id="55-external-interface-rules"></a>
 
-### 5.2 Desktop Window Rules
+### 5.1 External Interface Rules
 
-Keep page behavior in the window and shared controls in QuietPro. Windows request data through the host. See the [placement map](docs/architecture.md#代码落点) for activity queries, writes and SQLite storage.
-
-### 5.3 Rust Rules
-
-Follow the [Rust structure](docs/architecture.md#代码落点). Keep assembly and command handlers thin; put domain decisions, runtime behavior, platform details, and data access in their actual owners.
-
-### 5.4 UI Rules
-
-Follow [Quiet Pro](docs/ui.md) for tokens, reusable components, interaction states, keyboard and focus behavior. Place user-visible copy under [localization](docs/localization.md#修改或新增文案). Design-system escapes and incomplete interaction evidence block intake; a new visual direction needs agreement before implementation.
-
-### 5.5 External Interface Rules
-
-Changes that expose a local or network interface need an explicit security
-review. Describe:
-
-- whether the interface is disabled by default;
-- which address it binds to;
-- who can connect;
-- how authentication works;
-- how credentials are generated, stored, rotated, and revoked;
-- how active and in-progress connections are stopped;
-- how startup failures and port conflicts become visible to the user;
-- whether the interface changes the local-first product boundary.
-
-An interface bound to `127.0.0.1` is available only on the same computer. LAN
-or remote access is a separate product and security decision.
+A new local or network interface needs a security review. Explain defaults, bind address, permitted clients, authentication and the credential lifecycle. Show how shutdown handles active and pending connections and how users learn about startup or port conflicts. LAN and remote access each need an explicit product and security decision.
 
 ## 6. Validation Requirements
 
-For documentation-only work, go directly to [documentation checks](#64-documentation-only-changes). For UI text, follow [localization checks](docs/quality.md#本地化验证).
+Choose [targeted checks and local restrictions](docs/quality.md#验证范围) for the affected behavior, including its consumers and failure cases. Run Cargo at the workspace root. Use the [release requirements](docs/release.md#发布前的最低验证门槛) for a release candidate.
 
-Run focused checks while implementing, then run the required validation before
-requesting review. Validation requirements are owned by
-[`docs/quality.md`](docs/quality.md#验证范围);
-[xtask](xtask/src/check.rs) defines repository checks and execution order. The
-[root workspace](Cargo.toml) and its crate manifests and module trees
-define the desktop test targets.
+<a id="64-documentation-only-changes"></a>
 
-For validation stages, evidence reuse and local/CI responsibilities, follow the
-[layered entry guide](docs/quality.md#测试分层).
+### 6.1 Documentation-Only Changes
 
-### 6.1 Default Code Validation
+Check links, wording and operational claims against the [current references](docs/documentation.md#验证文档). Mark only completed checks in the PR. [Intake](xtask/src/ci/intake/body.rs) accepts `cargo xtask check` or the relevant focused checks. For a documentation-only PR, focused evidence includes `cargo xtask docs check` and, for governance files, the documentation tests or a covering suite.
 
-For local changes, run the related tests and static checks selected under
-[validation scope](docs/quality.md#验证范围).
-For repository tooling:
+<a id="65-risk-based-additional-checks"></a>
 
-```bash
-cargo xtask check tools
-```
-
-### 6.2 Rust And Architecture Validation
-
-Run Cargo from the repository root to use its pinned toolchain. Choose the crate,
-test target and named case through the
-[desktop test guide](docs/quality.md#桌面测试文件与定向入口).
-Recorder data contracts do not require launching a window.
-
-For changes affecting multiple modules, use the [cross-module checks and local restrictions](docs/quality.md#验证范围). Add native and performance cases for the affected behavior. A local Rust change alone does not require a full workspace run.
-
-### 6.3 Release Validation
-
-For local release preparation, check the version files and changelog and run or
-reuse targeted checks for the changes since the last release. For release,
-changelog or updater changes, use `cargo xtask release validate-changelog` on
-machines that can run the repository tools. Follow the documented
-[local quarantine rules](docs/quality.md#验证范围) before choosing commands.
-The release candidate must pass the full [release checks](docs/release.md#发布前的最低验证门槛)
-in CI on the exact commit pushed to `main`.
-
-### 6.4 Documentation-Only Changes
-
-Choose local checks by [what changed and what the machine can run](docs/quality.md#验证范围). See [documentation checks](docs/documentation.md#验证文档) for links and archive moves. Policy changes and operational claims need evidence for the decisions or behavior they affect.
-
-For changes to extension code or package inputs, [set up the extension](extensions/web-sync/docs/development.md) and run `pnpm --dir extensions/web-sync run check` from the repository root, or `pnpm run check` from `extensions/web-sync/`. Mark the command under Validation. If you also change desktop code or documentation, include the corresponding checks below.
-
-For a documentation-only PR, check only the commands you ran under [Validation](.github/pull_request_template.md#validation). The [intake check](xtask/src/ci/intake/body.rs) accepts a completed `cargo xtask check` on its own as command evidence. With focused checks, the paths determine what to report.
-
-- A typo in a working plan alone needs `cargo xtask docs check`.
-- Even a typo in a path listed in `GOVERNANCE`, such as `docs/quality.md`, needs both `cargo xtask docs check` and the docs tests or a covering suite. Checking only `cargo xtask check tools` leaves the first entry missing.
-
-Check:
-
-- links;
-- command names;
-- terminology;
-- UTF-8 readability;
-- consistency with active top-level project documents.
-
-### 6.5 Risk-Based Additional Checks
+### 6.2 Risk-Based Additional Checks
 
 Add tests that match the behavior you changed.
 
@@ -429,33 +202,7 @@ UI evidence and validation fields, then the Contributor Checklist. Use a reasone
 
 ### 7.3 Reference Issues Without Closing Them
 
-For each commit, PR, or changelog entry, look for corresponding issues and PRs.
-Read the original report or proposal and any scope decisions in the discussion.
-Compare the affected users or data, trigger, defaults, and expected outcome
-with the actual change. Check any acceptance criteria against the diff and tests.
-
-Include a reference for each confirmed match. If a request has several parts,
-identify the specific part delivered and attach the reference only to that result.
-Omit the reference if only the topic matches, a key requirement differs, or you
-cannot verify the connection. Recheck references copied from earlier work.
-
-Use:
-
-```text
-Refs #4
-```
-
-Do not use:
-
-```text
-Closes #4
-Fixes #4
-Resolves #4
-```
-
-Issue state changes are explicit maintainer actions. A pull request should not
-close, reopen, label, or otherwise mutate an issue unless the maintainer asks
-for that action.
+Compare the original report and acceptance criteria with the behavior and tests. Cite only the part delivered, for example `Refs #4`. Recheck inherited references. Closing keywords, reopening, labeling or other issue changes require an explicit maintainer request.
 
 ### 7.4 Include External Screenshots For UI Changes
 
@@ -639,14 +386,6 @@ Before merging a pull request:
 Do not create extra branches or pull requests for maintainer-owned follow-up
 work unless there is a clear collaboration reason.
 
-## 11. Quick Contributor Checklist
-
-Complete the [PR template's Contributor Checklist](.github/pull_request_template.md#contributor-checklist). The [intake requirements](#33-pull-request-intake-gate), [commit rules](#43-write-clear-commits), and [validation](#6-validation-requirements) explain its obligations. Confirm that related work was checked and unrelated cleanup removed before requesting review.
-
-## 12. Quick Maintainer Review Checklist
-
-Apply [intake](#33-pull-request-intake-gate) before full review, then follow [blocking findings and follow-ups](#9-review-process) and the [merge conditions](#10-merge-rules). Required correctness, safety, privacy, security, and boundary work cannot be deferred as optional polish.
-
 ---
 
 <a id="zh-cn"></a>
@@ -672,19 +411,7 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 
 ### 1. 开始之前
 
-按改动涉及的主题选择对应文档。
-
-- [`docs/product.md`](docs/product.md)
-- [`docs/documentation.md`](docs/documentation.md)
-- [`docs/quality.md`](docs/quality.md)
-- [`docs/architecture.md`](docs/architecture.md)
-- [`docs/localization.md`](docs/localization.md)
-- [`docs/web-sync-protocol.md`](docs/web-sync-protocol.md)
-- UI 改动请阅读 [`docs/ui.md`](docs/ui.md)
-- 发布改动请阅读 [`docs/release.md`](docs/release.md)
-
-`docs/` 顶层的有效文档是当前事实来源。`docs/archive/` 下的文件是历史背景，
-默认不应作为当前实现依据。
+从[专题索引](docs/documentation.md#知识的归属)查找当前约定。归档保留当时的决定。
 
 ### 2. 项目优先级
 
@@ -728,70 +455,9 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 
 #### 3.3 Pull Request 准入门禁
 
-Pull Request 只有先通过项目准入门禁，才算准备好进入维护者 review。
+草稿转为待审前，关联一项已接受的 issue 或维护者明确批准的范围，完成[模板](.github/pull_request_template.md)。只保留解决该问题所需的改动与专项测试。大型功能先讨论。审阅人应能直接核对范围、代码归属和[风险覆盖](docs/quality.md#外部-pr-的风险与证据)。保留现有测试入口。修改门禁、工作流或预算须有独立的维护请求。
 
-在 Patina 中，Pull Request 的范围定义为：
-
-```text
-一个已接受的问题
-+ 解决它所必需的最小代码改动集合
-+ 覆盖新增风险的验证
-```
-
-“和这个功能相关”不等于范围正确。每个改动文件和行为都必须是解决已接受问题所必需，
-并且符合所属 owner 的架构、UI 系统和验证要求。
-
-请求 review 前，请确认：
-
-- 改动关联了已接受的 issue，或维护者明确确认的 scope；
-- Pull Request 只解决一个完整、连贯的问题；
-- 每个改动文件都是解决该问题所必需；
-- 新行为放在真实 owner 下，而不是临时放在最方便的目录；
-- UI 改动符合 Quiet Pro，并提供托管在仓库外的截图；
-- 没有新增独立 CSS、硬编码视觉样式，或设计系统之外的新视觉方向；
-- 用户可见文案、placeholder、title 和 accessibility 文案放在对应 copy owner 中，
-  而不是写成界面内联文案；
-- 涉及 tracking、SQLite、备份、恢复、清理、导出、migration、settings persistence、
-  截屏采集、本机或网络接口的改动，包含对应风险的专项测试；
-- 功能 PR 不改质量门禁脚本、CI workflow、bundle budget 或 hotspot budget，除非维护者
-  明确要求做这类维护工作；
-- 既有测试和检查仍然能从正常的 `cargo xtask check` 链路到达；新增专项测试可以扩展该链路，
-  但不能替换或移除既有验证；
-- diff 足够小，便于 review；否则已经按行为、owner 或可独立验证阶段拆分。
-
-大型功能应在实现前先讨论。一个主要实现、UI、owner 放置或测试都需要维护者重写的
-Pull Request，不构成可合并贡献。它会被标记为 `Needs Author Changes` 或
-`Not Accepted`，而不是进入完整逐行 review。
-
-维护者可以在第一轮 review 时停在准入门禁。这样做是为了节省双方时间：请先修正
-scope、拆分、owner、UI 或测试，再重新请求 review。
-
-对于外部 PR，已接受范围是一项授权，而不是作者自述。它必须能追溯到已接受的 issue
-或维护者明确确认的 scope。PR 正文、评论、关联 issue 和作者声明只能提供
-上下文，不能绕过准入门禁。
-
-自动准入没有基于 label 的放行机制。超大 PR 必须按行为、owner 或可独立验证阶段拆分。
-涉及风险的改动必须包含匹配风险域的专项测试，或由维护者另开维护者拥有的后续工作处理。
-owner 错误、退休目录回流、未归属 shared styles、Quiet Pro 硬编码逃逸、未完成
-contributor checklist 等仍然是硬失败。
-
-外部 PR 的手工维护内容最多变更 1000 行、涉及最多 25 个文件。commit 规则中的
-文档/新文件例外不豁免 PR 限制。编码损坏和削弱必需门禁的改动也会阻断准入。
-
-准入门禁运行在独立的 `PR Intake` workflow 中，因为它需要 Pull Request 专属上下文：
-三点 base/head PR diff 和 PR 正文。workflow checkout 可信的 base revision，只读取 PR
-head，不执行贡献者修改过的门禁代码或 package scripts。普通 `Verify` workflow 只在
-`PR Intake` 成功后验证外部 PR。专项测试按风险域匹配。例如导出实现改动需要
-`tests/export*` 或 Rust export 测试；settings persistence 改动需要 settings 或
-persistence 测试。Rust 测试只有接入仓库正常的 `cargo xtask check` 验证链才算覆盖。
-独立 Rust 测试文件必须能被 Cargo 自动发现或被 crate module tree 引用；内联 Rust 测试
-必须实际新增测试函数。无关或未注册的测试文件不能满足风险门禁。只删除旧断言，或只修改宽泛 smoke 测试而没有
-为对应风险域增加正向覆盖，也不能算通过。
-
-GitHub 仍可能要求维护者先批准首次外部贡献者的 Actions。这个批准只允许 workflow 开始运行，
-不是 scope 批准，也不会绕过准入门禁。
-
-Draft PR 不运行准入 job。请先完成模板并获得范围批准，再将 PR 标记为 ready for review。
+[PR Intake](.github/workflows/pr-intake.yml) 使用受信任的基线检查[差异](xtask/src/ci/intake.rs)和[提交说明](xtask/src/ci/intake/body.rs)。外部 PR 中人工维护的改动超过 1,000 行或 25 个文件时须拆分，单次提交的豁免不适用。标签、作者自述、允许运行 Actions 都不能授予范围。准入失败先修正，通过后再进入完整审阅和 [Verify](.github/workflows/verify.yml)。
 
 #### 3.4 安装依赖
 
@@ -803,7 +469,7 @@ Draft PR 不运行准入 job。请先完成模板并获得范围批准，再将 
 cargo xtask dev
 ```
 
-启动器一起构建和热更新桌面程序与命令行客户端，在 LOCALAPPDATA 下使用开发专用资料目录。在开发版打开命令行接口并保存，另开 PowerShell，在仓库根目录运行 [`.\patina tracking status`](docs/cli.md#连接开发版)。安装包按[原生发布规范](docs/release.md#windows-安装与更新)准备。
+启动器一起构建和热更新桌面程序与命令行客户端，在 LOCALAPPDATA 下使用开发专用资料目录。在开发版打开命令行接口并保存，另开终端，在同一仓库运行 [`cargo xtask cli tracking status`](docs/cli.md#连接开发版)。安装包按[原生发布规范](docs/release.md#windows-安装与更新)准备。
 
 ### 4. 分支与提交工作流
 
@@ -851,138 +517,33 @@ git rebase upstream/main
 
 #### 4.3 编写清晰的 commit
 
-优先使用小而清楚的 commit，并使用简洁的提交信息：
+提交前检查 `git diff --cached --stat` 与 `git diff --cached --numstat`。[本机条件](docs/quality.md#验证范围)允许时，可用 `cargo xtask ci staged` 检查暂存区。人工维护内容增删合计超过 1,000 行或涉及超过 25 个文件时须评估拆分。文档和全新文件只豁免单次提交的行数。生成文件、批量素材、锁文件和机械迁移产物尽量单独提交。
 
-```text
-feat: add local websocket settings
-fix: revoke websocket clients when token changes
-docs: add pull request contribution guide
-```
-
-常见前缀：
-
-- `feat:`：面向用户的新能力；
-- `fix:`：bug 修复；
-- `docs:`：仅文档改动；
-- `refactor:`：不改变行为的结构整理；
-- `test:`：仅测试改动；
-- `chore:`：维护性工作；
-- `release:`：发布准备。
-
-创建 commit 前，先检查暂存区范围：
-
-```bash
-git diff --cached --stat
-git diff --cached --numstat
-```
-
-commit 可审查性规则：
-
-- 手工维护内容的变更超过 1000 行（新增行与删除行之和）时，必须进行拆分复核。
-- 涉及超过 25 个文件时，也必须进行拆分复核。
-- 默认按行为、owner 或可以独立审查的阶段拆成多个连贯 commit。
-- 超大 commit 需要说明无法合理拆分的原因并取得明确批准。单个 commit 的批准不豁免外部 PR 体量门禁；不可拆分的 PR 范围应在实现前讨论。
-- 文档和全新文件不受单个 commit 的 1000 行限制，但仍受 25 文件限制和外部 PR 准入规则约束。不要仅为满足行数拆分单个文档、新文件或紧密关联的一组新文件。
-- lockfile、生成文件、快照、批量资源和机械 migration 输出可以不计入手工维护行数。
-- 在可行时，应把排除计数的生成或机械变更单独提交。
-- 不要为了满足数字限制而按文件随意切块。
-- 每个 commit 在可行时应能够独立构建或验证。
-- 一项任务可以对应多个 commit，不应把整个工作项压缩成一个超大 commit。
-- 除非用户要求合为一个 commit，否则保持标题聚焦、改动相关。
-
-除非维护者明确要求关闭 issue，否则不要使用 `Closes`、`Fixes` 或 `Resolves`
-等自动关闭关键词。将[核实后的引用](#73-引用-issue但不要自动关闭)放在 commit 正文的独立段落中，不放进标题。
-标题使用简洁的规范格式；不要为了统一旧标题而重写已推送历史。例如：
-
-```text
-Refs #4
-```
+按行为或可独立验证的阶段拆分。确实无法拆开的超限提交需说明原因并获明确批准。标题使用简洁的约定式写法，例如 `fix: restore keyboard focus after closing settings`。[核实过的引用](#73-引用-issue但不要自动关闭)放在正文独立段落。保留已推送的历史。
 
 ### 5. 实现边界
 
-#### 5.1 owner 优先
+按[落点表](docs/architecture.md#代码落点)和 [Quiet Pro](docs/ui.md) 确定负责该行为的组件。可见文案遵循[本地化](docs/localization.md#修改或新增文案)。改变视觉方向前先确认。
 
-先选 owner，再选文件。使用[落点表](docs/architecture.md#代码落点)。
+<a id="55-外部接口规则"></a>
 
-#### 5.2 桌面窗口规则
+#### 5.1 外部接口规则
 
-页面行为归对应窗口，共享控件归 QuietPro。窗口通过宿主请求数据。活动查询、写入和 SQLite 存储各自的职责见[落点表](docs/architecture.md#代码落点)。
-
-#### 5.3 Rust 规则
-
-遵循 [Rust 结构](docs/architecture.md#代码落点)。装配与 command handler 保持薄；领域判断、运行时行为、平台细节与数据访问分别留在真实 owner。
-
-#### 5.4 UI 规则
-
-[Quiet Pro](docs/ui.md)拥有 token、共享组件、交互状态、键盘和焦点规则；用户文案按[本地化](docs/localization.md#修改或新增文案)维护。绕过设计系统或交互证据不完整会阻断准入；新视觉方向须在实现前确认。
-
-#### 5.5 外部接口规则
-
-暴露本机或网络接口的改动需要明确的安全审查。请说明：
-
-- 接口是否默认关闭；
-- 接口绑定哪个地址；
-- 谁可以连接；
-- 鉴权如何工作；
-- 凭据如何生成、存储、轮换和撤销；
-- 已连接和连接中的客户端如何停止；
-- 启动失败和端口占用如何让用户看到；
-- 接口是否改变了本地优先的产品边界。
-
-绑定 `127.0.0.1` 的接口只能被同一台电脑访问。局域网或远程访问属于独立的产品和安全决策。
+新增本机或网络接口需要安全审查。说明默认开关、绑定地址、允许访问的客户端、鉴权与凭据的生成、保存、轮换和撤销。演示关闭时如何处理已连接和连接中的请求，以及如何提示启动失败与端口冲突。开放局域网或远程访问须分别作出产品与安全决策。
 
 ### 6. 验证要求
 
-仅修改文档时可直接进入[文档检查](#64-仅文档改动)。界面文案按[本地化验证](docs/quality.md#本地化验证)处理。
+按[验证范围与本机限制](docs/quality.md#验证范围)选择覆盖行为、调用方和失败路径的检查。在工作区根目录运行 Cargo。候选版本按[发布要求](docs/release.md#发布前的最低验证门槛)验收。
 
-实现和请求 review 时，按实际影响范围运行相关验证。验证要求由
-[`docs/quality.md`](docs/quality.md#验证范围) 拥有；
-各命令的检查组成和执行顺序以 [xtask](xtask/src/check.rs) 为准。
+<a id="64-仅文档改动"></a>
 
-验证阶段、证据复用和本地/CI 职责遵循
-[分层入口指引](docs/quality.md#测试分层)。
+#### 6.1 仅文档改动
 
-#### 6.1 默认代码验证
+对照[当前约定](docs/documentation.md#验证文档)核对链接、表述与实际操作。PR 只勾选已经完成的检查。[准入检查](xtask/src/ci/intake/body.rs)接受 `cargo xtask check` 或相应的定向证据。纯文档 PR 走定向路径时须有 `cargo xtask docs check`，治理文件还须有文档专项测试或覆盖该测试的检查。
 
-局部改动按[验证范围](docs/quality.md#验证范围)运行相关测试和静态检查。
-仓库工具发生跨模块变化时运行：
+<a id="65-基于风险追加验证"></a>
 
-```bash
-cargo xtask check tools
-```
-
-#### 6.2 Rust 与架构验证
-
-从仓库根使用固定的 Rust 工具链，按[桌面测试入口](docs/quality.md#桌面测试文件与定向入口)选择 crate、测试目标和具名用例。活动契约测试无需启动窗口。
-
-影响多个模块时按[跨模块检查及本机限制](docs/quality.md#验证范围)验收。按受影响的行为追加原生与性能用例。局部 Rust 改动本身不要求运行整个工作区的测试。
-
-#### 6.3 发布验证
-
-本地准备版本时核对版本文件和更新日志，运行或复用上次发布以来受影响功能的定向检查。
-涉及发布、更新日志或更新器的改动，在可运行仓库工具的环境使用 `cargo xtask release validate-changelog`。
-选择命令前先查[本机隔离约定](docs/quality.md#验证范围)。推送到 `main` 的候选提交须在 CI 完成[全量发布验收](docs/release.md#发布前的最低验证门槛)。
-
-#### 6.4 仅文档改动
-
-按[改动影响及本机限制](docs/quality.md#验证范围)选择本地检查。链接和归档移动见[验证文档](docs/documentation.md#验证文档)。政策或操作说明变化时，还须验证受影响的判断或行为。
-
-改动扩展代码或打包输入时，先按[开发说明](extensions/web-sync/docs/development.md)准备环境。从仓库根目录执行 `pnpm --dir extensions/web-sync run check`，或在 `extensions/web-sync/` 执行 `pnpm run check`，在 Validation 中勾选对应命令。若同时修改桌面代码或文档，补上对应检查。
-
-纯文档 PR 在 [Validation](.github/pull_request_template.md#validation) 中只勾选实际执行的命令。已完成 `cargo xtask check` 时，单独勾选该项即可满足[准入检查](xtask/src/ci/intake/body.rs)对命令证据的要求。选用局部检查时，按改动路径填写。
-
-- 只改工作计划中的错字，勾选 `cargo xtask docs check` 即可。
-- 改动 `GOVERNANCE` 所列路径时，即使只改 `docs/quality.md` 的错字，也要勾选 `cargo xtask docs check`，并提供文档专项测试或覆盖该测试的检查证据。只勾选 `cargo xtask check tools` 会缺少前一项。
-
-另请检查以下内容。
-
-- 链接；
-- 命令名称；
-- 术语；
-- UTF-8 可读性；
-- 与有效顶层项目文档的一致性。
-
-#### 6.5 基于风险追加验证
+#### 6.2 基于风险追加验证
 
 请为实际修改的行为补充对应测试。
 
@@ -1018,30 +579,7 @@ docs: document contribution and PR workflow
 
 #### 7.3 引用 issue，但不要自动关闭
 
-撰写 commit、PR 或更新日志时，逐项查找对应的 issue 和 PR。阅读原始问题或提案，
-以及讨论中确认的范围，核对实际改动涉及的用户或数据、触发条件、默认行为和预期结果。
-有验收条件时，结合代码差异和测试逐项核对。
-
-确认一致的都要关联。一个提案包含多项独立诉求时，写明本次交付的是哪一项，
-只在对应结果处引用。仅主题相近、关键要求不同或无法核实时，省略引用。
-从已有记录沿用的编号也要重新核对。
-
-请使用：
-
-```text
-Refs #4
-```
-
-不要使用：
-
-```text
-Closes #4
-Fixes #4
-Resolves #4
-```
-
-issue 状态变化属于维护者的显式操作。除非维护者明确要求，否则 Pull Request
-不应关闭、重新打开、添加标签或以其他方式修改 issue 状态。
+对照原始问题、验收条件、实际行为和测试，只引用已经交付的部分，例如 `Refs #4`。沿用旧引用前重新核实。使用自动关闭关键词、重开、加标签等改变 issue 状态的操作均须维护者明确要求。
 
 #### 7.4 UI 改动需要仓库外截图
 
@@ -1208,11 +746,3 @@ Review 不只是样式检查。它的主要目的是保护可信的 tracking 行
 6. 如果改动属于下一次发布摘要范围，确认 changelog 或 release notes 已更新。
 
 除非存在明确协作需要，不要为维护者自己处理的后续工作额外创建分支或 Pull Request。
-
-### 11. 贡献者快速检查清单
-
-填写[PR 模板中的 Contributor Checklist](.github/pull_request_template.md#contributor-checklist)。[准入要求](#33-pull-request-准入门禁)、[提交规则](#43-编写清晰的-commit)和[验证要求](#6-验证要求)解释对应义务。请求 review 前确认已检查相关工作，并移除无关清理。
-
-### 12. 维护者 Review 快速检查清单
-
-完整 review 前先做[准入判断](#33-pull-request-准入门禁)，再按[阻塞问题与后续工作](#9-review-流程)和[合并条件](#10-合并规则)检查。必需的正确性、数据安全、隐私、安全与边界修复不能当作可选润色延后。
