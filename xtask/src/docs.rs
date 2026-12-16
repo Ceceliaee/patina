@@ -45,6 +45,8 @@ fn selected(file: &str, archives: bool) -> bool {
             || file == "CHANGELOG.md"
             || file.starts_with("docs/")
             || web_sync_document(file)
+            || file == "skills/patina-cli/SKILL.md"
+            || file.starts_with("skills/patina-cli/references/") && file.ends_with(".md")
             || (file.starts_with("examples/")
                 || file.starts_with("plugins/")
                 || file.starts_with("vendor/gpui-platform/"))
@@ -474,6 +476,60 @@ mod tests {
         assert_eq!(decoded("a%20b").unwrap(), "a b");
         assert!(decoded("%fg").is_err());
     }
+    #[test]
+    fn cli_skill_checks_only_the_shipped_guide_and_reference_markdown() {
+        for file in [
+            "skills/patina-cli/SKILL.md",
+            "skills/patina-cli/references/reports.md",
+            "skills/patina-cli/references/classification.md",
+        ] {
+            assert!(selected(file, false) && !selected(file, true), "{file}");
+        }
+        for file in [
+            ".agents/skills/patina-cli/SKILL.md",
+            ".agents/skills/patina-cli/references/reports.md",
+            "skills/other/SKILL.md",
+            "skills/patina-cli-copy/references/reports.md",
+            "skills/patina-cli/notes.md",
+            "skills/patina-cli/references/reports.json",
+        ] {
+            assert!(!selected(file, false) && !selected(file, true), "{file}");
+        }
+    }
+
+    #[test]
+    fn cli_skill_links_report_broken_guide_and_reference_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let guide = "skills/patina-cli/SKILL.md";
+        let reports = "skills/patina-cli/references/reports.md";
+        let classification = "skills/patina-cli/references/classification.md";
+        let files = BTreeSet::from([guide, reports, classification].map(str::to_owned));
+        fs::create_dir_all(root.join("skills/patina-cli/references")).unwrap();
+        fs::write(root.join(classification), "# Classification").unwrap();
+        let check = |report: &str, anchor: &str| {
+            fs::write(
+                root.join(guide),
+                format!("# Patina CLI\n[Reports](references/{report})\n[Classification](references/classification.md)"),
+            )
+            .unwrap();
+            fs::write(
+                root.join(reports),
+                format!("# Usage analysis\n\n[Classification](classification.md#{anchor})"),
+            )
+            .unwrap();
+            validate(root, &files, false, None)
+        };
+        check("reports.md", "classification").unwrap();
+        let errors = check("missing.md", "gone").unwrap_err().to_string();
+        for diagnostic in [
+            format!("{guide}:2: missing target: references/missing.md"),
+            format!("{reports}:3: missing fragment: classification.md#gone"),
+        ] {
+            assert!(errors.contains(&diagnostic), "{errors}");
+        }
+    }
+
     #[test]
     fn web_sync_documents_keep_archives_and_dependencies_separate() {
         for path in [
