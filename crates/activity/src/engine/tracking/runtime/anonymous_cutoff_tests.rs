@@ -116,7 +116,7 @@ async fn native_afk_retracts_anonymous_desktop_time_split_by_web_sync() {
                 .unwrap();
             assert_eq!(expired, reported + 45_000);
             still_active
-                .close_anonymous_segment(&data, Some(&window), None, expired, polled)
+                .close_anonymous_segment(&data, &tracking, Some(&window), None, expired, polled)
                 .await
                 .unwrap();
             data.observe_anonymous_activity(polled, false)

@@ -9,6 +9,7 @@ const DEFAULT_AFK_THRESHOLD_SECS: u64 = 180;
 pub async fn initialize_tracker<H: TrackingHost>(
     app: &H,
     data: &dyn TrackingDataStore,
+    initial_titles: Option<bool>,
 ) -> Result<(), TrackingDataError> {
     let title_state = app.titles();
     let snapshot_state = app.projection();
@@ -33,7 +34,9 @@ pub async fn initialize_tracker<H: TrackingHost>(
             "failed to initialize tracking pause state: {error}"
         ));
     }
-    if let Err(error) = title_state.initialize(data).await {
+    if let Some(enabled) = initial_titles {
+        title_state.set_enabled(enabled);
+    } else if let Err(error) = title_state.ensure_verified(data).await {
         log_startup_error(format!(
             "failed to initialize title recording state: {error}"
         ));

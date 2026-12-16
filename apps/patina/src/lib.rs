@@ -274,7 +274,7 @@ pub fn launch(
             }
         }
     });
-    let recorder = Recorder::start(runtime, pool.clone(), signals.clone())?;
+    let recorder = Recorder::start(runtime, pool.clone(), signals.clone(), Some(&initial))?;
     let recording = recorder.control();
     let bridges = Arc::new(ActivityBridges::new(pool.clone(), signals.clone()));
     let storage = StorageOperations::new(

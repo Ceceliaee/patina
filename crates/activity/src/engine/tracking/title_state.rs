@@ -2,7 +2,7 @@ use super::ports::{TrackingDataError, TrackingDataStore};
 use crate::domain::browser_title_privacy::{matches_observed_page_title, ConfirmedBrowserTitle};
 use crate::platform::windows::foreground::WindowInfo;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{Mutex, MutexGuard};
 
 struct AnonymousWebGrant {
@@ -14,7 +14,7 @@ struct AnonymousWebGrant {
 
 pub struct TitleRecordingRuntimeState {
     pub(crate) aliases: std::sync::Arc<crate::platform::title_aliases::LocalTitleAliases>,
-    enabled: AtomicBool,
+    enabled: std::sync::Mutex<Option<bool>>,
     override_generation: AtomicU64,
     update_lock: Mutex<()>,
     browser_title: std::sync::Mutex<Option<ConfirmedBrowserTitle>>,
@@ -27,7 +27,7 @@ impl Default for TitleRecordingRuntimeState {
             aliases: std::sync::Arc::new(crate::platform::title_aliases::LocalTitleAliases::new(
                 crate::platform::windows::native_probe::title_aliases,
             )),
-            enabled: AtomicBool::new(true),
+            enabled: std::sync::Mutex::new(None),
             override_generation: AtomicU64::new(0),
             update_lock: Mutex::new(()),
             browser_title: std::sync::Mutex::new(None),
@@ -37,17 +37,33 @@ impl Default for TitleRecordingRuntimeState {
 }
 
 impl TitleRecordingRuntimeState {
-    pub async fn initialize(&self, data: &dyn TrackingDataStore) -> Result<(), TrackingDataError> {
-        self.set_enabled(data.load_title_recording_enabled().await?);
+    pub async fn ensure_verified(
+        &self,
+        data: &dyn TrackingDataStore,
+    ) -> Result<(), TrackingDataError> {
+        if self
+            .enabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            return Ok(());
+        }
+        let enabled = data.load_title_recording_enabled().await?;
+        // A saved preference always wins over a late initial read.
+        self.enabled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert(enabled);
         Ok(())
     }
 
     pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Acquire)
+        *self.enabled.lock().unwrap_or_else(|e| e.into_inner()) == Some(true)
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Release);
+        *self.enabled.lock().unwrap_or_else(|e| e.into_inner()) = Some(enabled);
         if !enabled {
             self.clear_browser_title();
         }
@@ -233,11 +249,16 @@ mod tests {
         assert!(!state.is_anonymous_web(&window, 2001));
     }
 
-    #[test]
-    fn title_recording_defaults_on_and_updates_immediately() {
+    #[tokio::test]
+    async fn title_recording_defaults_on_only_after_verifying_the_setting_is_absent() {
+        let pool = crate::data::baseline_test_pool().await;
+        let data = crate::data::tracking_runtime::TrackingRuntimeDataStore::new(pool);
         let state = TitleRecordingRuntimeState::default();
+        assert!(!state.is_enabled());
+        state.ensure_verified(&data).await.unwrap();
         assert!(state.is_enabled());
         state.set_enabled(false);
+        state.ensure_verified(&data).await.unwrap();
         assert!(!state.is_enabled());
     }
 

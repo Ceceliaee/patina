@@ -34,7 +34,7 @@ pub(super) async fn seal_stale_sample<H: TrackingHost>(
     }
     super::snapshot_projection::clear_active_session_snapshot(app);
     let ended = data
-        .end_active_sessions(last_sample)
+        .end_active_sessions(app.projection().stop_time(last_sample))
         .await
         .map_err(|error| error.to_string())?;
     if ended {
@@ -166,6 +166,11 @@ pub(super) async fn load_tracking_loop_state(
     let continuity_window_secs = cached_settings.continuity_window_secs;
     let sustained_participation_secs = cached_settings.sustained_participation_secs;
     let tracking_paused = load_tracking_paused(data, pause_state, now_ms).await;
+    if let Err(error) = title_state.ensure_verified(data).await {
+        log_tracker_error(format!(
+            "cannot verify global title recording, skipping titles: {error}"
+        ));
+    }
     let anonymous_web = title_state.is_anonymous_web(window_info, now_ms);
     let app_tracking_enabled = settings_cache
         .load_app_tracking(data, &window_info.exe_name, now_ms)
@@ -477,14 +482,35 @@ impl TrackingLoopState {
     pub(super) async fn close_anonymous_segment(
         &self,
         data: &dyn TrackingDataStore,
+        projection: &super::super::runtime_snapshot::TrackingRuntimeSnapshotState,
         previous_window: Option<&tracker::WindowInfo>,
         previous_status: Option<&TrackingStatusSnapshot>,
         grant_end: i64,
         now_ms: i64,
     ) -> Result<bool, crate::engine::tracking::ports::TrackingDataError> {
-        let native_end = self.native_anonymous_cutoff(previous_window, previous_status, now_ms);
-        data.close_anonymous_segment(grant_end.min(native_end.unwrap_or(grant_end)), native_end)
-            .await
+        use super::super::runtime_snapshot::AnonymousBoundary;
+        let pending = projection.pending_anonymous();
+        let native_end = self
+            .native_anonymous_cutoff(previous_window, previous_status, now_ms)
+            .into_iter()
+            .chain(pending.and_then(|b| b.native_end))
+            .min();
+        let segment_end = pending
+            .map_or(grant_end, |b| b.segment_end.min(grant_end))
+            .min(native_end.unwrap_or(grant_end));
+        // The SQL closes only an open segment. A retry after an uncertain
+        // commit is a no-op for an already closed row and never lengthens it.
+        let result = data.close_anonymous_segment(segment_end, native_end).await;
+        if result.is_err() {
+            projection.set_pending_anonymous(Some(AnonymousBoundary {
+                segment_end,
+                native_end,
+            }));
+            projection.invalidate_activity();
+        } else if pending.is_some() {
+            projection.set_pending_anonymous(None);
+        }
+        result
     }
 
     fn native_anonymous_cutoff(
@@ -1239,6 +1265,7 @@ mod tests {
             state
                 .close_anonymous_segment(
                     &data,
+                    &Default::default(),
                     Some(&previous),
                     Some(&previous_status),
                     deadline,

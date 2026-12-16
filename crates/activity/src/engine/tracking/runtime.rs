@@ -24,6 +24,9 @@ mod anonymous_activity;
 mod loop_state;
 #[path = "runtime/power_lifecycle.rs"]
 mod power_lifecycle;
+#[cfg(test)]
+#[path = "runtime/recording_failure_tests.rs"]
+mod recording_failure_tests;
 #[path = "runtime/snapshot_projection.rs"]
 mod snapshot_projection;
 #[path = "runtime/support.rs"]
@@ -181,13 +184,14 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             &mut settings_cache,
         )
         .await;
-        sustained_participation_state = next_sustained_participation_state;
         progress.enter(watchdog::TrackingStage::Transition);
 
+        let pending_anonymous = snapshot_state.pending_anonymous();
         let anonymous_cutoff = poll_outcome
             .is_successful_sample()
             .then(|| title_state.take_invalid_anonymous_web_cutoff(&window_info, now_ms))
             .flatten()
+            .or_else(|| pending_anonymous.map(|boundary| boundary.segment_end))
             .or_else(|| {
                 (tracking_state.app_tracking_enabled
                     && snapshot_state.snapshot().is_some_and(|s| s.anonymous))
@@ -195,17 +199,38 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             })
             .filter(|_| poll_outcome.is_successful_sample());
         if let Some(cutoff) = anonymous_cutoff {
-            tracking_state
+            if let Err(error) = tracking_state
                 .close_anonymous_segment(
                     data.as_ref(),
+                    snapshot_state,
                     last_window.as_ref(),
                     last_tracking_status.as_ref(),
                     cutoff,
                     now_ms,
                 )
                 .await
-                .map_err(|error| error.to_string())?;
+            {
+                if pending_anonymous.is_none() {
+                    log_tracker_error(format!(
+                        "failed to close anonymous segment, retrying: {error}"
+                    ));
+                    let _ =
+                        emit_tracking_data_changed(&app, "anonymous-close-pending", now_ms as u64);
+                }
+                drop(transition_guard);
+                sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            if pending_anonymous.is_some() {
+                let _ =
+                    emit_tracking_data_changed(&app, "anonymous-close-recovered", now_ms as u64);
+            }
+        } else if pending_anonymous.is_some() {
+            drop(transition_guard);
+            sleep(Duration::from_secs(1)).await;
+            continue;
         }
+        sustained_participation_state = next_sustained_participation_state;
         progress.enter(watchdog::TrackingStage::Snapshot);
         update_runtime_snapshot_state(&app, &tracking_state, now_ms, &poll_outcome, generation);
         progress.enter(watchdog::TrackingStage::Transition);

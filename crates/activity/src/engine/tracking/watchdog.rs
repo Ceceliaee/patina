@@ -145,7 +145,9 @@ async fn reconcile_stale_session(
         return Ok(None);
     }
     state.invalidate_activity();
-    let did_seal = data.end_active_sessions(sample_time_ms).await?;
+    let did_seal = data
+        .end_active_sessions(state.stop_time(sample_time_ms))
+        .await?;
     health_state.note_watchdog_seal(sample_time_ms);
     Ok(Some(did_seal))
 }

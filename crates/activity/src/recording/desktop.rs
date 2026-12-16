@@ -67,6 +67,24 @@ impl RecordingSignals {
     pub(super) fn snapshot_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.0.snapshot_changed.subscribe()
     }
+
+    // These settings can close the anonymous row themselves. Resolve an older
+    // boundary first while still holding the shared transition lock.
+    pub(super) async fn close_pending_anonymous(&self, pool: &SqlitePool) -> Result<(), String> {
+        if let Some(boundary) = self.projection().pending_anonymous() {
+            data::repositories::anonymous_activity::close_segment(
+                pool,
+                boundary
+                    .segment_end
+                    .min(platform::clock::unix_timestamp_millis_i64()),
+                boundary.native_end,
+            )
+            .await
+            .map_err(|e| format!("failed to close pending anonymous activity: {e}"))?;
+            self.projection().set_pending_anonymous(None);
+        }
+        Ok(())
+    }
 }
 impl TrackingHost for RecordingSignals {
     fn pause(&self) -> &TrackingPauseRuntimeState {
@@ -144,6 +162,7 @@ impl<'runtime> Recorder<'runtime> {
         runtime: &'runtime tokio::runtime::Runtime,
         pool: SqlitePool,
         host: RecordingSignals,
+        initial: Option<&crate::AppPreferences>,
     ) -> Result<Self, String> {
         let data = runtime.block_on(async {
             let fixed = pool.clone();
@@ -156,7 +175,7 @@ impl<'runtime> Recorder<'runtime> {
             )
             .await
             .map_err(|e| e.to_string())?;
-            tracking::startup::initialize_tracker(&host, data.as_ref())
+            tracking::startup::initialize_tracker(&host, data.as_ref(), initial.map(|p| p.titles))
                 .await
                 .map_err(|e| e.to_string())?;
             Ok::<_, String>(data)
@@ -227,6 +246,9 @@ impl RecordingControl {
         if self.paused() {
             return CurrentActivity::Paused;
         }
+        if self.host.projection().pending_anonymous().is_some() {
+            return CurrentActivity::Unavailable;
+        }
         let Some(snapshot) = self.host.projection().snapshot() else {
             return CurrentActivity::Waiting;
         };
@@ -256,6 +278,9 @@ impl RecordingControl {
                 .is_none()
             {
                 return Err("recorder has stopped".into());
+            }
+            if paused {
+                host.close_pending_anonymous(&pool).await?;
             }
             commit_app_setting_mutations(
                 &pool,
@@ -354,7 +379,7 @@ impl Recorder<'_> {
             if let Some(t) = self.control.health.snapshot().last_successful_sample_ms {
                 self.control
                     .data
-                    .end_active_sessions(t)
+                    .end_active_sessions(self.control.host.projection().stop_time(t))
                     .await
                     .map_err(|error| error.to_string())?;
             }
@@ -435,7 +460,7 @@ mod tests {
             )
             .unwrap();
         let recorder =
-            Recorder::start(&runtime, pool.clone(), RecordingSignals::new(|| {})).unwrap();
+            Recorder::start(&runtime, pool.clone(), RecordingSignals::new(|| {}), None).unwrap();
         let control = recorder.control();
         let start_ms = platform::clock::unix_timestamp_millis_i64() - 30_000;
         let last_sample_ms = start_ms + 4000;

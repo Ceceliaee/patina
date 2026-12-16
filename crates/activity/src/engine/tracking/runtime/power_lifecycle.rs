@@ -11,7 +11,7 @@ pub(super) async fn flush_pending_power_stop(
     let Some(stop) = state.pending_stop() else {
         return Ok(None);
     };
-    let reason = apply_power_lifecycle_event(data, stop.2, stop.1).await?;
+    let reason = apply_power_lifecycle_event(data, stop.2, state.stop_time(stop.1)).await?;
     state.acknowledge_stop(stop);
     state.invalidate_activity();
     Ok(reason.map(|reason| (reason, stop.1)))

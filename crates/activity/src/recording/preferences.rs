@@ -465,6 +465,11 @@ impl Preferences {
             Some(live) => Some(live.signals.projection().transition.lock().await),
             None => None,
         };
+        if let Some(live) = &self.live {
+            if (next.paused && !old.paused) || old.web != next.web {
+                live.signals.close_pending_anonymous(&self.pool).await?;
+            }
+        }
         let committed = save_preferences(self.pool.clone(), &old, &next).await?;
         if let Some(live) = &self.live {
             let host = &live.signals;

@@ -79,9 +79,37 @@ struct TrackingLifecycle {
     locked: bool,
     suspended: bool,
     pending_stop: Option<(u64, i64, &'static str)>,
+    pending_anonymous: Option<AnonymousBoundary>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AnonymousBoundary {
+    pub segment_end: i64,
+    pub native_end: Option<i64>,
 }
 
 impl TrackingRuntimeSnapshotState {
+    pub(crate) fn pending_anonymous(&self) -> Option<AnonymousBoundary> {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_anonymous
+    }
+
+    // Writers hold transition. Until the sampler reconciles the open row, a
+    // concurrent pause, power event or exit must not extend it past this limit.
+    pub(crate) fn set_pending_anonymous(&self, boundary: Option<AnonymousBoundary>) {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_anonymous = boundary;
+    }
+
+    pub(crate) fn stop_time(&self, timestamp_ms: i64) -> i64 {
+        self.pending_anonymous()
+            .map_or(timestamp_ms, |b| b.segment_end.min(timestamp_ms))
+    }
+
     pub(crate) fn anonymize_activity(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         if let Some(snapshot) = guard.as_mut() {
