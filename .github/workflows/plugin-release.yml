@@ -1,0 +1,177 @@
+name: Publish Plugin Release
+
+on:
+  push:
+    tags:
+      - "plugin-*-v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Verify R2, withdraw the exact current release, or initialize an empty R2 catalog"
+        type: choice
+        options: [verify, withdraw, initialize]
+        required: true
+        default: verify
+      release_tag:
+        description: "For withdraw only, e.g. plugin-focus-v0.5.1"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: patina-plugin-release-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  r2:
+    name: Publish or check the R2 plugin catalog
+    if: >-
+      github.repository == 'Ceceliaee/patina' &&
+      ((github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout trusted release tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.sha }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Verify the tagged main commit
+        if: github.event_name == 'push'
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse "${GITHUB_REF}^{commit}")
+          [[ "$GITHUB_SHA" == "$commit" || "$GITHUB_SHA" == "$(git rev-parse "$GITHUB_REF")" ]]
+          git merge-base --is-ancestor "$commit" HEAD
+          rustup toolchain install --no-self-update
+          cargo xtask release verify-commit plugin "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check the main catalog and extract tagged plugin sources
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
+          node plugins/catalog.mjs
+          git show HEAD:plugins/catalog.json > "$RUNNER_TEMP/main-catalog.json"
+          mkdir "$RUNNER_TEMP/tagged" "$RUNNER_TEMP/incoming"
+          git archive "$COMMIT" -- plugins/official plugins/catalog.json crates/plugin-sdk | tar -x -C "$RUNNER_TEMP/tagged"
+
+      - name: Validate the tagged catalog, official plugin and stable version
+        if: github.event_name == 'push'
+        id: plugin
+        working-directory: ${{ runner.temp }}/tagged
+        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/candidate.mjs"
+
+      - name: Compile the tagged plugin in isolation
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          NAME: ${{ steps.plugin.outputs.name }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/plugin-build"
+          # Only expose the tagged sources, the pinned Rust toolchain and an empty output directory.
+          docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+            --read-only --tmpfs /tmp:rw,exec --workdir /src \
+            --mount "type=bind,src=$RUNNER_TEMP/tagged,dst=/src,readonly" \
+            --mount "type=bind,src=$(rustc --print sysroot),dst=/rust,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/plugin-build,dst=/build" \
+            --env HOME=/tmp --env CARGO_HOME=/tmp/cargo --env PATH=/rust/bin:/usr/local/bin:/usr/bin:/bin \
+            buildpack-deps:bookworm@sha256:d5bc518a37ffed25a2259a7c94fde0384406dbefae98f20549e211d4940ddf06 \
+            cargo build --locked --manifest-path plugins/official/Cargo.toml --package "patina-$NAME" \
+              --lib --target wasm32-unknown-unknown --release --target-dir /build \
+              --message-format=json-render-diagnostics > "$RUNNER_TEMP/plugin-build.jsonl"
+          node .github/scripts/plugin-release/compiled.mjs
+
+      - name: Build the trusted signing tool from main
+        if: github.event_name == 'push'
+        run: cargo build --locked -p patina-plugin-host --bin pack-tool
+
+      - name: Sign, pack and verify the official ZIP
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          NAME: ${{ steps.plugin.outputs.name }}
+          DIRECTORY: ${{ steps.plugin.outputs.directory }}
+          PATINA_PLUGIN_SIGNING_KEY: ${{ secrets.PATINA_PLUGIN_SIGNING_KEY }}
+        run: |
+          exec ./target/debug/pack-tool --official "$RUNNER_TEMP/tagged/$DIRECTORY/manifest.json" \
+            "$RUNNER_TEMP/incoming/plugin.wasm" "$RUNNER_TEMP/incoming/patina.$NAME.zip"
+
+      - name: Record the signed ZIP digest
+        if: github.event_name == 'push'
+        id: pack
+        shell: bash
+        env:
+          NAME: ${{ steps.plugin.outputs.name }}
+        run: |
+          set -euo pipefail
+          asset="$RUNNER_TEMP/incoming/patina.$NAME.zip"
+          echo "sha256=$(sha256sum "$asset" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Recheck publication inputs or validate the maintenance operation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+          MANUAL_OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          cp plugins/origin.txt "$RUNNER_TEMP/origin.txt"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            repo="repos/$GITHUB_REPOSITORY"
+            tag=$GITHUB_REF_NAME
+            [[ "$tag" =~ ^plugin-([a-z][a-z0-9-]{0,47})-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+            name=${BASH_REMATCH[1]}
+            [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+            echo "$SHA256  $RUNNER_TEMP/incoming/patina.$name.zip" | sha256sum --check --strict
+            test "$(gh api "$repo/commits/refs/tags/$tag" --jq .sha)" = "$COMMIT"
+            gh api "$repo/contents/plugins/catalog.json?ref=main" \
+              -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/main-catalog.json"
+          else
+            [[ "$MANUAL_OPERATION" =~ ^(verify|withdraw|initialize)$ ]]
+          fi
+
+      - name: Run the R2 operation
+        working-directory: ${{ runner.temp }}
+        timeout-minutes: 15
+        env:
+          OPERATION: ${{ github.event_name == 'push' && 'publish' || inputs.operation }}
+          TARGET_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          ENTRY: ${{ steps.plugin.outputs.entry }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/r2.mjs"
+
+      - name: Remove the local plugin files
+        if: always() && steps.plugin.outcome == 'success'
+        env:
+          NAME: ${{ steps.plugin.outputs.name }}
+        run: rm -f -- "$RUNNER_TEMP/incoming/patina.$NAME.zip" "$RUNNER_TEMP/incoming/plugin.wasm"

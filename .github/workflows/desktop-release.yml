@@ -1,4 +1,4 @@
-name: Publish Release
+name: Publish Desktop Release
 
 on:
   workflow_dispatch:
@@ -250,14 +250,12 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: |
           $required = @(
             "R2_ACCOUNT_ID",
             "R2_ACCESS_KEY_ID",
             "R2_SECRET_ACCESS_KEY",
-            "R2_BUCKET",
-            "R2_PUBLIC_BASE_URL"
+            "R2_BUCKET"
           )
           $missing = @()
           foreach ($name in $required) {
@@ -309,5 +307,4 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
         run: cargo xtask release sync-mirror dist-release '${{ github.repository }}'
