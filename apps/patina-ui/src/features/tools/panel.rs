@@ -178,6 +178,9 @@ impl Tools {
                 ControlSize::Medium,
                 move |i, _, cx| {
                     let _ = view.update(cx, |t, cx| {
+                        if t.locked_selection() {
+                            return;
+                        }
                         t.panel.close_picker();
                         if plugin_selects && let Some(tool) = &t.selected {
                             let request = patina_desktop_protocol::tools::call::select_tab(

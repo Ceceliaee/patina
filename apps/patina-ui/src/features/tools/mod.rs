@@ -1,7 +1,7 @@
+mod account;
 mod clock;
 mod composition;
 mod fields;
-mod home;
 mod panel;
 mod schedule;
 mod settings;
@@ -16,15 +16,21 @@ use gpui_kit::base::input::{InputAccessibility, InputEvent, InputState};
 use gpui_kit::{prelude::*, *};
 use patina_desktop_protocol::FromReply;
 
-use patina_desktop_protocol::tools::{Control, Installed, Preview};
+use patina_desktop_protocol::tools::{Control, Installed, Manifest, Preview};
 use patina_desktop_protocol::tools::{ToolCall, call};
 use patina_i18n::text;
 use quietpro::{content_card, page, page_title_row};
 use std::{path::PathBuf, rc::Rc};
 
 #[derive(Clone)]
+enum InstallSource {
+    Local(PathBuf),
+    Official,
+}
+
+#[derive(Clone)]
 enum Confirm {
-    Install(PathBuf, Preview),
+    Install(InstallSource, Preview, FocusHandle),
     Remove(Installed, Vec<String>, FocusHandle),
 }
 
@@ -54,10 +60,7 @@ fn tool_name(tool: &Installed, locale: patina_activity_model::Locale) -> String 
     manifest_name(&tool.manifest, locale)
 }
 
-fn manifest_name(
-    manifest: &patina_desktop_protocol::tools::Manifest,
-    locale: patina_activity_model::Locale,
-) -> String {
+fn manifest_name(manifest: &Manifest, locale: patina_activity_model::Locale) -> String {
     manifest
         .presentation
         .as_ref()
@@ -70,8 +73,8 @@ pub(crate) struct Tools {
     client: Rc<Client>,
     tools: Vec<Installed>,
     selected: Option<Installed>,
-    showing_home: bool,
-    home_focus: FocusHandle,
+    empty_focus: FocusHandle,
+    store_origin: store::Origin,
     controls: Option<Rc<[Control]>>,
     panel: panel::State,
     focus_dialog_pending: bool,
@@ -79,7 +82,10 @@ pub(crate) struct Tools {
     inputs: std::collections::BTreeMap<String, Entity<InputState>>,
     choices: std::collections::BTreeMap<String, String>,
     manager: bool,
+    store: store::Catalog,
+    catalog_check: Option<Task<()>>,
     store_focus: Option<store::StoreFocus>,
+    account: account::State,
     settings: Option<settings::SettingsDialog>,
     settings_focus: FocusHandle,
     target: Option<patina_activity_model::ToolTarget>,
@@ -90,13 +96,16 @@ pub(crate) struct Tools {
     cancel_focus: FocusHandle,
     busy: bool,
     refresh_pending: bool,
+    registry_pending: bool,
     display_failed: bool,
     error: Option<String>,
+    retry_plugin: Option<String>,
 }
 
 impl Tools {
     pub(crate) fn can_background_install(&self) -> bool {
         !self.busy
+            && !self.store.fetching()
             && self.settings.is_none()
             && self.pending.is_none()
             && self.inputs.is_empty()
@@ -119,8 +128,8 @@ impl Tools {
             client,
             tools: Vec::new(),
             selected: None,
-            showing_home: false,
-            home_focus: cx.focus_handle(),
+            empty_focus: cx.focus_handle(),
+            store_origin: store::Origin::Header,
             controls: None,
             panel: panel::State::new(cx),
             focus_dialog_pending: false,
@@ -128,7 +137,10 @@ impl Tools {
             inputs: Default::default(),
             choices: Default::default(),
             manager: false,
+            store: Default::default(),
+            catalog_check: None,
             store_focus: None,
+            account: Default::default(),
             settings: None,
             settings_focus: cx.focus_handle(),
             target,
@@ -139,10 +151,12 @@ impl Tools {
             cancel_focus: cx.focus_handle(),
             busy: false,
             refresh_pending: false,
+            registry_pending: false,
             display_failed: false,
             error: None,
+            retry_plugin: None,
         };
-        page.list(call::list(), cx);
+        page.list(None, cx);
         page
     }
 
@@ -152,11 +166,22 @@ impl Tools {
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_with_retry(request, None, done, cx);
+    }
+
+    fn run_with_retry<T: FromReply + 'static>(
+        &mut self,
+        request: ToolCall<T>,
+        retry_plugin: Option<String>,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
         self.busy = true;
         self.error = None;
+        self.retry_plugin = None;
         let result = self.client.tool(request);
         cx.spawn(async move |view, cx| {
             let result = result.await;
@@ -164,9 +189,16 @@ impl Tools {
                 this.busy = false;
                 match result {
                     Ok(data) => done(this, data, cx),
-                    Err(e) => this.error = Some(e.to_string()),
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                        this.retry_plugin = retry_plugin;
+                    }
                 }
-                if !this.busy && std::mem::take(&mut this.refresh_pending) {
+                // Don't let a queued timer refresh dismiss the switch error and its retry.
+                if !this.busy
+                    && this.retry_plugin.is_none()
+                    && std::mem::take(&mut this.refresh_pending)
+                {
                     this.background_refresh(cx);
                 }
                 cx.notify();
@@ -176,96 +208,298 @@ impl Tools {
         cx.notify();
     }
 
-    fn list(
-        &mut self,
-        request: ToolCall<patina_desktop_protocol::ToolList>,
-        cx: &mut Context<Self>,
-    ) {
-        self.run(
-            request,
-            |this, (mut tools, failed, last): (Vec<Installed>, bool, Option<String>), cx| {
-                tools.sort_by_key(|tool| {
-                    tool.manifest
-                        .presentation
-                        .as_ref()
-                        .map_or(u16::MAX, |p| p.order)
-                });
-                this.display_failed = failed;
-                let target = this.target.take();
-                let requested = target.and_then(|target| {
-                    use patina_activity_model::ToolTarget;
-                    use patina_desktop_protocol::tools::Capability;
-                    if let Some(generation) = target.generation() {
-                        return tools.iter().find(|tool| tool.generation == generation);
-                    }
-                    let capability = match target {
-                        ToolTarget::Focus => Capability::Focus,
-                        ToolTarget::Reminders => Capability::Reminders,
-                        ToolTarget::Plugin { .. } => unreachable!(),
-                    };
-                    tools
-                        .iter()
-                        .find(|tool| tool.manifest.capabilities.contains(&capability))
-                });
-                let preferred = if target.is_some() {
-                    this.manager = requested.is_none();
-                    requested.map(|tool| tool.manifest.id.as_str())
+    fn list(&mut self, retry_plugin: Option<String>, cx: &mut Context<Self>) {
+        self.run_with_retry(
+            call::list(),
+            retry_plugin.clone(),
+            move |this, list, cx| {
+                if !this.manager && list.0.iter().any(|t| t.manifest.requires_service) {
+                    this.run(
+                        call::account_status(),
+                        move |this, status, cx| {
+                            this.apply_account_status(status, cx);
+                            this.apply_list(list, retry_plugin, cx);
+                        },
+                        cx,
+                    );
                 } else {
-                    this.selected
-                        .as_ref()
-                        .map(|t| t.manifest.id.as_str())
-                        .or(last.as_deref())
-                };
-                let selected = tools
-                    .iter()
-                    .find(|p| Some(p.manifest.id.as_str()) == preferred)
-                    .cloned();
-                if selected.is_none() {
-                    this.showing_home = true;
-                }
-                let changed = this
-                    .selected
-                    .as_ref()
-                    .map(|t| (&t.manifest.id, &t.generation))
-                    != selected.as_ref().map(|t| (&t.manifest.id, &t.generation));
-                this.selected = selected;
-                this.tools = tools;
-                if changed {
-                    this.controls = None;
-                }
-                if this.showing_home {
-                    return;
-                }
-                if this.controls.is_none() {
-                    let request = if target.is_none()
-                        && this.selected.as_ref().map(|tool| tool.manifest.id.as_str())
-                            == last.as_deref()
-                    {
-                        PanelRequest::Restore
-                    } else {
-                        PanelRequest::Open
-                    };
-                    this.load(request, cx);
-                } else if !this.manager {
-                    this.background_refresh(cx);
+                    this.apply_list(list, retry_plugin, cx);
                 }
             },
             cx,
         );
     }
 
-    pub fn background_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.showing_home {
+    fn apply_list(
+        &mut self,
+        (mut tools, failed, last): patina_desktop_protocol::ToolList,
+        retry_plugin: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        tools.sort_by_key(|tool| {
+            tool.manifest
+                .presentation
+                .as_ref()
+                .map_or(u16::MAX, |p| p.order)
+        });
+        self.display_failed = failed;
+        let target = self.target.take();
+        let enabled = || tools.iter().filter(|tool| !tool.disabled);
+        let requested = target.and_then(|target| {
+            use patina_desktop_protocol::tools::Capability;
+            let capability = if target.is_focus() {
+                Capability::Focus
+            } else {
+                Capability::Reminders
+            };
+            let generation = target.generation();
+            enabled().find(|tool| {
+                tool.manifest.capabilities.contains(&capability)
+                    && generation.as_deref().is_none_or(|id| tool.generation == id)
+            })
+        });
+        if target.is_some() {
+            self.manager = requested.is_none();
+        }
+        let by_id = |id: &str| enabled().find(|tool| tool.manifest.id == id);
+        let retry = retry_plugin.as_deref().and_then(by_id).cloned();
+        let selected = requested
+            .or_else(|| {
+                self.selected
+                    .as_ref()
+                    .and_then(|tool| by_id(&tool.manifest.id))
+            })
+            .or_else(|| last.as_deref().and_then(by_id))
+            .or_else(|| enabled().next())
+            .cloned();
+        let changed = self
+            .selected
+            .as_ref()
+            .map(|t| (&t.manifest.id, &t.generation))
+            != selected.as_ref().map(|t| (&t.manifest.id, &t.generation));
+        self.selected = selected;
+        self.tools = tools;
+        if changed {
+            self.controls = None;
+            self.inputs.clear();
+            self.choices.clear();
+            self.panel.close_picker();
+        }
+        if self.manager {
+            self.refresh_pending |= changed && self.selected.is_some();
+            self.load_store(cx);
             return;
         }
-        if self.busy || self.manager || self.settings.is_some() || self.panel.expanded.is_some() {
+        if self.selected.is_none() {
+            return;
+        }
+        if let Some(tool) = retry {
+            self.open_plugin(tool, cx);
+            return;
+        }
+        if self.controls.is_none() {
+            let request = if target.is_none()
+                && self.selected.as_ref().map(|tool| tool.manifest.id.as_str()) == last.as_deref()
+            {
+                PanelRequest::Restore
+            } else {
+                PanelRequest::Open
+            };
+            self.load(request, cx);
+        } else {
+            self.background_refresh(cx);
+        }
+    }
+
+    fn manifest_locked(&self, manifest: &Manifest) -> bool {
+        manifest.requires_service && !self.account.status.owns_plugin(&manifest.id)
+    }
+
+    fn purchase_label(&self, id: &str, paid: bool) -> Option<String> {
+        paid.then(|| {
+            let account = &self.account.status;
+            let key = if account.owns_plugin(id) {
+                "tools.purchased"
+            } else if account.configured && account.email.is_none() {
+                "tools.loginRequired"
+            } else {
+                "tools.purchaseRequired"
+            };
+            text(self.client.locale.get(), key)
+        })
+    }
+
+    fn locked_selection(&self) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|t| self.manifest_locked(&t.manifest))
+    }
+
+    fn apply_account_status(
+        &mut self,
+        status: patina_desktop_protocol::tools::PluginAccount,
+        cx: &mut Context<Self>,
+    ) {
+        self.account.status = status;
+        self.clear_locked_panel(cx);
+    }
+
+    fn clear_locked_panel(&mut self, cx: &mut Context<Self>) {
+        if self.controls.is_some() && self.locked_selection() {
+            self.controls = None;
+            self.reset_panel(cx);
+            self.focus_dialog_pending = false;
+            cx.notify();
+        }
+    }
+
+    fn account_changed(&mut self, cx: &mut Context<Self>) {
+        if self.tools.iter().any(|t| t.manifest.requires_service) {
+            self.tools_changed(cx);
+        }
+    }
+
+    fn open_plugin(&mut self, tool: Installed, cx: &mut Context<Self>) {
+        if self.busy || tool.disabled {
+            return;
+        }
+        self.panel.close_picker();
+        if self.manifest_locked(&tool.manifest) {
+            self.selected = Some(tool);
+            self.controls = None;
+            self.error = None;
+            self.retry_plugin = None;
+            self.reset_panel(cx);
+            cx.notify();
+            return;
+        }
+        if self.controls.is_some()
+            && self.selected.as_ref().is_some_and(|current| {
+                current.manifest.id == tool.manifest.id && current.generation == tool.generation
+            })
+        {
+            self.refresh_panel(true, cx);
+        } else {
+            // Keep the selector, panel and draft on the same plugin until the
+            // replacement is ready. A rejected request leaves them all intact.
+            let id = tool.manifest.id.clone();
+            self.run_with_retry(
+                call::panel(id.clone(), tool.generation.clone(), None, true),
+                Some(id),
+                move |this, controls, cx| {
+                    this.selected = Some(tool);
+                    this.reset_panel(cx);
+                    this.update_panel(controls, None);
+                },
+                cx,
+            );
+        }
+    }
+
+    fn open_manager(&mut self, origin: store::Origin, cx: &mut Context<Self>) {
+        self.panel.close_picker();
+        self.manager = true;
+        self.store_origin = origin;
+        if origin == store::Origin::NoPlugins {
+            self.store.open_browser();
+        }
+        self.list(None, cx);
+    }
+
+    fn plugin_selector(
+        &self,
+        ready: bool,
+        colors: quietpro::Palette,
+        cx: &Context<Self>,
+    ) -> Option<quietpro::Dropdown<usize>> {
+        let selected = self.selected.as_ref()?;
+        let enabled = self
+            .tools
+            .iter()
+            .filter(|tool| !tool.disabled)
+            .collect::<Vec<_>>();
+        if enabled.len() <= 1 {
+            return None;
+        }
+        let current = enabled.iter().position(|tool| {
+            tool.generation == selected.generation && tool.manifest.id == selected.manifest.id
+        })?;
+        let locale = self.client.locale.get();
+        let options = enabled
+            .iter()
+            .enumerate()
+            .map(|(index, tool)| (index, tool_name(tool, locale)));
+        let keys = enabled
+            .iter()
+            .map(|tool| (tool.manifest.id.clone(), tool.generation.clone()))
+            .collect::<Vec<_>>();
+        let view = cx.weak_entity();
+        let selector = quietpro::Dropdown::new(
+            "plugin-select",
+            text(locale, "tools.switchPlugin"),
+            options,
+            current,
+            colors,
+            move |index, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    let (id, generation) = &keys[index];
+                    if let Some(tool) = this
+                        .tools
+                        .iter()
+                        .find(|tool| &tool.manifest.id == id && &tool.generation == generation)
+                    {
+                        this.open_plugin(tool.clone(), cx);
+                    }
+                });
+            },
+        )
+        .with_selection_mark()
+        .trigger_size(quietpro::ControlSize::Large)
+        .medium_labels(px(14.))
+        .disabled(!ready);
+        Some(selector)
+    }
+
+    pub fn tools_changed(&mut self, cx: &mut Context<Self>) {
+        // A refund or sign-out takes precedence over the plugin's picker or dialog.
+        self.clear_locked_panel(cx);
+        if self.settings.is_some() || self.pending.is_some() {
+            cx.notify();
+        }
+        // A catalog check or a plugin change may arrive while a dialog is open.
+        self.registry_pending = true;
+        self.background_refresh(cx);
+    }
+
+    fn background_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_none() && !self.registry_pending {
+            return;
+        }
+        if self.busy
+            || self.settings.is_some()
+            || self.panel.expanded.is_some()
+            || self.pending.is_some()
+            || self.store.fetching()
+            || (self.manager && !self.registry_pending)
+        {
             self.refresh_pending = true;
             return;
         }
-        self.refresh_panel(false, cx);
+        if std::mem::take(&mut self.registry_pending) {
+            // Keep the visible catalog current, then refresh its underlying panel on close.
+            self.refresh_pending = self.manager;
+            self.list(None, cx);
+        } else if self.controls.is_none() {
+            self.load(PanelRequest::Open, cx);
+        } else {
+            self.refresh_panel(false, cx);
+        }
     }
 
     fn refresh_panel(&mut self, remember: bool, cx: &mut Context<Self>) {
+        if self.locked_selection() {
+            return;
+        }
         let Some(t) = &self.selected else {
             return;
         };
@@ -281,6 +515,9 @@ impl Tools {
     }
 
     fn load(&mut self, request: PanelRequest, cx: &mut Context<Self>) {
+        if self.locked_selection() {
+            return;
+        }
         let Some(tool) = &self.selected else {
             self.controls = None;
             return;
@@ -301,14 +538,7 @@ impl Tools {
             request,
             move |this, controls, cx| {
                 if opening || panel::layout(&controls).is_none() {
-                    this.inputs.clear();
-                    this.choices.clear();
-                    this.panel = panel::State::new(cx);
-                    this.panel.tab = this
-                        .selected
-                        .as_ref()
-                        .and_then(|t| this.saved_tabs.get(&t.manifest.id))
-                        .cloned();
+                    this.reset_panel(cx);
                 }
                 this.update_panel(controls, None);
             },
@@ -316,7 +546,21 @@ impl Tools {
         );
     }
 
+    fn reset_panel(&mut self, cx: &App) {
+        self.inputs.clear();
+        self.choices.clear();
+        self.panel = panel::State::new(cx);
+        self.panel.tab = self
+            .selected
+            .as_ref()
+            .and_then(|t| self.saved_tabs.get(&t.manifest.id))
+            .cloned();
+    }
+
     fn update_panel(&mut self, controls: Vec<Control>, submitted: Option<&str>) {
+        if self.locked_selection() {
+            return;
+        }
         let next = panel::layout(&controls);
         let old = self.controls.as_deref().and_then(panel::layout);
         self.focus_dialog_pending = next.and_then(|p| p.dialog.as_ref()).is_some()
@@ -381,6 +625,9 @@ impl Tools {
     }
 
     fn submit(&mut self, button: &str, cx: &mut Context<Self>) {
+        if self.locked_selection() {
+            return;
+        }
         let Some(tool) = &self.selected else { return };
         let mut fields = self.choices.clone();
         fields.extend(
@@ -425,7 +672,7 @@ impl Tools {
         );
     }
 
-    fn choose(&mut self, cx: &mut Context<Self>) {
+    fn choose(&mut self, opener: FocusHandle, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -445,7 +692,11 @@ impl Tools {
                             this.run(
                                 call::inspect(path.clone()),
                                 move |t, preview, _| {
-                                    t.pending = Some(Confirm::Install(path, preview));
+                                    t.pending = Some(Confirm::Install(
+                                        InstallSource::Local(path),
+                                        preview,
+                                        opener,
+                                    ));
                                 },
                                 cx,
                             );
@@ -461,23 +712,28 @@ impl Tools {
         .detach();
     }
 
-    fn confirm(&mut self, cx: &mut Context<Self>) {
+    fn confirm(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&self.pending, Some(Confirm::Install(_, p, _)) if self.manifest_locked(&p.manifest))
+        {
+            cx.notify();
+            return;
+        }
+        self.focus_store_after_confirmation(win, cx);
         match self.pending.take() {
-            Some(Confirm::Install(path, preview)) => self.run(
-                call::install(path, preview),
-                |this, tool: Installed, cx| {
-                    this.manager = false;
-                    this.showing_home = false;
-                    this.controls = None;
-                    this.selected = Some(tool);
-                    this.list(call::list(), cx);
+            Some(Confirm::Install(source, preview, _)) => self.run(
+                match source {
+                    InstallSource::Local(path) => call::install(path, preview),
+                    InstallSource::Official => call::install_official(preview),
+                },
+                |this, _: Installed, cx| {
+                    this.list(None, cx);
                 },
                 cx,
             ),
             Some(Confirm::Remove(tool, _, _)) => self.run(
                 call::uninstall(tool.manifest.id, tool.generation),
                 |this, (): (), cx| {
-                    this.list(call::list(), cx);
+                    this.list(None, cx);
                 },
                 cx,
             ),
@@ -491,27 +747,20 @@ impl Render for Tools {
         let colors = self.client.palette(win);
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
-        let controls_for_page = self.controls.clone();
-        let show_home = self.showing_home
-            || (self.busy && self.selected.is_some() && controls_for_page.is_none());
-        let page_spec = controls_for_page
-            .as_deref()
-            .filter(|_| !show_home)
-            .and_then(panel::layout);
+        let locked = self.locked_selection();
+        let controls_for_page = self.controls.clone().filter(|_| !locked);
+        let page_spec = controls_for_page.as_deref().and_then(panel::layout);
         let details = page_spec.and_then(|p| p.dialog.as_ref());
-        let ready = !self.busy && !self.manager && self.settings.is_none() && details.is_none();
-        if !self.manager && self.store_focus.take().is_some() {
-            win.focus(&self.manager_focus, cx);
-        }
-        let mut content = if show_home && !self.tools.is_empty() {
-            div().flex().flex_col().min_w_0()
-        } else {
-            content_card(colors.border, colors.panel).when(
-                self.tools.is_empty() && self.error.is_none() && !self.display_failed,
-                |card| card.h_full().items_center().justify_center().text_center(),
-            )
-        }
-        .gap(px(quietpro::SECTION_GROUP_GAP));
+        let dialog_open = self.manager || self.settings.is_some();
+        let ready = !self.busy && !dialog_open && details.is_none();
+        let empty = self.selected.is_none()
+            && (dialog_open || self.error.is_none())
+            && !self.display_failed;
+        let mut content = content_card(colors.border, colors.panel)
+            .when(empty, |card| {
+                card.h_full().items_center().justify_center().text_center()
+            })
+            .gap(px(quietpro::SECTION_GROUP_GAP));
         let field_group = || {
             div()
                 .flex()
@@ -521,62 +770,117 @@ impl Render for Tools {
         };
         let header_button = |id: &'static str, key, icon, focus: &FocusHandle| {
             quietpro::IconControl::new(id, tr(key), icon)
-                .icon_size(px(20.))
                 .track_focus(focus)
                 .with_tooltip()
                 .disabled(!ready)
+                .button(colors)
+                .size(quietpro::ControlSize::Large.height())
+                .text_color(colors.border)
         };
-        let home = header_button(
-            "plugin-home",
-            "tools.home",
-            quietpro::Icon::HousePlug,
-            &self.home_focus,
-        )
-        .action(
-            colors,
-            cx.listener(|this, _, _, cx| {
-                this.panel.close_picker();
-                this.showing_home = true;
-                this.list(call::open_home(), cx);
-            }),
-        );
         let manager = header_button(
             "tool-manager",
             "tools.manager",
             quietpro::Icon::Store,
             &self.manager_focus,
         )
-        .action(
-            colors,
-            cx.listener(|this, _, _, cx| {
-                this.panel.close_picker();
-                this.manager = true;
-                this.list(call::list(), cx);
-            }),
-        );
+        .on_click(cx.listener(|this, _, _, cx| this.open_manager(store::Origin::Header, cx)));
         let preferences = header_button(
             "tool-settings",
             "tools.settingsTitle",
             quietpro::Icon::Settings,
             &self.settings_focus,
         )
-        .action(
-            colors,
-            cx.listener(|t, _, win, cx| t.open_settings(win, cx)),
-        );
-        let action_size = quietpro::ControlSize::Large.height();
+        .on_click(cx.listener(|t, _, _, cx| t.open_settings(cx)));
         let top = page_title_row(tr("tools.title"), quietpro::Icon::ToolCase, colors).child(
-            quietpro::icon_actions()
-                .child(home.size(action_size))
-                .child(manager.size(action_size))
-                .child(preferences.size(action_size)),
+            quietpro::page_actions()
+                .max_w(relative(0.7))
+                .children(self.plugin_selector(ready, colors, cx))
+                .child(manager)
+                .child(preferences),
         );
-        if self.tools.is_empty() {
-            if !self.busy && !self.manager {
-                content = content.child(label(tr("tools.empty")).test_support());
+        if self.selected.is_none() {
+            if empty && (!self.busy || dialog_open) {
+                let (message, action, origin) = if self.tools.is_empty() {
+                    (
+                        "tools.empty",
+                        "tools.browseMarket",
+                        store::Origin::NoPlugins,
+                    )
+                } else {
+                    (
+                        "tools.noneEnabled",
+                        "tools.manager",
+                        store::Origin::AllDisabled,
+                    )
+                };
+                content =
+                    content.child(
+                        div()
+                            .id("tool-empty")
+                            .test_support()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(quietpro::SECTION_GROUP_GAP))
+                            .text_color(colors.secondary)
+                            .child(
+                                quietpro::glyph(quietpro::Icon::ToolCase, colors.secondary)
+                                    .size(px(24.))
+                                    .id("empty-plugin-icon")
+                                    .test_support(),
+                            )
+                            .child(label(tr(message)).role(Role::Status).test_support())
+                            .child(
+                                quietpro::text_button("empty-market", tr(action), colors, ready)
+                                    .track_focus(&self.empty_focus)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_manager(origin, cx)
+                                    })),
+                            ),
+                    );
             }
-        } else if show_home {
-            content = content.child(self.home_grid(ready, colors, win, cx));
+        } else if let Some(tool) = self.selected.as_ref().filter(|_| locked) {
+            let name = tool_name(tool, locale);
+            let logged_out = self.account.status.email.is_none();
+            let message = if logged_out && self.account.status.configured {
+                patina_i18n::messages::tools_login_to_continue(locale, &name)
+            } else {
+                tr("tools.purchaseNote")
+            };
+            content = content
+                .h_full()
+                .child(quietpro::settings_title(
+                    colors,
+                    store::plugin_icon(&tool.manifest.id),
+                    name,
+                ))
+                .child(
+                    div()
+                        .id("plugin-locked")
+                        .test_support()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .text_center()
+                        .gap(px(quietpro::SECTION_GROUP_GAP))
+                        .child(
+                            quietpro::glyph(quietpro::Icon::Lock, colors.secondary).size(px(24.)),
+                        )
+                        .child(label(message))
+                        .when(self.account.status.configured, |area| {
+                            let title = if logged_out {
+                                "tools.accountLogin"
+                            } else {
+                                "tools.accountManage"
+                            };
+                            area.child(
+                                quietpro::text_button("plugin-login", tr(title), colors, ready)
+                                    .on_click(cx.listener(|t, _, _, cx| t.open_plugin_login(cx))),
+                            )
+                        }),
+                );
         } else if let (Some(spec), Some(controls)) = (page_spec, controls_for_page.as_deref()) {
             content = self.render_page(
                 content,
@@ -742,19 +1046,8 @@ impl Render for Tools {
                 };
             }
         }
-        if let Some(error) = &self.error
-            && self.settings.is_none()
-            && !self.manager
-        {
-            content = content.child(label(error.clone())).child({
-                let accessible_name = tr("common.retry");
-                quietpro::text_button("retry-tools", tr("common.retry"), colors, ready)
-                    .accessibility_label(accessible_name)
-                    .on_click(cx.listener(|t, _, _, cx| t.list(call::list(), cx)))
-            });
-        }
-        if self.busy && !self.manager && self.controls.is_none() {
-            content = content.child(label(tr("common.loading")));
+        if self.busy && !dialog_open && self.controls.is_none() && !locked {
+            content = content.child(label(tr("common.loading")).test_support());
         }
         if self.display_failed {
             content = content
@@ -764,11 +1057,7 @@ impl Render for Tools {
                     quietpro::text_button("retry-notice", tr("common.retry"), colors, ready)
                         .accessibility_label(accessible_name)
                         .on_click(cx.listener(|t, _, _, cx| {
-                            t.run(
-                                call::retry_display(),
-                                |t, (): (), cx| t.list(call::list(), cx),
-                                cx,
-                            )
+                            t.run(call::retry_display(), |t, (): (), cx| t.list(None, cx), cx)
                         }))
                 });
         }
@@ -780,38 +1069,149 @@ impl Render for Tools {
             .overflow_y_scroll()
             .child(content)
             .test_support();
-        let mut shell = page(colors).child(top).child(panel);
+        let mut shell = page(colors).child(top);
+        if let Some(error) = &self.error
+            && !dialog_open
+        {
+            shell = shell.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        label(error.clone())
+                            .role(Role::Alert)
+                            .min_w_0()
+                            .flex_1()
+                            .text_color(colors.danger),
+                    )
+                    .child(
+                        quietpro::text_button("retry-tools", tr("common.retry"), colors, ready)
+                            .on_click(
+                                cx.listener(|t, _, _, cx| t.list(t.retry_plugin.clone(), cx)),
+                            ),
+                    ),
+            );
+        }
+        shell = shell.child(panel);
+        // The first installation replaces the empty-page button. Wait for the
+        // panel to render its fields before choosing a new focus target.
+        let from_empty = self.store_origin != store::Origin::Header;
+        let loading_first_panel = from_empty && !empty && self.busy;
+        if !self.manager && !loading_first_panel && self.store_focus.take().is_some() {
+            if from_empty && empty {
+                win.focus(&self.empty_focus, cx);
+            } else if from_empty
+                && ready
+                && let Some(input) = self
+                    .controls
+                    .iter()
+                    .flat_map(|controls| controls.iter())
+                    .find_map(|control| match control {
+                        Control::Input { id, .. } => self.inputs.get(id),
+                        _ => None,
+                    })
+            {
+                input.update(cx, |state, cx| state.focus(win, cx));
+            } else {
+                win.focus(&self.manager_focus, cx);
+            }
+            self.store_origin = store::Origin::Header;
+        }
         if let (Some(details), Some(controls)) = (details, controls_for_page.as_deref()) {
             if std::mem::take(&mut self.focus_dialog_pending) {
                 self.focus_dialog(win, cx);
             }
             return shell.child(self.details_dialog(details, controls, win, cx));
         }
-        if let Some(settings) = &self.settings {
-            return shell.child(self.settings_dialog(settings, win, cx));
+        if self.settings.is_some() {
+            return shell.children(self.settings_dialogs(win, cx));
         }
-        if self.manager {
+        // The first local list and status reads determine the dialog's height.
+        // Once mounted, keep it in place throughout refreshes and confirmations.
+        if self.manager && (!self.busy || self.store_focus.is_some()) {
             shell = shell.child(self.store_dialog(win, cx));
         }
         if let Some(confirm) = &self.pending {
+            let (manifest, title, action) = match confirm {
+                Confirm::Remove(tool, ..) => {
+                    (&tool.manifest, "tools.uninstallTitle", "tools.uninstall")
+                }
+                Confirm::Install(source, preview, _) => {
+                    let update = matches!(source, InstallSource::Official)
+                        && self
+                            .tools
+                            .iter()
+                            .any(|tool| tool.manifest.id == preview.manifest.id);
+                    (
+                        &preview.manifest,
+                        if update {
+                            "tools.updateTitle"
+                        } else {
+                            "tools.installTitle"
+                        },
+                        store::offer_action(update),
+                    )
+                }
+            };
+            let removing = matches!(confirm, Confirm::Remove(..));
+            let locked = self.manifest_locked(manifest);
+            let can_confirm = removing || !locked;
+            let version = self
+                .tools
+                .iter()
+                .find(|t| {
+                    !removing
+                        && t.manifest.id == manifest.id
+                        && t.manifest.version != manifest.version
+                })
+                .map_or_else(
+                    || manifest.version.clone(),
+                    |t| format!("{} → {}", t.manifest.version, manifest.version),
+                );
+            let header =
+                quietpro::settings_title(colors, store::plugin_icon(&manifest.id), tr(title))
+                    .flex_none()
+                    .child(
+                        quietpro::IconControl::new(
+                            "close-consent",
+                            tr("common.close"),
+                            quietpro::Icon::X,
+                        )
+                        .action(
+                            colors,
+                            cx.listener(|t, _, win, cx| t.cancel_store_confirmation(win, cx)),
+                        ),
+                    );
             let mut content = div()
                 .id("tool-consent-body")
                 .flex()
                 .flex_col()
                 .min_h_0()
                 .gap(px(12.))
-                .overflow_y_scroll();
+                .overflow_y_scroll()
+                .child(
+                    quietpro::settings_rows_card(colors).flex_none().child(
+                        quietpro::settings_row()
+                            .gap(px(8.))
+                            .child(
+                                quietpro::settings_row_label(manifest_name(manifest, locale))
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .child(quietpro::caption(version, colors).min_w_0().truncate()),
+                    ),
+                );
             match confirm {
-                Confirm::Install(path, preview) => {
+                Confirm::Install(source, preview, _) => {
                     content = content
-                        .child(label(format!(
-                            "{} ･ {}",
-                            manifest_name(&preview.manifest, locale),
-                            preview.manifest.version
-                        )))
                         .child(label(preview.manifest.id.clone()))
                         .child(label(format!("Ed25519 ･ {}", preview.publisher)))
-                        .child(label(path.display().to_string()))
+                        .child(label(match source {
+                            InstallSource::Local(path) => path.display().to_string(),
+                            InstallSource::Official => tr("tools.officialPlugins"),
+                        }))
                         .child(label(tr("tools.panelAccess")));
                     if preview
                         .manifest
@@ -835,14 +1235,20 @@ impl Render for Tools {
                         }
                     }
                 }
-                Confirm::Remove(tool, stopping, _) => {
+                Confirm::Remove(_, stopping, _) => {
                     content = content
-                        .child(label(tool_name(tool, locale)))
-                        .child(label(tr("tools.uninstallDeletesData")));
-                    for (i, name) in stopping.iter().enumerate() {
-                        content = content.child(label(name.clone()).id(("stopping", i)));
+                        .child(label(tr("tools.uninstallDeletesData")).text_color(colors.danger));
+                    if !locked {
+                        for (i, name) in stopping.iter().enumerate() {
+                            content = content.child(label(name.clone()).id(("stopping", i)));
+                        }
                     }
                 }
+            }
+            if !removing
+                && let Some(state) = self.purchase_label(&manifest.id, manifest.requires_service)
+            {
+                content = content.child(label(state).role(Role::Status));
             }
             let actions = quietpro::dialog_actions()
                 .child(
@@ -853,15 +1259,24 @@ impl Render for Tools {
                         .track_focus(&self.cancel_focus),
                 )
                 .child(
-                    quietpro::text_button("confirm-tool", tr("common.confirm"), colors, true)
-                        .on_click(cx.listener(|t, _, win, cx| {
-                            t.focus_store_install(win, cx);
-                            t.confirm(cx);
-                        }))
-                        .track_focus(&self.confirm_focus),
+                    quietpro::text_button(
+                        "confirm-tool",
+                        tr(action),
+                        if removing {
+                            store::danger_colors(colors)
+                        } else {
+                            store::primary_colors(colors, can_confirm)
+                        },
+                        can_confirm,
+                    )
+                    .on_click(cx.listener(|t, _, win, cx| {
+                        t.confirm(win, cx);
+                    }))
+                    .track_focus(&self.confirm_focus),
                 );
             let content = quietpro::dialog_surface(colors, win.viewport_size())
-                .max_w((win.viewport_size().width - px(48.)).min(px(640.)))
+                .w(px(if removing { 420. } else { 560. }))
+                .child(header)
                 .child(content)
                 .child(actions);
             let focus = self
@@ -876,12 +1291,9 @@ impl Render for Tools {
             let keyboard = weak.clone();
             return shell.child(
                 quietpro::modal_dialog(
-                    tr(match confirm {
-                        Confirm::Remove(..) => "tools.uninstall",
-                        Confirm::Install(..) => "tools.install",
-                    }),
+                    tr(title),
                     focus,
-                    content.id("tool-consent"),
+                    content.id("tool-consent").test_support(),
                     move |win, cx| {
                         let _ = weak.update(cx, |t, cx| {
                             t.cancel_store_confirmation(win, cx);
@@ -893,8 +1305,7 @@ impl Render for Tools {
                 .on_ok(move |_, win, cx| {
                     let _ = keyboard.update(cx, |t, cx| {
                         if t.confirm_focus.is_focused(win) {
-                            t.focus_store_install(win, cx);
-                            t.confirm(cx);
+                            t.confirm(win, cx);
                         } else if t.cancel_focus.is_focused(win) {
                             t.cancel_store_confirmation(win, cx);
                         }
