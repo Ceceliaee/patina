@@ -1,0 +1,12 @@
+{
+  "name": "patina-plugin-api",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev/server.mjs",
+    "check:sandbox": "node dev/check-config.mjs",
+    "test": "node --test --test-isolation=none test/*.test.mjs"
+  },
+  "engines": { "node": ">=24" }
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Patina 账户中心</title>
+  <link rel="stylesheet" href="/account.css">
+  <script type="module" src="/account.js"></script>
+</head>
+<body>
+  <header>
+    <strong>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0"/></svg>
+      Patina 账户中心
+    </strong>
+    <span id="mode">测试环境</span>
+  </header>
+  <main>
+    <p id="message" role="status" aria-live="polite">正在连接账户服务…</p>
+    <button id="retry" type="button" hidden>重新连接</button>
+    <form id="login" autocomplete="off" hidden>
+      <h1 id="heading">登录 Patina 账户</h1>
+      <p id="registrationNote" hidden>注册成功后将自动登录这台电脑上的 Patina。请确认是你本人发起的注册。</p>
+      <label for="email">邮箱</label>
+      <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+      <label for="code">邮箱验证码</label>
+      <div class="row">
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required>
+        <button id="send" type="button">获取验证码</button>
+      </div>
+      <div id="verification" hidden></div>
+      <div id="consent" hidden>
+        <input id="agree" type="checkbox">
+        <span><label for="agree">我已阅读并同意</label><button id="termsLink" class="link" type="button">《用户协议》</button>和<button id="privacyLink" class="link" type="button">《隐私政策》</button></span>
+      </div>
+      <button id="submit" class="primary" type="submit">登录</button>
+      <p class="switch"><span id="switchPrompt">还没有账户？</span><button class="link" type="button" id="switch">注册</button></p>
+      <small id="mailnote">验证码 5 分钟内有效。</small>
+    </form>
+    <div id="account" hidden>
+      <nav aria-label="账户管理">
+        <button id="profileTab" aria-controls="profile" aria-current="page">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0"/></svg>
+          个人资料
+        </button>
+        <button id="serviceTab" aria-controls="service">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11v9h16v-9M3 7l3-4h12l3 4q2 4-2.5 5-2 0-3.5-1.5-3 3-6 0Q7.5 12 5.5 12 1 11 3 7ZM9.5 20v-5h5v5"/></svg>
+          插件与订单
+        </button>
+        <button id="back">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+          返回 Patina
+        </button>
+        <button id="logout" aria-description="仅退出当前浏览器">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10M6.35 5.5a9 9 0 1 0 11.3 0"/></svg>
+          退出登录
+        </button>
+      </nav>
+      <div id="overview">
+        <section id="profile">
+          <h1>个人资料</h1>
+          <div class="item">
+            <div><h2>电子邮箱</h2><p id="identity"></p></div>
+            <button id="changeEmail">更换邮箱</button>
+          </div>
+          <div class="item">
+            <div><h2>隐私政策</h2><p>本机活动记录保留在这台电脑上。</p></div>
+            <button id="viewPrivacy">查看</button>
+          </div>
+          <div class="item">
+            <div><h2>在所有设备上退出登录</h2><p>下次使用已购买的插件时需要重新登录。</p></div>
+            <button id="logoutAll">全部退出</button>
+          </div>
+          <div class="item">
+            <div><h2>注销账户</h2><p>将删除 Patina 账户及其沙箱订单和权益。</p></div>
+            <button id="openDelete" class="danger">注销账户</button>
+          </div>
+        </section>
+        <section id="service" hidden>
+          <h1>插件与订单</h1>
+          <div class="item" id="pluginPicker" hidden>
+            <label for="plugin">选择插件</label>
+            <select id="plugin"></select>
+          </div>
+          <div class="item">
+            <div><h2 id="offer"></h2><p id="terms"></p></div>
+            <span id="active" hidden>已购买</span>
+            <button class="primary" id="buy" disabled hidden>购买</button>
+          </div>
+          <div class="row history"><h2>订单记录</h2><button id="refresh">刷新</button></div>
+          <div id="orders"></div>
+          <small>付费插件逐个买断。Patina 本体和免费插件无需购买，可继续离线使用。</small>
+        </section>
+      </div>
+      <form id="change" autocomplete="off" hidden>
+        <h1 id="changeHeading">验证原邮箱</h1>
+        <p id="changeNote"></p>
+        <label id="changeLabel" for="changeAddress">原邮箱</label>
+        <input id="changeAddress" type="email" maxlength="254" autocomplete="off" required>
+        <label for="changeCode">邮箱验证码</label>
+        <div class="row">
+          <input id="changeCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required>
+          <button id="sendChangeCode" type="button">获取验证码</button>
+        </div>
+        <div class="buttons">
+          <button id="cancelChange" type="button">取消</button>
+          <button id="confirmChange" class="primary" type="submit">下一步</button>
+        </div>
+      </form>
+      <form id="deletion" autocomplete="off" hidden>
+        <h1>注销账户</h1>
+        <p id="deleteIdentity"></p>
+        <p>注销会永久删除 Patina 账户及其沙箱订单和授权，剩余权益立即失效。所有设备都会退出登录，桌面端在下次联网核对时更新状态。</p>
+        <p>本机活动记录不受影响。数据库备份在保留期内可能仍有副本。注销不会删除邮箱中的邮件、邮件服务商的投递记录或支付宝的交易记录。</p>
+        <label for="deleteCode">注销专用验证码</label>
+        <div class="row">
+          <input id="deleteCode" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required>
+          <button id="sendDeleteCode" type="button">获取注销码</button>
+        </div>
+        <div class="buttons">
+          <button id="cancelDelete" type="button">取消</button>
+          <button id="confirmDelete" class="danger" type="submit" disabled>永久注销并删除数据</button>
+        </div>
+      </form>
+    </div>
+    <dialog id="policy" aria-labelledby="policyHeading">
+      <h2 id="policyHeading"></h2>
+      <div id="agreement">
+        <p>Patina 账户中心仅供测试。请使用你有权使用的邮箱，妥善保管验证码。</p>
+        <p>Patina 本体和免费插件无需登录即可使用。付费插件逐个买断，每笔购买仅授权对应插件。测试购买仅在沙箱内生效，不扣真实款项，测试订单和授权不会转为正式订单或授权。</p>
+        <p>退款规则仅适用于支付宝沙箱。每笔订单自付款成功起最长 7 天内可申请全额退款，实际以支付宝的可退状态和商户签约期限为限。仅有查单结果时，暂从订单创建时间起算，收到支付通知后按付款成功时间计算。全额退款后，该笔订单对应的授权失效，其他插件不受影响。</p>
+        <p>你可以在个人资料中更换邮箱或注销账户。注销将删除 Patina 的沙箱订单和剩余权益，无法恢复。</p>
+      </div>
+      <div id="privacy">
+        <p>Patina 账户中心使用邮箱验证身份，通过账户 ID 关联订单和插件授权。Patina 不会向账户中心上传本机活动记录。</p>
+        <p id="hostedPrivacy">账户邮箱加密保存在 Cloudflare D1。获取验证码时，Resend 会处理收件邮箱和邮件正文。请参阅 <a href="https://resend.com/security/gdpr/" target="_blank" rel="noreferrer">Resend 的数据处理说明</a>。验证码仅在 5 分钟内有效。</p>
+        <p id="verificationPrivacy">仅当获取登录或注册验证码时触发安全验证，页面才会加载 Cloudflare Turnstile。Cloudflare 会处理浏览器和网络信息以识别自动化请求。</p>
+        <p id="demoPrivacy" hidden>本机模拟不发邮件，验证码在页面显示。内存中的账户和订单会在本地服务关闭时清除。</p>
+        <p>你可以在个人资料中注销整个账户。数据库备份、已发送的邮件、邮件服务商日志及支付宝交易记录可能仍会保留。</p>
+      </div>
+      <button id="closePolicy">返回</button>
+    </dialog>
+    <noscript>请开启 JavaScript 使用账户中心。</noscript>
+  </main>
+</body>
+</html>
