@@ -1048,6 +1048,359 @@ fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn settings_registers_in_browser_then_manages_and_signs_out_locally(cx: &mut TestAppContext) {
+    use patina_desktop_protocol::tools::PluginAccount;
+    use std::time::Duration;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| Tools::new(client.clone(), None, cx))
+        })
+        .unwrap()
+    });
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click(id, cx);
+        })
+        .unwrap();
+    };
+    let advance = |cx: &mut TestAppContext, seconds| {
+        cx.update_window(handle, |_, win, cx| win.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
+    };
+    let answer_list = |cx: &mut TestAppContext| {
+        let (list, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected installed plugins")
+        };
+        client.test_answer(list, Reply::Tools((vec![], false, None)));
+        cx.run_until_parked();
+    };
+    let open = |cx: &mut TestAppContext, account| {
+        click(cx, "tool-settings");
+        let (read, ToolRequest::Preferences) = next_tool_request(&requests) else {
+            panic!("expected notification settings")
+        };
+        let (local, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+            panic!("opening settings must only read cached account details")
+        };
+        client.test_answer(local, Reply::PluginAccount(account));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("tool-settings-dialog").is_none());
+        })
+        .unwrap();
+        client.test_answer(read, Reply::NoticePreferences(Default::default()));
+        cx.run_until_parked();
+    };
+    let signed_out = PluginAccount {
+        configured: true,
+        ..Default::default()
+    };
+    answer_list(cx);
+    open(cx, PluginAccount::default());
+    let disabled_bounds = cx
+        .update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let buttons = ["login-account", "register-account"];
+            for key in ["shift-tab", "tab"] {
+                win.press(key, cx);
+                for id in buttons {
+                    assert_ne!(win.find(id).focused(), Some(true));
+                }
+            }
+            for id in buttons {
+                assert_eq!(win.find(id).disabled(), Some(true));
+                win.click(id, cx);
+                win.render_frame(cx);
+                assert!(win.try_find("account-dialog").is_none());
+            }
+            win.find("plugin-account").bounds()
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(requests.try_recv().is_err());
+    click(cx, "close-tool-settings");
+    open(cx, signed_out.clone());
+    let bounds = cx
+        .update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let account = win.find("plugin-account").bounds();
+            assert_eq!(account, disabled_bounds);
+            for id in ["login-account", "register-account"] {
+                assert_ne!(win.find(id).disabled(), Some(true));
+            }
+            assert_eq!(
+                account.size.height,
+                gpui_kit::px(quietpro::SETTINGS_ROW_HEIGHT)
+            );
+            assert!(account.bottom() < win.find("notification-sound").bounds().top());
+            win.find("tool-settings-dialog").bounds()
+        })
+        .unwrap();
+    advance(cx, 30);
+    assert!(requests.try_recv().is_err());
+    click(cx, "login-account");
+    click(cx, "cancel-login");
+    assert!(requests.try_recv().is_err());
+    click(cx, "register-account");
+    let (register, ToolRequest::RegisterAccount) = next_tool_request(&requests) else {
+        panic!("expected browser registration")
+    };
+    let pending = PluginAccount {
+        pending: true,
+        ..signed_out.clone()
+    };
+    client.test_answer(register, Reply::PluginAccount(pending.clone()));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("account-pending");
+        assert!(win.try_find("account-dialog").is_none());
+        assert!(win.try_find("plugin-account-code").is_none());
+    })
+    .unwrap();
+    click(cx, "close-tool-settings");
+    advance(cx, 30);
+    assert!(requests.try_recv().is_err(), "pause outside the dialog");
+    open(cx, pending.clone());
+    advance(cx, 1);
+    let (poll, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+        panic!("expected a local registration status check")
+    };
+    advance(cx, 30);
+    assert!(requests.try_recv().is_err(), "one poll at a time");
+    client.test_answer(
+        poll,
+        Reply::PluginAccount(PluginAccount {
+            registration_failed: true,
+            ..signed_out.clone()
+        }),
+    );
+    cx.run_until_parked();
+    advance(cx, 30);
+    assert!(
+        requests.try_recv().is_err(),
+        "do not poll an expired registration"
+    );
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("account-error");
+        assert!(win.try_find("plugin-account-code").is_none());
+    })
+    .unwrap();
+    click(cx, "register-account");
+    let (again, ToolRequest::RegisterAccount) = next_tool_request(&requests) else {
+        panic!("a new attempt must launch a fresh registration")
+    };
+    client.test_answer(again, Reply::PluginAccount(pending.clone()));
+    cx.run_until_parked();
+    click(cx, "cancel-registration");
+    let (cancel, ToolRequest::CancelRegistration) = next_tool_request(&requests) else {
+        panic!("cancelling registration must not log out a linked account")
+    };
+    client.test_answer(cancel, Reply::PluginAccount(signed_out.clone()));
+    cx.run_until_parked();
+    advance(cx, 10);
+    assert!(requests.try_recv().is_err());
+    click(cx, "login-account");
+    click(cx, "register-from-login");
+    let (register, ToolRequest::RegisterAccount) = next_tool_request(&requests) else {
+        panic!("registration must also work from the login form")
+    };
+    client.test_answer(register, Reply::PluginAccount(pending));
+    cx.run_until_parked();
+    advance(cx, 1);
+    let (refresh, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+        panic!("expected automatic status check")
+    };
+    client.test_reject(refresh, patina_desktop_protocol::RequestError::Busy);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("account-error");
+    })
+    .unwrap();
+    advance(cx, 4);
+    assert!(requests.try_recv().is_err(), "back off after failure");
+    advance(cx, 1);
+    let (retry, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+        panic!("expected automatic retry")
+    };
+    let active = PluginAccount {
+        email: Some("test@example.com".into()),
+        owned_plugins: vec!["paid".into()],
+        ..signed_out.clone()
+    };
+    client.test_answer(retry, Reply::PluginAccount(active.clone()));
+    cx.run_until_parked();
+    advance(cx, 30);
+    assert!(requests.try_recv().is_err(), "stop after authorization");
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("tool-settings-dialog").bounds(), bounds);
+        win.find("account-status");
+        assert!(win.try_find("account-service").is_none());
+        assert!(win.try_find("account-dialog").is_none());
+    })
+    .unwrap();
+    click(cx, "manage-account");
+    let (manage, ToolRequest::OpenAccount) = next_tool_request(&requests) else {
+        panic!("expected browser account management")
+    };
+    client.test_answer(manage, Reply::PluginAccount(active.clone()));
+    cx.run_until_parked();
+    click(cx, "close-tool-settings");
+    open(cx, active.clone());
+    let (refresh, ToolRequest::RefreshAccount) = next_tool_request(&requests) else {
+        panic!("refresh linked session without blocking settings")
+    };
+    client.test_answer(refresh, Reply::PluginAccount(active));
+    cx.run_until_parked();
+    click(cx, "logout-account");
+    let (logout, ToolRequest::LogoutAccount) = next_tool_request(&requests) else {
+        panic!("expected unlink")
+    };
+    client.test_answer(logout, Reply::PluginAccount(signed_out));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("tool-settings-dialog").bounds(), bounds);
+        win.find("login-account");
+        assert!(win.try_find("manage-account").is_none());
+        assert!(win.try_find("account-error").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn signing_out_locks_the_current_panel_and_signing_in_restores_it(cx: &mut TestAppContext) {
+    use patina_desktop_protocol::tools::PluginAccount;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, page) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| Tools::new(client.clone(), None, cx))
+        })
+        .unwrap()
+    });
+    let installed = |id: &str, requires_service| Installed {
+        manifest: Manifest {
+            id: id.into(),
+            name: id.into(),
+            version: "1".into(),
+            api: 1,
+            entry: "panel".into(),
+            capabilities: vec![],
+            requires_service,
+            presentation: None,
+        },
+        generation: "first".into(),
+        disabled: false,
+    };
+    let signed_out = PluginAccount {
+        configured: true,
+        ..Default::default()
+    };
+    let active = PluginAccount {
+        email: Some("test@example.org".into()),
+        owned_plugins: vec!["paid".into()],
+        ..signed_out.clone()
+    };
+    let reply_list = |cx: &mut TestAppContext, status| {
+        let (query, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected list")
+        };
+        client.test_answer(
+            query,
+            Reply::Tools((
+                vec![
+                    installed("free", false),
+                    installed("paid", true),
+                    installed("another", true),
+                ],
+                false,
+                Some("paid".into()),
+            )),
+        );
+        cx.run_until_parked();
+        let (query, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+            panic!("expected cached status")
+        };
+        client.test_answer(query, Reply::PluginAccount(status));
+        cx.run_until_parked();
+    };
+    let reply_panel = |cx: &mut TestAppContext, expected| {
+        let (query, ToolRequest::Panel { id, .. }) = next_tool_request(&requests) else {
+            panic!("expected panel")
+        };
+        assert_eq!(id, expected);
+        client.test_answer(query, Reply::Panel(vec![Control::Text("content".into())]));
+        cx.run_until_parked();
+    };
+    reply_list(cx, active.clone());
+    reply_panel(cx, "paid");
+    cx.update(|cx| {
+        page.update(cx, |t, cx| {
+            assert!(t.controls.is_some());
+            assert!(!t.manifest_locked(&t.tools[0].manifest));
+            assert!(t.manifest_locked(&t.tools[2].manifest));
+            t.apply_account_status(signed_out.clone(), cx);
+            t.account_changed(cx);
+            assert!(t.controls.is_none());
+        })
+    });
+    reply_list(cx, signed_out.clone());
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("plugin-locked");
+        win.find("plugin-login");
+        win.find("plugin-select");
+        assert_eq!(page.read(cx).selected.as_ref().unwrap().manifest.id, "paid");
+        assert!(!page.read(cx).tools[1].disabled);
+        assert!(requests.try_recv().is_err());
+        page.update(cx, |t, cx| t.open_plugin(t.tools[0].clone(), cx));
+    })
+    .unwrap();
+    reply_panel(cx, "free");
+    cx.update(|cx| {
+        page.update(cx, |t, cx| {
+            t.open_plugin(t.tools[1].clone(), cx);
+            assert!(t.locked_selection() && t.controls.is_none());
+            assert!(requests.try_recv().is_err());
+            t.apply_account_status(active.clone(), cx);
+            t.account_changed(cx);
+        })
+    });
+    reply_list(cx, active.clone());
+    reply_panel(cx, "paid");
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("plugin-locked").is_none());
+        assert!(page.read(cx).controls.is_some());
+        let refunded = PluginAccount {
+            owned_plugins: vec!["another".into()],
+            ..active.clone()
+        };
+        page.update(cx, |t, cx| {
+            t.apply_account_status(refunded, cx);
+            assert!(t.locked_selection() && t.controls.is_none());
+            t.refresh_panel(false, cx);
+            assert!(requests.try_recv().is_err());
+            assert!(!t.manifest_locked(&t.tools[0].manifest));
+            t.open_plugin(t.tools[2].clone(), cx);
+        });
+    })
+    .unwrap();
+    reply_panel(cx, "another");
+}
+
+#[gpui_kit::test]
 fn opening_the_plugin_page_only_reads_local_installations(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
