@@ -20,7 +20,7 @@ sha2 = "0.10"
 zip = { version = "9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
-wasmtime = { version = "48.0.11", default-features = false, features = ["cranelift"] }
+wasmtime = { version = "48.0.12", default-features = false, features = ["cranelift"] }
 
 [dev-dependencies]
 wat = "1"
