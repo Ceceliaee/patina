@@ -182,6 +182,7 @@ impl WindowProcess {
         self.serial += 1;
         self.tx
             .send(ToWindow::Open {
+                host_pid: std::process::id(),
                 serial: self.serial,
                 revision,
                 target,

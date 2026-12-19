@@ -32,6 +32,19 @@ impl FocusTasks {
             )
             .map_err(|e| e.to_string())
     }
+    /// A free focus session can be running without a pending timer.
+    pub fn has_running_session(&self) -> Result<bool, String> {
+        self.0
+            .runtime
+            .block_on(
+                sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM tool_pomodoro_runs WHERE status='running')
+                     OR EXISTS(SELECT 1 FROM tool_free_focus WHERE status='running' AND deleted_at IS NULL)",
+                )
+                .fetch_one(&self.0.pool),
+            )
+            .map_err(|e| e.to_string())
+    }
     pub fn has_scheduled_work(&self) -> Result<bool, String> {
         self.0.runtime.block_on(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tool_pomodoro_runs WHERE status='running') OR EXISTS(SELECT 1 FROM tool_free_focus WHERE status='running' AND phase='break' AND deleted_at IS NULL)").fetch_one(&self.0.pool)).map_err(|e|e.to_string())
     }

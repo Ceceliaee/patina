@@ -12,7 +12,7 @@ use std::{
 
 pub mod tools;
 pub const APP_ID: &str = "Ceceliaee.Patina";
-pub const WIRE_VERSION: &str = "28";
+pub const WIRE_VERSION: &str = "37";
 pub const MAX_PENDING: usize = 256;
 const MAX_FRAME: u64 = 128 * 1024 * 1024;
 
@@ -122,6 +122,7 @@ pub enum ToWindow {
         background: bool,
     },
     Open {
+        host_pid: u32,
         serial: u64,
         revision: u64,
         navigation: MainNavigation,
@@ -168,6 +169,8 @@ pub enum Reply {
     NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>),
     Preview(tools::Preview),
+    OfficialStatus(tools::OfficialStatus),
+    PluginAccount(tools::PluginAccount),
 }
 pub type ToolList = (Vec<tools::Installed>, bool, Option<String>);
 
@@ -233,6 +236,8 @@ reply_types! {
     Icons(Vec<(String,String)>), Tools(ToolList), Stopping(Vec<String>), Shortcuts(Vec<model::Shortcut>),
     Installed(tools::Installed), Notices(Vec<tools::Notice>), NoticePreferences(model::NoticePreferences),
     Panel(Vec<tools::Control>), Preview(tools::Preview),
+    OfficialStatus(tools::OfficialStatus),
+    PluginAccount(tools::PluginAccount),
 }
 impl FromReply for () {
     fn from_reply(reply: Reply) -> Result<Self, String> {

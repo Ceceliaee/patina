@@ -428,27 +428,43 @@ impl DesktopRequests {
     }
 }
 
+pub(crate) fn open_plugin_account(url: &url::Url) -> Result<(), RequestError> {
+    #[cfg(all(debug_assertions, not(feature = "distribution")))]
+    if crate::plugin_account::debug_account_page(url) {
+        return open_browser(url.as_str());
+    }
+    open_external(url.as_str())
+}
+
 fn open_external(url: &str) -> Result<(), RequestError> {
     if !url.starts_with("https://") || url.contains('\0') {
         return Err("Invalid external link".into());
     }
-    use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        core::{PCWSTR, w},
-    };
-    let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(wide.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
+    open_browser(url)
+}
+
+fn open_browser(url: &str) -> Result<(), RequestError> {
+    shell_open(
+        windows::core::w!("open"),
+        &windows::core::HSTRING::from(url),
+    )
+}
+
+pub(super) fn open_plugin_directory(path: &std::path::Path) -> Result<(), RequestError> {
+    shell_open(
+        windows::core::w!("explore"),
+        &windows::core::HSTRING::from(path.as_os_str()),
+    )
+}
+
+fn shell_open(
+    verb: windows::core::PCWSTR,
+    target: &windows::core::HSTRING,
+) -> Result<(), RequestError> {
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let result = unsafe { ShellExecuteW(None, verb, target, None, None, SW_SHOWNORMAL) };
     if result.0 as isize <= 32 {
-        return Err("Could not open external link".into());
+        return Err("Could not open external target".into());
     }
     Ok(())
 }

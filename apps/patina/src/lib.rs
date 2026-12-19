@@ -7,6 +7,7 @@ mod login;
 mod upgrade;
 pub use upgrade::{adopt_tauri_profile, handoff_tauri_login};
 mod message_loop;
+mod plugin_account;
 mod requests;
 mod tool_events;
 mod tool_service;

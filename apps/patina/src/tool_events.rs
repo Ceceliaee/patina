@@ -1,6 +1,6 @@
 use patina_activity::{NativeToolData, TaskKind};
 use patina_desktop_protocol::tools::{Notice, NoticeContext, NoticeTarget};
-use patina_plugin_host::{Capability, Host, now_ms};
+use patina_plugin_host::{Capability, Host, Installed, now_ms};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod legacy;
@@ -50,16 +50,29 @@ pub(super) struct ToolEvents {
 }
 
 impl ToolEvents {
+    pub fn forget_installation(&mut self, generation: &str) {
+        self.usage.retain(|_, n| n.generation != generation);
+        self.announced.retain(|(g, ..)| g != generation);
+        if self
+            .assignment
+            .as_ref()
+            .is_some_and(|(g, ..)| g == generation)
+        {
+            self.assignment = None;
+        }
+    }
+
     fn current_usage(
         &self,
         storage: &NativeToolData,
-        id: &str,
+        tool: &Installed,
         now: i64,
     ) -> Result<Vec<i64>, String> {
+        let id = &tool.manifest.id;
         let pending = self
             .usage
             .iter()
-            .filter(|((owner, _), _)| owner == id)
+            .filter(|((owner, _), n)| owner == id && n.generation == tool.generation)
             .map(|((_, rule), n)| (*rule, n.at_ms))
             .collect();
         storage
@@ -67,6 +80,30 @@ impl ToolEvents {
             .reminders()
             .current_usage(&pending, now)
     }
+
+    /// Timed alerts live in the task database, while usage alerts belong to
+    /// this installation. Either kind must remain actionable across a check.
+    pub fn has_pending_reminders(
+        &self,
+        host: &Host,
+        storage: &NativeToolData,
+        id: &str,
+    ) -> Result<bool, String> {
+        // Disabled installations stop delivering alerts, but still own their
+        // persisted confirmations. An update must wait for those too.
+        let Some(tool) = host.list().into_iter().find(|t| {
+            t.manifest.id == id && t.manifest.capabilities.contains(&Capability::Reminders)
+        }) else {
+            return Ok(false);
+        };
+        Ok(!storage
+            .plugin_tasks(id, TaskKind::Reminders)?
+            .reminders()
+            .pending()?
+            .is_empty()
+            || !self.current_usage(storage, &tool, now_ms())?.is_empty())
+    }
+
     pub fn delivery(
         &mut self,
         host: &Host,
@@ -104,7 +141,7 @@ impl ToolEvents {
         let mut changed = false;
         for tool in host.providers(Capability::Reminders) {
             let id = &tool.manifest.id;
-            let pending = self.current_usage(storage, id, now)?;
+            let pending = self.current_usage(storage, &tool, now)?;
             let evaluation = storage
                 .plugin_tasks(id, TaskKind::Reminders)?
                 .reminders()
@@ -183,12 +220,8 @@ impl ToolEvents {
                     focus_task: None,
                 });
             }
-            for rule in self.current_usage(storage, id, now_ms())? {
-                if let Some(n) = self
-                    .usage
-                    .get(&(id.clone(), rule))
-                    .filter(|n| n.generation == tool.generation)
-                {
+            for rule in self.current_usage(storage, &tool, now_ms())? {
+                if let Some(n) = self.usage.get(&(id.clone(), rule)) {
                     items.push(n.clone());
                 }
             }
