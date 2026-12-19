@@ -1,9 +1,9 @@
 use super::{Confirm, Tools};
 use crate::client::Client;
-use gpui_kit::{AppContext, AssetSource, TestAppContext, WindowOptions, test::TestWindowExt};
+use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
 use patina_desktop_protocol::{
     FromWindow, Reply, WindowRequest,
-    tools::{Control, Installed, Manifest, ToolRequest},
+    tools::{Control, Installed, Manifest, OfficialStatus, Preview, ToolRequest},
 };
 use std::sync::mpsc::Receiver;
 
@@ -40,11 +40,13 @@ fn reminder_and_focus_row_tooltips_use_short_actions(cx: &mut TestAppContext) {
         ("focus", Capability::Focus),
     ]
     .map(|(id, capability)| Installed {
+        disabled: false,
         manifest: Manifest {
             id: id.into(),
             name: id.into(),
             version: "1".into(),
             api: 3,
+            requires_service: false,
             entry: "panel".into(),
             capabilities: vec![capability],
             presentation: None,
@@ -56,11 +58,10 @@ fn reminder_and_focus_row_tooltips_use_short_actions(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let tips = crate::test_support::observe_tooltips(cx);
     for (tool, modes) in tools.iter().zip([["timed", "usage"], ["pomodoro", "free"]]) {
-        cx.update_window(window, |_, win, cx| {
-            win.click(format!("plugin-card-{}", tool.manifest.id), cx)
-        })
-        .unwrap();
-        let (id, _) = next_tool_request(&requests);
+        let (id, panel) = next_tool_request(&requests);
+        assert!(
+            matches!(panel, ToolRequest::Panel { id, remember: true, .. } if id == tool.manifest.id)
+        );
         let mut controls = Vec::new();
         let tabs = modes.map(|mode| {
             let actions = [
@@ -121,17 +122,20 @@ fn reminder_and_focus_row_tooltips_use_short_actions(cx: &mut TestAppContext) {
             }
         }
         if tool.manifest.id == "reminders" {
-            cx.update_window(window, |_, win, cx| win.click("plugin-home", cx))
-                .unwrap();
-            let (id, _) = next_tool_request(&requests);
-            client.test_answer(id, Reply::Tools((tools.to_vec(), false, None)));
-            cx.run_until_parked();
+            cx.update_window(window, |_, win, cx| {
+                win.click("plugin-select", cx);
+                win.render_frame(cx);
+                win.click(("option", 1usize), cx);
+            })
+            .unwrap();
         }
     }
 }
 
 #[gpui_kit::test]
-fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut TestAppContext) {
+fn plugin_switcher_skips_disabled_plugins_and_retries_the_current_selection(
+    cx: &mut TestAppContext,
+) {
     use gpui_kit::{
         Bounds, Context, Entity, Window, WindowBounds, div, point, prelude::*, px, size,
     };
@@ -144,12 +148,7 @@ fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut Test
     }
 
     cx.update(gpui_kit::init);
-    for (width, height, columns) in [
-        (1080., 720., 4),
-        (760., 540., 3),
-        (600., 680., 2),
-        (480., 900., 1),
-    ] {
+    for (width, height) in [(1080., 720.), (480., 900.)] {
         let (client, requests) = Client::test_connection();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -158,20 +157,23 @@ fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut Test
             ))),
             ..Default::default()
         };
-        let (window, _) = cx.update(|cx| {
+        let (window, frame) = cx.update(|cx| {
             gpui_kit::open_window(options, cx, |_, cx| {
                 let page = cx.new(|cx| Tools::new(client.clone(), None, cx));
                 cx.new(|_| PageFrame(page))
             })
             .unwrap()
         });
-        let tools: Vec<_> = (0..5)
+        let page = cx.update(|cx| frame.read(cx).0.clone());
+        let mut tools: Vec<_> = (0..3)
             .map(|i| Installed {
+                disabled: i == 0,
                 manifest: Manifest {
                     id: format!("test.plugin{i}"),
                     name: format!("Plugin {i}"),
                     version: "1".into(),
                     api: 1,
+                    requires_service: false,
                     entry: "panel.wasm".into(),
                     capabilities: vec![],
                     presentation: None,
@@ -179,6 +181,12 @@ fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut Test
                 generation: "first".into(),
             })
             .collect();
+        tools[0].manifest.name = "W".repeat(100);
+        tools[2].manifest.name = if width == 480. {
+            "W".repeat(80)
+        } else {
+            "Weekly overview".into()
+        };
         let (id, ToolRequest::List) = next_tool_request(&requests) else {
             panic!("expected the installed plugins")
         };
@@ -187,67 +195,152 @@ fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut Test
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
             let area = win.find("tool-panel").bounds();
-            let message = win.find("No tools installed").bounds();
+            let message = win.find("tool-empty").bounds();
             assert!(area.size.height > px(height / 2.));
             assert!(message.size.width < area.size.width);
             assert!((message.center().x - area.center().x).abs() <= px(1.));
             assert!((message.center().y - area.center().y).abs() <= px(1.));
-            win.click("plugin-home", cx);
+            assert_eq!(
+                win.find("empty-market").label(),
+                Some("Browse plugin market")
+            );
+            assert_eq!(
+                win.find("empty-plugin-icon").bounds().size,
+                size(px(24.), px(24.))
+            );
+            win.find("No plugins installed");
+            assert!(win.try_find("plugin-select").is_none());
         })
         .unwrap();
-        let (id, ToolRequest::OpenHome) = next_tool_request(&requests) else {
+        cx.update(|cx| page.update(cx, |t, cx| t.tools_changed(cx)));
+        let (id, ToolRequest::List) = next_tool_request(&requests) else {
             panic!("expected refreshed installations")
         };
-        client.test_answer(id, Reply::Tools((tools.clone(), false, None)));
+        client.test_answer(
+            id,
+            Reply::Tools((tools.clone(), false, Some("test.plugin0".into()))),
+        );
         cx.run_until_parked();
-        cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
-            assert!(requests.try_recv().is_err());
-            let cards: Vec<_> = (0..5)
-                .map(|i| win.find(format!("plugin-card-test.plugin{i}")).bounds())
-                .collect();
-            let gap = px(quietpro::APP_CARD_GAP);
-            for (i, card) in cards.iter().enumerate() {
-                assert_eq!(card.size.height, px(128.));
-                assert!((card.size.width - cards[0].size.width).abs() <= px(1.));
-                assert_eq!(card.left(), cards[i % columns].left());
-                if i % columns != 0 {
-                    assert_eq!(card.top(), cards[i - 1].top());
-                    assert!((card.left() - cards[i - 1].right() - gap).abs() <= px(1.));
+        let (id, panel) = next_tool_request(&requests);
+        assert!(
+            matches!(panel, ToolRequest::Panel { id, remember: true, .. } if id == "test.plugin1")
+        );
+        client.test_answer(
+            id,
+            Reply::Panel(vec![
+                Control::Input {
+                    id: "draft".into(),
+                    label: "Title".into(),
+                    value: String::new(),
+                },
+                Control::Button {
+                    id: "previous".into(),
+                    label: "Previous action".into(),
+                },
+            ]),
+        );
+        cx.run_until_parked();
+        let loading =
+            gpui_kit::SharedString::from(patina_i18n::text(client.locale.get(), "common.loading"));
+        let initial_selector = cx
+            .update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                let input = page.read(cx).inputs["draft"].clone();
+                input.update(cx, |input, cx| input.set_value("unfinished", win, cx));
+                assert!(requests.try_recv().is_err());
+                let selector = win.find("plugin-select").bounds();
+                let manager = win.find("tool-manager").bounds();
+                let settings = win.find("tool-settings").bounds();
+                assert_eq!(selector.size.height, px(32.));
+                let longest = &tools[2].manifest.name;
+                let mut run = win.text_style().to_run(longest.len());
+                run.font.weight = gpui_kit::FontWeight::MEDIUM;
+                let label_width = win
+                    .text_system()
+                    .shape_line(longest.clone().into(), px(14.), &[run], None)
+                    .width;
+                let natural_width = label_width + px(2. * 13. + 8. + 16.);
+                if width == 480. {
+                    assert!(selector.size.width < natural_width);
+                    assert!(selector.left() > px(80.));
+                } else {
+                    assert!((selector.size.width - natural_width).abs() <= px(1.));
                 }
-                if i >= columns {
-                    assert_eq!(card.top() - cards[i - columns].bottom(), gap);
+                assert!(settings.right() <= px(width));
+                assert_eq!(selector.top(), manager.top());
+                assert_eq!(manager.top(), settings.top());
+                assert_eq!(manager.left() - selector.right(), px(8.));
+                assert_eq!(settings.left() - manager.right(), px(8.));
+                win.click("plugin-select", cx);
+                win.render_frame(cx);
+                let menu = win.find("options").bounds();
+                assert_eq!(menu.left(), selector.left());
+                assert_eq!(menu.right(), selector.right());
+                for index in 0..2usize {
+                    let option = ("option", index);
+                    let row = win.find(option).bounds();
+                    let label = win.within(option).find("option-label").bounds();
+                    assert_eq!(label.left() - row.left(), px(8.));
+                    assert_eq!(
+                        win.within(option).try_find("option-check").is_some(),
+                        index == 0
+                    );
                 }
-            }
-            win.click("plugin-card-test.plugin4", cx);
-        })
-        .unwrap();
+                assert!(win.try_find(("option", 2usize)).is_none());
+                win.click(("option", 1usize), cx);
+                selector
+            })
+            .unwrap();
         let (request, panel) = next_tool_request(&requests);
         assert!(
             matches!(panel, ToolRequest::Panel { id, generation, remember: true, .. }
-            if id == "test.plugin4" && generation == "first")
+            if id == "test.plugin2" && generation == "first")
         );
-        cx.update_window(window, |_, win, cx| {
+        let assert_previous_panel = |win: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
             win.render_frame(cx);
-            assert!(win.try_find("plugin-card-test.plugin4").is_some());
-            win.click("plugin-card-test.plugin4", cx);
+            let current = page.read(cx);
+            assert_eq!(
+                current.selected.as_ref().unwrap().manifest.id,
+                "test.plugin1"
+            );
+            assert!(current.ready_to_present());
+            assert_eq!(
+                current.inputs["draft"].read(cx).value().as_str(),
+                "unfinished"
+            );
+            win.find("plugin-action-previous");
+            assert!(win.try_find(loading.clone()).is_none());
+        };
+        cx.update_window(window, |_, win, cx| {
+            assert_previous_panel(win, cx);
+            win.click("plugin-action-previous", cx);
+            win.click("plugin-select", cx);
+            assert!(win.try_find("options").is_none());
             assert!(requests.try_recv().is_err());
         })
         .unwrap();
         client.test_reject(request, patina_desktop_protocol::RequestError::Busy);
         cx.run_until_parked();
         cx.update_window(window, |_, win, cx| {
-            win.render_frame(cx);
+            assert_previous_panel(win, cx);
             win.click("retry-tools", cx);
+            assert_previous_panel(win, cx);
         })
         .unwrap();
         let (list, ToolRequest::List) = next_tool_request(&requests) else {
             panic!("retry must recheck the current installation");
         };
-        client.test_answer(list, Reply::Tools((tools, false, None)));
+        client.test_answer(
+            list,
+            Reply::Tools((tools.clone(), false, Some("test.plugin1".into()))),
+        );
         cx.run_until_parked();
         let (request, panel) = next_tool_request(&requests);
-        assert!(matches!(panel, ToolRequest::Panel { id, .. } if id == "test.plugin4"));
+        assert!(
+            matches!(panel, ToolRequest::Panel { id, remember: true, .. } if id == "test.plugin2")
+        );
+        cx.update_window(window, |_, win, cx| assert_previous_panel(win, cx))
+            .unwrap();
         client.test_answer(
             request,
             Reply::Panel(vec![Control::Button {
@@ -258,10 +351,159 @@ fn plugin_home_centers_the_empty_message_and_wraps_installed_cards(cx: &mut Test
         cx.run_until_parked();
         cx.update_window(window, |_, win, cx| {
             win.render_frame(cx);
-            assert!(win.try_find("plugin-card-test.plugin4").is_none());
+            assert_eq!(
+                page.read(cx).selected.as_ref().unwrap().manifest.id,
+                "test.plugin2"
+            );
+            assert_eq!(win.find("plugin-select").bounds(), initial_selector);
+            assert!(!page.read(cx).inputs.contains_key("draft"));
+            assert!(win.try_find("plugin-action-previous").is_none());
+            assert!(win.try_find(loading.clone()).is_none());
             assert!(win.try_find("plugin-action-start").is_some());
         })
         .unwrap();
+        for tool in &mut tools {
+            tool.disabled = true;
+        }
+        cx.update(|cx| page.update(cx, |t, cx| t.tools_changed(cx)));
+        let (id, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected refreshed installations")
+        };
+        client.test_answer(
+            id,
+            Reply::Tools((tools.clone(), false, Some("test.plugin2".into()))),
+        );
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(requests.try_recv().is_err());
+            assert!(page.read(cx).selected.is_none());
+            assert!(win.try_find("plugin-select").is_none());
+            assert!(win.try_find("plugin-action-start").is_none());
+            win.find("No plugins enabled");
+            assert_eq!(win.find("empty-market").label(), Some("Plugin management"));
+            win.click("empty-market", cx);
+        })
+        .unwrap();
+        let (id, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected the disabled plugins")
+        };
+        client.test_answer(id, Reply::Tools((tools, false, None)));
+        cx.run_until_parked();
+        let (id, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+            panic!("expected cached plugin status")
+        };
+        client.test_answer(
+            id,
+            Reply::OfficialStatus(OfficialStatus {
+                last_checked_ms: Some(1),
+                ..Default::default()
+            }),
+        );
+        cx.run_until_parked();
+        // An empty checked catalog tells us only that no updates were found.
+        // Exercise both window widths with the complete localized label.
+        for (locale, message) in [
+            (patina_i18n::Locale::RuRu, "Нет обновлений"),
+            (patina_i18n::Locale::Es, "Sin actualizaciones"),
+            (patina_i18n::Locale::ZhCn, "暂无更新"),
+            (patina_i18n::Locale::EnUs, "No updates"),
+        ] {
+            client.locale.set(locale);
+            cx.update(|cx| page.update(cx, |_, cx| cx.notify()));
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                let value = win.find(message).bounds();
+                let check = win.find("check-official").bounds();
+                let run = win.text_style().to_run(message.len());
+                let natural = win
+                    .text_system()
+                    .shape_line(message.into(), px(14.), &[run], None)
+                    .width;
+                assert!(value.size.width + px(1.) >= natural || value.size.height > px(20.));
+                assert!(value.right() <= check.left() || value.bottom() <= check.top());
+                assert!(value.bottom() <= win.find("store-updates").bounds().bottom());
+            })
+            .unwrap();
+        }
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.find("browse-plugins");
+            assert_ne!(win.find("check-official").disabled(), Some(true));
+            assert!(win.try_find("market-grid").is_none());
+            win.press("escape", cx);
+            win.render_frame(cx);
+            assert!(page.read(cx).empty_focus.is_focused(win));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn shortcut_prioritizes_the_requested_installation_without_enabling_it(cx: &mut TestAppContext) {
+    use patina_activity_model::ToolTarget;
+    use patina_desktop_protocol::tools::Capability;
+
+    cx.update(gpui_kit::init);
+    let generation = "ba8feafd-f2c8-4c54-baf1-94ea1a89cd07";
+    let target = ToolTarget::Focus.for_installation(generation);
+    for (disabled, installed) in [
+        (false, generation),
+        (true, generation),
+        (false, "replacement"),
+    ] {
+        let (client, requests) = Client::test_connection();
+        let (window, page) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|cx| Tools::new(client.clone(), Some(target), cx))
+            })
+            .unwrap()
+        });
+        let tools = [
+            ("reminder", Capability::Reminders, "one"),
+            ("focus", Capability::Focus, installed),
+        ]
+        .map(|(id, capability, generation)| Installed {
+            disabled: id == "focus" && disabled,
+            manifest: Manifest {
+                id: id.into(),
+                name: id.into(),
+                version: "1".into(),
+                api: 3,
+                requires_service: false,
+                entry: "panel".into(),
+                capabilities: vec![capability],
+                presentation: None,
+            },
+            generation: generation.into(),
+        });
+        let (list, _) = next_tool_request(&requests);
+        client.test_answer(
+            list,
+            Reply::Tools((tools.into(), false, Some("reminder".into()))),
+        );
+        cx.run_until_parked();
+        let available = !disabled && installed == generation;
+        if !available {
+            let (status, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+                panic!("a stale or disabled shortcut should open plugin management")
+            };
+            client.test_answer(status, Reply::OfficialStatus(OfficialStatus::default()));
+            cx.run_until_parked();
+            cx.update_window(window, |_, win, cx| {
+                win.render_frame(cx);
+                assert!(page.read(cx).manager);
+                assert!(requests.try_recv().is_err());
+                win.press("escape", cx);
+            })
+            .unwrap();
+        }
+        let (request, ToolRequest::Panel { id, .. }) = next_tool_request(&requests) else {
+            panic!("expected the available plugin panel")
+        };
+        assert_eq!(id, if available { "focus" } else { "reminder" });
+        client.test_answer(request, Reply::Panel(vec![]));
+        cx.run_until_parked();
     }
 }
 
@@ -276,12 +518,14 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         .unwrap()
     });
     let tool = Installed {
+        disabled: false,
         manifest: Manifest {
             presentation: None,
             id: "example".into(),
             name: "Example".into(),
             version: "1.0.0".into(),
             api: 1,
+            requires_service: false,
             entry: "panel.wasm".into(),
             capabilities: vec![],
         },
@@ -293,11 +537,17 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         };
         client.test_answer(id, Reply::Tools((vec![tool.clone()], false, None)));
     };
+    let answer_cache = || {
+        let (id, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+            panic!("opening the store should read the local catalog")
+        };
+        client.test_answer(id, Reply::OfficialStatus(OfficialStatus::default()));
+    };
     answer_list();
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
-        win.click("plugin-card-example", cx);
+        assert!(win.try_find("plugin-select").is_none());
     })
     .unwrap();
     let (id, ToolRequest::Panel { .. }) = next_tool_request(&requests) else {
@@ -333,6 +583,18 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
     );
     client.test_answer(id, Reply::Panel(vec![]));
     cx.run_until_parked();
+    let assert_opening = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(page.read(cx).manager);
+            assert!(
+                win.try_find("plugin-store-dialog").is_none(),
+                "do not center a partial dialog"
+            );
+            win.find("tool-panel");
+        })
+        .unwrap();
+    };
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
         let input = page.read(cx).inputs["draft"].clone();
@@ -341,15 +603,53 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         win.click("tool-manager", cx);
     })
     .unwrap();
+    assert_opening(cx);
     answer_list();
     cx.run_until_parked();
-    cx.update_window(handle, |_, win, cx| {
-        win.render_frame(cx);
-        assert!(win.try_find("store-row-patina.focus").is_none());
-        assert!(win.try_find("store-row-patina.reminders").is_none());
-        win.click("remove-example", cx);
-    })
-    .unwrap();
+    assert_opening(cx);
+    answer_cache();
+    cx.run_until_parked();
+    let initial_bounds = cx
+        .update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert!(win.try_find("store-row-patina.focus").is_none());
+            assert!(win.try_find("store-row-patina.reminders").is_none());
+            assert!(win.try_find("install-tool").is_none());
+            let general = win.find("General").bounds();
+            let updates = win.find("store-updates").bounds();
+            assert!(win.try_find("automatic-plugin-updates").is_none());
+            let installed = win.find("Installed").bounds();
+            let row = win.find("store-row-example").bounds();
+            assert_eq!(general.left(), installed.left());
+            assert_eq!(
+                updates.top() - general.bottom(),
+                gpui_kit::px(quietpro::SUBHEADING_GAP)
+            );
+            assert_eq!(
+                updates.size.height,
+                gpui_kit::px(2. * quietpro::SETTINGS_ROW_HEIGHT)
+            );
+            assert_eq!(
+                installed.top() - updates.bottom(),
+                gpui_kit::px(quietpro::SECTION_GROUP_GAP)
+            );
+            assert_eq!(
+                row.top() - installed.bottom(),
+                gpui_kit::px(quietpro::SUBHEADING_GAP)
+            );
+            for id in ["browse-plugins", "check-official", "plugin-actions-example"] {
+                let control = win.find(id).bounds();
+                assert_eq!(control.size.height, quietpro::ControlSize::Medium.height());
+            }
+            let bounds = win.find("plugin-store-dialog").bounds();
+            win.click("plugin-actions-example", cx);
+            win.render_frame(cx);
+            win.click("remove-example", cx);
+            win.render_frame(cx);
+            assert_eq!(win.find("plugin-store-dialog").bounds(), bounds);
+            bounds
+        })
+        .unwrap();
     let (id, ToolRequest::Stopping(..)) = next_tool_request(&requests) else {
         panic!("expected uninstall preview before reloading the panel")
     };
@@ -360,6 +660,7 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         let Some(Confirm::Remove(_, _, opener)) = page.read(cx).pending.clone() else {
             panic!("expected uninstall confirmation")
         };
+        assert_eq!(win.find("plugin-store-dialog").bounds(), initial_bounds);
         assert!(page.read(cx).cancel_focus.is_focused(win));
         win.press("escape", cx);
         win.render_frame(cx);
@@ -379,24 +680,22 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
     let (id, ToolRequest::List) = next_tool_request(&requests) else {
         panic!("expected current installations when reopening the store")
     };
+    assert_opening(cx);
     client.test_answer(id, Reply::Tools((vec![], false, None)));
+    cx.run_until_parked();
+    assert_opening(cx);
+    answer_cache();
     cx.run_until_parked();
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
         assert!(page.read(cx).manager, "market is open");
         assert!(page.read(cx).tools.is_empty(), "the registry is empty");
         assert!(!page.read(cx).busy, "the market finished loading");
-        let install = win.find("install-tool").bounds();
-        let close = win.find("close-store").bounds();
-        assert_eq!(install.size, close.size);
-        assert_eq!(install.top(), close.top());
-        assert_eq!(install.right(), close.left());
-        assert!(
-            quietpro::QuietProAssets
-                .load(&quietpro::Icon::FolderDown.path())
-                .unwrap()
-                .is_some()
-        );
+        assert!(win.try_find("install-tool").is_none());
+        win.find("No plugins to check");
+        assert_eq!(win.find("check-official").disabled(), Some(true));
+        assert!(win.try_find("automatic-plugin-updates").is_none());
+        win.find("close-store");
         for id in [
             "store-row-example",
             "store-row-patina.focus",
@@ -406,7 +705,7 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         }
         win.press("escape", cx);
         win.render_frame(cx);
-        for id in ["plugin-home", "tool-manager", "tool-settings"] {
+        for id in ["tool-manager", "tool-settings"] {
             let button = win.find(id).bounds();
             let glyph = win.within(id).find("glyph").bounds();
             assert_eq!(
@@ -415,36 +714,407 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
             );
             assert_eq!(
                 glyph.size,
-                gpui_kit::size(gpui_kit::px(20.), gpui_kit::px(20.))
+                gpui_kit::size(gpui_kit::px(16.), gpui_kit::px(16.))
             );
         }
-        assert!(
-            quietpro::QuietProAssets
-                .load(&quietpro::Icon::HousePlug.path())
-                .unwrap()
-                .is_some()
-        );
-        win.click("plugin-home", cx);
+        assert!(win.try_find("empty-market").is_some());
+        win.click("empty-market", cx);
     })
     .unwrap();
-    let (id, ToolRequest::OpenHome) = next_tool_request(&requests) else {
-        panic!("expected to remember the plugin home")
+    let (id, ToolRequest::List) = next_tool_request(&requests) else {
+        panic!("expected the empty page to refresh the registry")
     };
-    client.test_answer(id, Reply::Tools((vec![tool.clone()], false, None)));
+    client.test_answer(id, Reply::Tools((vec![], false, None)));
     cx.run_until_parked();
+    let (id, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+        panic!("expected the local offers")
+    };
+    client.test_answer(
+        id,
+        Reply::OfficialStatus(OfficialStatus {
+            available: vec![(&tool.manifest).into()],
+            ..Default::default()
+        }),
+    );
+    cx.run_until_parked();
+    let (check, ToolRequest::CheckOfficial) = next_tool_request(&requests) else {
+        panic!("the empty page should refresh the market after loading local offers")
+    };
     cx.update_window(handle, |_, win, cx| {
         win.render_frame(cx);
-        assert!(page.read(cx).showing_home);
+        win.find("market-grid");
+        assert_eq!(win.find("close-store").label(), Some("Close"));
+        assert_market_card_layout(win, "market-card-example");
+        win.click("market-card-example", cx);
+        win.render_frame(cx);
+        assert_eq!(win.find("offer-example").disabled(), Some(true));
+        assert!(win.try_find("market-toggle").is_none());
+        assert!(win.try_find("remove-example").is_none());
+        win.press("escape", cx);
+        win.render_frame(cx);
+        win.find("market-grid");
+        win.press("escape", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("plugin-store-dialog").is_none());
+        assert!(page.read(cx).empty_focus.is_focused(win));
         assert!(
             requests.try_recv().is_err(),
-            "listing a plugin should not open it"
+            "browsing never downloads a package"
         );
-        win.click("plugin-card-example", cx);
     })
     .unwrap();
+    client.test_answer(check, Reply::OfficialStatus(OfficialStatus::default()));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(!page.read(cx).manager));
+    cx.update(|cx| page.update(cx, |t, cx| t.tools_changed(cx)));
+    answer_list();
+    cx.run_until_parked();
     assert!(matches!(next_tool_request(&requests).1,
         ToolRequest::Panel { id, generation, remember: true, .. }
             if id == "example" && generation == "one"));
+}
+
+fn assert_market_card_layout(win: &mut gpui_kit::Window, card_id: &'static str) {
+    use gpui_kit::px;
+    let card = win.find(card_id).bounds();
+    let title = win.within(card_id).find("market-title").bounds();
+    let summary = win.within(card_id).find("market-summary").bounds();
+    assert_eq!(title.left() - card.left(), px(quietpro::CONTENT_INSET + 1.));
+    assert_eq!(title.top() - card.top(), px(quietpro::CONTENT_INSET + 1.));
+    assert_eq!(title.size.height, px(20.));
+    assert_eq!(summary.top() - title.bottom(), px(quietpro::SUBHEADING_GAP));
+}
+
+#[gpui_kit::test]
+fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, page) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| Tools::new(client.clone(), None, cx))
+        })
+        .unwrap()
+    });
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            win.click(id, cx);
+        })
+        .unwrap();
+    };
+    let manifest = Manifest {
+        presentation: None,
+        id: "patina.focus".into(),
+        name: "Focus".into(),
+        version: "2.0.0".into(),
+        api: 1,
+        requires_service: false,
+        entry: "panel.wasm".into(),
+        capabilities: vec![],
+    };
+    let installed = Installed {
+        disabled: false,
+        manifest: Manifest {
+            version: "1.0.0".into(),
+            ..manifest.clone()
+        },
+        generation: "first".into(),
+    };
+    let answer_list = |cx: &mut TestAppContext| {
+        let (id, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected installed plugins")
+        };
+        client.test_answer(id, Reply::Tools((vec![installed.clone()], false, None)));
+        cx.run_until_parked();
+    };
+    let open = |cx: &mut TestAppContext| {
+        click(cx, "tool-manager");
+        answer_list(cx);
+        let (id, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+            panic!("opening must only request the local catalog")
+        };
+        client.test_answer(id, Reply::OfficialStatus(OfficialStatus::default()));
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err());
+    };
+    answer_list(cx);
+    let (panel, ToolRequest::Panel { .. }) = next_tool_request(&requests) else {
+        panic!("expected the first enabled plugin to open")
+    };
+    client.test_answer(panel, Reply::Panel(vec![]));
+    cx.run_until_parked();
+    open(cx);
+    click(cx, "check-official");
+    let (old, ToolRequest::CheckOfficial) = next_tool_request(&requests) else {
+        panic!("expected manual check")
+    };
+    click(cx, "close-store");
+    open(cx);
+    let offers = OfficialStatus {
+        last_checked_ms: Some(patina_desktop_protocol::tools::now_ms()),
+        official_installed: vec![manifest.id.clone()],
+        available: vec![(&manifest).into()],
+        ..Default::default()
+    };
+    client.test_answer(old, Reply::OfficialStatus(offers.clone()));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("offer-patina.focus").is_none());
+        assert!(win.try_find("login-account").is_none());
+    })
+    .unwrap();
+    click(cx, "browse-plugins");
+    let (cached, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+        panic!("a check from the previous dialog finished after the local read")
+    };
+    client.test_answer(cached, Reply::OfficialStatus(offers.clone()));
+    cx.run_until_parked();
+    assert!(
+        requests.try_recv().is_err(),
+        "the host already refreshed the cache"
+    );
+    click(cx, "close-store");
+    click(cx, "check-official");
+    let (check, ToolRequest::CheckOfficial) = next_tool_request(&requests) else {
+        panic!("expected another manual check")
+    };
+    client.test_answer(check, Reply::OfficialStatus(offers.clone()));
+    cx.run_until_parked();
+    click(cx, "browse-plugins");
+    assert!(requests.try_recv().is_err(), "the manual check is recent");
+    let bounds = cx
+        .update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let grid = win.find("market-grid").bounds();
+            let close = win.find("close-store").bounds();
+            assert_eq!(
+                win.find("close-store").label(),
+                Some("Back to plugin management")
+            );
+            assert_eq!(
+                grid.top() - close.bottom(),
+                gpui_kit::px(quietpro::CARD_TITLE_GAP)
+            );
+            assert_market_card_layout(win, "market-card-patina.focus");
+            assert!(win.try_find("offer-patina.focus").is_none());
+            win.find("plugin-store-dialog").bounds()
+        })
+        .unwrap();
+    click(cx, "market-card-patina.focus");
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find("plugin-store-dialog").bounds(), bounds);
+        win.find("market-detail-patina.focus");
+        assert_eq!(
+            win.find("market-metadata").value(),
+            Some("Patina · v1.0.0 · Free → v2.0.0")
+        );
+        for action in [
+            "market-back",
+            "market-open",
+            "offer-patina.focus",
+            "market-toggle",
+            "remove-patina.focus",
+        ] {
+            assert_eq!(
+                win.find(action).bounds().size.height,
+                quietpro::ControlSize::Medium.height()
+            );
+        }
+    })
+    .unwrap();
+    click(cx, "remove-patina.focus");
+    let (stopping, ToolRequest::Stopping(..)) = next_tool_request(&requests) else {
+        panic!("expected a removal preview")
+    };
+    client.test_answer(stopping, Reply::Stopping(vec![]));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("tool-consent");
+        win.find("market-detail-patina.focus");
+        assert_eq!(win.find("plugin-store-dialog").bounds(), bounds);
+        win.click("cancel-tool", cx);
+        win.render_frame(cx);
+        assert!(win.try_find("tool-consent").is_none());
+        win.find("market-detail-patina.focus");
+    })
+    .unwrap();
+    for enabled in [false, true] {
+        click(cx, "market-toggle");
+        let (
+            request,
+            ToolRequest::SetEnabled {
+                id,
+                generation,
+                enabled: value,
+            },
+        ) = next_tool_request(&requests)
+        else {
+            panic!("expected the host to toggle this installation")
+        };
+        assert_eq!(id, manifest.id);
+        assert_eq!(generation, "first");
+        assert_eq!(enabled, value);
+        client.test_answer(request, Reply::Done);
+        cx.run_until_parked();
+        let (list, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected updated installation state")
+        };
+        let plugin = Installed {
+            disabled: !enabled,
+            ..installed.clone()
+        };
+        client.test_answer(list, Reply::Tools((vec![plugin], false, None)));
+        cx.run_until_parked();
+        let (status, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+            panic!("expected local catalog after toggle")
+        };
+        client.test_answer(status, Reply::OfficialStatus(offers.clone()));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(win.try_find("market-open").is_some(), enabled);
+            assert_eq!(win.find("plugin-store-dialog").bounds(), bounds);
+        })
+        .unwrap();
+    }
+    click(cx, "market-back");
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.find("market-grid");
+        assert_eq!(win.find("plugin-store-dialog").bounds(), bounds);
+    })
+    .unwrap();
+    click(cx, "close-store");
+    click(cx, "offer-patina.focus");
+    let (inspect, ToolRequest::InspectOfficial(_)) = next_tool_request(&requests) else {
+        panic!("expected an online preview")
+    };
+    client.test_reject(
+        inspect,
+        patina_desktop_protocol::RequestError::Conflict("withdrawn".into()),
+    );
+    cx.run_until_parked();
+    let (refresh, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+        panic!("withdrawal should reload the local catalog")
+    };
+    client.test_answer(refresh, Reply::OfficialStatus(OfficialStatus::default()));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("offer-patina.focus").is_none());
+        assert!(page.read(cx).pending.is_none());
+    })
+    .unwrap();
+    assert!(requests.try_recv().is_err());
+    click(cx, "check-official");
+    let (check, ToolRequest::CheckOfficial) = next_tool_request(&requests) else {
+        panic!("expected manual retry")
+    };
+    client.test_answer(check, Reply::OfficialStatus(offers));
+    cx.run_until_parked();
+    assert!(requests.try_recv().is_err());
+    for generation in ["stale", "first"] {
+        click(cx, "offer-patina.focus");
+        let (read, ToolRequest::InspectOfficial(id)) = next_tool_request(&requests) else {
+            panic!("expected preview before install")
+        };
+        assert_eq!(id, manifest.id);
+        client.test_answer(
+            read,
+            Reply::Preview(Preview {
+                manifest: manifest.clone(),
+                digest: "verified".into(),
+                replaces: Some(generation.into()),
+                publisher: "official".into(),
+            }),
+        );
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            assert_eq!(page.read(cx).pending.is_some(), generation == "first");
+        })
+        .unwrap();
+        assert!(requests.try_recv().is_err());
+    }
+    click(cx, "confirm-tool");
+    let (_, ToolRequest::InstallOfficial(proof)) = next_tool_request(&requests) else {
+        panic!("expected official install with the approved preview")
+    };
+    assert_eq!(proof.digest, "verified");
+    assert_eq!(proof.replaces.as_deref(), Some("first"));
+}
+
+#[gpui_kit::test]
+fn opening_the_plugin_page_only_reads_local_installations(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let page = cx.update(|cx| cx.new(|cx| Tools::new(client.clone(), None, cx)));
+    let FromWindow::Request(id, query) = requests.try_recv().unwrap() else {
+        panic!("expected a local list request")
+    };
+    assert!(matches!(*query, WindowRequest::Tools(ToolRequest::List)));
+    client.test_answer(id, Reply::Tools((vec![], false, None)));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    cx.run_until_parked();
+    assert!(requests.try_recv().is_err());
+    cx.update(|_| drop(page));
+    cx.run_until_parked();
+    assert!(requests.try_recv().is_err());
+}
+
+#[gpui_kit::test]
+fn background_plugin_replacement_refreshes_the_selected_generation(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (_, page) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| Tools::new(client.clone(), None, cx))
+        })
+        .unwrap()
+    });
+    for generation in ["one", "two"] {
+        if generation == "two" {
+            cx.update(|cx| page.update(cx, |t, cx| t.tools_changed(cx)));
+        }
+        let (list, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected a new registry snapshot")
+        };
+        let tool = Installed {
+            disabled: false,
+            manifest: Manifest {
+                id: "p".into(),
+                name: "P".into(),
+                version: "1".into(),
+                api: 1,
+                requires_service: false,
+                entry: "panel".into(),
+                capabilities: vec![],
+                presentation: None,
+            },
+            generation: generation.into(),
+        };
+        client.test_answer(list, Reply::Tools((vec![tool], false, Some("p".into()))));
+        cx.run_until_parked();
+        let (
+            read,
+            ToolRequest::Panel {
+                generation: active,
+                remember: false,
+                ..
+            },
+        ) = next_tool_request(&requests)
+        else {
+            panic!("expected a panel refresh with the current installation")
+        };
+        assert_eq!(active, generation);
+        client.test_answer(read, Reply::Panel(vec![]));
+        cx.run_until_parked();
+    }
 }
 
 #[gpui_kit::test]
@@ -461,11 +1131,13 @@ fn custom_page_submits_only_its_declared_fields(cx: &mut TestAppContext) {
         .unwrap()
     });
     let tool = Installed {
+        disabled: false,
         manifest: Manifest {
             id: "example.notes".into(),
             name: "Notebook".into(),
             version: "1".into(),
             api: 3,
+            requires_service: false,
             entry: "panel".into(),
             capabilities: vec![],
             presentation: None,
@@ -477,11 +1149,6 @@ fn custom_page_submits_only_its_declared_fields(cx: &mut TestAppContext) {
     };
     client.test_answer(id, Reply::Tools((vec![tool], false, None)));
     cx.run_until_parked();
-    cx.update_window(window, |_, win, cx| {
-        win.render_frame(cx);
-        win.click("plugin-card-example.notes", cx);
-    })
-    .unwrap();
     let (id, ToolRequest::Panel { .. }) = next_tool_request(&requests) else {
         panic!("expected panel")
     };
