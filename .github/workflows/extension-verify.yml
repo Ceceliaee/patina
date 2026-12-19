@@ -1,0 +1,53 @@
+name: Verify Web Sync
+
+on:
+  workflow_call:
+    inputs:
+      head_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Web Sync checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 0
+          # Verify calls this workflow only after the trusted candidate gate succeeds.
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' }}
+          persist-credentials: false
+
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ inputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Set up Node for Web Sync
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: extensions/web-sync/.node-version
+          package-manager-cache: false
+
+      - name: Set up pnpm for Web Sync
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+
+      - name: Install Web Sync dependencies
+        working-directory: extensions/web-sync
+        run: pnpm install --frozen-lockfile
+
+      - name: Check Web Sync
+        working-directory: extensions/web-sync
+        run: pnpm run check

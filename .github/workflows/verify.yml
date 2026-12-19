@@ -37,7 +37,9 @@ jobs:
     outputs:
       head_sha: ${{ steps.verify.outputs.head_sha }}
       base_sha: ${{ steps.verify.outputs.base_sha }}
-      web_sync: ${{ steps.verify.outputs.web_sync }}
+      desktop: ${{ steps.verify.outputs.desktop }}
+      plugin: ${{ steps.verify.outputs.plugin }}
+      extension: ${{ steps.verify.outputs.extension }}
     steps:
       - name: Checkout trusted workflow revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -55,6 +57,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERIFY_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: cargo xtask ci candidate
+
+      # Release checks read these two step results from this exact run attempt.
+      - name: Require desktop and plugin compatibility
+        if: steps.verify.outputs.plugin_link != 'false'
+        env:
+          LINK: ${{ steps.verify.outputs.plugin_link }}
+          DESKTOP: ${{ steps.verify.outputs.desktop }}
+          PRODUCT: ${{ steps.verify.outputs.plugin }}
+        run: test "$LINK" = true && test "$DESKTOP" = true && test "$PRODUCT" = true
+
+      - name: Require desktop and extension compatibility
+        if: steps.verify.outputs.extension_link != 'false'
+        env:
+          LINK: ${{ steps.verify.outputs.extension_link }}
+          DESKTOP: ${{ steps.verify.outputs.desktop }}
+          PRODUCT: ${{ steps.verify.outputs.extension }}
+        run: test "$LINK" = true && test "$DESKTOP" = true && test "$PRODUCT" = true
 
   tooling:
     name: Repo checks
@@ -86,6 +105,20 @@ jobs:
       - name: Check repository tooling
         run: cargo xtask check tools
 
+      - name: Set up Node for repository checks
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Scan the verified Git index for credentials and test the local hook
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          node .github/scripts/check-secrets.mjs --all
+          node --test --test-isolation=none .github/scripts/check-secrets.test.mjs
+
       - name: Check newly broken archive references
         shell: bash
         env:
@@ -110,126 +143,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Audit tool installation failed" }
           cargo xtask audit
 
-      - name: Set up Node for Web Sync
-        if: needs.candidate.outputs.web_sync == 'true'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
-        with:
-          node-version-file: extensions/web-sync/.node-version
-          package-manager-cache: false
-
-      - name: Set up pnpm for Web Sync
-        if: needs.candidate.outputs.web_sync == 'true'
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
-
-      - name: Install Web Sync dependencies
-        if: needs.candidate.outputs.web_sync == 'true'
-        working-directory: extensions/web-sync
-        run: pnpm install --frozen-lockfile
-
-      - name: Check Web Sync
-        if: needs.candidate.outputs.web_sync == 'true'
-        working-directory: extensions/web-sync
-        run: pnpm run check
-
-  native-desktop:
-    name: Headless checks (${{ matrix.arch }})
+  desktop:
+    name: Desktop
     needs: candidate
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
+    if: needs.candidate.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-verify.yml
+    with:
+      head_sha: ${{ needs.candidate.outputs.head_sha }}
 
-    steps:
-      - name: Checkout verified candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.candidate.outputs.head_sha }}
-          # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
-          persist-credentials: false
-
-      - name: Assert verified candidate before executing repository code
-        shell: pwsh
-        env:
-          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
-        run: |
-          $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
-          Write-Output "Executing verified candidate $actual"
-
-      - name: Setup Rust from rust-toolchain.toml
-        shell: pwsh
-        run: |
-          rustup set default-host ${{ matrix.target }}
-          if ($LASTEXITCODE -ne 0) { throw "Rust host configuration failed" }
-          rustup toolchain install --no-self-update --component rustfmt --component clippy
-          if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
-          $hostInfo = rustc -vV
-          if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
-
-      - name: Check headless workspace
-        shell: pwsh
-        run: |
-          cargo xtask check native
-          if ($LASTEXITCODE -ne 0) { throw "Native workspace checks failed" }
-
-  native-acceptance:
-    name: Windows E2E (${{ matrix.arch }})
+  plugin:
+    name: Plugin
     needs: candidate
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - arch: arm64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
+    if: needs.candidate.outputs.plugin == 'true'
+    uses: ./.github/workflows/plugin-verify.yml
+    with:
+      head_sha: ${{ needs.candidate.outputs.head_sha }}
 
-    steps:
-      - name: Checkout verified candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.candidate.outputs.head_sha }}
-          # Fork code requires the trusted candidate gate; jobs retain fixed SHA and read-only permissions.
-          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
-          persist-credentials: false
+  extension:
+    name: Extension
+    needs: candidate
+    if: needs.candidate.outputs.extension == 'true'
+    uses: ./.github/workflows/extension-verify.yml
+    with:
+      head_sha: ${{ needs.candidate.outputs.head_sha }}
 
-      - name: Assert verified candidate before executing repository code
-        shell: pwsh
-        env:
-          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
-        run: |
-          $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
-          Write-Output "Executing verified candidate $actual"
-
-      - name: Setup Rust from rust-toolchain.toml
-        shell: pwsh
-        run: |
-          rustup set default-host ${{ matrix.target }}
-          if ($LASTEXITCODE -ne 0) { throw "Rust host configuration failed" }
-          rustup toolchain install --no-self-update --component rustfmt --component clippy
-          if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
-          $hostInfo = rustc -vV
-          if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
-
-      - name: Install NSIS for lifecycle tests
-        run: cargo xtask ci setup-nsis
-
-      - name: Verify Windows scrolling, Direct3D textures and idle probe resources
-        run: cargo xtask ci windows resources
-
-      - name: Verify update interactions and installer lifecycle
-        run: cargo xtask ci windows lifecycle
+  packages:
+    name: Extension packages
+    needs: candidate
+    if: github.event_name == 'push' && needs.candidate.outputs.extension == 'true'
+    uses: ./.github/workflows/extension-packages.yml
