@@ -228,8 +228,7 @@ impl Tools {
                 .justify_center()
                 .gap(px(SECTION_GROUP_GAP))
                 .child(
-                    super::super::label(text(locale, message))
-                        .role(Role::Status)
+                    super::super::status_label(text(locale, message))
                         .test_support()
                         .when(failed, |msg| {
                             msg.role(Role::Alert).text_color(colors.danger)

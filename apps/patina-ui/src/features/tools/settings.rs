@@ -226,7 +226,7 @@ impl Tools {
             let title_focus = dialog.title_focus.clone();
             let status = match &self.error {
                 Some(error) => super::label(error.clone()).role(Role::Alert),
-                None => super::label(tr("common.loading")).role(Role::Status),
+                None => super::status_label(tr("common.loading")),
             };
             notifications = notifications.child(
                 div()

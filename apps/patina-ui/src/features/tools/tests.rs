@@ -208,7 +208,10 @@ fn plugin_switcher_skips_disabled_plugins_and_retries_the_current_selection(
                 win.find("empty-plugin-icon").bounds().size,
                 size(px(24.), px(24.))
             );
-            win.find("No plugins installed");
+            assert_eq!(
+                win.find("No plugins installed").label(),
+                Some("No plugins installed")
+            );
             assert!(win.try_find("plugin-select").is_none());
         })
         .unwrap();
@@ -413,6 +416,7 @@ fn plugin_switcher_skips_disabled_plugins_and_retries_the_current_selection(
             cx.update(|cx| page.update(cx, |_, cx| cx.notify()));
             cx.update_window(window, |_, win, cx| {
                 win.render_frame(cx);
+                assert_eq!(win.find(message).label(), Some(message));
                 let value = win.find(message).bounds();
                 let check = win.find("check-official").bounds();
                 let run = win.text_style().to_run(message.len());
@@ -692,7 +696,10 @@ fn store_preserves_tool_draft_and_restores_focus(cx: &mut TestAppContext) {
         assert!(page.read(cx).tools.is_empty(), "the registry is empty");
         assert!(!page.read(cx).busy, "the market finished loading");
         assert!(win.try_find("install-tool").is_none());
-        win.find("No plugins to check");
+        assert_eq!(
+            win.find("No plugins to check").label(),
+            Some("No plugins to check")
+        );
         assert_eq!(win.find("check-official").disabled(), Some(true));
         assert!(win.try_find("automatic-plugin-updates").is_none());
         win.find("close-store");

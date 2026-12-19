@@ -40,6 +40,13 @@ enum PanelRequest {
     Action(String),
 }
 
+// Windows uses the accessible label as a status node's name.
+fn status_label(message: String) -> Stateful<Div> {
+    label(message.clone())
+        .role(Role::Status)
+        .aria_label(message)
+}
+
 fn task_list_frame(id: &'static str, title: String, c: quietpro::Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -829,7 +836,7 @@ impl Render for Tools {
                                     .id("empty-plugin-icon")
                                     .test_support(),
                             )
-                            .child(label(tr(message)).role(Role::Status).test_support())
+                            .child(status_label(tr(message)).test_support())
                             .child(
                                 quietpro::text_button("empty-market", tr(action), colors, ready)
                                     .track_focus(&self.empty_focus)
@@ -1248,7 +1255,7 @@ impl Render for Tools {
             if !removing
                 && let Some(state) = self.purchase_label(&manifest.id, manifest.requires_service)
             {
-                content = content.child(label(state).role(Role::Status));
+                content = content.child(status_label(state));
             }
             let actions = quietpro::dialog_actions()
                 .child(

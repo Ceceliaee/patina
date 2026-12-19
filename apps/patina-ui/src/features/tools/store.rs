@@ -526,8 +526,7 @@ impl Tools {
             .whitespace_normal()
             .child(settings::row_label(tr("update.status")).test_support())
             .child(
-                super::label(tr(state))
-                    .role(Role::Status)
+                super::status_label(tr(state))
                     .test_support()
                     .min_w_0()
                     .when(state == "update.checkFailed", |v| {
