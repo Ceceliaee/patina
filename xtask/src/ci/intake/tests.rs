@@ -361,7 +361,7 @@ fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
         "plugins/catalog.test.mjs",
         "plugins/origin.txt",
     ] {
-        for status in [b'A', b'M', b'D'] {
+        for status in *b"AMD" {
             let mut errors = Vec::new();
             rules(
                 &[Change {
