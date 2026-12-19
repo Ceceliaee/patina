@@ -11,6 +11,12 @@ tmp/
 *.local
 .secrets/
 
+# Generated plugin modules, signatures and installation packages
+/plugins/**/*.wasm
+/plugins/**/signature.json
+/plugins/**/*.zip
+/plugins/**/*.patina-tool
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -25,12 +31,51 @@ tmp/
 # Local installer and system files
 /*/**/.agents/
 skills-lock.json
-timetracker.db
-timetracker.db-shm
-timetracker.db-wal
 
-# Local Cloudflare build and credentials
+# Local credentials and signing keys
+.env
+.env[._-]*
+!.env.example
+!.env.sample
+.dev.vars*
+!.dev.vars.example
+!.dev.vars.sample
+credentials.json
+secrets.json
+*.pem
+*.key
+*.pk8
+*.p8
+*.pkcs8
+*.der
+*.p12
+*.pkcs12
+*.pfx
+*.ppk
+*.jks
+*.keystore
+
+# Local databases, SQLite sidecars and backups
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.bak
+*.backup
+*.dump
+*.sql.gz
+*.sql.zip
+
+# Database exports generated at the repository root
+/backup*.sql
+/dump*.sql
+/export*.sql
+/d1*.sql
+
+# Local Cloudflare state and deployment overrides
+.wrangler/
+wrangler.local.*
 /examples/remote-status-bridge-worker/node_modules/
 /examples/remote-status-bridge-worker/build/
-/examples/remote-status-bridge-worker/.wrangler/
-/examples/remote-status-bridge-worker/.dev.vars
