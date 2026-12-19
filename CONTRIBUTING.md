@@ -167,7 +167,7 @@ A new local or network interface needs a security review. Explain defaults, bind
 
 Choose [targeted checks and local restrictions](docs/quality.md#验证范围) for the affected behavior, including its consumers and failure cases. Run Cargo at the workspace root. Use the [release requirements](docs/release.md#发布前的最低验证门槛) for a release candidate.
 
-[Verify](.github/workflows/verify.yml) checks the candidate and the repository, then runs the affected [desktop](.github/workflows/desktop-verify.yml), [plugin](.github/workflows/plugin-verify.yml) and [Web Sync](.github/workflows/extension-verify.yml) checks. Shared interfaces require both sides. In the [PR template](.github/pull_request_template.md#validation), select the commands you ran for each affected area. The Rust suite does not run the plugin API tests or the browser checks. Record those separately when they apply.
+[Verify](.github/workflows/verify.yml) pins the candidate commit, then runs repository checks in parallel with the [affected desktop, plugin and Web Sync checks](docs/quality.md#github-actions-验证范围). Shared interfaces require both sides. In the [PR template](.github/pull_request_template.md#validation), select the commands you ran for each affected area. The Rust suite does not run the plugin API tests or the browser checks. Record those separately when they apply.
 
 <a id="64-documentation-only-changes"></a>
 

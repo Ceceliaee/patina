@@ -60,7 +60,7 @@ npm run release:check
 | 入口 | 应保留的行为 |
 | --- | --- |
 | [Verify](../../../.github/workflows/verify.yml) | 先准入并核对固定 SHA，再按实际变更决定是否准备 pnpm。本轮关闭共享缓存。以后若启用，仅限受信主分支推送，缓存键绑定扩展新锁，先确保管理器可用 |
-| [双平台打包](../../../.github/workflows/extension-packages.yml) | 核实并记录实际 Node 与 pnpm。维持无需安装项目依赖的打包步骤。同一提交、同一次运行的两份清单相互比对，只上传哈希清单 |
+| [双平台打包](../../../.github/workflows/verify.yml) | 核实并记录实际 Node 与 pnpm。维持无需安装项目依赖的打包步骤。同一提交、同一次运行的两份清单相互比对，只上传哈希清单 |
 | [扩展发布](../../../.github/workflows/extension-release.yml) | 构建作业用冻结锁安装。带写权限的发布作业保持无依赖安装、无缓存。可直接用 Node 调用附件校验脚本，保留下载工作流产物和回读公开附件两次校验 |
 | [桌面发布](../../../.github/workflows/desktop-release.yml) | 保留原发布验证与双架构产物。桌面标签、更新清单及 Latest 归属不变 |
 

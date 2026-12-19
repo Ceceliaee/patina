@@ -112,7 +112,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 1. 核对仓库机密 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。将 `downloads.ceceliaee.com` 绑定到 `patina-releases` 桶。插件检查和发布回读共用[插件下载地址](../plugins/origin.txt)。
 2. 确认该桶的 `plugins/` 下没有发布历史。如已有目录，请跳过初始化。如曾发布过但目录丢失，先恢复最近一次有效目录，避免丢失下架记录。
-3. 取得授权后，在 `main` 上手动运行 [Publish Plugin Release](../.github/workflows/plugin-release.yml)，选择 `initialize`，留空 `release_tag`。工作流创建修订号为 1 的空目录，不覆盖已有目录。核对[公开目录](https://downloads.ceceliaee.com/plugins/catalog.json)，用已安装插件的测试配置在「插件 → 插件管理」选择「检查更新」，确认检查成功。每款插件需单独发布后才会在目录中列出。
+3. 取得授权后，在 `main` 上手动运行 [Plugin Release](../.github/workflows/plugin-release.yml)，选择 `initialize`，留空 `release_tag`。工作流创建修订号为 1 的空目录，不覆盖已有目录。核对[公开目录](https://downloads.ceceliaee.com/plugins/catalog.json)，用已安装插件的测试配置在「插件 → 插件管理」选择「检查更新」，确认检查成功。每款插件需单独发布后才会在目录中列出。
 
 **发布一个版本**
 
@@ -135,7 +135,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 | 已发版本需要下架 | 选择 `withdraw`，填写当前在架版本的完整标签。工作流移除该条目，将此版本及以下版本记入 `withdrawn`。核对公开目录，再检查客户端。下架保留历史 ZIP、已安装实例及用户数据。离线客户端要等下次成功同步才知道下架 |
 | 已修复插件 | 用更高版本重新走发布流程。重跑旧任务无法恢复已下架版本 |
 
-[插件验证](../.github/workflows/plugin-verify.yml)在涉及插件的候选提交上离线检查目录生成、[R2 发布、下架与核验](../.github/scripts/plugin-release)和[账户沙箱](../services/plugin-api/README.md)。本机可在仓库根目录用 Node.js 24 运行这些检查，无需安装额外依赖。
+[Verify](../.github/workflows/verify.yml) 在涉及插件的候选提交上离线检查目录生成、[R2 发布、下架与核验](../.github/scripts/plugin-release)和[账户沙箱](../services/plugin-api/README.md)。本机可在仓库根目录用 Node.js 24 运行这些检查，无需安装额外依赖。
 
 ```powershell
 node plugins/catalog.mjs
@@ -172,9 +172,9 @@ Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个
 
 | 发布入口 | 标签 | 额外必需作业 |
 | --- | --- | --- |
-| [桌面](../.github/workflows/desktop-release.yml) | `v<version>` | 桌面工具检查，x64 与 ARM64 各自的无窗口检查和 Windows E2E |
-| [官方插件](../.github/workflows/plugin-release.yml) | `plugin-<slug>-vX.Y.Z` | 插件检查和账户 API 离线测试 |
-| [Web Sync](../.github/workflows/extension-release.yml) | `web-sync-v<version>` | 扩展检查、Linux 与 Windows 两份打包结果及两者比对 |
+| [桌面](../.github/workflows/desktop-release.yml) | `v<version>` | `Desktop checks`，x64 与 arm64 各自的 `Headless` 和 `E2E` |
+| [官方插件](../.github/workflows/plugin-release.yml) | `plugin-<slug>-vX.Y.Z` | `Plugin checks`、`Plugin API` |
+| [Web Sync](../.github/workflows/extension-release.yml) | `web-sync-v<version>` | `Web Sync checks`、`Package (Linux)`、`Package (Windows)`、`Compare packages` |
 
 查看 `Verify commit` 的[联动范围](quality.md#github-actions-验证范围)。涉及共享接口时，两端都须通过。两项联动同时生效时须通过全部产品检查。一次推送里独立产品的失败不会阻止其他产品发布，前提是每个失败都能明确归到无关产品。运行未完成、已取消、结果来源不明，或必需作业缺失、重复、跳过、失败时均停止发布。
 

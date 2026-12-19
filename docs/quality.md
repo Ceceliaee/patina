@@ -34,15 +34,15 @@ cargo build --locked --manifest-path plugins/official/Cargo.toml --workspace --t
 
 ### GitHub Actions 验证范围
 
-[Verify](../.github/workflows/verify.yml) 在 `main` 推送、[PR 准入](../.github/workflows/pr-intake.yml)成功或维护者手动指定 PR 后，先用可信代码复核候选提交。各产品只检出已确认的 SHA，使用只读权限。公共检查始终核对文档、仓库工具、凭据泄漏和依赖公告。
+[Verify](../.github/workflows/verify.yml) 在 `main` 推送、[PR 准入](../.github/workflows/pr-intake.yml)成功或维护者手动指定 PR 后，先用可信代码复核候选提交。手动验证 PR 时，在 `main` 选择 `mode=pr` 并填写 `pr_number`。提交确认后，公共检查与受影响的产品检查并行运行，均使用只读权限。公共检查核对文档、仓库工具、凭据泄漏和依赖公告。
 
 [范围判断](../xtask/src/ci/candidate/scope.rs)比较整次推送前后的文件。PR 从共同祖先比较到候选提交。跨目录移动同时检查新旧两端。查看 `Verify commit` 摘要可知本次选中的产品及联动关系。
 
 | 改动 | 运行的产品验证 |
 | --- | --- |
-| 桌面功能、安装包、桌面版本 | [桌面](../.github/workflows/desktop-verify.yml)检查依赖、译文、发布说明和桥接示例，再由 Windows x64 和 ARM64 分别验证无窗口测试和端到端行为 |
-| 插件逻辑、译文或单独升级插件版本 | [插件](../.github/workflows/plugin-verify.yml)编译 Wasm，用临时密钥打包并回读，检查宿主兼容性、市场目录和发布脚本。账户服务单独运行离线测试 |
-| 扩展弹窗、语言资源和浏览器打包 | [Web Sync](../.github/workflows/extension-verify.yml)按锁文件安装依赖并运行 `pnpm run check`。`main` 推送另做 [Linux 与 Windows 打包比对](../.github/workflows/extension-packages.yml) |
+| 桌面功能、安装包、桌面版本 | `Desktop checks` 检查依赖、译文、发布说明和桥接示例。Windows 矩阵并行运行 x64 和 ARM64 各自的 `Headless` 与 `E2E` |
+| 插件逻辑、译文或单独升级插件版本 | `Plugin checks` 编译 Wasm，用临时密钥打包并回读，检查宿主兼容性、市场目录和发布脚本。`Plugin API` 独立运行账户服务离线测试 |
+| 扩展弹窗、语言资源和浏览器打包 | `Web Sync checks` 按锁文件安装依赖并运行 `pnpm run check`。`main` 推送时 Linux 与 Windows 同时打包，两个平台都成功后再比对产物 |
 | 插件 SDK、宿主、市场安装与更新、桌面账户接口、内嵌清单的非版本字段 | 桌面与插件联动 |
 | Web Sync 协议、配对配置、浏览器发送端或桌面接收端 | 桌面与扩展联动 |
 | 公共调度、未知路径、无法比较的基准或主线空差异 | 全部产品联动 |
@@ -101,7 +101,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 从该实例的「关于 → 检查更新」核对测试版本 `0.1.0 → 0.2.0`。简体中文界面显示「离线样本更新说明」，其余支持的界面语言显示 `Migration fixture release notes`。下载完成后点「稍后」，再点「检查更新」应直接看到已下载版本的说明。按 Esc 关闭后仍可重新打开，点一次「重启安装」即可提交。样本通过签名验证，但内容无法执行，界面应报告安装失败，宿主继续运行。开启自动更新后，在错误详情中重新检查，前台应显示更新说明并等待下载。点「稍后」并最小化，宿主应继续下载。验收后从托盘退出测试实例，再清理临时资料目录。
 
-完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Windows x64 和 ARM64 CI](../.github/workflows/desktop-verify.yml) 运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
+完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Verify](../.github/workflows/verify.yml) 的 Windows x64 和 ARM64 端到端任务运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
 
 <a id="风险追加与桌面验收"></a>
 

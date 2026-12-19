@@ -27,7 +27,9 @@ pnpm audit
 - 通过[内容核对](../scripts/check-parity.ts)和[重建比对](../scripts/check-package-determinism.ts)后，Chrome 与 Edge 提交同一份 Chromium ZIP。Firefox 提交独立的未签名 ZIP。
 - 固定源码提交、工具链、文件清单、大小和 SHA-256。干净重建后比较结果，用同一组包在三种浏览器和四种语言下完成[审核步骤](reviewer-guide.md)，覆盖 Firefox 授权和拒绝两种情况。内容变化须重新验证。不得在审核期间用同版本替换上传内容。
 
-在 `main` 推送触发的 Verify 中核对[浏览器检查](../../../.github/workflows/extension-verify.yml)和[跨平台打包检查](../../../.github/workflows/extension-packages.yml)。后者比较 Windows 与 Linux 在同一提交上生成的文件和 ZIP。推送发布标签前，确认该提交满足[扩展发布门槛](../../../docs/release.md#发布前的最低验证门槛)。重试时重新运行整个 Verify。单独手动比对只供排查。
+在 `main` 推送触发的 [Verify](../../../.github/workflows/verify.yml) 中核对浏览器检查和跨平台打包结果。`Compare packages` 比较 Windows 与 Linux 在同一提交上生成的文件和 ZIP。推送发布标签前，确认该提交满足[扩展发布门槛](../../../docs/release.md#发布前的最低验证门槛)。重试时重新运行整个 Verify。
+
+单独排查打包差异时，在 `main` 手动运行 Verify，选择 `mode=packages`，留空 `pr_number`。两个平台都打包成功后，查看 `Compare packages` 的比对结果。手动运行不能作为发布依据。
 
 ## 提交三家商店
 

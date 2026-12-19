@@ -81,7 +81,7 @@
 
 - [x] 先固定[生成清单](../../extensions/web-sync/scripts/runtime.ts)、[Chromium ZIP](../../extensions/web-sync/scripts/chromium-extension.ts)、[Firefox ZIP](../../extensions/web-sync/scripts/firefox-extension.ts)及[校验器](../../extensions/web-sync/scripts/check-package-determinism.ts)的排序。用统一的归档相对路径和明确的非区域化顺序，避免默认 `localeCompare` 受系统语言影响。
 - [x] 分别用 `en-US`、`zh-CN`、`th-TH` 的独立进程验证排序，用同一源码、版本和工具各打包两次。独立读取 ZIP 条目顺序、内容和 SHA-256，按浏览器分别比对。加入人为交换条目的负例。确认泰语排序能复现旧实现将 `background.js` 排到语言目录之前的差异，新实现结果一致。
-- [x] **本地复建通过，跨平台已转交。** 在 Windows 验证打包和 Firefox 独立审核源码复建，记录每包 22 个条目及哈希。[双平台工作流](../../.github/workflows/extension-packages.yml)同提交 Windows、Linux 清单与 ZIP 对照仍待 M6，正式候选复建和签收转交 P6、P7。
+- [x] **本地复建通过，跨平台已转交。** 在 Windows 验证打包和 Firefox 独立审核源码复建，记录每包 22 个条目及哈希。[双平台工作流](../../.github/workflows/verify.yml)同提交 Windows、Linux 清单与 ZIP 对照仍待 M6，正式候选复建和签收转交 P6、P7。
 
 ### F09 · P2 · 证明 AMO 签名包与候选运行内容一致
 
