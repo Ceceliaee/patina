@@ -1,4 +1,4 @@
-use std::{env, path::PathBuf};
+use std::env;
 #[path = "../../packaging/windows/executable.rs"]
 mod executable;
 
@@ -32,28 +32,5 @@ fn main() {
         ] {
             println!("cargo:rustc-link-arg-bin=patina=/DELAYLOAD:{dll}");
         }
-    }
-    let desktop = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
-    println!("cargo:rerun-if-changed=../../plugins/bundled");
-
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    for plugin in ["focus", "reminders"] {
-        let dir = desktop.join("plugins/bundled").join(plugin).join("locales");
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(dir).expect("plugin locales") {
-            let path = entry.expect("locale file").path();
-            let tag = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .expect("locale tag");
-            assert_eq!(path.extension().unwrap(), "json");
-            entries.push(format!("({tag:?}, include_str!({path:?}))"));
-        }
-        entries.sort();
-        std::fs::write(
-            out.join(format!("{plugin}-locales.rs")),
-            format!("&[{}]", entries.join(",")),
-        )
-        .unwrap();
     }
 }

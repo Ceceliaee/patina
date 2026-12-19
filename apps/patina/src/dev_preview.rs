@@ -1,5 +1,5 @@
 use crate::Action;
-use patina_plugin_host::{Host, Package};
+use patina_plugin_host::{Host, Manifest, OFFICIAL_PUBLISHER};
 use std::{
     env, fs, io,
     io::Read,
@@ -11,21 +11,23 @@ fn session() -> Option<PathBuf> {
     env::var_os("PATINA_DEV_SESSION").map(PathBuf::from)
 }
 
-pub(super) fn install_staged(host: &mut Host, bundle: &Package, locale: &str) {
+pub(super) fn install_staged(host: &mut Host, manifest: &Manifest, locale: &str) {
     if let Some(session) = session()
-        && let Err(error) = install_from_session(&session, host, bundle, locale)
+        && let Err(error) =
+            install_from_session(&session, host, manifest, OFFICIAL_PUBLISHER, locale)
     {
-        eprintln!("Install development plugin {}: {error}", bundle.manifest.id);
+        eprintln!("Install development plugin {}: {error}", manifest.id);
     }
 }
 
 fn install_from_session(
     session: &Path,
     host: &mut Host,
-    bundle: &Package,
+    manifest: &Manifest,
+    publisher: &str,
     locale: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let id = &bundle.manifest.id;
+    let id = &manifest.id;
     let staged = session.join(format!("{id}.zip"));
     let pending = session.join(format!("{id}.installing.zip"));
     if staged.try_exists()? {
@@ -34,14 +36,14 @@ fn install_from_session(
         return Ok(());
     }
     let preview = host.inspect(&pending)?;
-    if preview.manifest.id != *id || preview.publisher != bundle.publisher {
+    if preview.manifest.id != *id || preview.publisher != publisher {
         return Err("Staged plugin has a different identity or publisher".into());
     }
     if !preview
         .manifest
         .capabilities
         .iter()
-        .all(|capability| bundle.manifest.capabilities.contains(capability))
+        .all(|capability| manifest.capabilities.contains(capability))
     {
         return Err("Use the plugin store to approve additional capabilities".into());
     }
@@ -113,7 +115,10 @@ mod tests {
         focus.sign(&key)?;
         let staged = root.join("patina.focus.zip");
         bundled_tools::package("patina.reminders")?.write_zip(fs::File::create(&staged)?)?;
-        assert!(install_from_session(root, &mut host, &focus, "zh-CN").is_err());
+        let install = |host: &mut Host| {
+            install_from_session(root, host, &focus.manifest, &focus.publisher, "zh-CN")
+        };
+        assert!(install(&mut host).is_err());
         assert!(host.list().is_empty());
 
         host.seed(focus.clone(), "zh-CN")?;
@@ -121,11 +126,11 @@ mod tests {
         update.manifest.version = "1.2.3".into();
         update.sign(&key)?;
         update.write_zip(fs::File::create(&staged)?)?;
-        install_from_session(root, &mut host, &focus, "zh-CN")?;
+        install(&mut host)?;
         let installed = host.bound_installation("patina.focus").unwrap();
         assert_eq!(installed.manifest.version, "1.2.3");
         host.uninstall("patina.focus", &installed.generation)?;
-        install_from_session(root, &mut host, &focus, "zh-CN")?;
+        install(&mut host)?;
         assert!(host.list().is_empty());
         Ok(())
     }

@@ -17,6 +17,25 @@ fn install(host: &mut Host, package: &Package, zip: &Path) -> Result<Installed> 
 }
 
 #[test]
+fn store_recognizes_official_installations_by_publisher_not_id_prefix() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut host = open_fixture_host(temp.path().into())?;
+    let focus = package("patina.focus")?;
+    let mut local = focus.clone();
+    local.manifest.id = "patina.local".into();
+    local.sign(&test_key())?;
+    host.seed(local, "en-US")?;
+    host.seed(focus, "en-US")?;
+    let store = crate::tool_service::official::Official::open(temp.path());
+    let patina_desktop_protocol::Reply::OfficialStatus(status) = store.status(&host)? else {
+        panic!()
+    };
+    assert_eq!(host.list().len(), 2);
+    assert_eq!(status.official_installed, ["patina.focus"]);
+    Ok(())
+}
+
+#[test]
 fn signed_zip_locale_update_and_duplicate_keep_one_installation() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let rt = tokio::runtime::Runtime::new()?;
@@ -27,12 +46,12 @@ fn signed_zip_locale_update_and_duplicate_keep_one_installation() -> Result<()> 
     let root = temp.path().join("tools");
     let zip = temp.path().join("plugin.zip");
     let key = test_key();
-    for bundle in BUNDLES {
+    for bundle in PLUGINS {
         let mut package = bundle.package()?;
         package.sign(&key)?;
         let original = package.clone();
         let id = package.manifest.id.clone();
-        let mut host = Host::open(root.clone())?;
+        let mut host = open_fixture_host(root.clone())?;
         configure(&mut host, &storage)?;
         host.seed(package.clone(), "zh-CN")?;
         let first = host.bound_installation(&id).unwrap();
@@ -92,7 +111,7 @@ fn signed_zip_locale_update_and_duplicate_keep_one_installation() -> Result<()> 
             module
         );
         drop(host);
-        let mut host = Host::open(root.clone())?;
+        let mut host = open_fixture_host(root.clone())?;
         configure(&mut host, &storage)?;
         host.seed(original, "zh-CN")?;
         let installed = host.bound_installation(&id).unwrap();
@@ -126,6 +145,50 @@ fn signed_zip_locale_update_and_duplicate_keep_one_installation() -> Result<()> 
 }
 
 #[test]
+fn reminder_updates_wait_for_every_timed_confirmation_across_restart() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let pool = rt.block_on(patina_activity::open_database(
+        &temp.path().join("tracker.db"),
+    ))?;
+    let storage = NativeToolData::new(pool, rt.handle().clone());
+    let root = temp.path().join("tools");
+    let id = "patina.reminders";
+    let mut host = open_fixture_host(root.clone())?;
+    bind(&mut host, package(id)?, &storage, "en-US")?;
+    let generation = host.bound_installation(id).unwrap().generation;
+    let start = now_ms() - 120_000;
+    for label in ["First", "Second"] {
+        storage.reminders().apply(
+            serde_json::json!({"kind":"create", "at":start + 60_000, "label":label}),
+            start,
+        )?;
+    }
+    host.dispatch_panel_event(id, &generation, None, "en-US")?;
+    assert!(!host.can_auto_update(id));
+    assert!(host.fire_due(now_ms(), "en-US").is_empty());
+    assert!(host.notices().is_empty());
+    drop(host);
+
+    let mut host = open_fixture_host(root)?;
+    configure(&mut host, &storage)?;
+    let mut events = crate::tool_events::ToolEvents::default();
+    let notices = events.list(&host, &storage)?;
+    assert_eq!(notices.len(), 2);
+    for notice in notices {
+        assert!(events.has_pending_reminders(&host, &storage, id)?);
+        events.acknowledge(&notice, "dismiss", &mut host, &storage, "en-US")?;
+    }
+    assert!(!events.has_pending_reminders(&host, &storage, id)?);
+    assert!(host.can_auto_update(id));
+    assert!(
+        host.uninstall_impact_labels(id, &generation, "en-US")?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn providers_with_the_same_capability_own_separate_tasks_and_notifications() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let rt = tokio::runtime::Runtime::new()?;
@@ -135,7 +198,7 @@ fn providers_with_the_same_capability_own_separate_tasks_and_notifications() -> 
     let storage = NativeToolData::new(pool.clone(), rt.handle().clone());
     let root = temp.path().join("tools");
     let zip = temp.path().join("test.zip");
-    let mut host = Host::open(root.clone())?;
+    let mut host = open_fixture_host(root.clone())?;
     configure(&mut host, &storage)?;
     let now = now_ms();
     rt.block_on(sqlx::query("INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration,continuity_group_start_time) VALUES ('Editor','editor.exe','',?,?,120000,?)").bind(now-120000).bind(now).bind(now-120000).execute(&pool))?;
@@ -225,7 +288,10 @@ fn providers_with_the_same_capability_own_separate_tasks_and_notifications() -> 
             let notices = events.list(&host, &storage)?;
             assert_eq!(notices.len(), 2);
             assert_ne!(notices[0].id, notices[1].id);
+            assert!(events.has_pending_reminders(&host, &storage, &notices[0].id)?);
             events.acknowledge(&notices[0], "fifteen_minutes", &mut host, &storage, "en-US")?;
+            assert!(!events.has_pending_reminders(&host, &storage, &notices[0].id)?);
+            assert!(events.has_pending_reminders(&host, &storage, &notices[1].id)?);
             assert_eq!(events.list(&host, &storage)?.len(), 1);
         }
         let before = rows(&second)?;
@@ -238,7 +304,7 @@ fn providers_with_the_same_capability_own_separate_tasks_and_notifications() -> 
             install(&mut host, &other, &zip)?.generation
         );
         drop(host);
-        host = Host::open(root.clone())?;
+        host = open_fixture_host(root.clone())?;
         configure(&mut host, &storage)?;
         assert_eq!(host.providers(cap).count(), 2);
         host.uninstall(&second.manifest.id, &second.generation)?;
@@ -258,7 +324,7 @@ fn providers_with_the_same_capability_own_separate_tasks_and_notifications() -> 
 }
 
 #[test]
-fn signed_defaults_upgrade_old_unsigned_installations_and_keep_removals() -> Result<()> {
+fn old_unsigned_installations_wait_for_a_signed_download_and_keep_removals() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let rt = tokio::runtime::Runtime::new()?;
     let pool = rt.block_on(patina_activity::open_database(
@@ -278,11 +344,30 @@ fn signed_defaults_upgrade_old_unsigned_installations_and_keep_removals() -> Res
         "patina.reminders": {"state":null,"generation":"previous-removal"}
     });
     fs::write(root.join("tools.json"), serde_json::to_vec(&old)?)?;
-    let mut host = Host::open(root)?;
+    let mut host = open_fixture_host(root.clone())?;
     configure(&mut host, &storage)?;
-    for bundle in BUNDLES {
-        host.seed(bundle.package()?, "en-US")?;
+    let store = crate::tool_service::official::Official::open(&root);
+    for hint in PLUGINS {
+        start(&mut host, &storage, hint, "en-US", &store)?;
     }
+    let old = host.list();
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].generation, "previous-focus");
+    assert!(host.bound_installation("patina.focus").is_none());
+    let patina_desktop_protocol::Reply::OfficialStatus(status) = store.status(&host)? else {
+        panic!()
+    };
+    assert!(status.official_installed.is_empty());
+    assert_eq!(status.available.len(), 2);
+    let zip = temp.path().join("focus.zip");
+    let signed = package("patina.focus")?;
+    let mut other = signed.clone();
+    other.sign(&test_key())?;
+    other.write_zip(fs::File::create(&zip)?)?;
+    assert!(host.inspect(&zip).is_err());
+    signed.write_zip(fs::File::create(&zip)?)?;
+    let preview = host.inspect(&zip)?;
+    host.install_official(&zip, &preview, "en-US", false)?;
     assert_eq!(host.list().len(), 1);
     let updated = host.bound_installation("patina.focus").unwrap();
     assert_ne!(updated.generation, "previous-focus");
@@ -299,7 +384,7 @@ fn signed_defaults_upgrade_old_unsigned_installations_and_keep_removals() -> Res
 }
 
 #[test]
-fn removed_unsigned_zip_can_be_reinstalled_only_by_the_bundled_publisher() -> Result<()> {
+fn removed_unsigned_zip_can_be_reinstalled_only_by_the_official_publisher() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let rt = tokio::runtime::Runtime::new()?;
     let pool = rt.block_on(patina_activity::open_database(
@@ -315,19 +400,14 @@ fn removed_unsigned_zip_can_be_reinstalled_only_by_the_bundled_publisher() -> Re
     fs::write(root.join("tools.json"), serde_json::to_vec(&old)?)?;
     let signed = package(id)?;
     let zip = temp.path().join("reminders.zip");
-    let mut host = Host::open(root.clone())?;
-    configure(&mut host, &storage)?;
-    host.seed(signed.clone(), "zh-CN")?;
-    drop(host);
-
-    let mut host = Host::open(root)?;
+    let mut host = open_fixture_host(root)?;
     configure(&mut host, &storage)?;
     assert!(host.list().is_empty());
+    assert!(host.accepts_official(id));
     let mut other = signed.clone();
     other.sign(&test_key())?;
     other.write_zip(fs::File::create(&zip)?)?;
     assert!(host.inspect(&zip).is_err());
-    assert!(host.seed(other, "zh-CN").is_err());
     assert_eq!(install(&mut host, &signed, &zip)?.manifest.id, id);
     Ok(())
 }

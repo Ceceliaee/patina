@@ -1,64 +1,38 @@
 use patina_activity::{NativeToolData, TaskKind};
-use patina_plugin_host::Manifest;
+use patina_plugin_host::{Capability, CapabilityData, Host, Manifest};
+#[cfg(test)]
+use patina_plugin_host::{Package, test_fixtures::open as open_fixture_host};
+use serde_json::Value;
 use std::sync::Arc;
 
-use patina_plugin_host::{Capability, CapabilityData, Host, Package};
-use serde_json::Value;
+// These manifests identify the original task databases and provide initial
+// market listings. The desktop contains no executable plugin packages.
+pub(super) struct PluginHint(&'static str);
 
-pub(super) struct Bundle {
-    manifest: &'static str,
-    wasm: &'static [u8],
-    signature: &'static str,
-    locales: &'static [(&'static str, &'static str)],
-}
-
-pub(super) const BUNDLES: &[Bundle] = &[
-    Bundle {
-        manifest: include_str!("../../../plugins/bundled/focus/manifest.json"),
-        locales: include!(concat!(env!("OUT_DIR"), "/focus-locales.rs")),
-        wasm: include_bytes!("../../../plugins/bundled/focus/plugin.wasm"),
-        signature: include_str!("../../../plugins/bundled/focus/signature.json"),
-    },
-    Bundle {
-        manifest: include_str!("../../../plugins/bundled/reminders/manifest.json"),
-        locales: include!(concat!(env!("OUT_DIR"), "/reminders-locales.rs")),
-        wasm: include_bytes!("../../../plugins/bundled/reminders/plugin.wasm"),
-        signature: include_str!("../../../plugins/bundled/reminders/signature.json"),
-    },
+pub(super) const PLUGINS: &[PluginHint] = &[
+    PluginHint(include_str!(
+        "../../../plugins/official/focus/manifest.json"
+    )),
+    PluginHint(include_str!(
+        "../../../plugins/official/reminders/manifest.json"
+    )),
 ];
 
-impl Bundle {
-    fn package(&self) -> Result<Package, String> {
-        let locales = self
-            .locales
-            .iter()
-            .map(|(tag, bytes)| {
-                serde_json::from_str(bytes).map(|messages| ((*tag).to_owned(), messages))
-            })
-            .collect::<Result<_, _>>()
-            .map_err(|e| e.to_string())?;
-        Package::from_files(
-            self.manifest.as_bytes(),
-            self.wasm.to_vec(),
-            Some(self.signature.as_bytes()),
-            locales,
-        )
-        .map_err(|e| e.to_string())
+impl PluginHint {
+    pub(super) fn manifest(&self) -> Result<Manifest, String> {
+        serde_json::from_str(self.0).map_err(|e| e.to_string())
     }
 
-    fn manifest(&self) -> Result<patina_plugin_host::Manifest, String> {
-        serde_json::from_str(self.manifest).map_err(|e| e.to_string())
+    #[cfg(test)]
+    fn package(&self) -> Result<Package, String> {
+        package(&self.manifest()?.id)
     }
 }
 
+#[cfg(test)]
 pub(super) fn package(id: &str) -> Result<Package, String> {
-    for bundle in BUNDLES {
-        let manifest = bundle.manifest()?;
-        if manifest.id == id {
-            return bundle.package();
-        }
-    }
-    Err("Unknown bundled tool".into())
+    let slug = patina_plugin_host::official_slug(id).ok_or("Invalid plugin fixture")?;
+    patina_plugin_host::test_fixtures::package(slug).map_err(|e| e.to_string())
 }
 
 fn tasks(manifest: &Manifest) -> impl Iterator<Item = (TaskKind, &'static str)> + '_ {
@@ -152,8 +126,8 @@ impl CapabilityData for PluginTasks {
 pub(super) fn configure(host: &mut Host, storage: &NativeToolData) -> Result<(), String> {
     // The two original datasets live in the tracker database and retain their backup identities.
     let mut legacy = std::collections::BTreeMap::new();
-    for bundle in BUNDLES {
-        let manifest = bundle.manifest()?;
+    for hint in PLUGINS {
+        let manifest = hint.manifest()?;
         for (kind, _) in tasks(&manifest) {
             legacy.insert(kind, manifest.id.clone());
         }
@@ -182,14 +156,17 @@ fn bind(
 pub(super) fn start(
     host: &mut Host,
     storage: &NativeToolData,
-    bundle: &Bundle,
+    hint: &PluginHint,
     locale: &str,
+    _official: &crate::tool_service::official::Official,
 ) -> Result<(), String> {
-    let package = bundle.package()?;
-    let id = package.manifest.id.clone();
+    let manifest = hint.manifest()?;
     #[cfg(debug_assertions)]
-    crate::dev_preview::install_staged(host, &package, locale);
-    host.seed(package, locale)?;
+    if !_official.blocks_staged(&manifest.id, &manifest.version) {
+        crate::dev_preview::install_staged(host, &manifest, locale);
+    }
+    // Only resume work owned by an existing, enabled installation.
+    let id = manifest.id;
     if let Some(tool) = host.bound_installation(&id) {
         for (kind, _) in tasks(&tool.manifest) {
             let db = storage.plugin_tasks(&id, kind)?;
@@ -228,7 +205,7 @@ mod tests {
         let pool =
             runtime.block_on(patina_activity::open_database(&root.path().join("data.db")))?;
         let storage = patina_activity::NativeToolData::new(pool.clone(), runtime.handle().clone());
-        let mut host = Host::open(root.path().join("tools"))?;
+        let mut host = open_fixture_host(root.path().join("tools"))?;
         let tool = "patina.focus";
         bind(&mut host, package(tool)?, &storage, "en-US")?;
         let generation = host.bound_installation(tool).unwrap().generation;
@@ -287,7 +264,7 @@ mod tests {
             .build()?;
         let pool = rt.block_on(patina_activity::open_database(&root.path().join("data.db")))?;
         let storage = patina_activity::NativeToolData::new(pool.clone(), rt.handle().clone());
-        let mut host = Host::open(root.path().join("tools"))?;
+        let mut host = open_fixture_host(root.path().join("tools"))?;
         let id = "patina.reminders";
         bind(&mut host, package(id)?, &storage, "en-US")?;
         let generation = host.bound_installation(id).unwrap().generation;
@@ -357,7 +334,7 @@ mod tests {
             Ok::<_,sqlx::Error>(())
         })?;
         let storage = patina_activity::NativeToolData::new(pool.clone(), rt.handle().clone());
-        let mut host = Host::open(tmp.path().join("tools"))?;
+        let mut host = open_fixture_host(tmp.path().join("tools"))?;
         bind(&mut host, package("patina.reminders")?, &storage, "en-US")?;
         let tool = host.list().pop().unwrap();
         let id = &tool.manifest.id;
@@ -468,7 +445,7 @@ mod tests {
     fn interrupted_removal_is_resumed_before_reinstall() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
         let registry = tmp.path().join("tools");
-        let mut host = Host::open(registry.clone())?;
+        let mut host = open_fixture_host(registry.clone())?;
         host.set_data_provider(Box::new(|_| Ok(Arc::new(Unavailable))))?;
         host.seed(package("patina.focus")?, "en-US")?;
         let old = host.list().pop().unwrap();
@@ -501,7 +478,7 @@ mod tests {
                 "focusMs":60000,"shortBreakMs":60000,"longBreakMs":60000,"longBreakEvery":2}}),
                 now_ms(),
             )?;
-            let mut host = Host::open(registry.clone())?;
+            let mut host = open_fixture_host(registry.clone())?;
             bind(&mut host, package("patina.focus")?, &storage, "en-US")?;
             assert!(host.list().is_empty());
             host.restore_default(package("patina.focus")?, "en-US")?;
@@ -526,7 +503,7 @@ mod tests {
         let pool =
             runtime.block_on(patina_activity::open_database(&root.path().join("data.db")))?;
         let storage = patina_activity::NativeToolData::new(pool, runtime.handle().clone());
-        let mut host = Host::open(root.path().join("tools"))?;
+        let mut host = open_fixture_host(root.path().join("tools"))?;
         let focus = package("patina.focus")?;
         let reminders = package("patina.reminders")?;
         bind(&mut host, focus.clone(), &storage, "en-US")?;
@@ -583,8 +560,8 @@ mod tests {
             Ok(package)
         };
         let open = || -> Result<Host, String> {
-            let mut host = Host::open(root.path().join("tools"))?;
-            for bundle in BUNDLES {
+            let mut host = open_fixture_host(root.path().join("tools"))?;
+            for bundle in PLUGINS {
                 bind(&mut host, signed(bundle.package()?)?, &storage, "en-US")?;
             }
             Ok(host)
