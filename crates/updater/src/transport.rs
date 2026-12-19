@@ -20,6 +20,20 @@ pub trait Transport: Send + Sync + 'static {
 }
 
 pub struct WindowsHttp;
+
+struct HttpRequest {
+    redirect_policy: u32,
+}
+
+impl WindowsHttp {
+    /// Use a pinned origin for resources that must never follow a redirect.
+    pub fn without_redirects() -> impl Transport {
+        HttpRequest {
+            redirect_policy: WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+        }
+    }
+}
+
 struct Handle(*mut std::ffi::c_void);
 impl Handle {
     fn new(raw: *mut std::ffi::c_void) -> windows::core::Result<Self> {
@@ -39,6 +53,21 @@ impl Drop for Handle {
 }
 
 impl Transport for WindowsHttp {
+    fn get(
+        &self,
+        address: &str,
+        limit: u64,
+        output: &mut dyn Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<()> {
+        HttpRequest {
+            redirect_policy: WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+        }
+        .get(address, limit, output, progress)
+    }
+}
+
+impl Transport for HttpRequest {
     fn get(
         &self,
         address: &str,
@@ -80,7 +109,7 @@ impl Transport for WindowsHttp {
                 WinHttpSetOption(
                     Some(request.0),
                     WINHTTP_OPTION_REDIRECT_POLICY,
-                    Some(&WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP.to_ne_bytes()),
+                    Some(&self.redirect_policy.to_ne_bytes()),
                 )?;
                 WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
                 WinHttpReceiveResponse(request.0, ptr::null_mut())?;

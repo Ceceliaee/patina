@@ -192,7 +192,7 @@ fn checking_the_published_tauri_manifest_reports_current_without_a_download() {
         config.endpoints,
         [
             "https://github.com/Ceceliaee/patina/releases/latest/download/latest.json",
-            "https://pub-bbc052ece7724df99c13ef8520244c5c.r2.dev/latest.json"
+            "https://downloads.ceceliaee.com/latest.json"
         ]
     );
     let published = include_bytes!("../tests/fixtures/tauri-1.10.0.json");
