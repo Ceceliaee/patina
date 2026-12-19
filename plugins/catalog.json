@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "patina.focus",
+      "version": "0.5.1",
+      "name": "Focus",
+      "api": 7
+    },
+    {
+      "id": "patina.reminders",
+      "version": "0.5.2",
+      "name": "Reminder",
+      "api": 8
+    }
+  ]
+}
