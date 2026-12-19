@@ -8,6 +8,14 @@ fn workflow(name: &str) -> String {
     .replace("\r\n", "\n")
 }
 
+fn job<'a>(workflow: &'a str, id: &str) -> &'a str {
+    let (_, rest) = workflow
+        .split_once(&format!("\n  {id}:\n"))
+        .unwrap_or_else(|| panic!("Missing job {id}"));
+    let boundary = regex::Regex::new(r"(?m)^  [a-z][a-z0-9-]*:\n").unwrap();
+    boundary.split(rest).next().unwrap()
+}
+
 #[test]
 fn workflows_pin_reviewed_actions() {
     let reviewed = [
@@ -16,10 +24,6 @@ fn workflows_pin_reviewed_actions() {
         "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
         "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
         "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4",
-        "./.github/workflows/desktop-verify.yml",
-        "./.github/workflows/plugin-verify.yml",
-        "./.github/workflows/extension-verify.yml",
-        "./.github/workflows/extension-packages.yml",
         "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5",
     ];
     let uses =
@@ -33,22 +37,19 @@ fn workflows_pin_reviewed_actions() {
         assert_eq!(&uses.captures(sample).unwrap()[1], "example/tool@main");
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
-    for name in [
-        "pr-intake",
-        "verify",
-        "desktop-verify",
-        "desktop-release",
-        "plugin-verify",
-        "extension-verify",
-        "plugin-release",
-        "extension-release",
-        "extension-packages",
-    ] {
-        assert!(
-            uses.is_match(&workflow(name)),
-            "{name}: expected pinned actions"
-        );
+    let workflows = [
+        ("pr-intake", "PR Intake"),
+        ("verify", "Verify"),
+        ("desktop-release", "Desktop Release"),
+        ("plugin-release", "Plugin Release"),
+        ("extension-release", "Web Sync Release"),
+    ];
+    for (name, title) in workflows {
+        let flow = workflow(name);
+        assert!(flow.starts_with(&format!("name: {title}\n")));
+        assert!(uses.is_match(&flow), "{name}: expected pinned actions");
     }
+    let mut count = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if !matches!(
@@ -57,6 +58,7 @@ fn workflows_pin_reviewed_actions() {
         ) {
             continue;
         }
+        count += 1;
         let source = fs::read_to_string(&path).unwrap();
         for found in uses.captures_iter(&source) {
             let action = found[1].trim_end();
@@ -67,12 +69,13 @@ fn workflows_pin_reviewed_actions() {
             );
         }
     }
+    assert_eq!(count, workflows.len());
 }
 
 #[test]
 fn windows_jobs_install_nsis_before_testing_or_signing() {
-    let verify = workflow("desktop-verify");
-    let acceptance = verify.split_once("\n  native-acceptance:\n").unwrap().1;
+    let verify = workflow("verify");
+    let acceptance = job(&verify, "windows");
     let release = workflow("desktop-release");
     let build = release
         .split_once("\n  windows-build:\n")
@@ -137,14 +140,15 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
         "        working-directory: ${{ runner.temp }}\n",
         "        run: node \"$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs\"\n"
     );
-    for name in [
-        "extension-verify",
-        "extension-release",
-        "extension-packages",
+    let verify = workflow("verify");
+    let release = workflow("extension-release");
+    for (name, flow) in [
+        ("web-sync", job(&verify, "web-sync")),
+        ("extension-release", release.as_str()),
+        ("packages", job(&verify, "packages")),
     ] {
-        let flow = workflow(name);
         let expected_install =
-            (name != "extension-packages").then_some("run: pnpm install --frozen-lockfile");
+            (name != "packages").then_some("run: pnpm install --frozen-lockfile");
         let valid = |source: &str| {
             let installs = source
                 .lines()
@@ -156,7 +160,7 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
                     == source.matches("uses: actions/setup-node@").count()
                 && installs.eq(expected_install)
         };
-        assert!(valid(&flow), "{name}");
+        assert!(valid(flow), "{name}");
         for (from, to) in [
             ("pnpm run ", "npm run "),
             (
@@ -176,7 +180,6 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
             }
         }
     }
-    let release = workflow("extension-release");
     let (build, publish) = release.split_once("\n  publish:\n").unwrap();
     assert!(!build.contains(": write") && !publish.contains("pnpm"));
     assert!(publish.contains(concat!(
@@ -191,10 +194,25 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
 #[test]
 fn verification_uses_one_trusted_candidate_and_read_only_product_jobs() {
     let verify = workflow("verify");
-    let (candidate, rest) = verify.split_once("\n  tooling:\n").unwrap();
-    let (tooling, calls) = rest.split_once("\n  desktop:\n").unwrap();
+    let candidate = job(&verify, "candidate");
+    let tooling = job(&verify, "tooling");
+    assert!(verify.contains("permissions:\n  contents: read\n\njobs:"));
+    assert!(verify.contains("workflow_run:\n    workflows:\n      - PR Intake\n"));
+    assert!(verify.contains("options: [pr, packages]\n        default: pr\n"));
+    let pr_number = verify.split_once("\n      pr_number:\n").unwrap().1;
+    assert!(
+        pr_number
+            .split_once("\n\n")
+            .unwrap()
+            .0
+            .contains("required: false")
+    );
+    let secret_context = regex::Regex::new(r"(?i)\$\{\{[^}]*\bsecrets\b").unwrap();
+    assert!(!verify.contains("workflow_call:") && !secret_context.is_match(&verify));
     for required in [
         "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'pull_request'",
+        "github.event_name == 'workflow_dispatch' && inputs.mode == 'pr'",
         "ref: ${{ github.workflow_sha }}",
         "fetch-depth: 0",
         "run: cargo xtask ci candidate",
@@ -239,61 +257,81 @@ fn verification_uses_one_trusted_candidate_and_read_only_product_jobs() {
             .unwrap_or_else(|| panic!("{required}"))
             .1;
     }
-    for (product, count) in [("desktop", 3), ("plugin", 2), ("extension", 1)] {
+    for (id, product) in [
+        ("desktop-tools", "desktop"),
+        ("windows", "desktop"),
+        ("plugins", "plugin"),
+        ("api", "plugin"),
+        ("web-sync", "extension"),
+    ] {
+        let flow = job(&verify, id);
         assert!(candidate.contains(&format!(
             "{product}: ${{{{ steps.verify.outputs.{product} }}}}"
         )));
-        assert!(calls.contains(&format!(
-            "needs: candidate\n    if: needs.candidate.outputs.{product} == 'true'\n    uses: ./.github/workflows/{product}-verify.yml\n    with:\n      head_sha: ${{{{ needs.candidate.outputs.head_sha }}}}"
+        assert!(flow.contains(&format!(
+            "needs: candidate\n    if: needs.candidate.outputs.{product} == 'true'\n"
         )));
-        let flow = workflow(&format!("{product}-verify"));
-        assert!(flow.contains("on:\n  workflow_call:\n    inputs:\n      head_sha:\n        required: true\n        type: string"));
-        assert!(flow.contains("permissions:\n  contents: read"));
-        for forbidden in [
-            ": write",
-            "secrets.",
-            "github.token",
-            "continue-on-error",
-            "\n  push:",
-            "\n  pull_request:",
-            "\n  workflow_dispatch:",
-            "\n  workflow_run:",
-        ] {
-            assert!(!flow.contains(forbidden), "{product}: {forbidden}");
+        for forbidden in ["github.token", "permissions:", "secrets:"] {
+            assert!(!flow.contains(forbidden), "{id}: {forbidden}");
         }
         for required in [
-            "ref: ${{ inputs.head_sha }}",
-            "allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' }}",
+            "ref: ${{ needs.candidate.outputs.head_sha }}",
+            "allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}",
             "persist-credentials: false",
-            "VERIFIED_HEAD_SHA: ${{ inputs.head_sha }}",
+            "VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}",
             "Verified candidate HEAD mismatch",
         ] {
-            assert_eq!(
-                flow.matches(required).count(),
-                count,
-                "{product}: {required}"
-            );
+            assert_eq!(flow.matches(required).count(), 1, "{id}: {required}");
         }
     }
-    assert!(calls.contains("needs: candidate\n    if: github.event_name == 'push' && needs.candidate.outputs.extension == 'true'\n    uses: ./.github/workflows/extension-packages.yml"));
-    assert!(!calls.contains("secrets:"));
+}
+
+#[test]
+fn windows_matrix_runs_both_suites_on_each_native_architecture() {
+    let verify = workflow("verify");
+    let windows = job(&verify, "windows");
+    assert!(windows.contains(concat!(
+        "runs-on: ${{ matrix.runner }}\n",
+        "    strategy:\n      fail-fast: false\n      matrix:\n",
+        "        suite: [Headless, E2E]\n        arch: [x64, arm64]\n",
+        "        include:\n",
+        "          - arch: x64\n            runner: windows-latest\n            target: x86_64-pc-windows-msvc\n",
+        "          - arch: arm64\n            runner: windows-11-arm\n            target: aarch64-pc-windows-msvc\n",
+    )));
+    assert!(windows.contains("rustup set default-host ${{ matrix.target }}"));
+    assert!(!verify.contains("max-parallel:") && !verify.contains("exclude:"));
+    assert_eq!(windows.matches("if: matrix.suite").count(), 5);
+    for (suite, command) in [
+        ("Headless", "cargo xtask check native"),
+        (
+            "Headless",
+            "cargo test --locked -p patina --features distribution --lib plugin_account::tests",
+        ),
+        ("E2E", "cargo xtask ci setup-nsis"),
+        ("E2E", "cargo xtask ci windows resources"),
+        ("E2E", "cargo xtask ci windows lifecycle"),
+    ] {
+        let step = windows
+            .split("\n      - name: ")
+            .find(|s| s.contains(command))
+            .unwrap();
+        assert!(
+            step.contains(&format!("\n        if: matrix.suite == '{suite}'\n")),
+            "{command}"
+        );
+    }
+    assert!(windows.contains("PATINA_PLUGIN_API_ORIGIN: https://plugins.example.invalid"));
+    assert!(
+        windows.contains("if ($LASTEXITCODE -ne 0) { throw \"Native workspace checks failed\" }")
+    );
 }
 
 #[test]
 fn product_checks_cover_their_own_toolchains() {
-    let desktop = workflow("desktop-verify");
-    assert!(desktop.contains("run: cargo xtask check desktop"));
-    assert!(desktop.contains(concat!(
-        "shell: pwsh\n",
-        "        run: |\n",
-        "          cargo xtask check native\n",
-        "          if ($LASTEXITCODE -ne 0) { throw \"Native workspace checks failed\" }\n"
-    )));
-    assert!(desktop.contains(concat!(
-        "PATINA_PLUGIN_API_ORIGIN: https://plugins.example.invalid\n",
-        "        run: cargo test --locked -p patina --features distribution --lib plugin_account::tests\n"
-    )));
-    let plugin = workflow("plugin-verify");
+    let verify = workflow("verify");
+    assert!(job(&verify, "desktop-tools").contains("run: cargo xtask check desktop"));
+    let plugin = job(&verify, "plugins");
+    let api = job(&verify, "api");
     for forbidden in [
         "node-version-file",
         "extensions/web-sync",
@@ -302,9 +340,18 @@ fn product_checks_cover_their_own_toolchains() {
         "--official",
         "\n        if:",
     ] {
-        assert!(!plugin.contains(forbidden), "{forbidden}");
+        assert!(
+            !plugin.contains(forbidden) && !api.contains(forbidden),
+            "{forbidden}"
+        );
     }
-    let mut tail = plugin.as_str();
+    assert!(api.contains("node-version: 24\n          package-manager-cache: false"));
+    assert!(
+        api.contains(
+            "run: node --test --test-isolation=none services/plugin-api/test/*.test.mjs\n"
+        )
+    );
+    let mut tail = plugin;
     for required in [
         "Verified candidate HEAD mismatch",
         "node-version: 24\n",
@@ -316,10 +363,6 @@ fn product_checks_cover_their_own_toolchains() {
         "pack-tool",
         r#"node .github/scripts/plugin-release/compiled.mjs --check-entry "$1" "$2""#,
         r#"./target/debug/pack-tool "$1" "$2" "$workspace/plugin.zip" "$workspace/key""#,
-        "name: Plugin API",
-        "Verified candidate HEAD mismatch",
-        "node-version: 24\n",
-        "node --test --test-isolation=none services/plugin-api/test/*.test.mjs\n",
     ] {
         tail = tail
             .split_once(required)
@@ -327,8 +370,7 @@ fn product_checks_cover_their_own_toolchains() {
             .1;
     }
 
-    let extension = workflow("extension-verify");
-    let mut tail = extension.as_str();
+    let mut tail = job(&verify, "web-sync");
     for required in [
         "Verified candidate HEAD mismatch",
         "node-version-file: extensions/web-sync/.node-version",
@@ -359,7 +401,8 @@ fn product_checks_cover_their_own_toolchains() {
 
 #[test]
 fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
-    let flow = workflow("extension-packages");
+    let verify = workflow("verify");
+    let (_, flow) = verify.split_once("\n  packages:\n").unwrap();
     for forbidden in [
         "pull_request",
         "workflow_run",
@@ -371,13 +414,17 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
     ] {
         assert!(!flow.contains(forbidden), "{forbidden}");
     }
-    let mut tail = flow.as_str();
+    let mut tail = flow;
     for required in [
-        "workflow_call:",
-        "workflow_dispatch:",
-        "permissions:\n  contents: read",
-        "if: github.repository == 'Ceceliaee/patina' && github.ref == 'refs/heads/main'",
-        "os: [ubuntu-latest, windows-latest]",
+        "needs: candidate",
+        "if: >-\n      ${{ !cancelled() &&",
+        "github.repository == 'Ceceliaee/patina' && github.ref == 'refs/heads/main' && github.event.deleted != true",
+        "github.event_name == 'push' && needs.candidate.result == 'success' && needs.candidate.outputs.extension == 'true'",
+        "github.event_name == 'workflow_dispatch' && inputs.mode == 'packages' && needs.candidate.result == 'skipped'",
+        "fail-fast: false",
+        "- os: Linux\n            runner: ubuntu-latest",
+        "- os: Windows\n            runner: windows-latest",
+        "runs-on: ${{ matrix.runner }}",
         "ref: ${{ github.sha }}",
         "persist-credentials: false",
         "node-version-file: extensions/web-sync/.node-version",
@@ -404,7 +451,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "name: web-sync-${{ runner.os }}-${{ github.run_attempt }}",
         "path: extensions/web-sync/dist/web-sync.sha256",
         "if-no-files-found: error",
-        "needs: package",
+        "needs: packages\n    if: ${{ !cancelled() && needs.packages.result == 'success' }}",
         "pattern: web-sync-*-${{ github.run_attempt }}",
         "web-sync-Linux-$GITHUB_RUN_ATTEMPT/web-sync.sha256",
         "web-sync-Windows-$GITHUB_RUN_ATTEMPT/web-sync.sha256",
@@ -669,28 +716,39 @@ fn release_jobs_publish_only_verified_immutable_assets() {
 }
 
 #[test]
-fn release_job_names_match_the_reusable_workflows() {
-    let caller = workflow("verify");
-    for product in super::gate::Product::ALL {
-        for name in product.jobs() {
-            let (prefix, job) = name.split_once(" / ").unwrap();
-            let file = match prefix {
-                "Desktop" => "desktop-verify",
-                "Plugin" => "plugin-verify",
-                "Extension" => "extension-verify",
-                "Extension packages" => "extension-packages",
-                _ => panic!("Unknown caller {prefix}"),
-            };
-            assert!(caller.contains(&format!("\n    name: {prefix}\n")));
-            let template = job
-                .replace("(x64)", "(\x24{{ matrix.arch }})")
-                .replace("(arm64)", "(\x24{{ matrix.arch }})")
-                .replace("(ubuntu-latest)", "(\x24{{ matrix.os }})")
-                .replace("(windows-latest)", "(\x24{{ matrix.os }})");
-            assert!(
-                workflow(file).contains(&format!("\n    name: {template}\n")),
-                "{name}"
+fn release_job_names_match_the_full_verify_run() {
+    use super::gate::Product;
+
+    let verify = workflow("verify");
+    let name = |id: &str| {
+        job(&verify, id)
+            .lines()
+            .next()
+            .unwrap()
+            .strip_prefix("    name: ")
+            .unwrap()
+    };
+    assert_eq!(name("candidate"), "Verify commit");
+    assert_eq!(name("tooling"), "Repo checks");
+    let mut desktop = vec![name("desktop-tools").to_owned()];
+    for suite in ["Headless", "E2E"] {
+        for arch in ["x64", "arm64"] {
+            desktop.push(
+                name("windows")
+                    .replace("${{ matrix.suite }}", suite)
+                    .replace("${{ matrix.arch }}", arch),
             );
         }
     }
+    assert_eq!(desktop.as_slice(), Product::Desktop.jobs());
+    assert_eq!([name("plugins"), name("api")], Product::Plugin.jobs());
+    let mut extension = vec![name("web-sync").to_owned()];
+    for os in ["Linux", "Windows"] {
+        extension.push(name("packages").replace("${{ matrix.os }}", os));
+    }
+    extension.push(name("compare").to_owned());
+    assert_eq!(extension.as_slice(), Product::Extension.jobs());
+    // Nine job definitions expand to thirteen runs through the Windows and packaging matrices.
+    assert_eq!(verify.matches("\n    name: ").count(), 9);
+    assert_eq!(verify.matches("\n      matrix:\n").count(), 2);
 }

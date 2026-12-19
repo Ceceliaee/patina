@@ -376,6 +376,10 @@ fn release_gates_require_verified_products_and_shared_contracts() -> Result<()> 
     for product in Product::ALL {
         let mut own = jobs(&[product]);
         assert!(inspect(product, &run, &own, own.len())?.ends_with("/7/attempts/2"));
+        // A prefixed job from the former reusable workflow cannot fill a missing check.
+        let mut prefixed = own.clone();
+        prefixed[common.len()]["name"] = json!(format!("{product:?} / {}", product.jobs()[0]));
+        assert!(inspect(product, &run, &prefixed, prefixed.len()).is_err());
         for i in 0..own.len() {
             for outcome in ["failure", "skipped", "cancelled"] {
                 let mut bad = own.clone();
@@ -411,6 +415,15 @@ fn release_gates_require_verified_products_and_shared_contracts() -> Result<()> 
     }
     let all = jobs(&Product::ALL);
     let count = all.len();
+    // The fixture only supplies jobs for attempt 2, even when the SHA is unchanged.
+    let mut rerun = run.clone();
+    rerun["run_attempt"] = json!(3);
+    assert!(inspect(Desktop, &rerun, &all, count).is_err());
+    for (field, value) in [("run_id", json!(8)), ("head_sha", json!("cd".repeat(20)))] {
+        let mut mixed = all.clone();
+        mixed.last_mut().unwrap()[field] = value;
+        assert!(inspect(Extension, &run, &mixed, count).is_err());
+    }
     let mut linked = all.clone();
     for step in linked[0]["steps"].as_array_mut().unwrap() {
         step["conclusion"] = json!("success");

@@ -22,25 +22,24 @@ impl std::str::FromStr for Product {
     }
 }
 
-// The Actions jobs API prefixes each reusable job with the caller's display name.
 impl Product {
     pub(super) const ALL: [Self; 3] = [Self::Desktop, Self::Plugin, Self::Extension];
 
     pub(super) fn jobs(self) -> &'static [&'static str] {
         match self {
             Self::Desktop => &[
-                "Desktop / Desktop checks",
-                "Desktop / Headless checks (x64)",
-                "Desktop / Headless checks (arm64)",
-                "Desktop / Windows E2E (x64)",
-                "Desktop / Windows E2E (arm64)",
+                "Desktop checks",
+                "Headless (x64)",
+                "Headless (arm64)",
+                "E2E (x64)",
+                "E2E (arm64)",
             ],
-            Self::Plugin => &["Plugin / Plugin checks", "Plugin / Plugin API"],
+            Self::Plugin => &["Plugin checks", "Plugin API"],
             Self::Extension => &[
-                "Extension / Web Sync checks",
-                "Extension packages / Packages (ubuntu-latest)",
-                "Extension packages / Packages (windows-latest)",
-                "Extension packages / Compare packages",
+                "Web Sync checks",
+                "Package (Linux)",
+                "Package (Windows)",
+                "Compare packages",
             ],
         }
     }
@@ -183,6 +182,7 @@ pub(super) fn verified(
         .as_u64()
         .filter(|n| *n > 0)
         .ok_or("Invalid Verify run attempt")?;
+    // A partial rerun must not reuse passing jobs from a previous attempt.
     let response = api(&format!(
         "{base}/runs/{id}/attempts/{attempt}/jobs?per_page=100"
     ))?;
