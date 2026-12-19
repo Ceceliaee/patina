@@ -1,5 +1,5 @@
 use super::Tools;
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{base::TestSupportExt, prelude::*, *};
 use patina_activity_model::{
     NoticeDelivery, NoticePreferences, NoticePreferencesPatch, NoticeSound,
 };
@@ -9,22 +9,48 @@ use quietpro::{ControlSize, Icon, IconControl};
 
 pub(super) struct SettingsDialog {
     preferences: Option<NoticePreferences>,
-    focus: FocusHandle,
+    focus: Option<FocusHandle>,
     title_focus: FocusHandle,
     delivery_focus: [FocusHandle; 2],
+    account_focus: [FocusHandle; 2],
+}
+
+pub(super) fn group(title: String, colors: quietpro::Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(quietpro::SUBHEADING_GAP))
+        .child(
+            quietpro::group_heading(title)
+                .text_color(colors.secondary)
+                .test_support(),
+        )
+}
+
+pub(super) fn row_label(name: String) -> Stateful<Div> {
+    quietpro::settings_row_label(name)
+        .font_weight(FontWeight::BOLD)
+        .min_w_0()
+}
+
+pub(super) fn row(name: String) -> Div {
+    quietpro::settings_row()
+        .gap(px(quietpro::SUBHEADING_GAP))
+        .child(row_label(name).flex_1())
 }
 
 impl Tools {
-    pub(super) fn open_settings(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        let title_focus = cx.focus_handle();
-        win.focus(&title_focus, cx);
+    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings = Some(SettingsDialog {
             preferences: None,
-            focus: cx.focus_handle(),
-            title_focus,
+            focus: None,
+            title_focus: cx.focus_handle(),
             delivery_focus: std::array::from_fn(|_| cx.focus_handle()),
+            account_focus: std::array::from_fn(|_| cx.focus_handle()),
         });
         self.request_preferences(call::preferences(), cx);
+        self.read_account(cx);
     }
 
     fn request_preferences(
@@ -44,9 +70,10 @@ impl Tools {
     }
 
     fn close_settings(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.account.has_overlay() {
             return;
         }
+        self.account.close_settings();
         self.settings = None;
         self.error = None;
         win.focus(&self.settings_focus, cx);
@@ -56,55 +83,81 @@ impl Tools {
         cx.notify();
     }
 
-    pub(super) fn settings_dialog(
-        &self,
-        dialog: &SettingsDialog,
+    pub(super) fn settings_dialogs(
+        &mut self,
         win: &mut Window,
         cx: &mut Context<Self>,
-    ) -> quietpro::ModalDialog {
+    ) -> Vec<quietpro::ModalDialog> {
+        let Some(settings) = self.settings_dialog(win, cx) else {
+            return Vec::new();
+        };
+        self.watch_account(win, cx);
+        let mut dialogs = vec![settings];
+        if let Some(overlay) = self.account_dialog(win, cx) {
+            dialogs.push(overlay);
+        }
+        dialogs
+    }
+
+    fn settings_dialog(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<quietpro::ModalDialog> {
+        let dialog = self.settings.as_mut()?;
+        // Wait for the first read only. Retrying and saving keep the same modal.
+        let opening = dialog.focus.is_none();
+        if opening && (self.busy || self.account.reading()) {
+            return None;
+        }
+        let topmost = !self.account.has_overlay();
+        let ready = !self.busy && topmost;
+        let focus = dialog
+            .focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let colors = self.client.palette(win);
         let tr = |key| text(self.client.locale.get(), key);
         let title = tr("tools.settingsTitle");
         let header = quietpro::settings_title(colors, Icon::Settings, title.clone())
             .flex_none()
             .track_focus(&dialog.title_focus)
+            .when_some(
+                self.error.as_ref().filter(|_| dialog.preferences.is_some()),
+                |header, error| {
+                    header.child(quietpro::with_text_tooltip(
+                        quietpro::caption(error.clone(), colors)
+                            .id("settings-save-error")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(error.clone())
+                            .text_color(colors.danger)
+                            .max_w(relative(0.5))
+                            .min_w_0()
+                            .truncate(),
+                        error.clone(),
+                        colors,
+                    ))
+                },
+            )
             .child(
                 IconControl::new("close-tool-settings", tr("common.close"), Icon::X)
-                    .disabled(self.busy)
+                    .disabled(!ready)
                     .action(
                         colors,
                         cx.listener(|t, _, win, cx| t.close_settings(win, cx)),
                     ),
             );
-        let mut body = div()
-            .id("tool-settings-body")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap(px(quietpro::SUBHEADING_GAP))
-            .child(
-                quietpro::group_heading(tr("tools.notificationGroup")).text_color(colors.secondary),
-            );
+        let mut notifications = group(tr("tools.notificationGroup"), colors);
         if let Some(p) = &dialog.preferences {
             let options = [
                 (NoticeDelivery::Notification, "tools.notificationSoftware"),
                 (NoticeDelivery::Dialog, "tools.notificationDialog"),
             ];
-            if !self.busy && dialog.title_focus.is_focused(win) {
+            if topmost && (opening || (!self.busy && dialog.title_focus.is_focused(win))) {
                 let selected = usize::from(p.delivery == NoticeDelivery::Dialog);
                 win.focus(&dialog.delivery_focus[selected], cx);
             }
-            let row = |name: String| {
-                quietpro::settings_row()
-                    .gap(px(quietpro::SUBHEADING_GAP))
-                    .child(
-                        quietpro::settings_row_label(name)
-                            .font_weight(FontWeight::BOLD)
-                            .min_w_0()
-                            .flex_1(),
-                    )
-            };
             let delivery_label = tr("tools.notificationDelivery");
             let view = cx.weak_entity();
             let delivery =
@@ -115,7 +168,7 @@ impl Tools {
                         .zip(&dialog.delivery_focus)
                         .map(|((value, key), focus)| (value, tr(key), None, focus.clone())),
                     p.delivery,
-                    !self.busy,
+                    ready,
                     colors,
                     ControlSize::Medium,
                     move |value, _, cx| {
@@ -159,30 +212,60 @@ impl Tools {
                 .trigger_size(ControlSize::Medium)
                 .value_typography(px(12.), FontWeight::MEDIUM)
                 .selected_option_color(colors.text)
-                .disabled(self.busy),
+                .disabled(!ready),
             );
-            body = body.child(
+            notifications = notifications.child(
                 quietpro::settings_rows_card(colors)
                     .child(delivery)
                     .child(quietpro::line_above(sound, colors, 0.)),
             );
-        } else if self.busy {
-            body = body.child(super::label(tr("common.loading")));
-        }
-        if let Some(error) = &self.error {
-            body = body.child(super::label(error.clone()).role(Role::Alert));
-            if dialog.preferences.is_none() {
-                let title_focus = dialog.title_focus.clone();
-                body = body.child(
-                    quietpro::text_button("retry-tool-settings", tr("common.retry"), colors, true)
+        } else {
+            if opening && topmost {
+                win.focus(&dialog.title_focus, cx);
+            }
+            let title_focus = dialog.title_focus.clone();
+            let status = match &self.error {
+                Some(error) => super::label(error.clone()).role(Role::Alert),
+                None => super::label(tr("common.loading")).role(Role::Status),
+            };
+            notifications = notifications.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .min_h(px(2. * quietpro::SETTINGS_ROW_HEIGHT))
+                    .gap(px(quietpro::SUBHEADING_GAP))
+                    .child(status)
+                    .child(
+                        super::store::action_button(
+                            "retry-tool-settings",
+                            tr("common.retry"),
+                            colors,
+                            ready,
+                        )
                         .on_click(cx.listener(move |t, _, win, cx| {
                             win.focus(&title_focus, cx);
                             t.request_preferences(call::preferences(), cx)
                         })),
-                );
-            }
+                    ),
+            );
         }
+        if topmost && let Some(index) = self.account.take_return_focus() {
+            win.focus(&dialog.account_focus[index], cx);
+        }
+        let account_focus = dialog.account_focus.clone();
+        let body = div()
+            .id("tool-settings-body")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap(px(quietpro::SECTION_GROUP_GAP))
+            .child(self.account_group(&account_focus, win, cx))
+            .child(notifications);
         let surface = quietpro::dialog_surface(colors, win.viewport_size())
+            .id("tool-settings-dialog")
+            .test_support()
             .w(px(600.))
             .child(header)
             .child(body)
@@ -193,17 +276,20 @@ impl Tools {
                 }
             }));
         let view = cx.weak_entity();
-        quietpro::modal_dialog(
-            title,
-            dialog.focus.clone(),
-            surface,
-            move |win, cx| {
-                let _ = view.update(cx, |t, cx| t.close_settings(win, cx));
-            },
-            cx,
+        Some(
+            quietpro::modal_dialog(
+                title,
+                focus,
+                surface,
+                move |win, cx| {
+                    let _ = view.update(cx, |t, cx| t.close_settings(win, cx));
+                },
+                cx,
+            )
+            .layer(0, topmost)
+            .close_on_escape(false)
+            .close_on_backdrop_press(ready),
         )
-        .close_on_escape(false)
-        .close_on_backdrop_press(!self.busy)
     }
 }
 
@@ -233,18 +319,35 @@ mod tests {
         for trigger in ["tool-settings", "retry-tool-settings"] {
             cx.update_window(handle, |_, win, cx| {
                 win.render_frame(cx);
+                let before = win
+                    .try_find("tool-settings-dialog")
+                    .map(|dialog| dialog.bounds());
                 win.click(trigger, cx);
+                win.render_frame(cx);
+                win.find("tool-empty");
+                assert_eq!(
+                    win.try_find("tool-settings-dialog")
+                        .map(|dialog| dialog.bounds()),
+                    before
+                );
             })
             .unwrap();
             let (id, ToolRequest::Preferences) = next_tool_request(&requests) else {
                 panic!("expected preferences read")
             };
+            if trigger == "tool-settings" {
+                let (account, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+                    panic!("expected a cached account read")
+                };
+                client.test_answer(account, Reply::PluginAccount(Default::default()));
+            }
             client.test_reject(id, RequestError::Disconnected);
             cx.run_until_parked();
         }
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
             assert!(win.try_find("retry-tool-settings").is_some());
+            win.find("tool-empty");
             win.press("escape", cx);
             win.render_frame(cx);
             assert!(page.read(cx).settings.is_none());
@@ -255,10 +358,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn choosing_default_again_requests_another_sound_preview(cx: &mut TestAppContext) {
-        use patina_activity_model::{NoticePreferences, NoticeSound};
+        use patina_activity_model::{NoticeDelivery, NoticePreferences, NoticeSound};
         cx.update(gpui_kit::init);
         let (client, requests) = Client::test_connection();
-        let (handle, _) = cx.update(|cx| {
+        let (handle, page) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
                 cx.new(|cx| Tools::new(client.clone(), None, cx))
             })
@@ -269,28 +372,50 @@ mod tests {
         cx.run_until_parked();
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
+            let empty = win.find("tool-empty").bounds();
             win.click("tool-settings", cx);
+            win.render_frame(cx);
+            assert!(win.try_find("tool-settings-dialog").is_none());
+            assert_eq!(win.find("tool-empty").bounds(), empty);
         })
         .unwrap();
         let (read, ToolRequest::Preferences) = next_tool_request(&requests) else {
             panic!("expected preferences read")
         };
         let mut saved = NoticePreferences {
+            delivery: NoticeDelivery::Dialog,
             sound: NoticeSound::Bell,
-            ..Default::default()
         };
         client.test_answer(read, Reply::NoticePreferences(saved.clone()));
         cx.run_until_parked();
         cx.update_window(handle, |_, win, cx| {
             win.render_frame(cx);
-            win.press("tab", cx);
+            assert!(win.try_find("tool-settings-dialog").is_none());
         })
         .unwrap();
-        for _ in 0..2 {
+        let (account, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+            panic!("expected a cached account read")
+        };
+        client.test_answer(account, Reply::PluginAccount(Default::default()));
+        cx.run_until_parked();
+        let bounds = cx
+            .update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                win.find("plugin-account");
+                let settings = page.read(cx).settings.as_ref().unwrap();
+                assert!(settings.delivery_focus[1].is_focused(win));
+                let bounds = win.find("tool-settings-dialog").bounds();
+                win.press("tab", cx);
+                bounds
+            })
+            .unwrap();
+        for save_failed in [false, false, true] {
             cx.update_window(handle, |_, win, cx| {
                 win.press("enter", cx);
                 win.press("home", cx);
                 win.press("enter", cx);
+                win.render_frame(cx);
+                assert_eq!(win.find("tool-settings-dialog").bounds(), bounds);
             })
             .unwrap();
             let (id, ToolRequest::SavePreferences(patch)) = next_tool_request(&requests) else {
@@ -298,9 +423,19 @@ mod tests {
             };
             assert_eq!(patch.sound, Some(NoticeSound::Default));
             assert_eq!(patch.delivery, None);
-            saved.apply(patch);
-            client.test_answer(id, Reply::NoticePreferences(saved.clone()));
+            if save_failed {
+                client.test_reject(id, RequestError::Busy);
+            } else {
+                saved.apply(patch);
+                client.test_answer(id, Reply::NoticePreferences(saved.clone()));
+            }
             cx.run_until_parked();
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                assert_eq!(win.find("tool-settings-dialog").bounds(), bounds);
+                assert_eq!(win.try_find("settings-save-error").is_some(), save_failed);
+            })
+            .unwrap();
         }
     }
 }
