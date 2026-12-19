@@ -1,0 +1,24 @@
+node_modules/
+dist/
+
+# Only the placeholder Wrangler configuration belongs in this service.
+wrangler*.json
+wrangler*.jsonc
+wrangler*.toml
+!/wrangler.jsonc
+
+# D1 exports and local copies. Keep versioned schema migrations.
+*.sql
+*.sql.*
+!/migrations/[0-9][0-9][0-9][0-9]_*.sql
+*.sqlite*
+*.db.*
+*.zip
+*.gz
+*.csv
+*.tsv
+*.jsonl
+*.ndjson
+*.har
+backups/
+exports/
