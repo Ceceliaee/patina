@@ -39,7 +39,7 @@ impl ToolNotice {
             ..Default::default()
         };
         let (handle, entity) = gpui_kit::open_window(options, cx, |win, cx| {
-            win.set_window_title("Patina ･ Tools");
+            win.set_window_title("Patina ･ Plugins");
             crate::windows::handle_close(win, cx);
             cx.new(|cx| {
                 let mut notice = Self {

@@ -15,6 +15,13 @@ enum TriggerWidth {
     Fill,
 }
 
+#[derive(Clone, Copy)]
+enum OptionStyle<T> {
+    Text,
+    CheckedText,
+    Icons(fn(T) -> Icon),
+}
+
 struct MenuState {
     focus: FocusHandle,
     scroll: OptionScroll,
@@ -31,6 +38,7 @@ type Choose<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 const FRAME_RADIUS: f32 = 16.;
 const TRIGGER_INSET: f32 = 1. + super::CONTROL_HORIZONTAL_PADDING;
 const ARROW_SIZE: f32 = 12.;
+const MARK_SIZE: f32 = 16.;
 
 #[derive(IntoElement)]
 pub struct Dropdown<T: Copy + Eq + 'static> {
@@ -41,7 +49,7 @@ pub struct Dropdown<T: Copy + Eq + 'static> {
     colors: Palette,
     disabled: bool,
     icon: Option<(Icon, bool)>,
-    option_icon: Option<fn(T) -> Icon>,
+    option_style: OptionStyle<T>,
     tooltip: bool,
     trigger_size: Option<ControlSize>,
     value_font_size: Pixels,
@@ -89,7 +97,7 @@ impl<T: Copy + Eq> Dropdown<T> {
             colors,
             disabled: false,
             icon: None,
-            option_icon: None,
+            option_style: OptionStyle::Text,
             tooltip: false,
             trigger_size: None,
             value_font_size: px(12.),
@@ -114,7 +122,14 @@ impl<T: Copy + Eq> Dropdown<T> {
 
     pub fn icon_options(mut self, icon: fn(T) -> Icon) -> Self {
         self.icon = Some((icon(self.selected), false));
-        self.option_icon = Some(icon);
+        self.option_style = OptionStyle::Icons(icon);
+        self
+    }
+
+    /// Text options with a trailing checkmark on the selected row.
+    pub fn with_selection_mark(mut self) -> Self {
+        self.icon = None;
+        self.option_style = OptionStyle::CheckedText;
         self
     }
 
@@ -230,8 +245,11 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
         let c = self.colors;
         let disabled = self.disabled || self.options.is_empty();
         let icon = self.icon;
-        let option_icon = self.option_icon;
-        let icon_only = option_icon.is_some();
+        let option_style = self.option_style;
+        let icon_only = matches!(option_style, OptionStyle::Icons(_));
+        let checked_text = matches!(option_style, OptionStyle::CheckedText);
+        // The trigger and menu share the same insets. Allow any label to be checked.
+        let trailing_size = if checked_text { MARK_SIZE } else { ARROW_SIZE };
         let width_for = |name: &SharedString| {
             let mut run = win.text_style().to_run(name.len());
             run.font.weight = self.value_font_weight;
@@ -239,7 +257,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 .shape_line(name.clone(), self.value_font_size, &[run], None)
                 .width
                 .ceil()
-                + px(2. * TRIGGER_INSET + super::LABEL_ARROW_GAP + ARROW_SIZE)
+                + px(2. * TRIGGER_INSET + super::LABEL_ARROW_GAP + trailing_size)
         };
         let width = if icon_only {
             px(42.)
@@ -354,6 +372,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                                 .group_active("dropdown-trigger", move |s| s.text_color(c.text))
                         })
                         .whitespace_nowrap()
+                        .when(checked_text, |d| d.min_w_0().truncate())
                         .font_weight(self.value_font_weight)
                         .text_size(self.value_font_size)
                         .child(value.clone()),
@@ -394,6 +413,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 .disabled(true)
                 .accessibility_label(self.label)
                 .accessibility_value(value)
+                .when(checked_text, |d| d.flex_initial().min_w_0())
                 .w(trigger_width)
                 .h(trigger_height)
                 .child(face)
@@ -433,6 +453,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             })
             .relative()
             .flex_none()
+            .when(checked_text, |d| d.flex_initial().min_w_0())
             .w(trigger_width)
             .h(trigger_height)
             .on_key_down({
@@ -488,7 +509,9 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 .role(Role::ListBox)
                 .aria_label(self.label)
                 .relative()
-                .w(if self.trigger_width == TriggerWidth::Fill {
+                .w(if checked_text {
+                    bounds.size.width
+                } else if self.trigger_width == TriggerWidth::Fill {
                     width.max(bounds.size.width)
                 } else {
                     width
@@ -511,7 +534,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             let hover_fill = c.panel.blend(c.secondary.opacity(0.03));
             let selected_ink = self.selected_option_color;
             let option_font_size = self.option_font_size;
-            let row_height = if icon_only { 32. } else { 28. };
+            let row_height = if icon_only || checked_text { 32. } else { 28. };
             let count = options.len();
             let render_row = move |i: usize| {
                 let name = &options[i].1;
@@ -541,29 +564,48 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     })
                     .when(!is_selected, |d| d.hover(move |d| d.text_color(hover_fill)))
                     .child(continuous_corner_layer(px(12.), px(0.)))
-                    .map(|row| {
-                        if let Some(icon) = option_icon {
+                    .map(|row| match option_style {
+                        OptionStyle::CheckedText => row
+                            .gap(px(super::LABEL_ARROW_GAP))
+                            .child(
+                                div()
+                                    .id("option-label")
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(c.text)
+                                    .text_size(option_font_size)
+                                    .when(is_selected, |d| d.font_weight(FontWeight::MEDIUM))
+                                    .child(name.clone()),
+                            )
+                            .when(is_selected, |d| {
+                                d.child(
+                                    glyph(Icon::Check, c.secondary)
+                                        .size(px(MARK_SIZE))
+                                        .id("option-check")
+                                        .test_support(),
+                                )
+                            }),
+                        OptionStyle::Icons(icon) => {
                             let row = row
                                 .justify_center()
                                 .child(glyph(icon(options[i].0), c.text).size(px(16.)));
                             crate::with_text_tooltip(row, name.clone(), c)
-                        } else {
-                            row.child(
-                                div()
-                                    .text_color(if is_selected {
-                                        selected_ink
-                                    } else {
-                                        c.secondary
-                                    })
-                                    .group_hover("dropdown-option", move |s| {
-                                        s.text_color(selected_ink)
-                                    })
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(option_font_size)
-                                    .whitespace_nowrap()
-                                    .child(name.clone()),
-                            )
                         }
+                        OptionStyle::Text => row.child(
+                            div()
+                                .text_color(if is_selected {
+                                    selected_ink
+                                } else {
+                                    c.secondary
+                                })
+                                .group_hover("dropdown-option", move |s| s.text_color(selected_ink))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(option_font_size)
+                                .whitespace_nowrap()
+                                .child(name.clone()),
+                        ),
                     })
                     .on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
                     .on_a11y_action(AccessibleAction::Click, {
@@ -603,7 +645,8 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         .placement(Placement::Bottom)
                         .align(if icon_only {
                             Align::Center
-                        } else if icon.is_some()
+                        } else if checked_text
+                            || icon.is_some()
                             || self.trigger_width == TriggerWidth::SelectedValue
                         {
                             Align::End

@@ -1,3 +1,4 @@
+mod foreground;
 mod requests;
 use patina_desktop_protocol::{
     FromWindow, MainNavigation, MainTarget, Target, ToWindow, WindowRequest, handshake,
@@ -42,6 +43,8 @@ impl Drop for PendingRequest {
 
 pub(crate) struct Client {
     pub(crate) navigation: Cell<MainNavigation>,
+    host_pid: Cell<u32>,
+    main_hwnd: Cell<Option<usize>>,
     shortcuts: RefCell<Vec<patina_activity_model::Shortcut>>,
     shortcut_revision: Cell<u64>,
     clock: RefCell<Option<gpui_kit::Task<()>>>,
@@ -69,6 +72,8 @@ impl Client {
     ) -> Self {
         Self {
             navigation: Cell::default(),
+            host_pid: Cell::default(),
+            main_hwnd: Cell::default(),
             shortcuts: Default::default(),
             shortcut_revision: Cell::new(0),
             clock: Default::default(),
@@ -264,6 +269,7 @@ impl Client {
         let hwnd = crate::windows::placement::hwnd(window)
             .ok()
             .map(|h| h.0 as usize);
+        self.main_hwnd.set(hwnd);
         let _ = self.tx.send(FromWindow::MainOpened(hwnd));
     }
     pub(crate) fn main_active(&self, active: bool) {
@@ -294,6 +300,7 @@ impl Client {
         self.remember_navigation(navigation);
     }
     pub(crate) fn close_main(&self, window: &mut gpui_kit::Window) {
+        self.main_hwnd.set(None);
         let _ = self.tx.send(FromWindow::MainClosed);
         window.remove_window();
     }
@@ -332,6 +339,7 @@ impl Client {
             Err(RequestError::Busy)
         } else if let Some(next) = id.checked_add(1) {
             self.next_request_id.set(next);
+            self.allow_browser_launch(&request);
             self.tx
                 .send(FromWindow::Request(id, Box::new(request)))
                 .map(|()| {
@@ -437,6 +445,7 @@ fn run(
                 while let Ok(msg) = messages.recv().await {
                     match msg {
                         ToWindow::Open {
+                            host_pid,
                             serial,
                             revision,
                             target,
@@ -446,6 +455,7 @@ fn run(
                             paused,
                         } => {
                             if client.serial.replace(serial) == 0 {
+                                client.host_pid.set(host_pid);
                                 client.navigation.set(navigation);
                             }
                             client.revision.set(revision);

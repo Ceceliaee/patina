@@ -50,7 +50,92 @@ pub use typography::init_fonts;
 
 pub use gpui_kit::assets::IconName as Icon;
 
-gpui_kit::assets::icon_assets!(pub QuietProAssets, [SunMoon, MoonStar, Sunrise, Sunset, Moon, Globe, House, HousePlug, AlarmClock, Play, Pause, Square, Bell, BellRing, ToolCase, Store, ToggleLeft, ToggleRight, Tags, TagPlus, ZoomIn, Expand, Settings, Settings2, SlidersHorizontal, Info, AppWindow, PencilLine, Palette, Type, EyeOff, Ban, CircleSlash, CircleArrowUp, ListX, ListPlus, Captions, CaptionsOff, Pipette, Search, Funnel, ArrowDownWideNarrow, Check, Shapes, ChartSpline, Clock, CalendarClock, Menu, Layers, Maximize2, Minimize2, Minus, Plus, TrendingUp, TrendingDown, Monitor, Pin, SquareArrowOutUpRight, Copy, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MousePointerClick, Server, Database, Dices, Eye, RefreshCw, FolderDown, FolderOpen, FolderPen, Trash, BrushCleaning, RotateCcw, FileText, MessageSquare, Rose]);
+gpui_kit::assets::icon_assets!(
+    pub QuietProAssets,
+    [
+        SunMoon,
+        MoonStar,
+        Sunrise,
+        Sunset,
+        Moon,
+        Globe,
+        House,
+        AlarmClock,
+        Play,
+        Pause,
+        Square,
+        Bell,
+        BellRing,
+        ToolCase,
+        Store,
+        ToggleLeft,
+        ToggleRight,
+        Tags,
+        TagPlus,
+        ZoomIn,
+        Expand,
+        Settings,
+        Settings2,
+        SlidersHorizontal,
+        Info,
+        AppWindow,
+        PencilLine,
+        Palette,
+        Type,
+        EyeOff,
+        Ban,
+        CircleSlash,
+        CircleArrowUp,
+        ListX,
+        ListPlus,
+        Captions,
+        CaptionsOff,
+        Pipette,
+        Search,
+        Funnel,
+        ArrowDownWideNarrow,
+        Check,
+        Shapes,
+        ChartSpline,
+        Clock,
+        CalendarClock,
+        Menu,
+        Layers,
+        Maximize2,
+        Minimize2,
+        Minus,
+        Plus,
+        TrendingUp,
+        TrendingDown,
+        Monitor,
+        Pin,
+        SquareArrowOutUpRight,
+        Copy,
+        X,
+        ChevronDown,
+        ChevronUp,
+        ChevronLeft,
+        ChevronRight,
+        MousePointerClick,
+        Server,
+        Database,
+        Dices,
+        Eye,
+        RefreshCw,
+        FolderOpen,
+        FolderPen,
+        Trash,
+        BrushCleaning,
+        RotateCcw,
+        FileText,
+        MessageSquare,
+        Rose,
+        EllipsisVertical,
+        UserRound,
+        LogOut,
+        Lock
+    ]
+);
 
 pub fn glyph(icon: Icon, color: Rgba) -> gpui_kit::Svg {
     gpui_kit::svg()
@@ -106,3 +191,20 @@ pub use controls::form::{
 };
 pub use controls::navigation_item::{NavigationItemState, navigation_item};
 pub use layout::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::AssetSource;
+
+    #[test]
+    fn plugin_icons_are_available_in_the_standard_assets() {
+        for icon in [Icon::ToolCase, Icon::Store] {
+            let path = icon.path();
+            let paths = QuietProAssets.list(&path).unwrap();
+            assert_eq!(paths.as_slice(), std::slice::from_ref(&path));
+            let data = QuietProAssets.load(&path).unwrap().unwrap();
+            assert!(data.starts_with(b"<svg"));
+        }
+    }
+}

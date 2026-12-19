@@ -217,7 +217,7 @@ impl MainWindow {
     pub fn refresh_tools(&self, cx: &mut App) {
         match (&self.opening_page, &self.page) {
             (Some((Page::Tools(tools), _)), _) | (_, Page::Tools(tools)) => {
-                tools.update(cx, |t, cx| t.background_refresh(cx));
+                tools.update(cx, |t, cx| t.tools_changed(cx));
             }
             _ => (),
         }

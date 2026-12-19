@@ -157,7 +157,7 @@ impl Settings {
             c,
             !self.busy(),
         )
-        .on_click(|_, _, cx| cx.open_url(SKILL_URL));
+        .on_click(cx.listener(|s, _, _, cx| s.open_web_link(SKILL_URL, cx)));
         settings_rows_card(c).child(
             div()
                 .flex()

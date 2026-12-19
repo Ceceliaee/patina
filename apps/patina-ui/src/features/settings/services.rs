@@ -92,7 +92,7 @@ fn guide_detail(line: Div, c: quietpro::Palette) -> Div {
         .child(line.flex_1().min_w_0())
 }
 
-fn store_badges(c: quietpro::Palette) -> Div {
+fn store_badges(c: quietpro::Palette, cx: &Context<Settings>) -> Div {
     use std::sync::{Arc, LazyLock};
     static IMAGES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| {
         [
@@ -132,7 +132,7 @@ fn store_badges(c: quietpro::Palette) -> Div {
                 .border_color(transparent_black())
                 .focus_visible(move |s| s.border_color(c.secondary))
             .child(img(IMAGES[index].clone()).w(px(width)).h(px(36.)))
-            .on_click(move |_, _, cx| cx.open_url(url)));
+            .on_click(cx.listener(move |s, _, _, cx| s.open_web_link(url, cx))));
     }
     row
 }
@@ -242,6 +242,21 @@ impl ServiceFields {
 }
 
 impl Settings {
+    fn open_web_link(&self, url: &str, cx: &mut Context<Self>) {
+        let request = self.client.open_external(url.to_owned());
+        cx.spawn(async move |view, cx| {
+            if request.await.is_err() {
+                let _ = view.update(cx, |s, cx| {
+                    cx.emit(crate::windows::main::Feedback(text(
+                        s.client.locale.get(),
+                        "tools.actionFailed",
+                    )));
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn generate_token(
         &mut self,
         field: Field,
@@ -560,7 +575,7 @@ impl Settings {
                 c,
             );
             if step["showStoreBadges"].as_bool() == Some(true) {
-                card = card.child(store_badges(c));
+                card = card.child(store_badges(c, cx));
             }
             let details = step["details"].as_array().unwrap();
             for (detail_index, detail) in details.iter().enumerate() {
@@ -580,7 +595,9 @@ impl Settings {
                                 .px(px(8.))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                                .on_click(
+                                    cx.listener(move |s, _, _, cx| s.open_web_link(&url, cx)),
+                                ),
                         );
                     }
                 }

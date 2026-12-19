@@ -41,6 +41,21 @@ fn sidebar_toggle_tooltip_describes_its_next_state(cx: &mut TestAppContext) {
     }
 }
 
+fn external_request(requests: &std::sync::mpsc::Receiver<FromWindow>, expected: &str) -> u64 {
+    let (id, url) = requests
+        .try_iter()
+        .find_map(|message| match message {
+            FromWindow::Request(id, request) => match *request {
+                WindowRequest::OpenExternal(url) => Some((id, url)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("expected a browser request");
+    assert_eq!(url, expected);
+    id
+}
+
 fn about_status_request(requests: &std::sync::mpsc::Receiver<FromWindow>) -> u64 {
     requests
         .try_iter()
@@ -139,7 +154,7 @@ fn cold_resume_builds_only_the_saved_page_and_normal_reopen_keeps_it(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut TestAppContext) {
+fn tools_waits_for_the_initial_panel_and_discards_a_cancelled_entry(cx: &mut TestAppContext) {
     use patina_desktop_protocol::tools::{Installed, Manifest, ToolRequest};
 
     cx.update(gpui_kit::init);
@@ -162,12 +177,14 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
     let visible =
         |cx: &mut TestAppContext| cx.update(|cx| main.upgrade().unwrap().read(cx).page.section());
     let tool = Installed {
+        disabled: false,
         manifest: Manifest {
             presentation: None,
             id: "fixture".into(),
             name: "Fixture".into(),
             version: "1".into(),
             api: 1,
+            requires_service: false,
             entry: "fixture.wasm".into(),
             capabilities: vec![],
         },
@@ -184,6 +201,21 @@ fn tools_waits_for_the_installed_list_and_discards_a_cancelled_entry(cx: &mut Te
         }
         client.test_answer(list, Reply::Tools((vec![tool.clone()], false, None)));
         cx.run_until_parked();
+        assert_eq!(visible(cx), Section::Today);
+        if !cancel {
+            let (
+                panel,
+                ToolRequest::Panel {
+                    id, remember: true, ..
+                },
+            ) = tool_request()
+            else {
+                panic!("expected to remember the first enabled plugin")
+            };
+            assert_eq!(id, "fixture");
+            client.test_answer(panel, Reply::Panel(vec![]));
+            cx.run_until_parked();
+        }
         assert!(
             visible(cx)
                 == if cancel {
@@ -415,7 +447,8 @@ fn cli_service_draft_guide_and_save_are_independent(cx: &mut TestAppContext) {
     click_and_settle(cx, window, "close-sync-guide");
     click_and_settle(cx, window, "settings.cliTitle");
     click_and_settle(cx, window, "cli-view-skill");
-    assert_eq!(cx.opened_url().as_deref(), Some(skill_url));
+    client.test_answer(external_request(&requests, skill_url), Reply::Done);
+    cx.run_until_parked();
     let (action_bounds, view_bounds) = cx
         .update_window(window, |_, win, cx| {
             win.render_frame(cx);
@@ -1994,18 +2027,7 @@ fn failed_update_offers_the_same_manual_destination_before_and_after_later(
             })
             .unwrap();
             click(cx, id);
-            let (request, url) = requests
-                .try_iter()
-                .find_map(|message| match message {
-                    FromWindow::Request(n, r) => match *r {
-                        WindowRequest::OpenExternal(url) => Some((n, url)),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .expect("manual action requested a URL");
-            assert_eq!(url, expected);
-            client.test_answer(request, Reply::Done);
+            client.test_answer(external_request(&requests, expected), Reply::Done);
             cx.run_until_parked();
         }
     }
@@ -2019,17 +2041,10 @@ fn feedback_link_failure_shows_toast_and_allows_retry(cx: &mut TestAppContext) {
     let (client, requests) = crate::client::Client::test_connection();
     let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
     let issues_request = || {
-        requests
-            .try_iter()
-            .find_map(|message| match message {
-                FromWindow::Request(id, request)
-                    if matches!(*request, WindowRequest::OpenExternal(_)) =>
-                {
-                    Some(id)
-                }
-                _ => None,
-            })
-            .expect("GitHub Issues link request")
+        external_request(
+            &requests,
+            "https://github.com/Ceceliaee/patina/issues/new/choose",
+        )
     };
 
     click_and_settle(cx, handle, "about.title");
