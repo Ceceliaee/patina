@@ -245,7 +245,6 @@ fn shell_entry() {
             .spawn()
             .unwrap(),
     );
-    std::thread::sleep(Duration::from_secs(2));
     let inherited = std::env::var_os("PATH").unwrap();
     let paths = std::env::join_paths(
         std::iter::once(install.clone()).chain(std::env::split_paths(&inherited)),
@@ -284,9 +283,21 @@ fn shell_entry() {
         let mut value: Value = serde_json::from_slice(&out.stdout).unwrap();
         value["data"].take()
     };
+    read("version");
+    // Help and version run locally. Only the first host query can race startup.
+    patina_test_support::polling::wait_observed("installed CLI listener", || {
+        let out = run(false, "tracking status --json");
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reply["protocol"], 1);
+        if out.status.code() == Some(3) && reply["error"] == "unavailable" {
+            return Err(format!("{out:?}"));
+        }
+        assert!(out.status.success(), "tracking status {out:?}");
+        assert!(reply["data"]["paused"].is_boolean(), "{reply}");
+        Ok(())
+    })
+    .unwrap();
     for args in [
-        "version",
-        "tracking status",
         "activity summary --range last-week --by category --interval day",
         "activity summary --range yesterday --by website --limit 10",
         "activity timeline --date yesterday --from 09:00 --to 12:00",
