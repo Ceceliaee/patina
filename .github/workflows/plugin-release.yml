@@ -1,4 +1,4 @@
-name: Publish Plugin Release
+name: Plugin Release
 
 on:
   push:
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   r2:
-    name: Publish or check the R2 plugin catalog
+    name: Plugin catalog
     if: >-
       github.repository == 'Ceceliaee/patina' &&
       ((github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced) ||

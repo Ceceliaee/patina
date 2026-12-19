@@ -1,4 +1,4 @@
-name: Publish Web Sync Release
+name: Web Sync Release
 
 on:
   push:
@@ -51,7 +51,7 @@ jobs:
           cargo xtask release verify-commit extension "$GITHUB_SHA"
 
   build:
-    name: Build verified release assets
+    name: Build packages
     needs: gate
     runs-on: ubuntu-latest
     permissions:
@@ -161,7 +161,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish content-immutable GitHub Release
+    name: Publish release
     needs: build
     runs-on: ubuntu-latest
     permissions:

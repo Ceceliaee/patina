@@ -95,21 +95,17 @@ impl Scope {
             self.extension_link = true;
             self.desktop = true;
             self.extension = true;
-        } else if matches!(
-            path,
-            ".github/workflows/plugin-verify.yml" | ".github/workflows/plugin-release.yml"
-        ) || under(&[
-            "plugins/",
-            "services/plugin-api/",
-            ".github/scripts/plugin-release/",
-        ]) {
+        } else if path == ".github/workflows/plugin-release.yml"
+            || under(&[
+                "plugins/",
+                "services/plugin-api/",
+                ".github/scripts/plugin-release/",
+            ])
+        {
             self.plugin = true;
         } else if matches!(
             path,
-            ".github/workflows/extension-verify.yml"
-                | ".github/workflows/extension-release.yml"
-                | ".github/workflows/extension-packages.yml"
-                | ".github/scripts/setup-web-sync-pnpm.mjs"
+            ".github/workflows/extension-release.yml" | ".github/scripts/setup-web-sync-pnpm.mjs"
         ) || path.starts_with("extensions/web-sync/")
         {
             self.extension = true;
@@ -118,7 +114,6 @@ impl Scope {
             "Cargo.toml"
                 | "Cargo.lock"
                 | "CHANGELOG.md"
-                | ".github/workflows/desktop-verify.yml"
                 | ".github/workflows/desktop-release.yml"
                 | "xtask/src/ci/windows.rs"
                 | "xtask/src/ci/nsis.rs"

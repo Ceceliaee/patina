@@ -1,4 +1,4 @@
-name: Publish Desktop Release
+name: Desktop Release
 
 on:
   workflow_dispatch:

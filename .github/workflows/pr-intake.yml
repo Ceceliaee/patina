@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   intake:
-    name: Pull request intake gate
+    name: PR intake
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20

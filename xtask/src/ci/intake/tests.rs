@@ -311,7 +311,7 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     }
     for path in [
         ".github/workflows/extension-release.yml",
-        ".github/workflows/extension-packages.yml",
+        ".github/workflows/verify.yml",
         ".github/scripts/setup-web-sync-pnpm.mjs",
         "pnpm-workspace.yaml",
         "extensions/.pnpmfile.cjs",
@@ -341,13 +341,10 @@ fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
     for path in [
         ".github/workflows/verify.yml",
         ".github/workflows/pr-intake.yml",
-        ".github/workflows/desktop-verify.yml",
         ".github/workflows/desktop-release.yml",
-        ".github/workflows/extension-verify.yml",
-        ".github/workflows/extension-packages.yml",
         ".github/workflows/extension-release.yml",
-        ".github/workflows/plugin-verify.yml",
         ".github/workflows/plugin-release.yml",
+        ".github/workflows/new-check.yml",
         ".github/scripts/plugin-release/candidate.mjs",
         ".github/scripts/plugin-release/catalog.mjs",
         ".github/scripts/plugin-release/channel.mjs",

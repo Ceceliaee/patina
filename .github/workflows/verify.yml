@@ -11,9 +11,15 @@ on:
       - completed
   workflow_dispatch:
     inputs:
-      pr_number:
-        description: Pull request number to verify after maintainer review
+      mode:
+        description: Verify a reviewed PR or compare Web Sync packages on main
+        type: choice
+        options: [pr, packages]
+        default: pr
         required: true
+      pr_number:
+        description: Pull request number (required in pr mode only)
+        required: false
         type: string
 
 permissions:
@@ -27,7 +33,7 @@ jobs:
       (github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request') ||
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'pr')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -143,32 +149,348 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Audit tool installation failed" }
           cargo xtask audit
 
-  desktop:
-    name: Desktop
+  desktop-tools:
+    name: Desktop checks
     needs: candidate
     if: needs.candidate.outputs.desktop == 'true'
-    uses: ./.github/workflows/desktop-verify.yml
-    with:
-      head_sha: ${{ needs.candidate.outputs.head_sha }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.candidate.outputs.head_sha }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
+          persist-credentials: false
 
-  plugin:
-    name: Plugin
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Install repository Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Check desktop dependencies, translations, release notes and bridge
+        run: cargo xtask check desktop
+
+  plugins:
+    name: Plugin checks
     needs: candidate
     if: needs.candidate.outputs.plugin == 'true'
-    uses: ./.github/workflows/plugin-verify.yml
-    with:
-      head_sha: ${{ needs.candidate.outputs.head_sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.candidate.outputs.head_sha }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
+          persist-credentials: false
 
-  extension:
-    name: Extension
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Set up Node for plugin checks
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Verify plugin catalog and publishing offline
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          node plugins/catalog.mjs
+          node --test --test-isolation=none plugins/*.test.mjs
+          node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
+
+      - name: Install repository Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - name: Check Wasm plugins, SDK and host compatibility
+        run: cargo xtask check plugins
+
+      - name: Round-trip every official plugin and example with a temporary key
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p patina-plugin-host --bin pack-tool
+          workspace=$(mktemp -d)
+          trap 'rm -f -- "$workspace/key" "$workspace/plugin.zip"; rmdir -- "$workspace"' EXIT
+          pack() {
+            node .github/scripts/plugin-release/compiled.mjs --check-entry "$1" "$2"
+            ./target/debug/pack-tool "$1" "$2" "$workspace/plugin.zip" "$workspace/key"
+          }
+          for manifest in plugins/official/*/manifest.json; do
+            directory=${manifest%/*}
+            slug=${directory##*/}
+            pack "$manifest" "target/plugin-fixtures/wasm32-unknown-unknown/release/patina_${slug//-/_}.wasm"
+          done
+          examples=target/plugins/wasm32-unknown-unknown/release
+          pack plugins/examples/counter/manifest.json "$examples/patina_counter.wasm"
+          pack plugins/examples/counter/examples/layout.json "$examples/examples/layout_counter.wasm"
+
+  api:
+    name: Plugin API
+    needs: candidate
+    if: needs.candidate.outputs.plugin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.candidate.outputs.head_sha }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
+          persist-credentials: false
+
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Set up Node for plugin API checks
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Test the plugin account sandbox offline
+        run: node --test --test-isolation=none services/plugin-api/test/*.test.mjs
+
+  web-sync:
+    name: Web Sync checks
     needs: candidate
     if: needs.candidate.outputs.extension == 'true'
-    uses: ./.github/workflows/extension-verify.yml
-    with:
-      head_sha: ${{ needs.candidate.outputs.head_sha }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.candidate.outputs.head_sha }}
+          fetch-depth: 0
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
+          persist-credentials: false
+
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Set up Node for Web Sync
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: extensions/web-sync/.node-version
+          package-manager-cache: false
+
+      - name: Set up pnpm for Web Sync
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+
+      - name: Install Web Sync dependencies
+        working-directory: extensions/web-sync
+        run: pnpm install --frozen-lockfile
+
+      - name: Check Web Sync
+        working-directory: extensions/web-sync
+        run: pnpm run check
+
+  windows:
+    name: ${{ matrix.suite }} (${{ matrix.arch }})
+    needs: candidate
+    if: needs.candidate.outputs.desktop == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [Headless, E2E]
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+
+    steps:
+      - name: Checkout verified candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.candidate.outputs.head_sha }}
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'workflow_run' && needs.candidate.result == 'success' }}
+          persist-credentials: false
+
+      - name: Assert verified candidate before executing repository code
+        shell: pwsh
+        env:
+          VERIFIED_HEAD_SHA: ${{ needs.candidate.outputs.head_sha }}
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:VERIFIED_HEAD_SHA) { throw "Verified candidate HEAD mismatch" }
+          Write-Output "Executing verified candidate $actual"
+
+      - name: Setup Rust from rust-toolchain.toml
+        shell: pwsh
+        run: |
+          rustup set default-host ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { throw "Rust host configuration failed" }
+          rustup toolchain install --no-self-update --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { throw "Rust installation failed" }
+          $hostInfo = rustc -vV
+          if ($hostInfo -notcontains "host: ${{ matrix.target }}") { throw "Rust host architecture mismatch" }
+
+      - name: Check headless workspace
+        if: matrix.suite == 'Headless'
+        shell: pwsh
+        run: |
+          cargo xtask check native
+          if ($LASTEXITCODE -ne 0) { throw "Native workspace checks failed" }
+
+      - name: Verify distribution ignores sandbox account configuration
+        if: matrix.suite == 'Headless'
+        env:
+          PATINA_PLUGIN_API_ORIGIN: https://plugins.example.invalid
+        run: cargo test --locked -p patina --features distribution --lib plugin_account::tests
+
+      - name: Install NSIS for lifecycle tests
+        if: matrix.suite == 'E2E'
+        run: cargo xtask ci setup-nsis
+
+      - name: Verify Windows scrolling, Direct3D textures and idle probe resources
+        if: matrix.suite == 'E2E'
+        run: cargo xtask ci windows resources
+
+      - name: Verify update interactions and installer lifecycle
+        if: matrix.suite == 'E2E'
+        run: cargo xtask ci windows lifecycle
 
   packages:
-    name: Extension packages
+    name: Package (${{ matrix.os }})
     needs: candidate
-    if: github.event_name == 'push' && needs.candidate.outputs.extension == 'true'
-    uses: ./.github/workflows/extension-packages.yml
+    # Manual comparison skips the PR gate. Only a verified main push can select packages automatically.
+    if: >-
+      ${{ !cancelled() &&
+          github.repository == 'Ceceliaee/patina' && github.ref == 'refs/heads/main' && github.event.deleted != true &&
+          ((github.event_name == 'push' && needs.candidate.result == 'success' && needs.candidate.outputs.extension == 'true') ||
+           (github.event_name == 'workflow_dispatch' && inputs.mode == 'packages' && needs.candidate.result == 'skipped')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: Linux
+            runner: ubuntu-latest
+          - os: Windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout fixed main commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: extensions/web-sync/.node-version
+          package-manager-cache: false
+
+      - name: Set up pnpm for Web Sync
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+
+      - name: Verify generated files and repeat unsigned packaging
+        shell: pwsh
+        working-directory: extensions/web-sync
+        env:
+          pnpm_config_verify_deps_before_run: 'false'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git status --porcelain)) { throw "Unexpected checkout" }
+          if (Test-Path node_modules) { throw "Expected a dependency-free checkout" }
+          $package = Get-Content -Raw package.json | ConvertFrom-Json
+          $node = node -p process.versions.node
+          $pnpm = pnpm --version
+          if ($node -cne $package.engines.node -or $pnpm -cne $package.engines.pnpm) { throw "Unexpected Node or pnpm version" }
+          pnpm run check:toolchain
+          if ($LASTEXITCODE -ne 0) { throw "Toolchain check failed" }
+          node scripts/i18n/generate.ts --write
+          pnpm run i18n:generate
+          if ($LASTEXITCODE -ne 0) { throw "Generation failed" }
+          node scripts/i18n/generate.ts
+          pnpm run check:package-determinism
+          if ($LASTEXITCODE -ne 0) { throw "Unsigned packages are not reproducible" }
+          if (git status --porcelain) { throw "Packaging changed the checkout" }
+          if (Test-Path node_modules) { throw "Packaging installed dependencies" }
+
+          $lines = @("commit $env:GITHUB_SHA", "node $node", "pnpm $pnpm")
+          $generated = node --input-type=module -e 'import {buildGeneratedOutputs} from "./scripts/runtime.ts"; for (const file of await buildGeneratedOutputs()) console.log(file.relativePath)'
+          if (!$generated) { throw "No generated files" }
+          foreach ($file in $generated) {
+            $lines += "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)  $file"
+          }
+          foreach ($browser in 'chromium', 'firefox') {
+            $file = "dist/extensions/$browser/patina-$browser-extension-v$($package.version).zip"
+            $lines += "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)  $file"
+            $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $file).Path)
+            try {
+              foreach ($entry in $zip.Entries) {
+                $stream = $entry.Open()
+                try { $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+                finally { $stream.Dispose() }
+                $lines += "$hash  $browser/$($entry.FullName)"
+              }
+            } finally { $zip.Dispose() }
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD 'dist/web-sync.sha256'), ($lines -join "`n") + "`n")
+
+      - name: Upload hash manifest only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-sync-${{ runner.os }}-${{ github.run_attempt }}
+          path: extensions/web-sync/dist/web-sync.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    name: Compare packages
+    needs: packages
+    if: ${{ !cancelled() && needs.packages.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download both manifests from this attempt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: web-sync-*-${{ github.run_attempt }}
+          path: manifests
+
+      - name: Compare generated files, ZIPs and ordered entries
+        shell: bash
+        run: |
+          linux="manifests/web-sync-Linux-$GITHUB_RUN_ATTEMPT/web-sync.sha256"
+          windows="manifests/web-sync-Windows-$GITHUB_RUN_ATTEMPT/web-sync.sha256"
+          test -s "$linux"
+          test -s "$windows"
+          diff -u "$linux" "$windows"
