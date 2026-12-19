@@ -645,12 +645,13 @@ mod tests {
         let mut host = Host::open(dir.path().into())?;
         // Keep pending pauses visible, as when the task database is temporarily busy.
         host.set_data_provider(Box::new(|_| Err("Task database unavailable".into())))?;
-        let mut manifest = bundle("focus")?.manifest;
+        let package = bundle("focus")?;
+        let mut manifest = package.manifest;
         for (id, at) in [("example.a", 10), ("example.b", 20), ("example.free", 30)] {
             manifest.id = id.into();
             manifest.requires_service = id != "example.free";
             let record = serde_json::from_value(serde_json::json!({
-                "generation": id, "state": null,
+                "publisher": package.publisher, "generation": id, "state": null,
                 "files": {"manifest": manifest, "digest": vec![7u8; 32]},
                 "timer": {"at_ms": at, "label": "focus"},
             }))?;
