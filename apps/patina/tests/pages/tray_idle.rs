@@ -16,7 +16,7 @@ const PAGES: [&str; 7] = [
     "History",
     "Data",
     "Classification",
-    "Tools",
+    "Plugins",
     "Settings",
     "About",
 ];
@@ -92,7 +92,11 @@ fn ready(d: &Driver, page: &str, row: &str, day: &str) -> Result<Instant, Error>
             (UIA_NamePropertyId, "No apps match the current filter", None)
         }
         "Classification" => (UIA_NamePropertyId, "Edit app name", None),
-        "Tools" => (UIA_NamePropertyId, "Reminder", Some("Focus")),
+        "Plugins" => (
+            UIA_NamePropertyId,
+            "Plugin management",
+            Some("Plugin settings"),
+        ),
         "Settings" => (UIA_NamePropertyId, "+ Activity hold time", None),
         "About" => (UIA_NamePropertyId, "Not checked", Some("Feedback")),
         _ => return Err(format!("unknown page: {page}").into()),

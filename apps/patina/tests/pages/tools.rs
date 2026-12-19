@@ -1,5 +1,15 @@
 use super::*;
+use patina_plugin_host::test_fixtures;
 use windows::core::{BSTR, Interface};
+
+// Prepare an existing installation once, before the first process opens the profile.
+pub(super) fn install_plugins(profile: &Path) -> Result<(), Error> {
+    let mut host = patina_plugin_host::Host::open(profile.join("tools"))?;
+    for folder in ["reminders", "focus"] {
+        host.seed(test_fixtures::package(folder)?, "en-US")?;
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "requires a Windows audio output device"]
@@ -12,9 +22,69 @@ fn rapid_sound_previews_can_replace_and_replay_the_default_tone() {
     }
 }
 
+fn plugin_selector(hwnd: HWND) -> Option<IUIAutomationElement> {
+    controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+        el.CurrentControlType().ok() == Some(UIA_ComboBoxControlTypeId)
+            && el.CurrentName().is_ok_and(|n| n == "Switch plugin")
+            && el.CurrentIsEnabled().is_ok_and(|enabled| enabled.as_bool())
+    })
+}
+
 fn choose_tool(hwnd: HWND, name: &str) -> Result<(), Error> {
-    click(hwnd, "Plugin home")?;
-    click(hwnd, name)
+    let selector = wait("plugin selector", || plugin_selector(hwnd))?;
+    activate_control(hwnd, &selector, false)?;
+    let option = wait(name, || {
+        controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+            el.CurrentControlType().ok() == Some(UIA_ListItemControlTypeId)
+                && el.CurrentName().is_ok_and(|n| n == name)
+        })
+    })?;
+    activate_control(hwnd, &option, false)?;
+    wait("plugin selected", || unsafe {
+        let value = plugin_selector(hwnd)?
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()?
+            .CurrentValue()
+            .ok()?;
+        (value == name).then_some(())
+    })?;
+    Ok(())
+}
+
+fn uninstall_item(hwnd: HWND, label: &str) -> Option<IUIAutomationElement> {
+    controls(hwnd).ok()?.into_iter().find(|el| unsafe {
+        el.CurrentControlType().ok() == Some(UIA_MenuItemControlTypeId)
+            && el.CurrentName().is_ok_and(|name| name == label)
+            && el.CurrentIsEnabled().is_ok_and(|enabled| enabled.as_bool())
+    })
+}
+
+fn request_removal(hwnd: HWND, name: &str) -> Result<(), Error> {
+    click(hwnd, &format!("More actions · {name}"))?;
+    let item = wait("uninstall menu item", || uninstall_item(hwnd, "Uninstall"))?;
+    activate_control(hwnd, &item, false)?;
+    wait("local data deletion warning", || {
+        named(
+            hwnd,
+            "Uninstalling this plugin will delete its data on this device.",
+        )
+    })?;
+    Ok(())
+}
+
+fn remove_plugin(hwnd: HWND, name: &str) -> Result<(), Error> {
+    request_removal(hwnd, name)?;
+    click(hwnd, "Uninstall")?;
+    wait("uninstalled", || unsafe {
+        button(hwnd, "Browse")?
+            .CurrentIsEnabled()
+            .ok()?
+            .as_bool()
+            .then_some(())?;
+        button(hwnd, &format!("More actions · {name}"))
+            .is_none()
+            .then_some(())
+    })
 }
 
 fn titlebar_shortcut(hwnd: HWND, label: &str) -> Result<IUIAutomationElement, Error> {
@@ -63,12 +133,13 @@ fn picker(owner: HWND) -> Option<HWND> {
 
 #[test]
 #[ignore = "isolated Win32 desktop"]
-fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(), Error> {
+fn plugin_switcher_and_reminder_preferences_keep_keyboard_selections() -> Result<(), Error> {
     let Some((_com, root)) = page_workspace()? else {
         return Ok(());
     };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let db = profile.join("patina.db");
     seed(&db)?;
     super::history_timeline::seed_website_history(&db)?;
@@ -89,17 +160,10 @@ fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(),
         key(hwnd, 13)?;
         Ok(())
     };
-    press_button("Tools")?;
-    wait("Reminder and Focus cards share the first row", || unsafe {
-        let reminder = button(hwnd, "Reminder")?.CurrentBoundingRectangle().ok()?;
-        let focus = button(hwnd, "Focus")?.CurrentBoundingRectangle().ok()?;
-        (reminder.top == focus.top
-            && reminder.bottom == focus.bottom
-            && reminder.right < focus.left)
-            .then_some(())
+    press_button("Plugins")?;
+    wait("first visit opens the first installed plugin", || {
+        selected_segment(hwnd, "Timed reminders")
     })?;
-    press_button("Reminder")?;
-    wait("reminder content", || button(hwnd, "Create"))?;
     let field = |kind, name: &str| {
         controls(hwnd).ok()?.into_iter().find(|el| unsafe {
             el.CurrentControlType().ok() == Some(kind) && el.CurrentName().is_ok_and(|n| n == name)
@@ -461,16 +525,23 @@ fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(),
             && field(UIA_EditControlTypeId, "Weekly (1–7)").is_none())
         .then_some(())
     })?;
-    wait("Plugin home and Plugin store are adjacent", || unsafe {
-        let trigger = button(hwnd, "Plugin home")?
-            .CurrentBoundingRectangle()
-            .ok()?;
-        let manage = button(hwnd, "Plugin store")?
-            .CurrentBoundingRectangle()
-            .ok()?;
-        (trigger.right <= manage.left && trigger.top < manage.bottom && manage.top < trigger.bottom)
-            .then_some(())
-    })?;
+    wait(
+        "plugin selector, market and settings share the header",
+        || unsafe {
+            let trigger = plugin_selector(hwnd)?.CurrentBoundingRectangle().ok()?;
+            let manage = button(hwnd, "Plugin management")?
+                .CurrentBoundingRectangle()
+                .ok()?;
+            let settings = button(hwnd, "Plugin settings")?
+                .CurrentBoundingRectangle()
+                .ok()?;
+            (trigger.right < manage.left
+                && manage.right < settings.left
+                && trigger.top == manage.top
+                && manage.top == settings.top)
+                .then_some(())
+        },
+    )?;
     activate_control(
         hwnd,
         &segment(hwnd, "Usage limits").ok_or("usage tab")?,
@@ -483,21 +554,25 @@ fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(),
     wait("usage rule uses the selected display name", || {
         button(hwnd, "Edit ･ Writer")
     })?;
-    press_button("Plugin home")?;
-    wait("installed reminder card", || button(hwnd, "Reminder"))?;
-    press_button("Focus")?;
+    let selector = wait("plugin selector", || plugin_selector(hwnd))?;
+    activate_control(hwnd, &selector, true)?;
+    wait("installed focus option", || {
+        field(UIA_ListItemControlTypeId, "Focus")
+    })?;
+    key(hwnd, 40)?;
+    key(hwnd, 13)?;
     wait("focus content", || named(hwnd, "New focus session"))?;
     activate_control(hwnd, &segment(hwnd, "Free focus").ok_or("free tab")?, false)?;
     wait("free focus selected", || {
         selected_segment(hwnd, "Free focus")
     })?;
     press_button("Today")?;
-    wait("Today after leaving Tools", || named(hwnd, "Top Apps"))?;
-    press_button("Tools")?;
-    wait("Tools returns directly to the last plugin", || {
+    wait("Today after leaving Plugins", || named(hwnd, "Top Apps"))?;
+    press_button("Plugins")?;
+    wait("Plugins returns directly to the last plugin", || {
         named(hwnd, "New focus session")
     })?;
-    press_button("Tools settings")?;
+    press_button("Plugin settings")?;
     wait("settings dialog opens above the current tool", || {
         button(hwnd, "Close")?;
         named(hwnd, "New focus session")?;
@@ -587,12 +662,12 @@ fn plugin_home_and_reminder_preferences_keep_keyboard_selections() -> Result<(),
     wait("reminder independently restores its last tab", || {
         selected_segment(hwnd, "Usage limits")
     })?;
-    click(hwnd, "Plugin home")?;
-    wait("home cards visible", || button(hwnd, "Reminder"))?;
     command(window(app.0.id(), w!("Patina Tray")).ok_or("tray")?, 2)?;
-    assert!(wait("exit from home", || app.0.try_wait().ok().flatten())?.success());
+    assert!(wait("exit from reminders", || app.0.try_wait().ok().flatten())?.success());
     let (_app, hwnd) = restart()?;
-    wait("home restored after restart", || button(hwnd, "Focus"))?;
+    wait("reminder restored after restart", || {
+        selected_segment(hwnd, "Usage limits")
+    })?;
     Ok(())
 }
 
@@ -604,16 +679,17 @@ fn focus_modes_and_timer_settings() -> Result<(), Error> {
     };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     seed(&profile.join("patina.db"))?;
     let mut app = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .arg("--today")
-            .env("PATINA_GPUI_PROFILE_PARENT", root.path())
+            .env("PATINA_PROFILE_PARENT", root.path())
             .spawn()?,
     );
     let pid = app.0.id();
     let hwnd = wait("main", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Tools")?;
+    click(hwnd, "Plugins")?;
     choose_tool(hwnd, "Focus")?;
     let combo = |name: &str| {
         controls(hwnd).ok()?.into_iter().find(|e| unsafe {
@@ -751,6 +827,7 @@ fn mini_opens_the_selected_tool_and_keeps_dirty_settings() -> Result<(), Error> 
     let root = tempfile::tempdir()?;
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -790,10 +867,10 @@ fn mini_opens_the_selected_tool_and_keeps_dirty_settings() -> Result<(), Error> 
     press(mini, shortcut)?;
     let hwnd = wait("rebuilt main", main)?;
     wait("opened reminder panel", || button(hwnd, "Create"))?;
-    click(hwnd, "Plugin home")?;
+    choose_tool(hwnd, "Focus")?;
     activate_control(hwnd, &titlebar_shortcut(hwnd, shortcut)?, true)?;
     wait("title bar shortcut opens the reminder panel", || {
-        button(hwnd, "Create")
+        selected_segment(hwnd, "Timed reminders")
     })?;
     assert!(button(mini, "Reminder ･ Tomorrow").is_none());
     click(hwnd, "Settings")?;
@@ -829,15 +906,13 @@ fn mini_opens_the_selected_tool_and_keeps_dirty_settings() -> Result<(), Error> 
     wait("save prompt", || named(hwnd, "Save changes"))?;
     click(hwnd, "Save")?;
     wait("requested reminder restored", || button(hwnd, "Create"))?;
-    click(hwnd, "Plugin store")?;
-    click(hwnd, "Uninstall tool Reminder")?;
-    click(hwnd, "Confirm")?;
+    click(hwnd, "Plugin management")?;
+    remove_plugin(hwnd, "Reminder")?;
     wait("old shortcut withdrawn", || {
         button(mini, shortcut).is_none().then_some(())
     })?;
-    click(hwnd, "Uninstall tool Focus")?;
-    click(hwnd, "Confirm")?;
-    wait("both absent", || named(hwnd, "No tools installed"))?;
+    remove_plugin(hwnd, "Focus")?;
+    wait("both absent", || named(hwnd, "No plugins installed"))?;
     command(window(pid, w!("Patina Tray")).ok_or("tray")?, 2)?;
     assert!(wait("exit", || app.0.try_wait().ok().flatten())?.success());
     Ok(())
@@ -857,6 +932,7 @@ fn navigation_and_consent_keyboard() -> Result<(), Error> {
         let root = tempfile::tempdir()?;
         let profile = root.path().join(patina::PROFILE_DIRECTORY);
         fs::create_dir(&profile)?;
+        install_plugins(&profile)?;
         let local = patina_activity::Locale::from_tag(Some(locale));
         let tr = |k| patina_activity::text(local, k);
         rt.block_on(async{
@@ -928,7 +1004,7 @@ fn navigation_and_consent_keyboard() -> Result<(), Error> {
             })?;
         }
         press(hwnd, &tr("tools.manager"))?;
-        press(hwnd, &tr("tools.install"))?;
+        open_plugin_picker(hwnd, &tr("tools.browse"))?;
         let file_dialog = wait("file picker", || picker(hwnd))?;
         unsafe {
             PostMessageW(Some(file_dialog), WM_COMMAND, WPARAM(2), LPARAM(0))?;
@@ -936,35 +1012,47 @@ fn navigation_and_consent_keyboard() -> Result<(), Error> {
         wait("picker cancelled", || picker(hwnd).is_none().then_some(()))?;
         let invalid = root.path().join("invalid.zip");
         fs::write(&invalid, b"{}")?;
-        press(hwnd, &tr("tools.install"))?;
+        open_plugin_picker(hwnd, &tr("tools.browse"))?;
         pick_file(hwnd, &invalid)?;
         wait("package error", || button(hwnd, &tr("common.retry")))?;
         press(hwnd, &tr("common.retry"))?;
         wait("manager recovered", || {
-            button(hwnd, &tr("tools.install"))
+            button(hwnd, &tr("tools.browse"))
                 .filter(|e| unsafe { e.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
         })?;
-        let remove = format!("{} {}", tr("tools.uninstall"), tr("tools.pomodoroTitle"));
-        press(hwnd, &remove)?;
+        let actions = format!(
+            "{} · {}",
+            tr("tools.pluginActions"),
+            tr("tools.pomodoroTitle")
+        );
+        let request_removal = || -> Result<(), Error> {
+            press(hwnd, &actions)?;
+            wait("plugin actions menu", || {
+                uninstall_item(hwnd, &tr("tools.uninstall"))
+            })?;
+            key(hwnd, 35)?; // End selects the last menu item.
+            Ok(key(hwnd, 13)?)
+        };
+        request_removal()?;
         let cancel = wait("cancel", || button(hwnd, &tr("common.cancel")))?;
         unsafe {
             cancel.SetFocus()?;
         }
         key(hwnd, 27)?;
         wait("dismissed confirmation", || {
-            button(hwnd, &tr("common.confirm")).is_none().then_some(())
+            button(hwnd, &tr("tools.uninstall")).is_none().then_some(())
         })?;
-        wait("focus returned to the uninstall button", || {
-            button(hwnd, &remove)
+        wait("focus returned to the plugin menu button", || {
+            button(hwnd, &actions)
                 .filter(|e| unsafe { e.CurrentHasKeyboardFocus().is_ok_and(|v| v.as_bool()) })
         })?;
-        press(hwnd, &remove)?;
-        press(hwnd, &tr("common.confirm"))?;
+        request_removal()?;
+        press(hwnd, &tr("tools.uninstall"))?;
         wait("focus tool removed", || {
-            button(hwnd, &remove).is_none().then_some(())
+            button(hwnd, &actions).is_none().then_some(())
         })?;
         wait("focus after uninstall", || {
-            button(hwnd, &tr("tools.install"))
+            button(hwnd, &tr("tools.browse"))
                 .filter(|e| unsafe { e.CurrentHasKeyboardFocus().is_ok_and(|v| v.as_bool()) })
         })?;
         command(window(pid, w!("Patina Tray")).ok_or("tray")?, 2)?;
@@ -1014,6 +1102,7 @@ fn bundled_tools_can_be_removed_independently() -> Result<(), Error> {
     };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let db = profile.join("patina.db");
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1036,28 +1125,12 @@ fn bundled_tools_can_be_removed_independently() -> Result<(), Error> {
         let hwnd = wait("main window", || {
             children::find(pid, |p| window(p, w!("Patina")))
         })?;
-        click(hwnd, "Tools")?;
+        click(hwnd, "Plugins")?;
         Ok((app, hwnd, pid))
     };
     let quit = |mut app: TestChild, pid| -> Result<(), Error> {
         command(window(pid, w!("Patina Tray")).ok_or("no tray")?, 2)?;
         assert!(wait("exit", || app.0.try_wait().ok().flatten())?.success());
-        Ok(())
-    };
-    let remove = |hwnd, name: &str| -> Result<(), Error> {
-        click(hwnd, &format!("Uninstall tool {name}"))?;
-        wait("local data deletion warning", || {
-            named(
-                hwnd,
-                "Uninstalling this plugin will delete its data on this device.",
-            )
-        })?;
-        click(hwnd, "Confirm")?;
-        wait("uninstalled", || {
-            button(hwnd, &format!("Uninstall tool {name}"))
-                .is_none()
-                .then_some(())
-        })?;
         Ok(())
     };
     let (app, hwnd, pid) = launch()?;
@@ -1070,35 +1143,35 @@ fn bundled_tools_can_be_removed_independently() -> Result<(), Error> {
     wait("initial reminder form", || named(hwnd, "No reminders"))?;
     click(hwnd, "Create")?;
     wait("scheduled", || button(hwnd, "Pause ･ Time is up"))?;
-    click(hwnd, "Plugin store")?;
-    click(hwnd, "Uninstall tool Reminder")?;
+    click(hwnd, "Plugin management")?;
+    request_removal(hwnd, "Reminder")?;
     click(hwnd, "Cancel")?;
     click(hwnd, "Close")?;
     wait("cancel kept the scheduled reminder", || {
         button(hwnd, "Pause ･ Time is up")
     })?;
-    click(hwnd, "Plugin store")?;
-    remove(hwnd, "Reminder")?;
+    click(hwnd, "Plugin management")?;
+    remove_plugin(hwnd, "Reminder")?;
     wait("store lists only the remaining focus plugin", || {
-        button(hwnd, "Uninstall tool Focus")?;
-        named(hwnd, "Reminder").is_none().then_some(())
+        button(hwnd, "More actions · Focus")?;
+        button(hwnd, "More actions · Reminder")
+            .is_none()
+            .then_some(())
     })?;
     assert!(button(hwnd, "Reinstall ･ Reminder").is_none());
     click(hwnd, "Close")?;
-    click(hwnd, "Focus")?;
     wait("focus still running", || {
         button(hwnd, "Pause ･ Pomodoro task")
     })?;
-    click(hwnd, "Plugin home")?;
-    wait("remaining focus card", || button(hwnd, "Focus"))?;
-    assert!(button(hwnd, "Reminder").is_none());
-    click(hwnd, "Plugin store")?;
-    remove(hwnd, "Focus")?;
+    assert!(plugin_selector(hwnd).is_none());
+    click(hwnd, "Plugin management")?;
+    remove_plugin(hwnd, "Focus")?;
     let check_empty_store = |hwnd| -> Result<(), Error> {
         wait("empty plugin store", || {
-            button(hwnd, "Install from file")?;
-            named(hwnd, "No tools installed")
+            button(hwnd, "Browse")?;
+            named(hwnd, "No plugins installed")
         })?;
+        assert!(button(hwnd, "Install from file").is_none());
         for name in ["Focus", "Reminder"] {
             assert!(named(hwnd, name).is_none());
             assert!(button(hwnd, &format!("Reinstall ･ {name}")).is_none());
@@ -1109,14 +1182,13 @@ fn bundled_tools_can_be_removed_independently() -> Result<(), Error> {
     quit(app, pid)?;
     let (app, hwnd, pid) = launch()?;
     wait("removals survived restart", || {
-        named(hwnd, "No tools installed")
+        named(hwnd, "No plugins installed")
     })?;
-    click(hwnd, "Plugin home")?;
-    wait("empty plugin home", || named(hwnd, "No tools installed"))?;
-    for name in ["Focus", "Reminder"] {
-        assert!(button(hwnd, name).is_none());
-    }
-    click(hwnd, "Plugin store")?;
+    assert!(plugin_selector(hwnd).is_none());
+    wait("empty page offers the market", || {
+        button(hwnd, "Browse plugin market")
+    })?;
+    click(hwnd, "Plugin management")?;
     check_empty_store(hwnd)?;
     quit(app, pid)?;
     rt.block_on(async {
@@ -1211,6 +1283,7 @@ fn verify_reminder_delivery(dialog: bool) -> Result<(), Error> {
     let root = tempfile::tempdir()?;
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let db = profile.join("patina.db");
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1246,14 +1319,14 @@ fn verify_reminder_delivery(dialog: bool) -> Result<(), Error> {
                 if dialog {
                     w!("Patina")
                 } else {
-                    w!("Patina ･ Tools")
+                    w!("Patina ･ Plugins")
                 },
             )
         })
     })?;
     wait("correct notification", || named(notice, "Tray deadline"))?;
     if dialog {
-        assert!(children::find(pid, |p| window(p, w!("Patina ･ Tools"))).is_none());
+        assert!(children::find(pid, |p| window(p, w!("Patina ･ Plugins"))).is_none());
     } else {
         assert_ne!(unsafe { GetForegroundWindow() }, notice);
         assert!(children::find(pid, |p| window(p, w!("Patina"))).is_none());
@@ -1299,7 +1372,7 @@ fn verify_reminder_delivery(dialog: bool) -> Result<(), Error> {
         if dialog {
             return named(notice, "Tray deadline").is_none().then_some(());
         }
-        children::find(pid, |p| window(p, w!("Patina ･ Tools")))
+        children::find(pid, |p| window(p, w!("Patina ･ Plugins")))
             .is_none()
             .then_some(())
     })?;
@@ -1331,6 +1404,7 @@ fn tool_tray_resources() -> Result<(), Error> {
     fs::create_dir_all(&out)?;
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -1388,9 +1462,9 @@ fn tool_tray_resources() -> Result<(), Error> {
     let open = || -> Result<_, Error> {
         command(tray, 4)?;
         let hwnd = wait("main", || children::find(pid, |p| window(p, w!("Patina"))))?;
-        click(hwnd, "Tools")?;
+        click(hwnd, "Plugins")?;
         wait("tools loaded", || {
-            button(hwnd, "Plugin store")
+            button(hwnd, "Plugin management")
                 .filter(|el| unsafe { el.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) })
         })?;
         Ok(hwnd)
@@ -1406,35 +1480,30 @@ fn tool_tray_resources() -> Result<(), Error> {
     };
     measure("idle")?;
     let hwnd = open()?;
-    click(hwnd, "Focus")?;
+    choose_tool(hwnd, "Focus")?;
     press(hwnd, "Create")?;
     click(hwnd, "Start ･ Pomodoro task")?;
     wait("running", || button(hwnd, "Pause ･ Pomodoro task"))?;
     close(hwnd)?;
     measure("timing")?;
     let hwnd = open()?;
-    click(hwnd, "Plugin store")?;
+    click(hwnd, "Plugin management")?;
     for name in ["Focus", "Reminder"] {
-        click(hwnd, &format!("Uninstall tool {name}"))?;
-        click(hwnd, "Confirm")?;
-        wait("removed", || {
-            button(hwnd, &format!("Uninstall tool {name}"))
-                .is_none()
-                .then_some(())
-        })?;
+        remove_plugin(hwnd, name)?;
     }
+    click(hwnd, "Close")?;
     close(hwnd)?;
     measure("empty")?;
     let hwnd = open()?;
-    click(hwnd, "Plugin store")?;
+    click(hwnd, "Plugin management")?;
     for _ in 0..5 {
         install_from_file(hwnd, &package)?;
         wait("installed counter", || button(hwnd, "Add one"))?;
-        click(hwnd, "Plugin store")?;
-        click(hwnd, "Uninstall tool Counter")?;
-        click(hwnd, "Confirm")?;
-        wait("counter removed", || named(hwnd, "No tools installed"))?;
+        click(hwnd, "Plugin management")?;
+        remove_plugin(hwnd, "Counter")?;
+        wait("counter removed", || named(hwnd, "No plugins installed"))?;
     }
+    click(hwnd, "Close")?;
     close(hwnd)?;
     measure("cycled")?;
     command(tray, 2)?;
@@ -1451,6 +1520,7 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
     };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    install_plugins(&profile)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -1465,7 +1535,7 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
     let pid = app.0.id();
     let main = || children::find(pid, |p| window(p, w!("Patina")));
     let hwnd = wait("main", main)?;
-    click(hwnd, "Tools")?;
+    click(hwnd, "Plugins")?;
     choose_tool(hwnd, "Focus")?;
     let timing = wait("timer settings", || {
         controls(hwnd).ok()?.into_iter().find(|e| unsafe {
@@ -1500,7 +1570,7 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
     wait("main released", || main().is_none().then_some(()))?;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(80);
     let notice = loop {
-        if let Some(h) = children::find(pid, |p| window(p, w!("Patina ･ Tools"))) {
+        if let Some(h) = children::find(pid, |p| window(p, w!("Patina ･ Plugins"))) {
             break h;
         }
         if std::time::Instant::now() > until {
@@ -1511,16 +1581,14 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
     assert!(main().is_none());
     click(notice, "Start break").map_err(|e| format!("Start break in notification: {e}"))?;
     wait("focus notification dismissed", || {
-        children::find(pid, |p| window(p, w!("Patina ･ Tools")))
+        children::find(pid, |p| window(p, w!("Patina ･ Plugins")))
             .is_none()
             .then_some(())
     })?;
     let tray = window(pid, w!("Patina Tray")).ok_or("tray")?;
     command(tray, 4)?;
     let hwnd = wait("main rebuilt", main)?;
-    press(hwnd, "Tools")?;
-    press(hwnd, "Plugin home")?;
-    press(hwnd, "Focus")?;
+    press(hwnd, "Plugins")?;
     wait("break running", || button(hwnd, "Pause ･ Pomodoro task"))?;
     let state: (String, String, i64) = rt.block_on(
         sqlx::query_as("SELECT status,phase,completed_focus_count FROM tool_pomodoro_runs")
@@ -1535,12 +1603,35 @@ fn focus_completes_in_tray_and_starts_break_from_notice() -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop and native ZIP picker"]
-fn restore_preinstalled_tools_from_signed_zip() -> Result<(), Error> {
+fn restore_removed_plugins_from_signed_zip() -> Result<(), Error> {
     let Some((_com, root)) = page_workspace()? else {
         return Ok(());
     };
     let profile = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&profile)?;
+    let packages = [
+        ("reminders", "Reminder", "提醒.zip"),
+        ("focus", "Focus", "专注.zip"),
+    ];
+    let supplied = std::env::var_os("PATINA_TEST_PLUGIN_ZIPS").map(PathBuf::from);
+    let zip_dir = supplied.as_deref().unwrap_or(root.path());
+    // Removals retain the original publisher. Seed these temporary profiles with
+    // the same verified packages the file picker will restore.
+    let mut host = patina_plugin_host::Host::open(profile.join("tools"))?;
+    for (folder, _, file) in packages {
+        let zip = zip_dir.join(file);
+        let publisher = if supplied.is_some() {
+            patina_plugin_host::OFFICIAL_PUBLISHER
+        } else {
+            test_fixtures::package(folder)?.write_zip(fs::File::create(&zip)?)?;
+            test_fixtures::publisher()
+        };
+        let (package, _) = patina_plugin_host::Package::read_verified(&zip)?;
+        assert_eq!(package.manifest.id, format!("patina.{folder}"));
+        assert_eq!(package.publisher, publisher);
+        host.seed(package, "en-US")?;
+    }
+    drop(host);
     seed(&profile.join("patina.db"))?;
     let mut app = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
@@ -1550,30 +1641,13 @@ fn restore_preinstalled_tools_from_signed_zip() -> Result<(), Error> {
     );
     let pid = app.0.id();
     let hwnd = wait("main", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Tools")?;
-    for (folder, title, file) in [
-        ("reminders", "Reminder", "提醒.zip"),
-        ("focus", "Focus", "专注.zip"),
-    ] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../plugins/bundled")
-            .join(folder);
-        let zip = if let Some(dir) = std::env::var_os("PATINA_TEST_PLUGIN_ZIPS") {
-            PathBuf::from(dir).join(file)
-        } else {
-            let path = root.path().join(file);
-            patina_plugin_host::Package::read_directory(&source)?
-                .write_zip(fs::File::create(&path)?)?;
-            path
-        };
-        click(hwnd, "Plugin store")?;
-        let remove = format!("Uninstall tool {title}");
-        click(hwnd, &remove)?;
-        click(hwnd, "Confirm")?;
-        wait("tool removed", || {
-            button(hwnd, &remove).is_none().then_some(())
-        })?;
+    click(hwnd, "Plugins")?;
+    for (_, title, file) in packages {
+        let zip = zip_dir.join(file);
+        click(hwnd, "Plugin management")?;
+        remove_plugin(hwnd, title)?;
         install_from_file(hwnd, &zip)?;
+        choose_tool(hwnd, title)?;
         wait("restored plugin page", || button(hwnd, "Create"))?;
     }
     command(window(pid, w!("Patina Tray")).ok_or("missing tray")?, 2)?;
@@ -1589,10 +1663,25 @@ fn counter_package(name: &str) -> Result<PathBuf, Error> {
     ))?)
 }
 
+fn open_plugin_picker(hwnd: HWND, browse: &str) -> Result<(), Error> {
+    let trigger = wait("plugin manager ready", || {
+        button(hwnd, browse).filter(|e| unsafe { e.CurrentIsEnabled().is_ok_and(|v| v.as_bool()) })
+    })?;
+    unsafe {
+        trigger.SetFocus()?;
+    }
+    key(hwnd, 0x2D)?; // Insert
+    Ok(())
+}
+
 fn install_from_file(hwnd: HWND, path: &Path) -> Result<(), Error> {
-    click(hwnd, "Install from file")?;
+    open_plugin_picker(hwnd, "Browse")?;
     pick_file(hwnd, path)?;
-    click(hwnd, "Confirm")
+    click(hwnd, "Install")?;
+    wait("install dialog dismissed", || {
+        button(hwnd, "Install").is_none().then_some(())
+    })?;
+    click(hwnd, "Close")
 }
 
 #[test]
@@ -1602,11 +1691,10 @@ fn install_update_uninstall_counter() -> Result<(), Error> {
         return Ok(());
     }
     let original = counter_package("PATINA_COUNTER_PACKAGE")?;
-    let manifest = patina_plugin_host::Package::read_verified(&original)?
+    let name = patina_plugin_host::Package::read_verified(&original)?
         .0
-        .manifest;
-    let name = manifest.name;
-    let uninstall = format!("Uninstall tool {name}");
+        .manifest
+        .name;
     let _com = ComApartment::init()?;
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let root = tempfile::tempdir()?;
@@ -1621,14 +1709,20 @@ fn install_update_uninstall_counter() -> Result<(), Error> {
     let mut host = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
+            .env_remove("PATINA_DEV_SESSION")
             .arg("--today")
             .spawn()?,
     );
     let pid = host.0.id();
     let hwnd = wait("Today", || children::find(pid, |p| window(p, w!("Patina"))))?;
-    click(hwnd, "Tools")?;
-    click(hwnd, "Plugin store")?;
+    click(hwnd, "Plugins")?;
+    wait("new profile has no installed plugins", || {
+        named(hwnd, "No plugins installed")
+    })?;
+    click(hwnd, "Plugin management")?;
     install_from_file(hwnd, &original)?;
+    wait("first installed plugin opens", || button(hwnd, "Add one"))?;
+    assert!(named(hwnd, "Switch plugin").is_none());
     click(hwnd, "Add one")?;
     wait("counter after click", || named(hwnd, "1"))?;
     press(hwnd, "Add one")?;
@@ -1637,32 +1731,23 @@ fn install_update_uninstall_counter() -> Result<(), Error> {
     wait("Today after leaving the counter", || {
         named(hwnd, "Top Apps")
     })?;
-    click(hwnd, "Tools")?;
+    click(hwnd, "Plugins")?;
     wait("counter panel and saved value", || {
         named(hwnd, &name)?;
         button(hwnd, "Add one")?;
         named(hwnd, "2")
     })?;
-    click(hwnd, "Plugin store")?;
+    click(hwnd, "Plugin management")?;
     install_from_file(hwnd, &counter_package("PATINA_COUNTER_UPDATE")?)?;
     press(hwnd, "Increment")?;
     wait("updated counter", || named(hwnd, "3"))?;
-    click(hwnd, "Plugin store")?;
-    click(hwnd, &uninstall)?;
-    click(hwnd, "Confirm")?;
-    wait("counter removed", || {
-        button(hwnd, &uninstall).is_none().then_some(())
-    })?;
+    click(hwnd, "Plugin management")?;
+    remove_plugin(hwnd, &name)?;
     command(window(pid, w!("Patina Tray")).ok_or("missing tray")?, 2)?;
     assert!(wait("exit", || host.0.try_wait().ok().flatten())?.success());
     let registry = profile.join("tools");
     assert!(registry.join("tools.json").is_file());
     let reopened = patina_plugin_host::Host::open(registry)?;
-    assert!(
-        reopened
-            .list()
-            .iter()
-            .all(|tool| tool.manifest.id != manifest.id)
-    );
+    assert!(reopened.list().is_empty());
     Ok(())
 }

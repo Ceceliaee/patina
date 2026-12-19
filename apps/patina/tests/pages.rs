@@ -2057,9 +2057,28 @@ fn page_header_layout() -> Result<(), Error> {
     let dir = root.path().join(patina::PROFILE_DIRECTORY);
     fs::create_dir(&dir)?;
     seed(&dir.join("patina.db"))?;
+    // A recent catalog keeps this layout test offline. Notes distinguishes the
+    // cached listings from the two built-in hints without installing any plugin.
+    let tools = dir.join("tools");
+    fs::create_dir(&tools)?;
+    let catalog = serde_json::to_vec(&serde_json::json!({
+        "schema": 2, "revision": 1, "withdrawn": [],
+        "plugins": [
+            {"id":"patina.reminders","name":"Reminder","version":"1.0.0","api":8,"sha256":"a".repeat(64)},
+            {"id":"patina.focus","name":"Focus","version":"1.0.0","api":7,"sha256":"b".repeat(64)},
+            {"id":"patina.notes","name":"Notes","version":"1.0.0","api":8,"sha256":"c".repeat(64)}
+        ]
+    }))?;
+    fs::write(tools.join("official-catalog.json"), &catalog)?;
+    fs::write(tools.join("official-catalog.recovery.json"), &catalog)?;
+    fs::write(
+        tools.join("official-catalog.checked"),
+        serde_json::to_vec(&(1, Utc::now().timestamp_millis()))?,
+    )?;
     let mut host = TestChild(
         Command::new(env!("CARGO_BIN_EXE_patina"))
             .env("PATINA_PROFILE_PARENT", root.path())
+            .env_remove("PATINA_DEV_SESSION")
             .arg("--today")
             .spawn()?,
     );
@@ -2117,8 +2136,35 @@ fn page_header_layout() -> Result<(), Error> {
         );
         Ok(())
     };
-    click(hwnd, "Tools")?;
-    check_header("Tools", &["Plugin store", "Tools settings"])?;
+    click(hwnd, "Plugins")?;
+    check_header("Plugins", &["Plugin management", "Plugin settings"])?;
+    wait("new profile shows the empty plugin page", || {
+        named(hwnd, "No plugins installed")?;
+        button(hwnd, "Browse plugin market")
+    })?;
+    assert!(named(hwnd, "Switch plugin").is_none());
+    click(hwnd, "Browse plugin market")?;
+    wait("empty page opens the plugin market directly", || {
+        button(hwnd, "Reminder")?;
+        button(hwnd, "Focus")?;
+        button(hwnd, "Notes")?;
+        button(hwnd, "Close")
+    })?;
+    click(hwnd, "Close")?;
+    wait(
+        "closing the market returns to the empty plugin page",
+        || button(hwnd, "Browse plugin market"),
+    )?;
+    click(hwnd, "Plugin management")?;
+    wait("empty plugin manager", || {
+        button(hwnd, "Browse")?;
+        named(hwnd, "No plugins to check")?;
+        button(hwnd, "Check updates").filter(|el| unsafe {
+            el.CurrentIsEnabled()
+                .is_ok_and(|enabled| !enabled.as_bool())
+        })
+    })?;
+    click(hwnd, "Close")?;
     for page in ["History", "Data", "Classification", "Settings", "About"] {
         click(hwnd, page)?;
         let actions: &[&str] = match page {

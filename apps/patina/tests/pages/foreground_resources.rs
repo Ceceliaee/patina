@@ -228,14 +228,19 @@ impl Driver {
             return titles::visit(self, round);
         }
         if mode == "tools" {
-            self.visit(round, "Tools", "Reminder", false, Some("Tools"))?;
-            self.ready(UIA_NamePropertyId, "Focus")?;
-            self.visit(round, "Reminder", "Create", false, None)?;
-            self.visit(round, "Plugin home", "Focus", false, None)?;
+            self.visit(round, "Plugins", "Create", false, Some("Plugins"))?;
+            self.visit(round, "Switch plugin", "Focus", false, None)?;
             self.visit(round, "Focus", "New focus session", false, None)?;
             self.visit(round, "Today", "today-ranking-count", true, Some("Today"))?;
-            self.visit(round, "Tools", "New focus session", false, Some("Tools"))?;
-            self.visit(round, "Plugin home", "Reminder", false, None)?;
+            self.visit(
+                round,
+                "Plugins",
+                "New focus session",
+                false,
+                Some("Plugins"),
+            )?;
+            self.visit(round, "Switch plugin", "Reminder", false, None)?;
+            self.visit(round, "Reminder", "Create", false, None)?;
             self.visit(round, "Today", "today-ranking-count", true, Some("Today"))?;
             return self.event("round", json!(round));
         }
@@ -270,7 +275,7 @@ impl Driver {
             ("Classification", "Apps", false, true),
             ("Apps", "Edit app name", false, false),
             ("Web", "Search websites", false, false),
-            ("Tools", "Reminder", false, true),
+            ("Plugins", "Browse plugin market", false, true),
             ("Settings", "+ Activity hold time", false, true),
             ("About", "Not checked", false, true),
             ("Today", rank_marker, false, true),
@@ -383,6 +388,9 @@ fn measure(mode: &str) -> Result<(), Error> {
     if mode == "titles" {
         titles::seed(&db)?;
     }
+    if mode == "tools" {
+        tools::install_plugins(&dir)?;
+    }
     let quick = matches!(
         mode.as_str(),
         "smoke"
@@ -494,7 +502,7 @@ fn measure(mode: &str) -> Result<(), Error> {
             "History",
             "Data",
             "Classification",
-            "Tools",
+            "Plugins",
             "Settings",
             "About",
         ] {
