@@ -139,6 +139,16 @@ open a follow-up issue instead of expanding the current diff.
 
 ### 4.3 Write Clear Commits
 
+From the repository root, use Node.js 24 to install the [local secret scan](.github/scripts/check-secrets.mjs) after cloning and after reviewing updates to the scanner.
+
+```sh
+node .github/scripts/check-secrets.mjs --install
+```
+
+This installs a standalone pre-commit hook for this repository. If you already use a custom hook or hooks directory, keep it and call `node .github/scripts/check-secrets.mjs --staged` from your hook. Propagate a failed check to Git. The scan checks staged file contents and paths, including files added with force. A finding reports the path and risk category. Remove the secret, stage the corrected file and retry. Revoke any credential that was exposed.
+
+Use `node .github/scripts/check-secrets.mjs --worktree` to check tracked files and untracked files outside ignore rules before staging. Verify runs `node .github/scripts/check-secrets.mjs --all` against the full checked-out index. These checks cover known patterns. Review the diff for private data and credentials they might miss.
+
 Inspect `git diff --cached --stat` and `git diff --cached --numstat` before committing. Where [local checks](docs/quality.md#验证范围) permit, `cargo xtask ci staged` checks the index. Review splits above 1,000 manually maintained additions plus deletions or 25 files. Documentation and wholly new files are exempt only from the commit line count. Isolate generated output, bulk assets, lockfiles and mechanical migrations when practical.
 
 Split by behavior or independently verifiable stage. If an oversized commit is indivisible, explain why and obtain explicit approval. Use a concise conventional subject such as `fix: restore keyboard focus after closing settings`. Put [verified references](#73-reference-issues-without-closing-them) in their own body paragraph. Leave published history intact.
@@ -156,6 +166,8 @@ A new local or network interface needs a security review. Explain defaults, bind
 ## 6. Validation Requirements
 
 Choose [targeted checks and local restrictions](docs/quality.md#验证范围) for the affected behavior, including its consumers and failure cases. Run Cargo at the workspace root. Use the [release requirements](docs/release.md#发布前的最低验证门槛) for a release candidate.
+
+[Verify](.github/workflows/verify.yml) checks the candidate and the repository, then runs the affected [desktop](.github/workflows/desktop-verify.yml), [plugin](.github/workflows/plugin-verify.yml) and [Web Sync](.github/workflows/extension-verify.yml) checks. Shared interfaces require both sides. In the [PR template](.github/pull_request_template.md#validation), select the commands you ran for each affected area. The Rust suite does not run the plugin API tests or the browser checks. Record those separately when they apply.
 
 <a id="64-documentation-only-changes"></a>
 
@@ -534,6 +546,8 @@ git rebase upstream/main
 ### 6. 验证要求
 
 按[验证范围与本机限制](docs/quality.md#验证范围)选择覆盖行为、调用方和失败路径的检查。在工作区根目录运行 Cargo。候选版本按[发布要求](docs/release.md#发布前的最低验证门槛)验收。
+
+[Verify](.github/workflows/verify.yml) 核对候选提交，执行公共检查并[按影响范围](docs/quality.md#github-actions-验证范围)验证桌面、插件和扩展。共享接口变更须验证两端。在 [PR 模板](.github/pull_request_template.md#validation)中逐项勾选实际运行的命令。Rust 检查不含插件 API 测试和浏览器检查，涉及这些改动时分别填写。
 
 <a id="64-仅文档改动"></a>
 

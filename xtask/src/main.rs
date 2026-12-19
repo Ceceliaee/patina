@@ -61,7 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             audit::run(root, offline)?;
         }
         Some("--help" | "-h" | "help") => println!(
-            "cargo xtask dev [--main|--today|--mini] (Windows)\ncargo xtask cli <args...> (running Windows preview)\ncargo xtask check [tools|native]\ncargo xtask docs check [--archives [--base REV] | --all-archives]\ncargo xtask i18n --help\ncargo xtask ci intake|candidate|staged\ncargo xtask ci setup-nsis (Windows)\ncargo xtask ci windows <resources|lifecycle>\ncargo xtask audit [--offline]\ncargo xtask release --help"
+            "cargo xtask dev [--main|--today|--mini] (Windows)\ncargo xtask cli <args...> (running Windows preview)\ncargo xtask check [tools|desktop|plugins|native]\ncargo xtask docs check [--archives [--base REV] | --all-archives]\ncargo xtask i18n --help\ncargo xtask ci intake|candidate|staged\ncargo xtask ci setup-nsis (Windows)\ncargo xtask ci windows <resources|lifecycle>\ncargo xtask audit [--offline]\ncargo xtask release --help"
         ),
         _ => return Err("Unknown task. Run cargo xtask --help.".into()),
     }

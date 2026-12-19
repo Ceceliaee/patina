@@ -120,8 +120,15 @@ fn governance(p: &str) -> bool {
         .strip_prefix(WEB_SYNC)
         .or_else(|| p.strip_prefix("extensions/"))
         .unwrap_or(p);
+    // Release jobs trust the signing tool, scripts and plugin origin from main.
+    // Keep these inputs under the same ownership as the workflows.
     p.starts_with(".github/workflows/")
-        || p == ".github/scripts/setup-web-sync-pnpm.mjs"
+        || p.starts_with(".github/scripts/")
+        || p == "crates/plugin-host/src/bin/pack-tool.rs"
+        || matches!(
+            p,
+            "plugins/catalog.mjs" | "plugins/catalog.test.mjs" | "plugins/origin.txt"
+        )
         || p.starts_with("xtask/")
         || p.starts_with(".cargo/")
         || p == "rust-toolchain.toml"

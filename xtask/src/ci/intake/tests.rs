@@ -60,6 +60,14 @@ fn intake_requires_accepted_scope_complete_visible_fields_and_external_evidence(
 fn docs_only_and_governance_evidence_match_actual_file_types() {
     let docs = BODY.replace("cargo xtask check", "cargo xtask docs check");
     assert!(!body_fails(&docs, &[change("docs/guide.md")]));
+    assert!(!body_fails(
+        &docs,
+        &[change("services/plugin-api/README.md")]
+    ));
+    assert!(!body_fails(
+        &docs,
+        &[change("plugins/examples/counter/README.md")]
+    ));
     let governed = docs.replace(
         "## Screenshots",
         "- [x] \x60cargo test -p xtask docs::\x60\n## Screenshots",
@@ -105,6 +113,82 @@ fn docs_only_and_governance_evidence_match_actual_file_types() {
         ));
     }
 }
+#[test]
+fn focused_checks_must_cover_each_changed_area() {
+    let tools = "cargo xtask check tools";
+    let desktop = "cargo xtask check desktop";
+    let native = "cargo xtask check native";
+    let plugins = "cargo xtask check plugins";
+    let api = "node --test --test-isolation=none services/plugin-api/test/*.test.mjs";
+    let web = "pnpm --dir extensions/web-sync run check";
+    let validation =
+        |commands: &[&str]| BODY.replace("cargo xtask check", &commands.join("`\n- [x] `"));
+    let template = include_str!("../../../../.github/pull_request_template.md");
+    let areas = [
+        (tools, "xtask/src/check.rs"),
+        (desktop, "locales/en-US/tools.json"),
+        (native, "apps/patina/src/main.rs"),
+        (plugins, "plugins/official/focus/src/lib.rs"),
+        (api, "services/plugin-api/src/accounts.mjs"),
+        (web, "extensions/web-sync/src/firefox/background.ts"),
+    ];
+    let commands = areas.map(|(command, _)| command);
+    let files = areas.map(|(_, path)| change(path));
+    assert!(!body_fails(&validation(&commands), &files));
+    for (command, path) in areas {
+        assert!(
+            template.contains(&format!("- [ ] `{command}`")),
+            "{command}"
+        );
+        assert!(
+            !body_fails(&validation(&[command]), &[change(path)]),
+            "{path}"
+        );
+        let others: Vec<_> = commands.into_iter().filter(|&s| s != command).collect();
+        assert!(body_fails(&validation(&others), &files), "{command}");
+    }
+    for (command, path) in [
+        (desktop, "examples/remote-status-bridge-worker/src/lib.rs"),
+        (desktop, "Cargo.toml"),
+        (plugins, "plugins/examples/counter/src/lib.rs"),
+        (plugins, "crates/plugin-sdk/src/lib.rs"),
+        (plugins, "crates/plugin-host/src/lib.rs"),
+    ] {
+        assert!(
+            !body_fails(&validation(&[command]), &[change(path)]),
+            "{path}"
+        );
+        assert!(body_fails(&validation(&[tools]), &[change(path)]), "{path}");
+    }
+    for (wrong, path) in [
+        (desktop, "examples/other/src/lib.rs"),
+        (desktop, "apps/patina/src/main.rs"),
+        (plugins, "crates/plugin-sdk-copy/src/lib.rs"),
+        (plugins, "apps/patina/src/plugin_account.rs"),
+        (api, "services/plugin-api-copy/test/api.test.mjs"),
+        ("cargo test -p patina", "plugins/official/focus/src/lib.rs"),
+    ] {
+        assert!(body_fails(&validation(&[wrong]), &[change(path)]), "{path}");
+    }
+    let sandbox = change("services/plugin-api/test/accounts.test.mjs");
+    for wrong in [
+        "cargo xtask check",
+        "cargo test",
+        plugins,
+        "node --test",
+        &format!("{api} --help"),
+    ] {
+        assert!(
+            body_fails(&validation(&[wrong]), std::slice::from_ref(&sandbox)),
+            "{wrong}"
+        );
+    }
+    assert!(!body_fails(
+        &validation(&[api, web]),
+        &[sandbox, change(areas[5].1)]
+    ));
+}
+
 #[test]
 fn web_sync_validation_cannot_replace_desktop_or_documentation_checks() {
     let pnpm = "pnpm --dir extensions/web-sync run check";
@@ -226,7 +310,8 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
         assert!(!check(path).is_empty(), "{path}");
     }
     for path in [
-        ".github/workflows/web-sync-release.yml",
+        ".github/workflows/extension-release.yml",
+        ".github/workflows/extension-packages.yml",
         ".github/scripts/setup-web-sync-pnpm.mjs",
         "pnpm-workspace.yaml",
         "extensions/.pnpmfile.cjs",
@@ -248,6 +333,56 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
             check(path),
             [format!("quality-gate-modified: {path} is maintainer-owned")]
         );
+    }
+}
+
+#[test]
+fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
+    for path in [
+        ".github/workflows/verify.yml",
+        ".github/workflows/pr-intake.yml",
+        ".github/workflows/desktop-verify.yml",
+        ".github/workflows/desktop-release.yml",
+        ".github/workflows/extension-verify.yml",
+        ".github/workflows/extension-packages.yml",
+        ".github/workflows/extension-release.yml",
+        ".github/workflows/plugin-verify.yml",
+        ".github/workflows/plugin-release.yml",
+        ".github/scripts/plugin-release/candidate.mjs",
+        ".github/scripts/plugin-release/catalog.mjs",
+        ".github/scripts/plugin-release/channel.mjs",
+        ".github/scripts/plugin-release/r2.mjs",
+        ".github/scripts/plugin-release/zip.mjs",
+        ".github/scripts/plugin-release/r2.test.mjs",
+        ".github/scripts/check-secrets.mjs",
+        ".github/scripts/check-secrets.test.mjs",
+        "crates/plugin-host/src/bin/pack-tool.rs",
+        "plugins/catalog.mjs",
+        "plugins/catalog.test.mjs",
+        "plugins/origin.txt",
+    ] {
+        for status in [b'A', b'M', b'D'] {
+            let mut errors = Vec::new();
+            rules(
+                &[Change {
+                    status,
+                    ..change(path)
+                }],
+                &mut errors,
+            );
+            assert_eq!(
+                errors,
+                [format!("quality-gate-modified: {path} is maintainer-owned")]
+            );
+        }
+    }
+    for path in [
+        ".github/ISSUE_TEMPLATE/bug.yml",
+        "plugins/catalog.json",
+        "plugins/official/focus/src/lib.rs",
+        "services/plugin-api/test/accounts.test.mjs",
+    ] {
+        assert!(!governance(path), "{path}");
     }
 }
 

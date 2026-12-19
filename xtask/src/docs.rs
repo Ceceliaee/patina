@@ -36,6 +36,17 @@ pub(crate) fn web_sync_document(file: &str) -> bool {
     ) || path.starts_with("docs/") && path.ends_with(".md")
 }
 
+pub(crate) fn product_guide(file: &str) -> bool {
+    matches!(
+        file,
+        "services/plugin-api/README.md"
+            | "plugins/examples/counter/README.md"
+            | "examples/remote-status-bridge-worker/README.md"
+            | "extensions/web-sync/docs/development.md"
+            | "extensions/web-sync/docs/reviewer-guide.md"
+    )
+}
+
 fn selected(file: &str, archives: bool) -> bool {
     if file.starts_with("docs/archive/") || file.starts_with("extensions/web-sync/docs/archive/") {
         return archives;
@@ -44,6 +55,7 @@ fn selected(file: &str, archives: bool) -> bool {
         && (ENTRY.contains(&file)
             || file == "CHANGELOG.md"
             || file.starts_with("docs/")
+            || product_guide(file)
             || web_sync_document(file)
             || file.starts_with(".agents/skills/") && file.ends_with(".md")
             || file == "skills/patina-cli/SKILL.md"

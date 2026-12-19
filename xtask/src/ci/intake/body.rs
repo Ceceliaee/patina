@@ -11,8 +11,11 @@ const GOVERNANCE: [&str; 6] = [
     "docs/documentation.md",
     ".github/pull_request_template.md",
 ];
+const PLUGIN_API: &str = "services/plugin-api/";
+const API_TEST: &str = "node --test --test-isolation=none services/plugin-api/test/*.test.mjs";
 fn is_documentation_path(path: &str) -> bool {
     GOVERNANCE.contains(&path)
+        || crate::docs::product_guide(path)
         || matches!(path, "README.md" | "README.zh-CN.md" | "CHANGELOG.md")
         || ((path.starts_with("docs/") || crate::docs::web_sync_document(path))
             && path.ends_with(".md")
@@ -71,23 +74,34 @@ fn screenshots(s: &str) -> bool {
             }
         })
 }
-fn test_command(s: &str, files: &[Change]) -> bool {
+fn test_command(s: &str, path: &str) -> bool {
     let mut tokens = s.split_whitespace();
     if tokens.next() != Some("cargo") {
         return false;
     }
+    let manifest = matches!(path, "Cargo.toml" | "Cargo.lock");
+    let workspace_crate = path.starts_with("apps/") || path.starts_with("crates/");
     match tokens.next() {
-        Some("test") => !tokens.any(|arg| matches!(arg, "--list" | "--no-run" | "--help" | "-h")),
+        Some("test") => {
+            !path.starts_with("plugins/")
+                && !path.starts_with("locales/")
+                && !path.starts_with("examples/")
+                && !tokens.any(|arg| matches!(arg, "--list" | "--no-run" | "--help" | "-h"))
+        }
         Some("xtask") => match tokens.collect::<Vec<_>>().as_slice() {
-            ["check", "native"] => true,
-            ["check", "tools"] => files.iter().all(|f| {
-                is_documentation_path(&f.path)
-                    || f.path.starts_with(WEB_SYNC)
-                    || f.path.starts_with("xtask/")
-                    || f.path.starts_with("locales/")
-                    || f.path.starts_with("examples/")
-                    || f.path.starts_with("plugins/")
-            }),
+            ["check", "tools"] => path.starts_with("xtask/"),
+            ["check", "desktop"] => {
+                manifest
+                    || (workspace_crate && path.ends_with("/Cargo.toml"))
+                    || path.starts_with("locales/")
+                    || path.starts_with("examples/remote-status-bridge-worker/")
+            }
+            ["check", "plugins"] => {
+                path.starts_with("plugins/")
+                    || path.starts_with("crates/plugin-sdk/")
+                    || path.starts_with("crates/plugin-host/")
+            }
+            ["check", "native"] => manifest || workspace_crate,
             _ => false,
         },
         _ => false,
@@ -185,16 +199,22 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
             "incomplete-pr-sections: confirm pnpm --dir extensions/web-sync run check".into(),
         );
     }
-    let web_only = web
-        && files
+    if files
+        .iter()
+        .any(|f| f.path.starts_with(PLUGIN_API) && !document(f))
+        && !commands.contains(&API_TEST)
+    {
+        errors.push(format!("incomplete-pr-sections: confirm {API_TEST}"));
+    }
+    if !commands.contains(&"cargo xtask check") {
+        // Node checks above remain mandatory for mixed changes, even with the full Rust suite.
+        let mut remaining = files
             .iter()
-            .all(|f| f.path.starts_with(WEB_SYNC) && !document(f));
-    if !web_only && !commands.contains(&"cargo xtask check") {
-        let docs_only = !files.is_empty()
-            && files
-                .iter()
-                .all(|f| document(f) || (web && f.path.starts_with(WEB_SYNC)));
-        if docs_only {
+            .filter(|f| {
+                !document(f) && !f.path.starts_with(WEB_SYNC) && !f.path.starts_with(PLUGIN_API)
+            })
+            .peekable();
+        if remaining.peek().is_none() && files.iter().any(document) {
             if !commands.contains(&"cargo xtask docs check") {
                 errors.push("incomplete-pr-sections: confirm cargo xtask docs check".into())
             }
@@ -212,8 +232,11 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
             {
                 errors.push("incomplete-pr-sections: confirm documentation governance tests".into())
             }
-        } else if files.is_empty() || !commands.iter().any(|s| test_command(s, files)) {
-            errors.push("incomplete-pr-sections: confirm the focused test command".into())
+        } else if files.is_empty()
+            || remaining.any(|f| !commands.iter().any(|s| test_command(s, &f.path)))
+        {
+            errors
+                .push("incomplete-pr-sections: confirm focused tests for each changed area".into())
         }
     }
     if files.iter().any(|f| ui(&f.path) || web_sync_ui(&f.path)) {

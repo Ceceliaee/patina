@@ -68,7 +68,7 @@ fn lifecycle() -> Vec<Command> {
         "services::settings_services",
         "page_header_layout",
         "classification_draft_survives_system_close_and_discard_keeps_recording",
-        "tools::plugin_home_and_reminder_preferences_keep_keyboard_selections",
+        "tools::plugin_switcher_and_reminder_preferences_keep_keyboard_selections",
         "tools::mini_opens_the_selected_tool_and_keeps_dirty_settings",
         "tools::in_window_reminder_uses_the_selected_delivery",
         "tools::separate_reminder_survives_window_release",
@@ -114,6 +114,7 @@ pub(super) fn run(root: &Path, suite: &str) -> Result<()> {
             }
         }
         "lifecycle" => {
+            crate::check::plugin_fixtures(root)?;
             let compiler = nsis::compiler()?;
             let run = |mut test: Command| {
                 check(

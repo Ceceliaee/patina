@@ -21,20 +21,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     match args {
         [] => {
             tools(root)?;
+            desktop(root)?;
+            plugins(root)?;
             native(root)?;
             super::audit::run(root, false)
         }
         [scope] if scope == "tools" => tools(root),
+        [scope] if scope == "desktop" => desktop(root),
+        [scope] if scope == "plugins" => plugins(root),
         [scope] if scope == "native" => native(root),
-        _ => Err("Usage: cargo xtask check [tools|native]".into()),
+        _ => Err("Usage: cargo xtask check [tools|desktop|plugins|native]".into()),
     }
 }
 
 fn tools(root: &Path) -> Result<()> {
-    desktop_dependencies(root)?;
+    check_lockfiles(root)?;
     super::docs::run(root, false)?;
-    super::release::check_current_notes(root)?;
-    super::i18n::run(root, vec!["check".into()])?;
     cargo(root, &["test", "--locked", "-p", "xtask"])?;
     cargo(
         root,
@@ -48,35 +50,93 @@ fn tools(root: &Path) -> Result<()> {
             "-D",
             "warnings",
         ],
-    )?;
+    )
+}
+
+fn desktop(root: &Path) -> Result<()> {
+    desktop_dependencies(root)?;
+    super::release::check_current_notes(root)?;
+    super::i18n::run(root, vec!["check".into()])?;
+    let bridge = root.join("examples/remote-status-bridge-worker");
+    cargo(&bridge, &["test", "--locked"])?;
+    cargo(&bridge, &["fmt", "--all", "--", "--check"])?;
     cargo(
-        &root.join("examples/remote-status-bridge-worker"),
-        &["test", "--locked"],
-    )?;
-    for project in [
-        "examples/remote-status-bridge-worker",
-        "plugins/bundled",
-        "plugins/counter",
-    ] {
-        let project = root.join(project);
-        cargo(&project, &["fmt", "--all", "--", "--check"])?;
-        cargo(
-            &project,
-            &[
-                "build",
-                "--locked",
-                "--workspace",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--release",
-            ],
-        )?;
+        &bridge,
+        &[
+            "build",
+            "--locked",
+            "--workspace",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+        ],
+    )
+}
+
+const OFFICIAL: &str = "plugins/official/Cargo.toml";
+const COUNTER: &str = "plugins/examples/counter/Cargo.toml";
+
+pub(crate) fn plugin_fixtures(root: &Path) -> Result<()> {
+    plugin_wasm(root, OFFICIAL, "build")
+}
+
+fn plugin_wasm(root: &Path, manifest: &str, action: &str) -> Result<()> {
+    let mut args = vec![
+        action,
+        "--locked",
+        "--manifest-path",
+        manifest,
+        "--workspace",
+        "--lib",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--release",
+        "--target-dir",
+    ];
+    if manifest == COUNTER {
+        args.extend(["target/plugins", "--examples"]);
+    } else {
+        args.push("target/plugin-fixtures");
     }
-    Ok(())
+    if action == "clippy" {
+        args.extend(["--", "-D", "clippy::suspicious"]);
+    }
+    cargo(root, &args)
+}
+
+fn plugins(root: &Path) -> Result<()> {
+    for manifest in [OFFICIAL, COUNTER] {
+        cargo(
+            root,
+            &["fmt", "--manifest-path", manifest, "--all", "--", "--check"],
+        )?;
+        plugin_wasm(root, manifest, "clippy")?;
+        plugin_wasm(root, manifest, "build")?;
+    }
+    cargo(
+        root,
+        &["test", "--locked", "-p", "patina-plugin-sdk", "--lib"],
+    )?;
+    // Select portable tests explicitly. The packages integration test imports Windows APIs.
+    cargo(
+        root,
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "patina-plugin-host",
+            "--lib",
+            "--bin",
+            "pack-tool",
+            "--test",
+            "zip_install",
+        ],
+    )
 }
 
 fn native(root: &Path) -> Result<()> {
     cargo(root, &["fmt", "--all", "--", "--check"])?;
+    plugin_fixtures(root)?;
     cargo(root, &["test-headless", "--locked"])?;
     cargo(
         root,
@@ -155,6 +215,10 @@ fn desktop_dependencies(root: &Path) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn check_lockfiles(root: &Path) -> Result<()> {
     for lock in super::audit::LOCKS
         .iter()
         .copied()

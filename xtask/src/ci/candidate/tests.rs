@@ -141,8 +141,128 @@ fn associated_pull_request_must_match_both_snapshots() {
     assert!(resolve_run(&event, upstream, Value::Null, changed).is_err());
 }
 
+fn checks(scope: scope::Scope) -> Vec<&'static str> {
+    scope
+        .outputs()
+        .into_iter()
+        .filter(|&(_, run)| run)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+const ALL: [&str; 5] = [
+    "desktop",
+    "plugin",
+    "extension",
+    "plugin_link",
+    "extension_link",
+];
+const PLUGIN_LINK: [&str; 3] = ["desktop", "plugin", "plugin_link"];
+const EXTENSION_LINK: [&str; 3] = ["desktop", "extension", "extension_link"];
+
 #[test]
-fn web_sync_checks_follow_the_whole_verified_diff() {
+fn product_paths_distinguish_shared_contracts_and_independent_changes() {
+    let cases: &[(&[&str], &[&str])] = &[
+        (
+            &["desktop"],
+            &[
+                "apps/patina-ui/src/features/history/usage.rs",
+                "crates/quietpro/src/controls/tooltip.rs",
+                "locales/zh-CN/history.json",
+                ".github/workflows/desktop-verify.yml",
+                ".github/workflows/desktop-release.yml",
+                "CHANGELOG.md",
+            ],
+        ),
+        (
+            &["plugin"],
+            &[
+                "plugins/official/focus/src/lib.rs",
+                "plugins/official/reminders/locales/en-US.json",
+                "plugins/catalog.json",
+                ".github/workflows/plugin-verify.yml",
+                ".github/workflows/plugin-release.yml",
+                ".github/scripts/plugin-release/compiled.mjs",
+                "services/plugin-api/test/account.test.mjs",
+            ],
+        ),
+        (
+            &["extension"],
+            &[
+                "extensions/web-sync/src/shared/ui/popup.ts",
+                "extensions/web-sync/docs/release.md",
+                ".github/scripts/setup-web-sync-pnpm.mjs",
+                ".github/workflows/extension-verify.yml",
+                ".github/workflows/extension-packages.yml",
+                ".github/workflows/extension-release.yml",
+            ],
+        ),
+        (
+            &PLUGIN_LINK,
+            &[
+                "plugins/origin.txt",
+                "plugins/official/reminders/manifest.json",
+                "crates/plugin-sdk/src/lib.rs",
+                "crates/plugin-host/src/package.rs",
+                "apps/patina/src/tool_service/official.rs",
+                "apps/patina-ui/src/features/tools/store/market.rs",
+                "crates/desktop-protocol/src/tools.rs",
+                "services/plugin-api/src/api.mjs",
+                "services/plugin-api/src/index.mjs",
+                "services/plugin-api/src/common.mjs",
+                "services/plugin-api/src/codes.mjs",
+            ],
+        ),
+        (
+            &EXTENSION_LINK,
+            &[
+                "docs/web-sync-protocol.md",
+                "extensions/web-sync/src/browser.d.ts",
+                "extensions/web-sync/src/chromium/background.ts",
+                "extensions/web-sync/src/firefox/background.ts",
+                "extensions/web-sync/src/shared/background-status.ts",
+                "extensions/web-sync/src/shared/ui/options.ts",
+                "crates/activity-model/src/settings.rs",
+                "crates/activity-model/src/web_activity.rs",
+                "crates/activity/src/platform/web_activity_bridge.rs",
+                "crates/activity/src/platform/web_activity_request.rs",
+                "crates/activity/src/engine/web_activity/mod.rs",
+            ],
+        ),
+        (
+            &ALL,
+            &[
+                "new-product/config.json",
+                "extensions/web-sync-copy/package.json",
+                ".gitattributes",
+                ".github/workflows/verify.yml",
+                "xtask/src/ci/candidate/scope.rs",
+                "xtask/src/release/gate.rs",
+            ],
+        ),
+        (
+            &[],
+            &[
+                "docs/quality.md",
+                "CONTRIBUTING.md",
+                "README.zh-CN.md",
+                "services/plugin-api/README.md",
+                "plugins/examples/counter/README.md",
+                "extensions/web-sync/docs/development.md",
+            ],
+        ),
+    ];
+    for &(expected, paths) in cases {
+        for path in paths {
+            let mut scope = scope::Scope::default();
+            scope.include(path, || false);
+            assert_eq!(checks(scope), expected, "{path}");
+        }
+    }
+}
+
+#[test]
+fn scope_follows_the_entire_push_and_the_pr_merge_base() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let git = |args: &[&str]| {
@@ -150,10 +270,10 @@ fn web_sync_checks_follow_the_whole_verified_diff() {
         String::from_utf8(bytes).unwrap().trim().to_owned()
     };
     git(&["init", "-q"]);
-    let commit = |path: &str| {
+    let commit = |path: &str, contents: &str| {
         let file = root.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "fixture").unwrap();
+        fs::write(file, contents).unwrap();
         git(&["add", "--", path]);
         git(&[
             "-c",
@@ -171,33 +291,77 @@ fn web_sync_checks_follow_the_whole_verified_diff() {
             pull: None,
         }
     };
-    let base = commit("README.md");
-    let desktop = commit("apps/patina-ui/button.rs");
-    assert!(!web_sync_changed(root, &desktop, Some(&base.head)).unwrap());
+    let changed = |before: &Candidate, after: &Candidate| {
+        checks(scope::detect(root, after, Some(&before.head)))
+    };
+    let base = commit("README.md", "fixture");
+    let desktop = commit("apps/patina-ui/button.rs", "fixture");
+    assert_eq!(changed(&base, &desktop), ["desktop"]);
     let zero = "0".repeat(40);
-    for before in [None, Some(HEAD), Some(zero.as_str())] {
-        assert!(web_sync_changed(root, &desktop, before).unwrap());
+    for before in [None, Some("bad"), Some(HEAD), Some(zero.as_str())] {
+        assert_eq!(checks(scope::detect(root, &desktop, before)), ALL);
     }
-    let extension = commit("extensions/web-sync/src/firefox/background.ts");
-    assert!(web_sync_changed(root, &extension, Some(&desktop.head)).unwrap());
-    let another = commit("extensions/web-sync-copy/package.json");
-    assert!(!web_sync_changed(root, &another, Some(&extension.head)).unwrap());
-    assert!(web_sync_changed(root, &another, Some(&desktop.head)).unwrap());
-    let mut mixed = commit("docs/web-sync-protocol.md");
-    assert!(web_sync_changed(root, &mixed, Some(&another.head)).unwrap());
+    assert_eq!(changed(&desktop, &desktop), ALL);
+    let extension = commit("extensions/web-sync/src/shared/ui/popup.ts", "fixture");
+    let plugin = commit("plugins/official/focus/src/lib.rs", "fixture");
+    assert_eq!(changed(&base, &plugin), ["desktop", "plugin", "extension"]);
+    assert_eq!(changed(&desktop, &plugin), ["plugin", "extension"]);
+    let mut mixed = commit("docs/web-sync-protocol.md", "fixture");
+    assert_eq!(changed(&plugin, &mixed), EXTENSION_LINK);
     mixed.pull = Some(Pull {
         number: 4,
-        base: extension.head.clone(),
+        base: extension.head,
         body: String::new(),
     });
-    assert!(web_sync_changed(root, &mixed, Some(&mixed.head)).unwrap());
+    assert_eq!(
+        changed(&mixed, &mixed),
+        ["desktop", "plugin", "extension", "extension_link"]
+    );
     // A PR started before the protocol change must not inherit it from main.
-    mixed.head = another.head;
-    mixed.pull.as_mut().unwrap().base = git(&["rev-parse", "HEAD"]);
-    assert!(!web_sync_changed(root, &mixed, Some(&desktop.head)).unwrap());
-    let before = git(&["rev-parse", "HEAD"]);
-    let bootstrap = commit(".github/scripts/setup-web-sync-pnpm.mjs");
-    assert!(web_sync_changed(root, &bootstrap, Some(&before)).unwrap());
+    mixed.pull.as_mut().unwrap().base = mixed.head;
+    mixed.head = plugin.head;
+    assert!(changed(&desktop, &mixed).is_empty());
+
+    // Moving a file out of a product still verifies the product that lost it.
+    git(&["mv", "apps/patina-ui/button.rs", "moved.md"]);
+    let moved = commit("moved.md", "fixture");
+    let old_tip = Candidate {
+        head: mixed.pull.unwrap().base,
+        pull: None,
+    };
+    assert_eq!(changed(&old_tip, &moved), ["desktop"]);
+
+    let manifest = "plugins/official/focus/manifest.json";
+    let v1 = commit(manifest, r#"{"version":"1.0.0","api":7}"#);
+    let v2 = commit(manifest, r#"{"version":"2.0.0","api":7}"#);
+    let v3 = commit(manifest, r#"{"version":"3.0.0","api":8}"#);
+    let broken = commit(manifest, r#"{"version":"bad","api":8}"#);
+    assert_eq!(changed(&moved, &v1), PLUGIN_LINK);
+    assert_eq!(changed(&v1, &v2), ["plugin"]);
+    assert_eq!(changed(&v1, &v3), PLUGIN_LINK);
+    assert_eq!(changed(&v3, &broken), PLUGIN_LINK);
+
+    let root_manifest = |version: &str| {
+        commit(
+            "Cargo.toml",
+            &format!("[workspace.package]\nversion = '{version}'"),
+        )
+    };
+    let lock = |version: &str, sdk: &str| {
+        commit(
+            "Cargo.lock",
+            &format!(
+                "[[package]]\nname='patina'\nversion='{version}'\n[[package]]\nname='patina-plugin-sdk'\nversion='{sdk}'"
+            ),
+        )
+    };
+    root_manifest("1.0.0");
+    let initial = lock("1.0.0", "0.1.0");
+    root_manifest("1.1.0");
+    let bump = lock("1.1.0", "0.1.0");
+    let sdk = lock("1.1.0", "0.2.0");
+    assert_eq!(changed(&initial, &bump), ["desktop"]);
+    assert_eq!(changed(&bump, &sdk), PLUGIN_LINK);
 }
 
 #[test]

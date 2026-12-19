@@ -74,14 +74,18 @@ Call out changes to tracking, local data, privacy, security, migrations, backup,
 Check the commands that were run. Select required validation under [validation scope](../docs/quality.md#验证范围) and [contributor checks](../CONTRIBUTING.md#6-validation-requirements).
 For a documentation-only PR, a completed cargo xtask check satisfies the command requirement. With focused checks, select cargo xtask docs check and, for a governed path, the docs tests or a covering suite. See [documentation checks](../CONTRIBUTING.md#64-documentation-only-changes). Validate changed policies and operational claims with relevant cases.
 Follow docs/release.md for version, tag, updater, packaging, and formal release acceptance.
-Focused tests must match the changed risk area; unrelated tests do not satisfy the intake gate.
+For mixed changes, select checks for each affected area. Web Sync and plugin API checks are separate from the full Rust suite.
 -->
 
 - [ ] `cargo xtask docs check` for documentation-only changes
 - [ ] `cargo test -p xtask docs::` for governed documentation paths or changes to governance or validation policy
 - [ ] `cargo xtask check tools` for repository tooling changes
+- [ ] `cargo xtask check desktop` for desktop dependencies, release notes, translations and the remote status bridge example
+- [ ] `cargo xtask check native` for headless Rust workspace checks
+- [ ] `cargo xtask check plugins` for Wasm plugins, the SDK and the plugin host
+- [ ] `node --test --test-isolation=none services/plugin-api/test/*.test.mjs` for plugin API changes
 - [ ] `cargo xtask check` when required by the [validation scope](../docs/quality.md#验证范围)
-- [ ] `pnpm --dir extensions/web-sync run check` for Web Sync extension code or assets. For mixed changes, also select the relevant desktop or documentation checks.
+- [ ] `pnpm --dir extensions/web-sync run check` for Web Sync extension code or assets
 - [ ] Named native Windows tests for window, process, desktop integration, or installer changes
 - [ ] Related performance benchmarks for affected read-model, SQLite-query, or navigation behavior (list actual commands below)
 - [ ] `cargo xtask release validate-changelog` for release, changelog, or updater changes

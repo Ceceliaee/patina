@@ -71,8 +71,8 @@ fn findings(report: &[u8], lock: &str) -> Result<Vec<String>, Box<dyn Error>> {
 
 pub(super) const LOCKS: [&str; 4] = [
     "Cargo.lock",
-    "plugins/bundled/Cargo.lock",
-    "plugins/counter/Cargo.lock",
+    "plugins/official/Cargo.lock",
+    "plugins/examples/counter/Cargo.lock",
     "examples/remote-status-bridge-worker/Cargo.lock",
 ];
 
@@ -136,10 +136,10 @@ mod tests {
             stdout: Vec::new(),
             stderr: b"could not obtain the advisory database lock\n".to_vec(),
         };
-        let error = audit_report("plugins/counter/Cargo.lock", &output)
+        let error = audit_report("plugins/examples/counter/Cargo.lock", &output)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("plugins/counter/Cargo.lock"));
+        assert!(error.contains("plugins/examples/counter/Cargo.lock"));
         assert!(error.contains("could not obtain the advisory database lock"));
         output.stdout = br#"{"vulnerabilities":{"list":[]},"warnings":{}}"#.to_vec();
         assert_eq!(audit_report("Cargo.lock", &output).unwrap(), output.stdout);
