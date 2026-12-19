@@ -70,7 +70,7 @@
   "accessibility.tools.createReminder": "Создать напоминание",
   "accessibility.tools.decreaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Уменьшить ",{"$op":"arg","name":"label"}," на 1 минуту"]}},
   "accessibility.tools.increaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Увеличить ",{"$op":"arg","name":"label"}," на 1 минуту"]}},
-  "accessibility.tools.openStatusChip": "Открыть состояние инструмента",
+  "accessibility.tools.openStatusChip": "Открыть состояние плагина",
   "accessibility.tools.pausePomodoro": "Приостановить помодоро",
   "accessibility.tools.resetPomodoro": "Сбросить помодоро",
   "accessibility.tools.restorePomodoroDefaults": "Восстановить стандартную длительность помодоро",

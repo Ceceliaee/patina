@@ -70,7 +70,7 @@
   "accessibility.tools.createReminder": "Create reminder",
   "accessibility.tools.decreaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Decrease ",{"$op":"arg","name":"label"}," by 1 minute"]}},
   "accessibility.tools.increaseDuration": {"$type":"message","body":{"$op":"concat","parts":["Increase ",{"$op":"arg","name":"label"}," by 1 minute"]}},
-  "accessibility.tools.openStatusChip": "Open tool status",
+  "accessibility.tools.openStatusChip": "Open plugin status",
   "accessibility.tools.pausePomodoro": "Pause pomodoro",
   "accessibility.tools.resetPomodoro": "Reset pomodoro",
   "accessibility.tools.restorePomodoroDefaults": "Restore pomodoro default durations",

@@ -70,7 +70,7 @@
   "accessibility.tools.createReminder": "创建提醒",
   "accessibility.tools.decreaseDuration": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"label"},"减少 1 分钟"]}},
   "accessibility.tools.increaseDuration": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"label"},"增加 1 分钟"]}},
-  "accessibility.tools.openStatusChip": "打开工具状态",
+  "accessibility.tools.openStatusChip": "打开插件状态",
   "accessibility.tools.pausePomodoro": "暂停番茄钟",
   "accessibility.tools.resetPomodoro": "重置番茄钟",
   "accessibility.tools.restorePomodoroDefaults": "恢复番茄钟默认时长",
