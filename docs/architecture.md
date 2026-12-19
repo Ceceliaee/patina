@@ -8,8 +8,8 @@ Patina 是使用 Rust、GPUI 和 SQLite 的 Windows 桌面应用。宿主、窗�
 
 | 角色 | 职责与生命周期 |
 | --- | --- |
-| 常驻宿主 Patina | 每份资料由一个宿主持有写锁，管理 Recorder、托盘、工具和更新服务。宿主正常退出时停止后台任务、结算录制并关闭数据库 |
-| 窗口进程 Patina UI | 按需启动并初始化 GPUI。主窗口、迷你窗 Patina Mini 和工具通知共享此进程，经桌面协议访问宿主 |
+| 常驻宿主 Patina | 每份资料由一个宿主持有写锁，管理 Recorder、托盘、插件和更新服务。宿主正常退出时停止后台任务、结算录制并关闭数据库 |
+| 窗口进程 Patina UI | 按需启动并初始化 GPUI。主窗口、迷你窗 Patina Mini 和插件通知共享此进程，经桌面协议访问宿主 |
 | 探测进程 Patina Probe | 执行有时限的原生观察。宿主按[探测类型](#原生探测的隔离与回收)独立管理各工作进程 |
 
 Windows 前台观察经过 tracking 决策，在同一事务中提交活动事实和派生状态的修订。窗口通过宿主读取数据并发出操作请求。浏览器扩展经本机协议提供网页观察，有效活动区间由 Recorder 决定。
@@ -26,7 +26,7 @@ Windows 前台观察经过 tracking 决策，在同一事务中提交活动事�
 
 #### Mini 生命周期
 
-Mini 指定的工具优先于主窗上次选择。主窗负责导航，宿主按资料保存停靠、固定与外观。跨显示器松手时按指针所在工作区和缩放决定停靠。窗口重开须兼容旧位置。见[几何计算](../apps/patina-ui/src/windows/mini/geometry.rs)和[原生测试](../apps/patina/tests/today/mini.rs)。
+Mini 指定的插件优先于主窗上次选择。主窗负责导航，宿主按资料保存停靠、固定与外观。跨显示器松手时按指针所在工作区和缩放决定停靠。窗口重开须兼容旧位置。见[几何计算](../apps/patina-ui/src/windows/mini/geometry.rs)和[原生测试](../apps/patina/tests/today/mini.rs)。
 
 ### 运行身份与持久化隔离
 
@@ -66,7 +66,7 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 采样、提交和展示进度分别观察；普通心跳与旧前台回退不计为成功采样。tracker panic 后保持停止并报告，不能在尚未对账已交给 SQLite 工作线程的操作时启动另一个写侧。
 
-[网页活动引擎](../crates/activity/src/engine/web_activity)根据原生追踪资格处理网页观察，跨端契约见 [Web Sync 本机协议](web-sync-protocol.md)。活动详情只读取有效事实。各工具自行决定计时规则。
+[网页活动引擎](../crates/activity/src/engine/web_activity)根据原生追踪资格处理网页观察，跨端契约见 [Web Sync 本机协议](web-sync-protocol.md)。活动详情只读取有效事实。各插件自行决定计时规则。
 
 [匿名段](../crates/activity/src/data/repositories/anonymous_activity.rs)不保存具名身份，和上一具名段的结束同事务提交。`activity:anonymous` 仅用于展示，不可据此配置应用或查询图标。合并按 UUID 去重，按身份删除保留匿名时长，按时间清理和全量清理覆盖匿名记录。
 
@@ -197,11 +197,13 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 ### 命名与跨层协议
 
-数据库、备份、窗口消息、CLI 和 Web Sync 分别维护兼容性。内部重命名不能改变既有序列化字段。一次采样是观察，录制器把连续使用归入会话。工具是用户使用的功能，插件是交付该功能的安装包。
+数据库、备份、窗口消息、CLI 和 Web Sync 分别维护兼容性。内部重命名不能改变既有序列化字段。一次采样是观察，录制器把连续使用归入会话。「插件」页上的提醒和专注等功能由各自的插件包提供。
 
-### 工具插件
+<a id="工具插件"></a>
 
-窗口渲染插件声明并收集输入。[常驻工具服务](../apps/patina/src/tool_service.rs)在关窗后继续调度任务，[插件宿主](../crates/plugin-host/src/lib.rs)执行 Wasm。编译资源在首次加载结束后释放，保留实例供后续事件复用。
+### 插件
+
+窗口渲染插件声明并收集输入。[常驻插件服务](../apps/patina/src/tool_service.rs)在关窗后继续调度任务，[插件宿主](../crates/plugin-host/src/lib.rs)执行 Wasm。编译资源在首次加载结束后释放，保留实例供后续事件复用。
 
 #### 安装与授权
 
@@ -209,19 +211,51 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 每个 ID 只有一个安装目录，更新须通过原公钥校验。同一发布者更新时继承任务和状态，内容完全相同且原安装仍有效时沿用原实例。插件只能通过清单声明的能力访问自己的任务。[后台绑定](../apps/patina/src/bundled_tools.rs)按插件身份隔离任务存储。通知和快捷入口还携带所属安装实例，避免旧操作落到同 ID 的新安装上。
 
-首次启动默认安装提醒和专注。两者与后来安装的插件使用相同的 SDK、能力和卸载流程。用户从 ZIP 安装的版本在重启后继续使用。卸载只清理该插件的任务、历史、计时、通知和私有状态，并记住卸载选择。相同能力的多个插件可以同时工作，旧版提醒和专注沿用原有的数据库记录与备份身份。[预装插件](../plugins/bundled) · [任务存储](../crates/activity/src/recording/tools.rs) · [通知派发](../apps/patina/src/tool_events.rs)
+桌面正式版提供插件框架，不随附插件安装包。新用户的「已安装」列表为空。升级 Patina 时保留已安装插件的版本、启用状态和数据，不自动补装插件。旧版未签名的插件无法运行，用户可从市场安装官方签名包。
+
+[插件市场](../apps/patina-ui/src/features/tools/store/market.rs)按 ID 合并已安装插件和官方目录中的可用版本。桌面端保留[提醒](../plugins/official/reminders/manifest.json)和[专注](../plugins/official/focus/manifest.json)的清单，用于识别旧任务。首次打开市场时，若本机尚无目录缓存，市场按这两份清单展示插件。取得官方目录后以目录为准，包括空目录和下架记录。开发版还可在「插件管理」中按 `Insert` 选择本地 ZIP 包。
+
+宿主依据[发布者公钥](../crates/plugin-host/src/official.rs)识别官方插件。[官方插件工作区](../plugins/official/Cargo.toml)与[作者示例](../plugins/examples/counter)分开构建，只有官方插件进入[发布候选清单](../plugins/catalog.json)。[发布工作流](release.md#官方插件独立发布)从标签对应的源码编译 Wasm，签名并打包到 ZIP。从 Cloudflare R2 公开地址回读并校验安装包后，工作流才更新客户端使用的 `plugins/catalog.json`。
+
+[市场界面](../apps/patina-ui/src/features/tools/store.rs)先展示本机已有内容。用户从「插件管理」点击「浏览」，或未安装插件时点击「前往插件市场」，界面会请求[插件服务](../apps/patina/src/tool_service/official.rs)在后台刷新官方目录。距上次成功检查不足 5 分钟时跳过自动刷新。「检查更新」和空市场的「重试」不受此限制。刷新只查询 [R2 公共目录](../apps/patina/src/tool_service/catalog.rs)，失败时保留已有内容。启动和仅进入「插件管理」不会触发查询，也不再按旧版设置定时检查。
+
+目录格式为第 2 版，含递增的修订号、在架版本和下架记录。客户端将新目录与上次接受的目录比对。修订号倒退、同一修订号内容冲突、插件版本倒退、下架记录丢失或缩小都会中止更新。R2 不可用时可继续浏览已缓存的目录，但不能仅凭磁盘缓存开始线上安装。
+
+`tools/` 目录下的 `official-catalog.json` 和 `official-catalog.recovery.json` 保存最近通过检查的目录。启动时核对两份记录，单份损坏时使用另一份。两份冲突或已有缓存全部损坏时，仍可管理已安装插件，但在再次成功检查前不显示初始清单中的候选版本。`official-catalog.checked` 按目录修订号记录上次成功检查时间，供界面显示和判断是否需要自动刷新。这个时间戳不能授权安装。
+
+用户在市场选择「安装」或「更新」时，客户端先联网核对所选版本是否仍在架，再用受限的插件 ID 和稳定版本号拼出固定的 R2 下载地址。客户端下载 ZIP，按目录核对 SHA-256、ID、名称、版本和 API，验证官方签名后展示权限，等用户确认后安装。确认时，最近一次成功检查须在 15 分钟以内，从开始查询目录计时。下载耗时超过有效期时需重新核对目录。收到下架记录后，客户端会拒绝相关版本的旧预览和待安装包，保留已安装插件及数据。离线期间无法获知新的下架决定。
+
+专注运行中、定时提醒或用量提醒待处理时，对应插件的更新请求会返回忙碌状态，需稍后重试。
+
+宿主保存每个插件的启用状态，更新后保留该设置。停用时释放 Wasm 实例，停止计时和通知，暂停运行中的专注并保留提醒安排。重新启用时先验证插件包并初始化实例，再恢复调度。
+
+[宿主](../crates/plugin-host/src/official.rs)按官方插件 ID 保留版本和内容摘要，拒绝降级和同版本异包。卸载只清理该插件的任务、历史、计时、通知和私有状态，并记住卸载选择。从市场重装时仍需联网核对目录。相同能力的多个插件可以同时工作，旧版提醒和专注沿用原有的数据库记录与备份身份。[任务存储](../crates/activity/src/recording/tools.rs) · [通知派发](../apps/patina/src/tool_events.rs)
+
+#### 插件账户与服务
+
+「插件设置」始终显示[账户分组](../apps/patina-ui/src/features/tools/account.rs)。开启调试断言且未启用 `distribution` 的桌面端默认连接[账户中心沙箱](../services/plugin-api/README.md#在本机试用)，可登录和注册。发行版将「登录」和「注册」按钮置灰并禁用，忽略测试地址，不读取测试凭据。
+
+[常驻进程](../apps/patina/src/plugin_account.rs)负责登录和凭据管理。已有用户在桌面端用邮箱验证码登录。新用户在浏览器验证一次邮箱并同意协议后，网页将一次性授权交给[本机回环监听器](../apps/patina/src/plugin_account/registration.rs)。发起注册的进程用授权和本机保留的随机凭据兑换桌面会话。「管理」使用[短时票据](../services/plugin-api/src/handoff.mjs)在浏览器建立独立会话。桌面令牌保存在 Windows 凭据管理器中，按服务域名和本地资料目录隔离，不传给窗口或浏览器。账户请求独立于插件定时器和下载任务。
+
+[签名清单](../crates/plugin-sdk/src/lib.rs)的 `requires_service` 默认为 `false`。[线上目录](../apps/patina/src/tool_service/catalog.rs)中的声明必须与插件包一致。对声明为 `true` 的插件，[宿主](../crates/plugin-host/src/lib.rs)仅在桌面会话有效且已购列表包含该插件 ID 时允许安装、启用、运行面板和后台任务。失去授权时保留安装、数据和启用偏好，仍允许卸载。免费插件不检查账户。
+
+桌面端缓存会话截止时间和已购插件 ID。启动时从本机凭据恢复，超过凭据容量时仅保留身份和会话信息。打开「插件设置」或在设置打开时切回窗口会联网刷新。远程退款和退出在成功刷新后生效，离线缓存最多使用至桌面会话结束。登录过期不会改变购买记录。
+
+[测试服务](../services/plugin-api/src/index.mjs)使用 Patina 专用的 Worker 和 D1 数据库管理[账户、会话、订单和权益](../services/plugin-api/README.md#数据与会话)。网页和接口同源。处理账户请求或定时清理前，服务端核对沙箱模式、HTTPS 源地址配置和[数据库标记](../services/plugin-api/migrations/0002_sandbox.sql)。[商品目录](../services/plugin-api/src/catalog.mjs)确定插件 ID 和单价。服务端核验支付宝沙箱通知或查单回执，按账户、环境和插件分别确认买断。同一插件至多有一笔待付或已付订单。交易关闭或全额退款只撤销该笔订单的授权。[发信限额和异常提醒](../services/plugin-api/README.md#发信额度与异常提醒)与[定时查单](../services/plugin-api/README.md#下单和退款)由沙箱独立管理。
+
+[账户服务](../services/plugin-api/src/accounts.mjs)按独立 HMAC 索引查找用户，使用 [AES-256-GCM](../services/plugin-api/src/privacy.mjs) 将邮箱绑定到账户 ID 和索引。数据库只保留密文、索引和密钥指纹。网页注销要求当前会话和专用验证码同时有效，[数据库触发器](../services/plugin-api/migrations/0001_accounts.sql)在同一事务内删除关联数据。环境隔离、新库初始化和第三方数据保留见[服务说明](../services/plugin-api/README.md#密钥和部署检查)。
 
 #### 页面与通知兼容
 
-窗口按插件声明绘制 Quiet Pro 组件。字段定义见 [SDK 页面契约](../crates/plugin-sdk/src/layout.rs)和[通知契约](../crates/plugin-sdk/src/notification.rs)，能力限制见[宿主布局校验](../crates/plugin-host/src/layout.rs)，开发示例见[插件作者指南](../plugins/counter/README.md)。
+窗口按插件声明绘制 Quiet Pro 组件。字段定义见 [SDK 页面契约](../crates/plugin-sdk/src/layout.rs)和[通知契约](../crates/plugin-sdk/src/notification.rs)，能力限制见[宿主布局校验](../crates/plugin-host/src/layout.rs)，开发示例见[插件作者指南](../plugins/examples/counter/README.md)。
 
 旧布局按对应 API 解释。窗口负责候选搜索、通知投递与交互，插件管理选中的标签和任务状态。只有获准能力可以接收选定目标。通知操作交付前核对实例与操作 ID，防止旧通知驱动新实例。
 
 ### 桌面更新
 
-[日常检查](../crates/updater/src/service/daily.rs)与[手动检查](../apps/patina-ui/src/features/about/mod.rs)共享下载和验签状态。自动更新默认关闭。开启后手动发现的更新在前台等待用户操作，转入后台可由宿主接手。安装版静默安装须等窗口空闲，未完成编辑、保存、工具提醒和 Mini 拖动都会推迟安装。手动重启前处理未保存编辑，保存一次性返回页面。
+[日常检查](../crates/updater/src/service/daily.rs)与[手动检查](../apps/patina-ui/src/features/about/mod.rs)共享下载和验签状态。自动更新默认关闭。开启后手动发现的更新在前台等待用户操作，转入后台可由宿主接手。安装版静默安装须等窗口空闲，未完成编辑、保存、插件提醒和 Mini 拖动都会推迟安装。手动重启前处理未保存编辑，保存一次性返回页面。
 
-手动安装请求由[桌面用例](../apps/patina/src/requests.rs)串行处理。自动安装由[常驻宿主](../apps/patina/src/window_process.rs)核对窗口状态。两种方式都只能执行服务持有并再次验签的安装包。启动安装器后，宿主关闭窗口进程、等待在途请求、停止工具和后台作业、结算录制，再关闭数据库。宿主确认收尾成功后写入退出凭据。[NSIS 安装器](../packaging/windows/patina.nsi)等待宿主退出并检查该凭据，之后替换程序文件。静默更新后，原先打开的主窗口以最小化状态恢复，迷你窗保留展开或折叠状态、位置和固定设置。仅驻留托盘时继续驻留托盘。包格式、签名与分发规则见[发布规范](release.md#windows-安装与更新)。
+手动安装请求由[桌面用例](../apps/patina/src/requests.rs)串行处理。自动安装由[常驻宿主](../apps/patina/src/window_process.rs)核对窗口状态。两种方式都只能执行服务持有并再次验签的安装包。启动安装器后，宿主关闭窗口进程、等待在途请求、停止插件和后台作业、结算录制，再关闭数据库。宿主确认收尾成功后写入退出凭据。[NSIS 安装器](../packaging/windows/patina.nsi)等待宿主退出并检查该凭据，之后替换程序文件。静默更新后，原先打开的主窗口以最小化状态恢复，迷你窗保留展开或折叠状态、位置和固定设置。仅驻留托盘时继续驻留托盘。包格式、签名与分发规则见[发布规范](release.md#windows-安装与更新)。
 
 ## 代码落点
 

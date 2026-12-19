@@ -14,7 +14,9 @@
 
 ## 插件翻译
 
-[提醒](../plugins/bundled/reminders/locales)和[专注](../plugins/bundled/focus/locales)分别维护译文，`plugin.name` 同时用于工具列表和页面标题。修改译文也要由原发布者重新[签名打包](../plugins/counter/README.md#构建与安装)。[宿主](../crates/plugin-host/src/locales.rs)按当前语言选择词条。安装确认和通用日期选择器使用主程序资源。
+[提醒](../plugins/official/reminders/locales)和[专注](../plugins/official/focus/locales)分别维护译文，`plugin.name` 同时用于插件列表和页面标题。[宿主](../crates/plugin-host/src/locales.rs)按当前语言选择词条。安装确认和通用日期选择器使用主程序资源。
+
+即使只改译文，也要递增对应插件的版本，按[官方插件发布流程](release.md#官方插件独立发布)更新锁文件和候选清单。发布时工作流用原发布者密钥自动签名打包。自有插件可按[示例](../plugins/examples/counter/README.md#构建与安装)复用原 Wasm 和自己的签名密钥。
 
 ## 修改或新增文案
 

@@ -28,7 +28,7 @@ Patina 面向长时间使用的桌面工作。信息层级和操作位置保持�
 
 ### 主题与颜色派生
 
-明暗模式各自保存[配色预设](../crates/quietpro/src/theme/presets.json)。主窗口、Mini 和工具通知共用[调色板](../crates/quietpro/src/theme.rs)。检查普通和强调边框、嵌套面板的层次，以及[按钮](../crates/quietpro/src/controls/text_button.rs)、空轨道和开关在各状态下的对比度。
+明暗模式各自保存[配色预设](../crates/quietpro/src/theme/presets.json)。主窗口、Mini 和插件通知共用[调色板](../crates/quietpro/src/theme.rs)。检查普通和强调边框、嵌套面板的层次，以及[按钮](../crates/quietpro/src/controls/text_button.rs)、空轨道和开关在各状态下的对比度。
 
 #### 配色预览与保存
 
@@ -68,7 +68,7 @@ Patina 面向长时间使用的桌面工作。信息层级和操作位置保持�
 
 分类与设置有未保存编辑时，切页、主窗关闭按钮和系统关窗都要询问用户。取消或 Escape 返回原焦点。放弃退出时使用已保存的值。保存进行中禁用再次提交与放弃，写入失败后返回可重试的草稿。
 
-工具到期默认显示有名称的独立通知窗口，保留前台应用的焦点。用户主动进入后可以通过键盘操作。[工具设置](../apps/patina-ui/src/features/tools/settings.rs)还允许选择主窗口内提醒。
+插件计时到期时，默认显示有名称的独立通知窗口，保留前台应用的焦点。用户主动进入后可以通过键盘操作。[插件设置](../apps/patina-ui/src/features/tools/settings.rs)还允许选择主窗口内提醒。
 
 每个对话框都有明确的可访问名称，打开时根据当前任务设置初始焦点。
 

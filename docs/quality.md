@@ -4,7 +4,7 @@
 
 ## 验证范围
 
-本地按实际改动选择覆盖行为、消费者和失败路径的检查。任务收尾、提交、推送或准备版本本身都不触发本地全量测试。正式发布以同一候选提交的 CI 全量结果验收。定向入口见[测试分层](#测试分层)。
+本地按实际改动选择覆盖行为、消费者和失败路径的检查。任务收尾、提交、推送或准备版本本身都不触发本地全量测试。正式发布核对同一候选提交的[产品必需作业](release.md#发布前的最低验证门槛)。定向入口见[测试分层](#测试分层)。
 
 **本机限制。** 选命令前先排除本机已被安全软件拦截的目标，以及会构建或运行它们的聚合命令。保留检测名、路径和未完成的检查。同一目标即使重编译后文件名中的哈希改变，也停止本机重试。
 
@@ -12,18 +12,43 @@
 
 受限时继续其余定向检查，注明哪些证据等待 [CI](../.github/workflows/verify.yml) 或其他环境补充。
 
+涉及提醒和专注的测试直接使用[官方插件源码](../plugins/official)编译出的 Wasm。CI 的插件检查、无窗口测试和 Windows 生命周期测试会自动准备模块。单独运行相关测试时，在仓库根目录先执行以下命令。测试使用临时签名密钥，无需官方私钥。
+
+```powershell
+cargo build --locked --manifest-path plugins/official/Cargo.toml --workspace --target wasm32-unknown-unknown --release --target-dir target/plugin-fixtures
+```
+
 | 实际改动 | 本地验收范围 |
 | --- | --- |
 | 纯文档 | [文档检查](documentation.md#验证文档)与事实核对。治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
+| 插件与账户 | `cargo xtask check plugins` 检查官方插件、示例、SDK 和宿主。目录、发布脚本和账户服务另有 [Node 离线检查](release.md#官方插件独立发布) |
 | Web Sync 扩展 | [浏览器端验证](../extensions/web-sync/docs/development.md#验证)。跨端协议变化另测[接收端](../crates/activity/src/engine/web_activity)。普通桌面改动无需扩展工具链 |
 | 局部窗口、QuietPro 控件或选项持久化 | 所属 Rust 模块或活动数据契约、受影响的具名原生交互用例，以及相关格式、编译或本地化检查；不运行无关页面与资源长测 |
 | 局部 Rust、tracking、SQLite 或桌面 runtime 行为 | 受影响模块及真实消费者的测试、相关 Rust 静态检查和命中风险的原生/数据专项；不因涉及 Rust 或持久化就运行全仓测试 |
 | 跨模块改动 | 可用环境运行 `cargo test-headless --locked`，对受影响 crate 做格式、编译、Clippy 和原生专项。公共构建链或仓库工具改动追加 `cargo xtask check tools` |
-| 准备发布版本 | 核对版本文件、更新日志和改动对应的定向检查，注明交由 CI 的项目。正式发布所需的双架构全量结果见[发布验收](release.md#发布前的最低验证门槛)。 |
+| 准备发布版本 | 核对版本文件、更新日志和改动对应的定向检查，注明交由 CI 的项目。各产品所需作业见[发布验收](release.md#发布前的最低验证门槛)。 |
 
 按实际消费者判断影响。公共 API、共享状态、全局样式、schema、权限和依赖变动可能跨模块。优先追踪调用与数据流，沿用输入及环境未变的有效证据。检查器、模板和操作说明要验证真实使用路径。外部 PR 另有[验证证据要求](../CONTRIBUTING.md#64-仅文档改动)。
 
 [仓库检查](../xtask/src/check.rs)负责工具、原生测试与依赖边界。发布相关改动在可用环境运行 `cargo xtask release validate-changelog`。依赖例外只接受 Windows 目标树证明不可达的精确公告。`cargo xtask audit --offline` 使用本地快照，发布仍需联网验收。
+
+### GitHub Actions 验证范围
+
+[Verify](../.github/workflows/verify.yml) 在 `main` 推送、[PR 准入](../.github/workflows/pr-intake.yml)成功或维护者手动指定 PR 后，先用可信代码复核候选提交。各产品只检出已确认的 SHA，使用只读权限。公共检查始终核对文档、仓库工具、凭据泄漏和依赖公告。
+
+[范围判断](../xtask/src/ci/candidate/scope.rs)比较整次推送前后的文件。PR 从共同祖先比较到候选提交。跨目录移动同时检查新旧两端。查看 `Verify commit` 摘要可知本次选中的产品及联动关系。
+
+| 改动 | 运行的产品验证 |
+| --- | --- |
+| 桌面功能、安装包、桌面版本 | [桌面](../.github/workflows/desktop-verify.yml)检查依赖、译文、发布说明和桥接示例，再由 Windows x64 和 ARM64 分别验证无窗口测试和端到端行为 |
+| 插件逻辑、译文或单独升级插件版本 | [插件](../.github/workflows/plugin-verify.yml)编译 Wasm，用临时密钥打包并回读，检查宿主兼容性、市场目录和发布脚本。账户服务单独运行离线测试 |
+| 扩展弹窗、语言资源和浏览器打包 | [Web Sync](../.github/workflows/extension-verify.yml)按锁文件安装依赖并运行 `pnpm run check`。`main` 推送另做 [Linux 与 Windows 打包比对](../.github/workflows/extension-packages.yml) |
+| 插件 SDK、宿主、市场安装与更新、桌面账户接口、内嵌清单的非版本字段 | 桌面与插件联动 |
+| Web Sync 协议、配对配置、浏览器发送端或桌面接收端 | 桌面与扩展联动 |
+| 公共调度、未知路径、无法比较的基准或主线空差异 | 全部产品联动 |
+| 普通仓库文档 | 只做公共检查 |
+
+多项独立改动合并运行各自的检查。只有共享接口或全量联动才要求关联产品同时通过。受限开发机沿用上面的本机限制。其他环境可按需运行 `cargo xtask check tools`（公共工具）、`cargo xtask check desktop`（桌面工具）、`cargo xtask check native`（原生工作区）或 `cargo xtask check plugins`（插件 Rust 检查）。
 
 ## 修复与回归证据
 
@@ -46,6 +71,8 @@ Windows 登录自启的日常回归用自动化测试验证启动项迁移、系
 ### 桌面测试文件与定向入口
 
 纯逻辑随所属模块测试。数据变动走[临时库契约](../crates/activity/tests/contracts.rs)，实时采样和退出封口走[进程生命周期](../apps/patina/tests/lifecycle.rs)。布局直接打开[目标页面](../apps/patina/tests/pages/)，交互优先在[真实控件](../crates/quietpro/tests/headless.rs)上验证。跨目标环境放在[测试支持库](../crates/test-support/)。
+
+[插件市场交互测试](../apps/patina-ui/src/features/tools/store/tests.rs)分别从「浏览」和「前往插件市场」进入，核对仅打开管理页、上次成功检查后不足 5 分钟、刚满 5 分钟及手动刷新时的请求次数。模拟断网，确认已有内容仍可浏览。[插件服务测试](../apps/patina/src/tool_service/update_tests.rs)核对启动时不查询目录，刷新无需登录、不会下载插件包，安装前仍要联网核对所选版本。
 
 [测试入口和特性](../xtask/src/check.rs)由 Cargo 清单和 CI 核对。可用环境从根目录运行 `cargo test --locked -p <crate> --test <target> -- --list` 查找具名用例。对应原生特性及过滤方式见 [Windows 验收用例](../xtask/src/ci/windows.rs)。资源、凭据或专用会话用例保持 `#[ignore]`，按名运行。禁止无差别启用全部忽略项。
 
@@ -74,7 +101,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 从该实例的「关于 → 检查更新」核对测试版本 `0.1.0 → 0.2.0`。简体中文界面显示「离线样本更新说明」，其余支持的界面语言显示 `Migration fixture release notes`。下载完成后点「稍后」，再点「检查更新」应直接看到已下载版本的说明。按 Esc 关闭后仍可重新打开，点一次「重启安装」即可提交。样本通过签名验证，但内容无法执行，界面应报告安装失败，宿主继续运行。开启自动更新后，在错误详情中重新检查，前台应显示更新说明并等待下载。点「稍后」并最小化，宿主应继续下载。验收后从托盘退出测试实例，再清理临时资料目录。
 
-完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Windows x64 和 ARM64 CI](../.github/workflows/verify.yml) 运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
+完整的[更新交互用例](../apps/patina/tests/updater.rs)由 [Windows x64 和 ARM64 CI](../.github/workflows/desktop-verify.yml) 运行，覆盖跨页导航、Esc 取消和无效安装包等失败路径。
 
 <a id="风险追加与桌面验收"></a>
 

@@ -1,15 +1,15 @@
 # 版本与发布
 
-从[完整发布范围](#发布对比基线)选择版本，按[本机限制](quality.md#验证范围)准备候选。桌面程序和 [Web Sync](#patina-web-sync-发布签收)独立发布。
+从[完整发布范围](#发布对比基线)选择版本，按[本机限制](quality.md#验证范围)准备候选。桌面程序、[Web Sync](#patina-web-sync-发布签收) 和[官方插件](#官方插件独立发布)独立发布。
 
 ## 默认发布流程
 
 1. 核实上次正式发布后的全部变化。同步版本，完成中英文说明并验证受影响的行为。
-2. 推送前确认目标和授权。等待 `main` 上同一提交的 [Verify](../.github/workflows/verify.yml) 通过。推送版本标签会触发公开发布，事先分别取得标签和发布授权。
-3. [发布工作流](../.github/workflows/release.yml)从可信主线核验候选，用标签对应的提交构建、验签并发布。GitHub 发布成功后才同步镜像。
+2. 推送前确认目标和授权。确认 `main` 上同一提交符合[桌面发布门槛](#发布前的最低验证门槛)。推送版本标签会触发公开发布，事先分别取得标签和发布授权。
+3. [发布工作流](../.github/workflows/desktop-release.yml)从可信主线核验候选，用标签对应的提交构建、验签并发布。GitHub 发布成功后才同步镜像。
 4. 标签已存在且尚无 Release 时只能按原标签补跑。若需要修改源码，使用新版本。
 
-目标 tag 包含 `release.yml` 时，用 `gh workflow run release.yml --ref v<version> -f version=<version>` 补跑。对于仅含 `prepare-release.yml` 的历史 tag，若原发布运行仍可重试，用 `gh run rerun <run-id> --failed` 从原提交重试失败任务。[GitHub 运行重试说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+目标标签包含 `desktop-release.yml` 时，用 `gh workflow run desktop-release.yml --ref v<version> -f version=<version>` 补跑。历史标签若只包含 `release.yml` 或 `prepare-release.yml`，先核对原工作流和原验证记录。仍可重试时用 `gh run rerun <run-id> --failed` 重跑原发布的失败任务。缺少所需验证时停止发布。[GitHub 运行重试说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 ## 稳定发布线
 
@@ -23,7 +23,7 @@
 
 ## 已发布版本的不可变规则
 
-标签创建即冻结源码引用，禁止改指、强推或删除重建。GitHub Release 公开后才算正式发布，后到的修复进入新版本。仅当标签与 Release 均不存在时，才可原版本修改交付内容。
+标签创建即冻结源码引用，禁止改指、强推或删除重建。桌面版在 GitHub Release 公开后才算正式发布，后到的修复进入新版本。仅当标签与 Release 均不存在时，才可原版本修改交付内容。
 
 ### 旧备份读取器的丢弃窗口
 
@@ -74,7 +74,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ### 发布对比基线
 
-以最近已发布的桌面标签为基准，排除 `web-sync-v*`。检查 `git log <基准>..HEAD`、`git diff --stat <基准>..HEAD`、关键差异和未提交的发布准备内容。合入扩展历史时用 `--first-parent` 区分主线和导入历史。只记录最终交付的变化，排除中途回退和仅在开发中出现的问题。
+以最近已发布的桌面标签为基准，排除 `web-sync-v*` 和 `plugin-*-v*`。检查 `git log <基准>..HEAD`、`git diff --stat <基准>..HEAD`、关键差异和未提交的发布准备内容。合入扩展历史时用 `--first-parent` 区分主线和导入历史。只记录最终交付的变化，排除中途回退和仅在开发中出现的问题。
 
 开发时在 Unreleased 累积变化，允许摘要待定。发布前整理为带版本和日期的正式节，完成摘要并重建空的 Unreleased。
 
@@ -88,7 +88,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ### 附件命名
 
-[打包和资产验证](../xtask/src/release/)负责安装包名称、双架构清单、最终公开文件的摘要和签名匹配。[发布工作流](../.github/workflows/release.yml)只发布两个签名 NSIS 安装包、`SHA256SUMS.txt` 和 `latest.json`。
+[打包和资产验证](../xtask/src/release/)负责安装包名称、双架构清单、最终公开文件的摘要和签名匹配。[发布工作流](../.github/workflows/desktop-release.yml)只发布两个签名 NSIS 安装包、`SHA256SUMS.txt` 和 `latest.json`。
 
 校验和用于核对文件字节。Artifact Attestation 关联仓库、源码和工作流。客户端用 Minisign 验证更新包与目标版本、架构的绑定。三者均不表示 Windows Authenticode 签名。ARM64 以原生 CI 和资产验证为门槛，实机未验证的行为应明确保留。
 
@@ -100,9 +100,57 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 按[扩展发布与签收](../extensions/web-sync/docs/release.md#发布扩展附件)核实候选提交、三店同版本公开、维护者确认、AMO 来源、附件、证明与远端回读。扩展发布必须保留桌面 Latest 及其更新清单。扩展验收不属于桌面安装包的发布步骤。
 
+#### 官方插件独立发布
+
+官方插件安装包只发布到 Cloudflare R2 标准存储。GitHub 仓库的[官方插件目录](../plugins/official)只保留源码、构建配置、锁文件、插件清单和语言资源。不要提交 `plugin.wasm`、`signature.json` 或 ZIP。GitHub Actions 在发布时生成安装包，直接上传到 R2，随后清理临时 ZIP 和 Wasm。工作流不上传 Actions 构件，也不创建插件 Release。
+
+桌面正式版不随附插件安装包。首次打开市场且本机尚无目录缓存时，客户端先展示提醒和专注。[自动刷新](architecture.md#安装与授权)成功后，市场以 R2 上的 `plugins/catalog.json` 为准，空目录也会生效。点击「安装」后，客户端会重新核对目录，再下载并验证对应的 ZIP，用户确认后才安装。
+
+**首次启用**
+
+维护者将原发布者现有的 Ed25519 PKCS#8 私钥按标准 Base64 编码，保存为仓库的 Actions 机密 `PATINA_PLUGIN_SIGNING_KEY`。不要打印密钥或将它写进仓库、命令行参数或日志。[签名工具](../crates/plugin-host/src/bin/pack-tool.rs)在签名前核对[官方公钥](../crates/plugin-host/src/official.rs)。机密缺失、格式错误或公钥不匹配都会停止发布，工具不会生成替代密钥。
+
+1. 核对仓库机密 `R2_ACCOUNT_ID`、`R2_BUCKET`、`R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。将 `downloads.ceceliaee.com` 绑定到 `patina-releases` 桶。插件检查和发布回读共用[插件下载地址](../plugins/origin.txt)。
+2. 确认该桶的 `plugins/` 下没有发布历史。如已有目录，请跳过初始化。如曾发布过但目录丢失，先恢复最近一次有效目录，避免丢失下架记录。
+3. 取得授权后，在 `main` 上手动运行 [Publish Plugin Release](../.github/workflows/plugin-release.yml)，选择 `initialize`，留空 `release_tag`。工作流创建修订号为 1 的空目录，不覆盖已有目录。核对[公开目录](https://downloads.ceceliaee.com/plugins/catalog.json)，用已安装插件的测试配置在「插件 → 插件管理」选择「检查更新」，确认检查成功。每款插件需单独发布后才会在目录中列出。
+
+**发布一个版本**
+
+1. 在[官方插件工作区](../plugins/official/Cargo.toml)维护 `plugins/official/<slug>/`。每个插件只占一个目录，包名为 `patina-<slug>`，ID 为 `patina.<slug>`，后缀遵循[路径规则](../crates/plugin-host/src/official.rs)。修改源码或译文时，在该插件的 `Cargo.toml` 和 `manifest.json` 同步递增稳定版本号，并更新[锁文件](../plugins/official/Cargo.lock)。
+2. 在仓库根目录用 Node.js 24 执行 `node plugins/catalog.mjs --write`，把[候选清单](../plugins/catalog.json)与插件一起合入 `main`，确认同一提交符合[插件发布门槛](#发布前的最低验证门槛)。候选清单仅供发布校验，客户端不读取这份文件。
+3. 推送前确认目标和范围，按[授权规则](../AGENTS.md#github-push-and-issue-rules)分别取得签名、打标签和发布授权。向已验证的 `main` 提交打上 `plugin-<slug>-vX.Y.Z` 标签。推送新标签即触发公开发布。
+4. 工作流核对标签、提交和候选清单，在隔离容器中从标签对应的插件和 SDK 源码编译 Wasm。编译时不提供签名密钥或 R2 凭据。[校验编译产物和插件入口](../.github/scripts/plugin-release/compiled.mjs)后，工作流用 `main` 的 `pack-tool --official` 自动签名、打包，再回读 ZIP 验签，逐项比对发布者、清单、语言资源和 Wasm。
+5. 上传前工作流再次核对标签指向的提交、最新主分支清单和 ZIP 摘要。安装包写入 R2 的 `plugins/<slug>/<version>/patina.<slug>.zip`，同一路径禁止覆盖。工作流从公开地址下载 ZIP，核对 SHA-256 后才更新目录。写入时要求目录自上次读取以来未发生变化，以免覆盖其他发布或下架记录。
+6. 检查公开目录的修订号、插件版本和摘要，再从「插件 → 插件管理」检查更新，核对版本和权限。
+
+**核验、下架和恢复**
+
+手动操作均从 `main` 运行，只有 `withdraw` 需要填写 `release_tag`。
+
+| 情况 | 处理方式 |
+| --- | --- |
+| 核对线上状态 | 选择 `verify`，只读检查当前目录和所有在架安装包。若 R2 无法访问，核对桶、访问密钥和公开地址，恢复后重试 |
+| 签名密钥校验失败 | 由维护者核对机密配置和原发布者私钥备份。恢复正确的机密后重跑原任务，切勿修改客户端信任的公钥来绕过校验 |
+| 发布中断 | 先核对原标签和 R2 对象，再重跑原发布任务。已上传的同版本包只有内容一致才可复用。若摘要冲突，停止发布并排查原因，修复后使用新版本 |
+| 已发版本需要下架 | 选择 `withdraw`，填写当前在架版本的完整标签。工作流移除该条目，将此版本及以下版本记入 `withdrawn`。核对公开目录，再检查客户端。下架保留历史 ZIP、已安装实例及用户数据。离线客户端要等下次成功同步才知道下架 |
+| 已修复插件 | 用更高版本重新走发布流程。重跑旧任务无法恢复已下架版本 |
+
+[插件验证](../.github/workflows/plugin-verify.yml)在涉及插件的候选提交上离线检查目录生成、[R2 发布、下架与核验](../.github/scripts/plugin-release)和[账户沙箱](../services/plugin-api/README.md)。本机可在仓库根目录用 Node.js 24 运行这些检查，无需安装额外依赖。
+
+```powershell
+node plugins/catalog.mjs
+node --test --test-isolation=none plugins/*.test.mjs
+node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
+node --test --test-isolation=none services/plugin-api/test/*.test.mjs
+```
+
 ### 更新源与镜像规则
 
-GitHub Release 保留完整历史，是主更新源。旧清单只能确认已安装同版或更高版本，不能用于提供原生安装。[R2 同步](../xtask/src/release/delivery.rs)只镜像桌面稳定版，回读新包后再发布清单，确认清单后再清理旧镜像。不得回退版本或用内容不同的文件覆盖同版本资产。镜像失败不影响已公开的 Release。
+GitHub Release 保留桌面版完整历史。桌面端优先读取 GitHub 的更新清单，获取或解析失败时再尝试[备用清单](https://downloads.ceceliaee.com/latest.json)。旧格式清单只能确认已安装同版或更高版本，不能用于提供原生安装。
+
+[R2 同步](../xtask/src/release/delivery.rs)只镜像桌面稳定版。发布工具从[桌面更新配置](../crates/updater/config.json)的第二个地址取得下载域名，用它生成两个架构的安装包链接。回读新包后再发布清单，确认清单后再清理旧镜像。不得回退版本或用内容不同的文件覆盖同版本资产。镜像失败不影响已公开的 Release。
+
+公共开发地址停用后，内置该地址的旧版只能从 GitHub 更新。更换域名后，首次发布更高的稳定版时，核对备用清单中两个安装包的域名和下载结果。
 
 ### Windows 安装与更新
 
@@ -120,9 +168,19 @@ Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个
 
 ## 发布前的最低验证门槛
 
-可用环境从仓库根运行 `cargo xtask release validate-version-files <version>`。受限环境直接核对清单、锁文件、日期和中英文摘要，标明缺少的验证。
+推标签前，找到同一仓库、同一完整提交 SHA 下最近一次 `main` 推送触发的 [Verify](../.github/workflows/verify.yml)。[发布门禁](../xtask/src/release/gate.rs)只接受该次运行最新一轮的结果。三个产品均须通过 `Verify commit` 和 `Repo checks`，再按下表核对。
 
-[发布门禁](../xtask/src/release/gate.rs)按完整提交核对主线推送触发的最近一次 Verify 及其全部必需作业。证据缺失、未完成或失败均不可发布。两个架构分别构建、签名，合并后独立回读验证并生成证明。除明确排查流水线问题外，资产生成与密钥操作留给发布工作流。
+| 发布入口 | 标签 | 额外必需作业 |
+| --- | --- | --- |
+| [桌面](../.github/workflows/desktop-release.yml) | `v<version>` | 桌面工具检查，x64 与 ARM64 各自的无窗口检查和 Windows E2E |
+| [官方插件](../.github/workflows/plugin-release.yml) | `plugin-<slug>-vX.Y.Z` | 插件检查和账户 API 离线测试 |
+| [Web Sync](../.github/workflows/extension-release.yml) | `web-sync-v<version>` | 扩展检查、Linux 与 Windows 两份打包结果及两者比对 |
+
+查看 `Verify commit` 的[联动范围](quality.md#github-actions-验证范围)。涉及共享接口时，两端都须通过。两项联动同时生效时须通过全部产品检查。一次推送里独立产品的失败不会阻止其他产品发布，前提是每个失败都能明确归到无关产品。运行未完成、已取消、结果来源不明，或必需作业缺失、重复、跳过、失败时均停止发布。
+
+重试验证时重新运行整个 Verify，避免混用不同轮次。手动验证 PR 或单独重跑扩展打包均无法替代主线结果。若原提交未触发目标产品检查，选用包含该产品改动且验证齐全的主线提交。确需重新验证同一份源码时，经授权推送空提交可触发全量联动，随后按新 SHA 验收。已推送的版本标签不可移动。
+
+准备桌面版本时，可用环境从仓库根运行 `cargo xtask release validate-version-files <version>`。受限环境直接核对清单、锁文件、日期和中英文摘要，标明缺少的验证。两个架构分别构建、签名，合并后独立回读验证并生成证明。除明确排查流水线问题外，资产生成与密钥操作留给发布工作流。
 
 ### 授权与事项引用
 

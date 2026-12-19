@@ -61,7 +61,7 @@ Enable the [command line interface](docs/cli.md) in Settings → Services to ins
 - Record each period of activity in the foreground app.
 - Keep tracking during videos and meetings using signals such as audio playback.
 - Keep tracking from the system tray after closing the main window.
-- The mini window shows your current activity, a timeline of the past hour, and tool timers.
+- The mini window shows your current activity, a timeline of the past hour, and plugin timers.
 
 ### Review and Analysis
 
@@ -76,14 +76,26 @@ Enable the [command line interface](docs/cli.md) in Settings → Services to ins
 - Back up data locally or to your own WebDAV server, schedule backups, and restore from a backup.
 - Import or export activity records.
 
-### Plugin Store
+<a id="plugin-store"></a>
 
-Both plugins in the store are free and come preinstalled.
+### Plugin Market
+
+A fresh installation of Patina starts with no plugins. Open **Plugins** and select **Browse plugin market** to install either of these free plugins. Upgrading Patina keeps your installed plugins, their enabled or disabled state, and their data.
 
 - **Reminder** lets you schedule one-time or recurring reminders. It can also alert you when you reach a daily limit for an app, category, or website.
 - **Focus** offers Pomodoro and Free focus modes. Review your sessions and breaks by task.
 
-Open **Tools → Plugin store** to manage plugins or install one from a local ZIP file.
+The **Plugins** page opens the last plugin you used or the first enabled plugin if the last one is unavailable. When several plugins are enabled, use the dropdown at the top to switch between them.
+
+Select the store icon to open **Plugin management**. Disabling a plugin keeps its data. Disabling **Focus** pauses your session. Re-enabling **Reminder** restores your schedule.
+
+In **Plugin management**, select **Browse** next to **Plugin market**. The market shows local listings first, then refreshes the official catalog in the background unless the last successful check was less than five minutes ago. Starting Patina or opening **Plugin management** alone does not trigger a catalog check.
+
+To refresh sooner, select **Check updates** in **Plugin management** if you have plugins installed, or **Retry** if the market is empty. If the refresh fails, you can still browse the previous listings and use installed plugins.
+
+You can browse the market and install Reminder and Focus without signing in. Patina gets the official catalog and packages only from Cloudflare R2. Browsing never downloads plugin packages.
+
+Open a plugin card to see details. When you choose **Install** or **Update**, Patina checks that the release is still available, then downloads and verifies the package. Patina installs it only after you review the permissions and confirm. Withdrawing a release leaves installed copies and their data intact.
 
 ## Interface Preview
 
@@ -108,7 +120,7 @@ Open **Tools → Plugin store** to manage plugins or install one from a local ZI
   </tr>
   <tr>
     <td width="50%" align="center"><strong>Classification</strong></td>
-    <td width="50%" align="center"><strong>Tools</strong></td>
+    <td width="50%" align="center"><strong>Plugins</strong></td>
   </tr>
   <tr>
     <td width="50%">
@@ -120,7 +132,7 @@ Open **Tools → Plugin store** to manage plugins or install one from a local ZI
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/tools-dark.png">
-        <img src=".github/assets/readme/tools-light.png" alt="Reminder plugin in Tools showing scheduled reminders">
+        <img src=".github/assets/readme/tools-light.png" alt="Scheduled reminders on the Plugins page">
       </picture>
     </td>
   </tr>
