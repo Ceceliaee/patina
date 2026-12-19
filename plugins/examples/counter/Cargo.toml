@@ -16,4 +16,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 extism-pdk = "1"
-patina-plugin-sdk = { path = "../../crates/plugin-sdk" }
+patina-plugin-sdk = { path = "../../../crates/plugin-sdk" }
