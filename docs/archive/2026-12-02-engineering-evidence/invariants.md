@@ -78,7 +78,7 @@
 
 **已证明，具名 Windows 验收在当前单目标、真实 libtest 摘要的调用方式下不能因零命中而通过。** 脚本先检查 Cargo 退出码，再检查成功摘要中的通过数。`--exact` 要求等于 1，组过滤要求至少 1。没有摘要也抛错。前提是执行单一测试目标和可信的标准输出。汇总数量不能单独保证测试断言有效。[PowerShell 验收入口](https://github.com/Ceceliaee/patina/blob/bf41da2fe3a68b6f390fd6aef069f10f47ee3c9a/.github/scripts/native-test.ps1) · [CI 调用](https://github.com/Ceceliaee/patina/blob/bf41da2fe3a68b6f390fd6aef069f10f47ee3c9a/.github/workflows/verify.yml)
 
-**已证明，接受的发布候选绑定精确提交。** 校验源码要求同仓、main、push、对应 Verify 工作流、完整 SHA、完成且成功，同时检查该次尝试的全部作业及六个具名作业。任一条件不符则返回错误。发布构建依赖该作业输出的提交并据此 checkout。前提为可信 CI、GitHub API 和底层 Git 内容寻址，无法据此证明一台用户机器的安装结果。[提交与作业门槛](../../../xtask/src/release/gate.rs) · [发布工作流](../../../.github/workflows/release.yml)
+**已证明，接受的发布候选绑定精确提交。** 校验源码要求同仓、main、push、对应 Verify 工作流、完整 SHA、完成且成功，同时检查该次尝试的全部作业及六个具名作业。任一条件不符则返回错误。发布构建依赖该作业输出的提交并据此 checkout。前提为可信 CI、GitHub API 和底层 Git 内容寻址，无法据此证明一台用户机器的安装结果。[提交与作业门槛](../../../xtask/src/release/gate.rs) · [发布工作流](../../../.github/workflows/desktop-release.yml)
 
 ## 12. 公开文档、示例和许可证
 

@@ -1,6 +1,6 @@
 # GPUI 工具页与可安装 Rust 插件执行方案
 
-2026-11-12 完成并归档。GPUI 工具页支持随附的专注、提醒和用户单独安装的 Rust 面板。运行时边界见[架构](../architecture.md#工具插件)，安装与更新步骤见[插件作者指南](../../desktop/plugins/counter/README.md)。
+2026-11-12 完成并归档。GPUI 工具页支持随附的专注、提醒和用户单独安装的 Rust 面板。运行时边界见[架构](../architecture.md#工具插件)，安装与更新步骤见[插件作者指南](../../plugins/examples/counter/README.md)。
 
 ## 从用户动作确定边界
 
@@ -21,7 +21,7 @@
 
 ## 2. 让安装和卸载具有确定结果
 
-第 1 节复验使用独立编译的两个计数插件包。在临时 Windows 配置下，`pages` 测试中的 `tools::install_update_uninstall_counter` 从真实侧栏和文件选择器完成安装，鼠标与 Enter 各加一，切页返回保留计数，更新文案后再加一，卸载后入口消失。`patina-tool-host` 的 `install_update_restart_uninstall` 另验证预览后文件改变、无效入口的更新回滚、实例代次、插件数据隔离和重装保留计数。[示例与构建步骤](../../desktop/plugins/counter/README.md)
+第 1 节复验使用独立编译的两个计数插件包。在临时 Windows 配置下，`pages` 测试中的 `tools::install_update_uninstall_counter` 从真实侧栏和文件选择器完成安装，鼠标与 Enter 各加一，切页返回保留计数，更新文案后再加一，卸载后入口消失。`patina-tool-host` 的 `install_update_restart_uninstall` 另验证预览后文件改变、无效入口的更新回滚、实例代次、插件数据隔离和重装保留计数。[示例与构建步骤](../../plugins/examples/counter/README.md)
 
 - [x] 首次使用时从随附包安装专注和提醒。随附来源仅用于默认安装和本地重装，两个包与外部包共用加载、更新、卸载路径。保存用户主动卸载的选择；重启和应用升级后检查，只有显式重装才重新出现。
 - [x] 安装前展示来源与所需能力，校验包内路径、清单、模块、API 兼容性和插件身份。更新时保护原插件身份与数据，防止同名外部包覆盖官方包；新增权限需获得授权。验证失败、写入中断或新版本启动失败时，重启仍可使用上一可用版本。
@@ -76,7 +76,7 @@ Windows 交互桌面运行 `tools::tool_tray_resources`，输出为 `artifacts/r
 
 仓库全量门禁 `pnpm run check:full` 通过，包括 232 个浏览器 UI 用例、Rust 回归、Clippy 和依赖审计。GPUI 的八个 Windows 工具用例另行在真实窗口运行，覆盖纯托盘番茄、独立与窗口内通知、Mini、装卸、键盘及资源采样。插件宿主另验燃料耗尽、无数据库导入、签名与更新回滚；原生服务另验三类使用阈值、中断恢复、跨期推进与通知重试。
 
-在仓库根目录运行。桌面 UI 用例使用独立临时配置和 SQLite 数据库。按[计数插件指南](../../desktop/plugins/counter/README.md)生成两个签名包，第一份保留英文按钮 `Add one`，第二份只把该按钮改为 `Increment`。将两份包的绝对路径分别放入 `PATINA_COUNTER_PACKAGE` 和 `PATINA_COUNTER_UPDATE`，签名测试密钥路径放入 `PATINA_COUNTER_SIGNING_KEY`。将 `PATINA_TOOL_SAMPLES` 指向本次专用的空输出目录；资源测量使用[桌面迁移基线](2026-11-11-desktop-tray-mini.md)的 Windows 采样器。
+在仓库根目录运行。桌面 UI 用例使用独立临时配置和 SQLite 数据库。按[计数插件指南](../../plugins/examples/counter/README.md)生成两个签名包，第一份保留英文按钮 `Add one`，第二份只把该按钮改为 `Increment`。将两份包的绝对路径分别放入 `PATINA_COUNTER_PACKAGE` 和 `PATINA_COUNTER_UPDATE`，签名测试密钥路径放入 `PATINA_COUNTER_SIGNING_KEY`。将 `PATINA_TOOL_SAMPLES` 指向本次专用的空输出目录；资源测量使用[桌面迁移基线](2026-11-11-desktop-tray-mini.md)的 Windows 采样器。
 
 ```powershell
 cargo +1.99.1 test --locked --manifest-path desktop/Cargo.toml -p patina-tool-host -- --include-ignored

@@ -60,9 +60,9 @@ npm run release:check
 | 入口 | 应保留的行为 |
 | --- | --- |
 | [Verify](../../../.github/workflows/verify.yml) | 先准入并核对固定 SHA，再按实际变更决定是否准备 pnpm。本轮关闭共享缓存。以后若启用，仅限受信主分支推送，缓存键绑定扩展新锁，先确保管理器可用 |
-| [双平台打包](../../../.github/workflows/web-sync-packages.yml) | 核实并记录实际 Node 与 pnpm。维持无需安装项目依赖的打包步骤。同一提交、同一次运行的两份清单相互比对，只上传哈希清单 |
-| [扩展发布](../../../.github/workflows/web-sync-release.yml) | 构建作业用冻结锁安装。带写权限的发布作业保持无依赖安装、无缓存。可直接用 Node 调用附件校验脚本，保留下载工作流产物和回读公开附件两次校验 |
-| [桌面发布](../../../.github/workflows/release.yml) | 保留原发布验证与双架构产物。桌面标签、更新清单及 Latest 归属不变 |
+| [双平台打包](../../../.github/workflows/extension-packages.yml) | 核实并记录实际 Node 与 pnpm。维持无需安装项目依赖的打包步骤。同一提交、同一次运行的两份清单相互比对，只上传哈希清单 |
+| [扩展发布](../../../.github/workflows/extension-release.yml) | 构建作业用冻结锁安装。带写权限的发布作业保持无依赖安装、无缓存。可直接用 Node 调用附件校验脚本，保留下载工作流产物和回读公开附件两次校验 |
+| [桌面发布](../../../.github/workflows/desktop-release.yml) | 保留原发布验证与双架构产物。桌面标签、更新清单及 Latest 归属不变 |
 
 - [x] C1 按表更新三个扩展相关入口。若引入 Action，审查后固定完整提交 SHA，并更新[工作流测试](../../../xtask/src/release/workflow_tests.rs)。覆盖桌面单改、扩展单改、协议混改、未准入 PR、失败检查和候选提交变化。
 - [x] C2 同步[发布流程检查](../../../extensions/web-sync/scripts/check-release-workflow.ts)与 Rust 断言。按完整命令或词边界匹配，避免 `pnpm run` 中的 `npm run` 子串造成误判。逐项换回旧安装命令、旧锁路径或跳过校验，确认用例失败。

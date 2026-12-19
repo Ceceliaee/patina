@@ -81,11 +81,11 @@
 
 - [x] 先固定[生成清单](../../extensions/web-sync/scripts/runtime.ts)、[Chromium ZIP](../../extensions/web-sync/scripts/chromium-extension.ts)、[Firefox ZIP](../../extensions/web-sync/scripts/firefox-extension.ts)及[校验器](../../extensions/web-sync/scripts/check-package-determinism.ts)的排序。用统一的归档相对路径和明确的非区域化顺序，避免默认 `localeCompare` 受系统语言影响。
 - [x] 分别用 `en-US`、`zh-CN`、`th-TH` 的独立进程验证排序，用同一源码、版本和工具各打包两次。独立读取 ZIP 条目顺序、内容和 SHA-256，按浏览器分别比对。加入人为交换条目的负例。确认泰语排序能复现旧实现将 `background.js` 排到语言目录之前的差异，新实现结果一致。
-- [x] **本地复建通过，跨平台已转交。** 在 Windows 验证打包和 Firefox 独立审核源码复建，记录每包 22 个条目及哈希。[双平台工作流](../../.github/workflows/web-sync-packages.yml)同提交 Windows、Linux 清单与 ZIP 对照仍待 M6，正式候选复建和签收转交 P6、P7。
+- [x] **本地复建通过，跨平台已转交。** 在 Windows 验证打包和 Firefox 独立审核源码复建，记录每包 22 个条目及哈希。[双平台工作流](../../.github/workflows/extension-packages.yml)同提交 Windows、Linux 清单与 ZIP 对照仍待 M6，正式候选复建和签收转交 P6、P7。
 
 ### F09 · P2 · 证明 AMO 签名包与候选运行内容一致
 
-- [x] 在[扩展发布工作流](../../.github/workflows/web-sync-release.yml)加入同标签 Firefox 未签名包重建及对照。校验 AMO 公开状态、下载哈希、版本和 Gecko ID 后，逐项比对两个包的解压路径及运行文件字节。在生成来源证明、写入 GitHub Release 前完成检查。
+- [x] 在[扩展发布工作流](../../.github/workflows/extension-release.yml)加入同标签 Firefox 未签名包重建及对照。校验 AMO 公开状态、下载哈希、版本和 Gecko ID 后，逐项比对两个包的解压路径及运行文件字节。在生成来源证明、写入 GitHub Release 前完成检查。
 - [x] 用本地合成包验证[发布检查](../../extensions/web-sync/scripts/check-release-workflow.ts)。签名元数据仅允许明确列出的路径，manifest 只允许经核实的序列化差异，解析后的内容必须一致。拒绝重复路径、额外或缺少文件、权限变化及同版本同 ID 但脚本差一个字节的包。负例必须在对外写入前失败，不能只断言工作流含命令文本。
 - [x] **已转交签名后的验收。** [正式附件流程](../../extensions/web-sync/docs/release.md#发布扩展附件)和后续清单已写明实际公开 XPI、来源证明、远端附件与桌面 Latest 的验收条件。新包未签名、未验证，历史 XPI 和离线样本只验证比对工具。
 
