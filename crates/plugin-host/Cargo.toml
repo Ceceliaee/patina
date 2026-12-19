@@ -4,12 +4,16 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+test-fixtures = []
+
 [dependencies]
 base64 = "0.22"
 ring = "0.17"
 extism = { git = "https://github.com/extism/extism", rev = "d5da29759bba88645f886d9e12d3f4e4376df7b3", default-features = false }
 patina-plugin-sdk = { path = "../plugin-sdk" }
 rayon = "1.12"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

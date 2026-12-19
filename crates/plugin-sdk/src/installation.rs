@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct Installed {
     pub manifest: Manifest,
     pub generation: String,
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

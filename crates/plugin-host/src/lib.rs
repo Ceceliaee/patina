@@ -4,10 +4,14 @@ mod layout;
 mod locales;
 pub use locales::Catalogs;
 mod notification;
+mod official;
+pub use official::{OFFICIAL_PUBLISHER, official_slug};
 mod package;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod test_fixtures;
 
 use extism::{Plugin, PluginBuilder, Wasm};
-pub use package::Package;
+pub use package::{Package, identifier as valid_plugin_id, supports_plugin_api};
 pub use patina_plugin_sdk::{Capability, Control, Manifest};
 use patina_plugin_sdk::{Event, Request, Response, Timer};
 use serde::{Deserialize, Serialize};
@@ -95,6 +99,11 @@ impl InstalledFiles {
 #[derive(Clone, Serialize, Deserialize)]
 struct InstallationRecord {
     #[serde(default)]
+    disabled: bool,
+    // Disabling and pausing native focus tasks commit in separate stores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_focus_pause_at: Option<i64>,
+    #[serde(default)]
     requires_timer_restart: bool,
     #[serde(default)]
     installed_from_file: bool,
@@ -102,6 +111,9 @@ struct InstallationRecord {
     previous_capabilities: Vec<Capability>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     files: Option<InstalledFiles>,
+    // Retain the official release floor after deleting the plugin's files and data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_release: Option<official::Release>,
     // Present only while migrating a registry that embedded the complete package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     package: Option<Package>,
@@ -120,8 +132,32 @@ struct InstallationRecord {
     publisher: String,
 }
 
+impl InstallationRecord {
+    fn installed(&self) -> Option<Installed> {
+        if self.retiring_at.is_some() {
+            return None;
+        }
+        Some(Installed {
+            manifest: self.files.as_ref()?.display_manifest(),
+            generation: self.generation.clone(),
+            disabled: self.disabled,
+        })
+    }
+
+    // A reminder timer wakes the task database, which owns every resulting
+    // alert. A separate host notice would outlive confirmation of those rows.
+    fn uses_reminder_queue(&self) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| files.manifest.capabilities.contains(&Capability::Reminders))
+    }
+}
+
 pub struct Host {
     root: PathBuf,
+    official_publisher: &'static str,
+    // Session state belongs to the desktop, never to the persisted plugin record.
+    owned_plugins: Option<HashSet<String>>,
     records: BTreeMap<String, InstallationRecord>,
     loaded: BTreeMap<String, LoadedPlugin>,
     retry_at: BTreeMap<String, i64>,
@@ -130,6 +166,13 @@ pub struct Host {
 
 impl Host {
     pub fn open(root: PathBuf) -> Result<Self, String> {
+        Self::open_with_publisher(root, OFFICIAL_PUBLISHER)
+    }
+
+    fn open_with_publisher(
+        root: PathBuf,
+        official_publisher: &'static str,
+    ) -> Result<Self, String> {
         fs::create_dir_all(root.join("plugins")).map_err(|e| e.to_string())?;
         let records = match fs::read(root.join("tools.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("Read tools: {e}"))?,
@@ -138,6 +181,8 @@ impl Host {
         };
         let mut host = Self {
             root,
+            official_publisher,
+            owned_plugins: None,
             records,
             loaded: BTreeMap::new(),
             retry_at: BTreeMap::new(),
@@ -156,12 +201,21 @@ impl Host {
             if package.manifest.id != id || package.publisher != record.publisher {
                 return Err("Embedded plugin identity mismatch".into());
             }
-            // Historical unsigned defaults are migrated on disk and replaced by signed seeds before execution.
+            // Retain unsigned legacy data until the user installs a signed replacement.
             if !package.publisher.is_empty() || !package.signature.is_empty() {
                 package.verify_signature()?;
             }
             package.validated_wasm()?;
             host.save_installation(&id, record, Some(&package))?;
+        }
+        // Older hosts also persisted the wake-up itself. Drop that duplicate
+        // on load, without touching focus notifications or the reminder rows.
+        for record in host.records.values_mut() {
+            if record.notice.as_ref().is_some_and(|n| n.task.is_none())
+                && record.uses_reminder_queue()
+            {
+                record.notice = None;
+            }
         }
         let pending: Vec<_> = host
             .records
@@ -186,55 +240,153 @@ impl Host {
     pub fn list(&self) -> Vec<Installed> {
         self.records
             .values()
-            .filter_map(|r| {
-                if r.retiring_at.is_some() {
-                    return None;
-                }
-                Some(Installed {
-                    manifest: r.files.as_ref()?.display_manifest(),
-                    generation: r.generation.clone(),
-                })
-            })
+            .filter_map(InstallationRecord::installed)
             .collect()
     }
 
-    /// Install new bundled plugins and update existing ones. The removal
-    /// record is retained across restarts, including upgrades of the application.
+    /// Apply the signed-in account's purchases without changing installation or enable switches.
+    pub fn set_owned_plugins(&mut self, ids: &[String]) {
+        let pause_at = now_ms();
+        let previous = self.owned_plugins.replace(ids.iter().cloned().collect());
+        // On first load, native focus clocks may still be running from the last
+        // session. Later changes only suspend plugins that just lost ownership.
+        let revoked: Vec<_> = self
+            .records
+            .iter()
+            .filter_map(|(id, r)| {
+                let manifest = &r.files.as_ref()?.manifest;
+                (!self.has_access(manifest) && previous.as_ref().is_none_or(|old| old.contains(id)))
+                    .then(|| id.clone())
+            })
+            .collect();
+        for id in revoked {
+            self.loaded.remove(&id);
+            self.retry_at.remove(&id);
+            let record = &self.records[&id];
+            if record.disabled
+                || record.retiring_at.is_some()
+                || !record
+                    .files
+                    .as_ref()
+                    .is_some_and(|f| f.manifest.capabilities.contains(&Capability::Focus))
+            {
+                continue;
+            }
+            let mut next = record.clone();
+            next.pending_focus_pause_at.get_or_insert(pause_at);
+            next.timer = None;
+            if let Err(error) = self.save(&id, next.clone()) {
+                eprintln!("Record paused plugin {id}: {error}");
+                self.records.insert(id.clone(), next);
+            }
+        }
+        for id in self.pending_focus_pauses() {
+            self.retry_focus_pause(&id);
+        }
+    }
+
+    fn has_access(&self, manifest: &Manifest) -> bool {
+        !manifest.requires_service
+            || self
+                .owned_plugins
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&manifest.id))
+    }
+
+    fn check_access(&self, manifest: &Manifest) -> Result<(), String> {
+        if !self.has_access(manifest) {
+            return Err("Plugin purchase required".into());
+        }
+        Ok(())
+    }
+
+    fn runnable(&self, record: &InstallationRecord) -> bool {
+        !record.disabled
+            && !record.publisher.is_empty()
+            && record.pending_focus_pause_at.is_none()
+            && record.retiring_at.is_none()
+            && record
+                .files
+                .as_ref()
+                .is_some_and(|f| self.has_access(&f.manifest))
+    }
+
+    /// Register trusted bundles shipped by the embedding application. Downloaded
+    /// packages must use the preview and install flow, never this bootstrap path.
     pub fn seed(&mut self, package: Package, locale: &str) -> Result<(), String> {
+        self.seed_if_idle(package, locale, false)
+    }
+
+    /// Pending native work prevents a version change. Restoring the exact
+    /// signed files of a running installation does not replace its instance.
+    pub fn seed_if_idle(
+        &mut self,
+        package: Package,
+        locale: &str,
+        pending: bool,
+    ) -> Result<(), String> {
+        use official::Change;
         let digest = package.verified_digest()?;
         package.validated_wasm()?;
         let id = package.manifest.id.clone();
+        let official = self.matches_official(&id, &package.publisher);
+        let change = if official {
+            Some(self.compare_release(&package.manifest, digest)?)
+        } else {
+            None
+        };
         if let Some(record) = self.records.get(&id) {
-            if record.publisher.is_empty() && record.files.is_none() {
-                // A verified bundled copy supplies the first key for legacy removals from either source.
+            if !record.publisher.is_empty()
+                || (record.installed_from_file && record.files.is_some())
+            {
+                self.check_publisher(&package)?;
+            }
+            if matches!(change, Some(Change::Older | Change::Conflicting)) {
+                return Ok(());
+            }
+            if record.files.is_none()
+                && (record.publisher.is_empty() || change == Some(Change::Newer))
+            {
+                // A newer bundled release advances the floor without undoing a removal.
                 return self.save(
                     &id,
                     InstallationRecord {
                         publisher: package.publisher.clone(),
+                        removed_release: official.then(|| official::Release {
+                            version: package.manifest.version.clone(),
+                            digest,
+                        }),
                         ..record.clone()
                     },
                 );
-            }
-            if !record.publisher.is_empty() || record.installed_from_file {
-                self.check_publisher(&package)?;
             }
         }
         if let Some(record) = self.records.get(&id)
             && !record.installed_from_file
             && let Some(previous) = &record.files
-            && (record.publisher != package.publisher
-                || previous.digest != digest
-                || self.read_installed(&id).is_err())
         {
-            self.activate(package, locale, false)?;
+            if record.publisher == package.publisher && previous.digest == digest {
+                return self.repair_files(&package);
+            }
+            if (!pending || record.publisher.is_empty())
+                && (!self.matches_official(&id, &record.publisher)
+                    || record.can_replace_in_background(&id))
+                && !official::adds_capabilities(&previous.manifest, &package.manifest)
+            {
+                self.activate(package, locale, false)?;
+            }
             return Ok(());
         }
         if !self.records.contains_key(&id) {
+            self.check_access(&package.manifest)?;
             self.save_installation(
                 &id,
                 InstallationRecord {
                     package: None,
                     files: None,
+                    removed_release: None,
+                    disabled: false,
+                    pending_focus_pause_at: None,
                     requires_timer_restart: false,
                     installed_from_file: false,
                     previous_capabilities: Vec::new(),
@@ -252,6 +404,25 @@ impl Host {
         Ok(())
     }
 
+    /// Both callers have verified the signature, publisher and recorded digest.
+    /// Do not invoke the guest or invalidate pending actions for a file repair.
+    fn repair_files(&mut self, package: &Package) -> Result<(), String> {
+        let id = &package.manifest.id;
+        let record = &self.records[id];
+        if record
+            .files
+            .as_ref()
+            .is_none_or(|files| files.manifest != package.manifest)
+        {
+            return Err("Repair would change the installed manifest".into());
+        }
+        if record.retiring_at.is_none() && self.read_installed(id).is_err() {
+            self.save_installation(id, record.clone(), Some(package))?;
+            self.retry_at.remove(id);
+        }
+        Ok(())
+    }
+
     pub fn restore_default(&mut self, package: Package, locale: &str) -> Result<Installed, String> {
         package.verify_signature()?;
         if self
@@ -261,16 +432,19 @@ impl Host {
         {
             return Err("Tool already installed".into());
         }
-        self.check_publisher(&package)?;
+        self.check_candidate(&package)?;
         self.activate(package, locale, false)
     }
 
     fn check_publisher(&self, package: &Package) -> Result<(), String> {
-        if self
-            .records
-            .get(&package.manifest.id)
-            .is_some_and(|p| p.publisher != package.publisher)
-        {
+        let id = &package.manifest.id;
+        if self.records.get(id).map_or_else(
+            || official::reserved(id) && package.publisher != self.official_publisher,
+            |p| {
+                p.publisher != package.publisher
+                    && !(p.legacy_default(id) && package.publisher == self.official_publisher)
+            },
+        ) {
             return Err("This tool ID belongs to another publisher".into());
         }
         Ok(())
@@ -278,7 +452,7 @@ impl Host {
 
     pub fn inspect(&self, path: &Path) -> Result<Preview, String> {
         let (p, digest) = Package::read_verified(path)?;
-        self.check_publisher(&p)?;
+        self.check_candidate(&p)?;
         if requires_binding(&p.manifest) && self.provider.is_none() {
             return Err("Task capability unavailable".into());
         }
@@ -300,8 +474,19 @@ impl Host {
         preview: &Preview,
         locale: &str,
     ) -> Result<Installed, InstallError> {
+        self.install_checked(path, preview, locale, true)
+    }
+
+    fn install_checked(
+        &mut self,
+        path: &Path,
+        preview: &Preview,
+        locale: &str,
+        installed_from_file: bool,
+    ) -> Result<Installed, InstallError> {
         let (p, digest) = Package::read_verified(path)?;
-        self.check_publisher(&p)?;
+        self.check_candidate(&p)?;
+        self.check_access(&p.manifest)?;
         if requires_binding(&p.manifest) && self.provider.is_none() {
             return Err("Task capability unavailable".to_owned().into());
         }
@@ -316,16 +501,15 @@ impl Host {
         }
         if let Some(record) = previous
             && record.retiring_at.is_none()
+            && record.publisher == p.publisher
             && let Some(files) = &record.files
             && files.digest == p.bundle_digest()?
-            && self.read_installed(&id).is_ok()
         {
-            return Ok(Installed {
-                manifest: files.display_manifest(),
-                generation: record.generation.clone(),
-            });
+            let installed = record.installed().unwrap();
+            self.repair_files(&p)?;
+            return Ok(installed);
         }
-        Ok(self.activate(p, locale, true)?)
+        Ok(self.activate(p, locale, installed_from_file)?)
     }
 
     fn activate(
@@ -334,6 +518,7 @@ impl Host {
         locale: &str,
         installed_from_file: bool,
     ) -> Result<Installed, String> {
+        self.check_access(&p.manifest)?;
         let id = p.manifest.id.clone();
         if self
             .records
@@ -366,38 +551,45 @@ impl Host {
             }
             notice = record.notice.clone();
         }
-        let mut plugin = LoadedPlugin::new(&p)?;
-        let mut response = invoke(
-            &mut plugin,
-            &p.manifest,
-            state,
-            Event::Open,
-            locale,
-            now_ms(),
-            self.data_for(&p.manifest)?.as_deref(),
-        )?;
+        let disabled = self.records.get(&id).is_some_and(|r| r.disabled);
+        // Replacing a disabled plugin must not run it or grant it task access.
+        let (plugin, state, timer) = if disabled {
+            validate_dormant_guest(&p)?;
+            self.pause_pending_focus(&id)?;
+            (None, state, None)
+        } else {
+            let (plugin, response) = self.open_guest(&p, state, locale, requires_timer_restart)?;
+            (Some(plugin), response.state, response.timer)
+        };
         let installed = Installed {
             manifest: p.display_manifest(),
             generation: uuid::Uuid::new_v4().to_string(),
+            disabled,
         };
         if let Some(n) = &mut notice {
             n.generation.clone_from(&installed.generation);
         }
         let publisher = p.publisher.clone();
-        if requires_timer_restart {
-            response.timer = None;
+        if self.matches_official(&id, &publisher)
+            && let Some(previous) = self.records.get(&id).and_then(|r| r.timer.as_ref())
+            && timer.as_ref() != Some(previous)
+        {
+            return Err("Update would change a scheduled timer".into());
         }
         self.save_installation(
             &id,
             InstallationRecord {
                 files: None,
+                removed_release: None,
                 package: None,
+                disabled,
+                pending_focus_pause_at: None,
                 requires_timer_restart,
                 installed_from_file,
                 previous_capabilities,
-                state: response.state,
+                state,
                 generation: installed.generation.clone(),
-                timer: response.timer,
+                timer,
                 notice,
                 retiring_at: None,
                 delete_data_on_removal: false,
@@ -406,11 +598,36 @@ impl Host {
             Some(&p),
         )?;
         self.retry_at.remove(&id);
-        self.loaded.insert(id, plugin);
+        if let Some(plugin) = plugin {
+            self.loaded.insert(id, plugin);
+        }
         Ok(installed)
     }
 
-    fn current(&self, id: &str, generation: &str) -> Result<&InstallationRecord, String> {
+    fn open_guest(
+        &self,
+        package: &Package,
+        state: Value,
+        locale: &str,
+        requires_timer_restart: bool,
+    ) -> Result<(LoadedPlugin, Response), String> {
+        let mut plugin = LoadedPlugin::new(package)?;
+        let mut response = invoke(
+            &mut plugin,
+            &package.manifest,
+            state,
+            Event::Open,
+            locale,
+            now_ms(),
+            self.data_for(&package.manifest)?.as_deref(),
+        )?;
+        if requires_timer_restart {
+            response.timer = None;
+        }
+        Ok((plugin, response))
+    }
+
+    fn installation(&self, id: &str, generation: &str) -> Result<&InstallationRecord, String> {
         self.records
             .get(id)
             .filter(|r| {
@@ -419,6 +636,72 @@ impl Host {
                     && r.files.as_ref().is_some_and(|p| p.manifest.id == id)
             })
             .ok_or_else(|| "Tool installation has changed".into())
+    }
+
+    fn current(&self, id: &str, generation: &str) -> Result<&InstallationRecord, String> {
+        let record = self.installation(id, generation)?;
+        if record.publisher.is_empty() {
+            return Err("A signed plugin update is required".into());
+        }
+        if record.disabled || record.pending_focus_pause_at.is_some() {
+            return Err("Plugin is disabled".into());
+        }
+        self.check_access(&record.files.as_ref().unwrap().manifest)?;
+        Ok(record)
+    }
+
+    pub fn set_enabled(
+        &mut self,
+        id: &str,
+        generation: &str,
+        enabled: bool,
+        locale: &str,
+    ) -> Result<(), String> {
+        let record = self.installation(id, generation)?;
+        if enabled {
+            self.check_access(&record.files.as_ref().unwrap().manifest)?;
+        }
+        let disabled = !enabled;
+        if record.disabled == disabled {
+            if disabled {
+                self.retry_focus_pause(id);
+            }
+            return Ok(());
+        }
+        let mut next = record.clone();
+        next.disabled = disabled;
+        if enabled {
+            // Verify and initialize before publishing any new deadlines or bindings.
+            let package = self.read_installed(id)?;
+            self.pause_pending_focus(id)?;
+            next.pending_focus_pause_at = None;
+            let (guest, response) =
+                self.open_guest(&package, next.state, locale, next.requires_timer_restart)?;
+            next.state = response.state;
+            next.timer = response.timer;
+            self.save(id, next)?;
+            self.loaded.insert(id.into(), guest);
+        } else {
+            // Persist the pause instant before touching the task database.
+            // A failed task write must never restart timers or notifications.
+            if record
+                .files
+                .as_ref()
+                .unwrap()
+                .manifest
+                .capabilities
+                .contains(&Capability::Focus)
+            {
+                next.pending_focus_pause_at = Some(now_ms());
+            }
+            next.timer = None;
+            next.notice = None;
+            self.save(id, next)?;
+            self.loaded.remove(id);
+            self.retry_focus_pause(id);
+        }
+        self.retry_at.remove(id);
+        Ok(())
     }
 
     pub fn dispatch_panel_event(
@@ -487,8 +770,12 @@ impl Host {
         self.current(id, generation)?;
         let r = &self.records[id];
         let p = r.files.as_ref().unwrap();
-        let due_notice = if matches!(event, Event::Due) {
-            r.timer.as_ref().map(|timer| TimerNotice {
+        let due = matches!(event, Event::Due);
+        let due_notice = if due
+            && let Some(timer) = &r.timer
+            && (timer.task.is_some() || !r.uses_reminder_queue())
+        {
+            Some(TimerNotice {
                 id: id.into(),
                 generation: generation.into(),
                 at_ms: timer.at_ms,
@@ -545,7 +832,7 @@ impl Host {
         if requires_timer_restart {
             response.timer = None;
         }
-        if due_notice.is_some() && response.timer.as_ref().is_some_and(|t| t.at_ms <= now) {
+        if due && response.timer.as_ref().is_some_and(|t| t.at_ms <= now) {
             return Err("A tool must advance its expired timer".into());
         }
         if requires_timer_restart != current.requires_timer_restart
@@ -582,7 +869,7 @@ impl Host {
         {
             return self.finish_removal(id, at);
         }
-        let record = self.current(id, generation)?;
+        let record = self.installation(id, generation)?;
         let now = now_ms();
         self.save(
             id,
@@ -620,7 +907,9 @@ impl Host {
             data.suspend(now)?;
         }
         // A broken timer must still be removable.
-        if files.manifest.capabilities.contains(&Capability::Timer)
+        if !record.disabled
+            && self.check_access(&files.manifest).is_ok()
+            && files.manifest.capabilities.contains(&Capability::Timer)
             && let Ok(p) = self.read_installed(id)
             && let Ok(mut guest) = LoadedPlugin::new(&p)
             && let Ok(response) = invoke(
@@ -645,7 +934,15 @@ impl Host {
             id,
             InstallationRecord {
                 files: None,
+                removed_release: self.matches_official(id, &record.publisher).then(|| {
+                    official::Release {
+                        version: files.manifest.version.clone(),
+                        digest: files.digest,
+                    }
+                }),
                 package: None,
+                disabled: false,
+                pending_focus_pause_at: None,
                 requires_timer_restart: true,
                 installed_from_file: record.installed_from_file,
                 previous_capabilities: Vec::new(),
@@ -667,6 +964,7 @@ impl Host {
     pub fn next_deadline(&self) -> Option<i64> {
         self.records
             .iter()
+            .filter(|(_, record)| self.runnable(record))
             .filter_map(|(id, record)| {
                 record
                     .timer
@@ -693,7 +991,12 @@ impl Host {
         generation: &str,
         locale: &str,
     ) -> Result<Vec<String>, String> {
-        let r = self.current(id, generation)?;
+        let r = self.installation(id, generation)?;
+        let manifest = &r.files.as_ref().unwrap().manifest;
+        // Removal stays available while locked, but private task names stay hidden.
+        if self.check_access(manifest).is_err() {
+            return Ok(Vec::new());
+        }
         let mut labels = Vec::new();
         if let Some(timer) = &r.timer {
             labels.push(timer.label.clone());
@@ -701,7 +1004,6 @@ impl Host {
         if let Some(notice) = &r.notice {
             labels.push(notice.label.clone());
         }
-        let manifest = &r.files.as_ref().unwrap().manifest;
         if let Some(data) = self.data_for(manifest)? {
             labels.extend(data.uninstall_impact(locale, now_ms(), &manifest.name)?);
         }
@@ -728,6 +1030,7 @@ impl Host {
         let due: Vec<_> = self
             .records
             .iter()
+            .filter(|(_, record)| self.runnable(record))
             .filter_map(|(id, r)| {
                 let timer = r.timer.as_ref()?;
                 (timer.at_ms <= now && self.retry_at.get(id).is_none_or(|at| *at <= now))
@@ -770,6 +1073,28 @@ impl Host {
         }
         result
     }
+}
+
+// Validate the module and panel export without linking or instantiating it.
+// A module can have a start function that runs during instantiation.
+fn validate_dormant_guest(package: &Package) -> Result<(), String> {
+    let mut config = wasmtime::Config::new();
+    config
+        .cranelift_opt_level(wasmtime::OptLevel::None)
+        .parallel_compilation(false);
+    let engine = wasmtime::Engine::new(&config).map_err(|e| e.to_string())?;
+    let module = wasmtime::Module::from_binary(&engine, package.validated_wasm()?)
+        .map_err(|e| e.to_string())?;
+    if let Some(wasmtime::ExternType::Func(entry)) = module.get_export(&package.manifest.entry) {
+        let mut results = entry.results();
+        if entry.params().next().is_none()
+            && matches!(results.next(), None | Some(wasmtime::ValType::I32))
+            && results.next().is_none()
+        {
+            return Ok(());
+        }
+    }
+    Err("Invalid plugin entry point".into())
 }
 
 fn compile(package: &Package) -> Result<Plugin, String> {

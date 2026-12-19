@@ -7,6 +7,11 @@ use std::{fs::File, io::Read, path::Path};
 
 pub(super) const MAX_PACKAGE: usize = 8 * 1024 * 1024;
 
+/// The catalog and the final package check must accept the same API levels.
+pub fn supports_plugin_api(api: u32) -> bool {
+    matches!(api, 1..=8)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Package {
@@ -29,7 +34,7 @@ impl Package {
             .collect()
     }
 
-    pub(super) fn display_manifest(&self) -> Manifest {
+    pub fn display_manifest(&self) -> Manifest {
         crate::localized_manifest(&self.manifest, &self.names())
     }
 
@@ -110,7 +115,7 @@ impl Package {
     pub fn validated_wasm(&self) -> Result<&[u8], String> {
         crate::locales::validate(&self.locales).map_err(|e| e.to_string())?;
         let m = &self.manifest;
-        if !matches!(m.api, 1..=8)
+        if !supports_plugin_api(m.api)
             || m.presentation.as_ref().is_some_and(|p| {
                 p.names.len() > 64
                     || p.names
@@ -137,7 +142,7 @@ impl Package {
     }
 }
 
-pub(super) fn identifier(value: &str) -> bool {
+pub fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 80
         && value.starts_with(|c: char| c.is_ascii_lowercase())

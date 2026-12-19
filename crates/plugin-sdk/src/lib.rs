@@ -16,6 +16,9 @@ pub struct Manifest {
     pub api: u32,
     pub entry: String,
     pub capabilities: Vec<Capability>,
+    /// Part of the signed manifest. Omit the default to preserve existing signatures.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_service: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation: Option<Presentation>,
 }

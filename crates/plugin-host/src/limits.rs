@@ -7,6 +7,7 @@ fn fixture(wat_source: &str) -> Package {
             name: "Limits".into(),
             version: "1".into(),
             api: 1,
+            requires_service: false,
             entry: "panel".into(),
             capabilities: vec![Capability::Panel],
         },
@@ -14,6 +15,21 @@ fn fixture(wat_source: &str) -> Package {
         locales: Default::default(),
         publisher: String::new(),
         signature: String::new(),
+    }
+}
+
+#[test]
+fn disabled_update_checks_the_entry_without_running_the_start_function() {
+    let mut p = fixture(
+        r#"(module
+        (func $start unreachable) (start $start)
+        (func (export "panel") (result i32) i32.const 0)
+        (func (export "other") (param i32)))"#,
+    );
+    assert!(validate_dormant_guest(&p).is_ok());
+    for entry in ["missing", "other"] {
+        p.manifest.entry = entry.into();
+        assert!(validate_dormant_guest(&p).is_err());
     }
 }
 
@@ -39,7 +55,7 @@ fn guest_has_no_application_database_import() {
 }
 
 #[test]
-#[ignore = "paired timing of the two compiled bundled guests"]
+#[ignore = "paired timing of the two compiled official guests"]
 fn cold_compilation_and_repeated_panel_calls() {
     use std::time::Instant;
     let guests = PathBuf::from(
@@ -48,11 +64,11 @@ fn cold_compilation_and_repeated_panel_calls() {
     for (guest, manifest) in [
         (
             "patina_reminders.wasm",
-            include_str!("../../../plugins/bundled/reminders/manifest.json"),
+            include_str!("../../../plugins/official/reminders/manifest.json"),
         ),
         (
             "patina_focus.wasm",
-            include_str!("../../../plugins/bundled/focus/manifest.json"),
+            include_str!("../../../plugins/official/focus/manifest.json"),
         ),
     ] {
         let package = Package {

@@ -38,6 +38,16 @@ fn directory(root: &Path, id: &str) -> io::Result<PathBuf> {
 }
 
 impl Host {
+    /// Resolve only a live installation, including a disabled or signed-out one.
+    pub fn installation_directory(&self, id: &str, generation: &str) -> Result<PathBuf, String> {
+        self.installation(id, generation)?;
+        let path = directory(&self.root, id).map_err(|e| e.to_string())?;
+        if !plain_path(&path).map_err(|e| e.to_string())?.is_dir() {
+            return Err("Expected installed plugin directory".into());
+        }
+        Ok(path)
+    }
+
     pub(super) fn read_installed(&self, id: &str) -> Result<Package, String> {
         let record = &self.records[id];
         let files = record.files.as_ref().ok_or("Missing installed plugin")?;
@@ -123,13 +133,16 @@ impl Host {
         plain_path(&pending)?;
         let change: Change = serde_json::from_reader(fs::File::open(pending.join("change.json"))?)?;
         let active = directory(&self.root, &change.id)?;
-        let committed = self
-            .records
-            .get(&change.id)
-            .is_some_and(|r| r.generation == change.generation && r.package.is_none());
+        // Same-version repairs preserve the registry generation. Until the new
+        // directory has moved into place, that generation cannot prove success.
+        let staged = pending.join("new");
+        let committed = !staged.try_exists()?
+            && self
+                .records
+                .get(&change.id)
+                .is_some_and(|r| r.generation == change.generation && r.package.is_none());
         if !committed {
             let old = pending.join("old");
-            let staged = pending.join("new");
             if old.try_exists()? {
                 if active.try_exists()? {
                     fs::rename(&active, &staged)?;

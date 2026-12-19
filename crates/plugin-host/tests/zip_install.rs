@@ -15,6 +15,7 @@ fn source(dir: &Path) -> Result<()> {
         name: "Folder".into(),
         version: "1".into(),
         api: 1,
+        requires_service: false,
         entry: "panel".into(),
         capabilities: vec![Capability::Panel],
         presentation: None,
