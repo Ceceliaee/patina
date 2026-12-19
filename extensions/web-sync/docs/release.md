@@ -27,7 +27,7 @@ pnpm audit
 - 通过[内容核对](../scripts/check-parity.ts)和[重建比对](../scripts/check-package-determinism.ts)后，Chrome 与 Edge 提交同一份 Chromium ZIP。Firefox 提交独立的未签名 ZIP。
 - 固定源码提交、工具链、文件清单、大小和 SHA-256。干净重建后比较结果，用同一组包在三种浏览器和四种语言下完成[审核步骤](reviewer-guide.md)，覆盖 Firefox 授权和拒绝两种情况。内容变化须重新验证。不得在审核期间用同版本替换上传内容。
 
-[跨平台打包检查](../../../.github/workflows/web-sync-packages.yml)比较 Windows 与 Linux 在同一提交上生成的文件和 ZIP。重试时重新运行全部作业，避免混用不同轮次的清单。
+在 `main` 推送触发的 Verify 中核对[浏览器检查](../../../.github/workflows/extension-verify.yml)和[跨平台打包检查](../../../.github/workflows/extension-packages.yml)。后者比较 Windows 与 Linux 在同一提交上生成的文件和 ZIP。推送发布标签前，确认该提交满足[扩展发布门槛](../../../docs/release.md#发布前的最低验证门槛)。重试时重新运行整个 Verify。单独手动比对只供排查。
 
 ## 提交三家商店
 
@@ -68,7 +68,7 @@ pnpm run extension:firefox:package
 
 **同一版本在三店全部审核通过并公开、维护者确认且授权齐备后，才可推送扩展标签。** 复核标签提交包含正式版本说明且所有构建输入与已验证候选一致。标签使用 `web-sync-vX.Y.Z` 或 `web-sync-vX.Y.Z.N`，标题为 `Patina Web Sync vX.Y.Z`，四段版本也保留末段。桌面 `vX.Y.Z` 标签禁止复用。
 
-[发布工作流](../../../.github/workflows/web-sync-release.yml)从标签生成 Chromium ZIP，取用 AMO 上同版本已公开的 listed XPI，并[比对运行文件](../scripts/release/verify-firefox.ts)。保留签名原件。发现来源、哈希或内容不一致时停止，不能重签、重打或覆盖同名文件。
+[发布工作流](../../../.github/workflows/extension-release.yml)从标签生成 Chromium ZIP，取用 AMO 上同版本已公开的 listed XPI，并[比对运行文件](../scripts/release/verify-firefox.ts)。保留签名原件。发现来源、哈希或内容不一致时停止，不能重签、重打或覆盖同名文件。
 
 重跑时固定候选与 AMO 文件，按[草稿和公开版本的恢复规则](../scripts/release/github-release.ts)复核远端。[附件](../scripts/release-assets.ts)、校验和与来源证明均须验收，并确认桌面 Latest 未变。保留三家商店的公开结果、维护者确认和接收端兼容证据。两端可以不同日发布。
 

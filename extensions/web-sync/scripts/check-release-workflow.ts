@@ -29,8 +29,8 @@ for (const invalid of [
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const workspace = join(ROOT, "../..");
-const workflow = (await readFile(join(workspace, ".github/workflows/web-sync-release.yml"), "utf8")).replaceAll("\r\n", "\n");
-const desktop = await readFile(join(workspace, ".github/workflows/release.yml"), "utf8");
+const workflow = (await readFile(join(workspace, ".github/workflows/extension-release.yml"), "utf8")).replaceAll("\r\n", "\n");
+const desktop = await readFile(join(workspace, ".github/workflows/desktop-release.yml"), "utf8");
 const updater = JSON.parse(await readFile(join(workspace, "crates/updater/config.json"), "utf8"));
 const helper = await readFile(join(ROOT, "scripts/release/github-release.ts"), "utf8");
 const errors: string[] = [];
@@ -44,19 +44,23 @@ for (const required of [
   "subject-path: extensions/web-sync/dist-release/patina-firefox-extension-v${{ needs.build.outputs.version }}.xpi",
   "SHA256SUMS", "gh release download", "gh attestation verify",
   '--source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"',
-  '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/web-sync-release.yml"',
+  '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/extension-release.yml"',
   'TAG="$GITHUB_REF_NAME"', "Release tag or title mismatch",
   "node scripts/release/github-release.ts version",
   "metadata.channel !== \"listed\"", "metadata.file?.status !== \"public\"", "sha256sum --check --strict",
   "Remote manifest version mismatch", "Remote Gecko id mismatch",
   'ACTUAL_NAMES="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq',
 ]) {
-  if (!workflow.includes(required)) errors.push(`web-sync-release.yml is missing required contract: ${required}`);
+  if (!workflow.includes(required)) errors.push(`extension-release.yml is missing required contract: ${required}`);
 }
 for (const forbidden of ["overwrite_files: true", "--clobber", "extension:firefox:sign", "workflow_dispatch:", "gh release delete", "releases/tags/", "--latest=true"]) {
   if (workflow.includes(forbidden) || helper.includes(forbidden)) errors.push(`Forbidden release behavior: ${forbidden}`);
 }
-const [build, publish] = workflow.split("\n  publish:\n");
+const gateCommands = [
+  'test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"',
+  'git merge-base --is-ancestor "$GITHUB_SHA" HEAD',
+  'cargo xtask release verify-commit extension "$GITHUB_SHA"',
+];
 const verifyFirefox = 'node scripts/release/verify-firefox.ts "$VERSION"';
 const buildCommands = [
   "pnpm install --frozen-lockfile",
@@ -75,9 +79,18 @@ const verifyDownload = "node scripts/release-assets.ts verify dist-release ${{ n
 const verifyRemote = 'node scripts/release-assets.ts verify remote-verify "$VERSION"';
 
 function checkCommands(source: string) {
-  const [buildJob, publishJob] = source.split("\n  publish:\n");
+  const [gateJob, buildJob, publishJob] = source.split(/\n  (?:build|publish):\n/);
   const commands = (text: string) => text.split("\n").map((line) => line.trim().replace(/^run: /, ""));
   assert.doesNotMatch(source, /\b(?:npm|npx)\b|package-lock\.json|^\s*cache(?:-dependency-path)?:/m);
+  assert.doesNotMatch(gateJob, /: write\b|actions\/setup-node@|\bpnpm\b/);
+  for (const guard of [
+    "  gate:\n", "actions: read", "ref: refs/heads/main", "fetch-depth: 0", "persist-credentials: false",
+    "working-directory: .\n        run: rustup toolchain install --no-self-update",
+    "working-directory: .\n        env:\n          GH_TOKEN: ${{ github.token }}",
+  ]) assert.ok(gateJob.includes(guard), `Missing release gate guard: ${guard}`);
+  assert.ok(gateJob.includes(["set -euo pipefail", ...gateCommands].join("\n          ") + "\n"));
+  assert.match(buildJob, /^    needs: gate$/m);
+  assert.match(publishJob, /^    needs: build$/m);
   assert.deepEqual(commands(buildJob).filter((line) =>
     /^pnpm\b/.test(line) || line.includes("sha256sum --check") || line.includes("scripts/release/verify-firefox.ts")
   ), buildCommands);
@@ -85,10 +98,13 @@ function checkCommands(source: string) {
   assert.doesNotMatch(publishJob, /\bpnpm\b|actions\/cache@/);
   assert.deepEqual(commands(publishJob).filter((line) => line.startsWith("node scripts/release-assets.ts ")),
     [verifyDownload, verifyRemote]);
+  return { build: buildJob, publish: publishJob };
 }
-checkCommands(workflow);
+const { build, publish } = checkCommands(workflow);
+assert.throws(() => checkCommands(workflow.replace("ref: refs/heads/main", "ref: ${{ github.sha }}")));
+assert.throws(() => checkCommands(workflow.replace("needs: gate", "")));
 assert.throws(() => checkCommands(workflow.replace(verifyFirefox, verifyFirefox + " || true")));
-for (const command of [...buildCommands, verifyDownload, verifyRemote]) {
+for (const command of [...gateCommands, ...buildCommands, verifyDownload, verifyRemote]) {
   assert.throws(() => checkCommands(workflow.replace(`${command}\n`, "\n")), `Cannot omit ${command}`);
   if (command.startsWith("pnpm run ")) {
     assert.throws(() => checkCommands(workflow.replace(`${command}\n`, `${command.slice(1)}\n`)), command);

@@ -18,8 +18,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Verify tag and CI
+    if: >-
+      github.repository == 'Ceceliaee/patina' &&
+      github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout trusted release verification code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install repository Rust toolchain
+        working-directory: .
+        run: rustup toolchain install --no-self-update
+
+      - name: Require successful main verification for the tagged commit
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "${GITHUB_REF}^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" HEAD
+          cargo xtask release verify-commit extension "$GITHUB_SHA"
+
   build:
     name: Build verified release assets
+    needs: gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -192,7 +225,7 @@ jobs:
           for FILE in "patina-chromium-extension-v${VERSION}.zip" "patina-firefox-extension-v${VERSION}.xpi"; do
             gh attestation verify "dist-release/$FILE" --repo "$GITHUB_REPOSITORY" \
               --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/web-sync-release.yml"
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/extension-release.yml"
           done
 
       - name: Create or update metadata and upload only missing verified assets

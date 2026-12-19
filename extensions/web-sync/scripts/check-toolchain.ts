@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const EXPECTED_WORKFLOWS = [
-  ".github/workflows/verify.yml",
-  ".github/workflows/web-sync-packages.yml",
-  ".github/workflows/web-sync-release.yml",
+  ".github/workflows/extension-verify.yml",
+  ".github/workflows/extension-packages.yml",
+  ".github/workflows/extension-release.yml",
 ] as const;
 
 function fail(message: string): never {
@@ -110,31 +110,34 @@ if (!bootstrap.split(/\r?\n/).includes(`const version = "${pnpmVersion}";`)
 }
 
 function checkWorkflow(workflow: string, content: string) {
-  const verify = workflow.endsWith("/verify.yml");
-  const release = workflow.endsWith("/web-sync-release.yml");
+  const verify = workflow.endsWith("/extension-verify.yml");
+  const release = workflow.endsWith("/extension-release.yml");
   const steps = content.split(/\n      - name:/);
   const setup = steps.filter((step) => step.includes("uses: actions/setup-node@"));
-  assert.equal(setup.length, release ? 2 : 1, `${workflow}: Node setup count`);
+  assert.equal(setup.length, release ? 2 : 1, `${workflow}: Web Sync Node setup count`);
   assert.doesNotMatch(content, /\b(?:npm|npx)\b|package-lock\.json|^\s*cache(?:-dependency-path)?:/m, workflow);
   for (const step of setup) {
     assert.ok(step.includes("uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7\n")
-      && step.includes("node-version-file: extensions/web-sync/.node-version\n")
-      && step.includes("package-manager-cache: false\n") && !/node-version:/.test(step), workflow);
+      && step.includes("package-manager-cache: false\n"), workflow);
+    assert.ok(step.includes("node-version-file: extensions/web-sync/.node-version\n") && !/node-version:/.test(step), workflow);
   }
   const install = steps.filter((step) => step.includes(`run: node "$GITHUB_WORKSPACE/${bootstrapPath}"\n`));
   assert.equal(install.length, 1, `${workflow}: pnpm bootstrap count`);
   assert.ok(install[0].includes("shell: bash\n        working-directory: ${{ runner.temp }}\n"), workflow);
   const commands = content.split("\n").map((line) => line.trim().replace(/^run: /, "")).filter((line) => /^pnpm\b/.test(line));
   if (verify) {
+    assert.match(content, /^  workflow_call:$/m, workflow);
+    assert.doesNotMatch(content, /^  (?:push|pull_request|workflow_run|workflow_dispatch):|^ +if:/m, workflow);
     assert.deepEqual(commands, ["pnpm install --frozen-lockfile", "pnpm run check"], workflow);
-    for (const step of steps.filter((s) => setup.includes(s) || install.includes(s) || s.includes("run: pnpm "))) {
-      assert.ok(step.includes("if: needs.candidate.outputs.web_sync == 'true'\n"), workflow);
-      if (step.includes("run: pnpm ")) assert.ok(step.includes("working-directory: extensions/web-sync\n"), workflow);
+    for (const step of steps.filter((s) => s.includes("run: pnpm "))) {
+      assert.ok(step.includes("working-directory: extensions/web-sync\n"), workflow);
     }
   } else if (release) {
     assert.ok(content.includes("defaults:\n  run:\n    working-directory: extensions/web-sync\n"), workflow);
     assert.equal(commands[0], "pnpm install --frozen-lockfile", workflow);
   } else {
+    assert.match(content, /^  workflow_call:\n  workflow_dispatch:$/m, workflow);
+    assert.doesNotMatch(content, /^  (?:push|pull_request|workflow_run):/m, workflow);
     assert.deepEqual(commands, ["pnpm run check:toolchain", "pnpm run i18n:generate", "pnpm run check:package-determinism"], workflow);
     assert.ok(content.includes("working-directory: extensions/web-sync\n")
       && content.includes("pnpm_config_verify_deps_before_run: 'false'\n"), workflow);
@@ -145,6 +148,8 @@ for (const workflow of EXPECTED_WORKFLOWS) {
   const content = (await readFile(join(REPO_ROOT, "../..", workflow), "utf8")).replaceAll("\r\n", "\n");
   checkWorkflow(workflow, content);
   for (const [from, to] of [
+    ["node-version-file: extensions/web-sync/.node-version", "node-version: 24"],
+    ["  workflow_call:", "  push:"],
     ["pnpm run ", "npm run "],
     ["package-manager-cache: false", "cache-dependency-path: extensions/web-sync/package-lock.json"],
     ["pnpm install --frozen-lockfile", "npm ci"],
