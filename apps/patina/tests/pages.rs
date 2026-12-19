@@ -2096,7 +2096,8 @@ fn page_header_layout() -> Result<(), Error> {
     let today = title_bounds("Today")?;
     let check_header = |page: &str, actions: &[&str]| -> Result<(), Error> {
         if let Some(last) = actions.last() {
-            wait(last, || button(hwnd, last))?;
+            wait(last, || button(hwnd, last))
+                .map_err(|e| format!("{page}: {e}; nodes {:?}", names(hwnd)))?;
         }
         let title = title_bounds(page)?;
         assert_eq!(
@@ -2143,17 +2144,17 @@ fn page_header_layout() -> Result<(), Error> {
         button(hwnd, "Browse plugin market")
     })?;
     assert!(named(hwnd, "Switch plugin").is_none());
-    let close_plugin_dialog = || -> Result<(), Error> {
+    let close_plugin_dialog = |dialog_action: &str| -> Result<(), Error> {
         click(hwnd, "Close")?;
-        // Clicks are posted asynchronously. The empty page stays visible under
-        // the modal, but its action is only enabled after the shield is gone.
+        // The native title bar can also expose "Close". Wait for the dialog's
+        // own action to disappear and the underlying page to accept input.
         wait("empty plugin page is interactive again", || {
-            button(hwnd, "Close").is_none().then_some(())?;
+            button(hwnd, dialog_action).is_none().then_some(())?;
             button(hwnd, "Browse plugin market").filter(|el| unsafe {
                 el.CurrentIsEnabled().is_ok_and(|enabled| enabled.as_bool())
             })
         })
-        .map_err(|e| format!("{e}; nodes {:?}", names(hwnd)))?;
+        .map_err(|e| format!("{dialog_action}: {e}; nodes {:?}", names(hwnd)))?;
         Ok(())
     };
     click(hwnd, "Browse plugin market")?;
@@ -2163,7 +2164,7 @@ fn page_header_layout() -> Result<(), Error> {
         button(hwnd, "Notes")?;
         button(hwnd, "Close")
     })?;
-    close_plugin_dialog()?;
+    close_plugin_dialog("Notes")?;
     click(hwnd, "Plugin management")?;
     wait("empty plugin manager", || {
         button(hwnd, "Browse")?;
@@ -2173,7 +2174,7 @@ fn page_header_layout() -> Result<(), Error> {
                 .is_ok_and(|enabled| !enabled.as_bool())
         })
     })?;
-    close_plugin_dialog()?;
+    close_plugin_dialog("Check updates")?;
     for page in ["History", "Data", "Classification", "Settings", "About"] {
         click(hwnd, page)?;
         let actions: &[&str] = match page {
