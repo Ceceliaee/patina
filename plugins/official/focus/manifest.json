@@ -1,7 +1,7 @@
 {
   "id": "patina.focus",
   "name": "Focus",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "api": 7,
   "entry": "panel",
   "capabilities": [
