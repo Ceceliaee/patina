@@ -5289,6 +5289,7 @@ dependencies = [
  "patina-updater",
  "patina-windows-integration",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5296,6 +5297,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tungstenite",
+ "url",
  "windows 0.62.2",
  "winreg",
 ]
@@ -5401,6 +5403,7 @@ dependencies = [
  "patina-plugin-sdk",
  "rayon",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
