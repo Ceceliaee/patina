@@ -283,7 +283,12 @@ fn verification_uses_one_trusted_candidate_and_read_only_product_jobs() {
 fn product_checks_cover_their_own_toolchains() {
     let desktop = workflow("desktop-verify");
     assert!(desktop.contains("run: cargo xtask check desktop"));
-    assert!(desktop.contains("run: cargo xtask check native"));
+    assert!(desktop.contains(concat!(
+        "shell: pwsh\n",
+        "        run: |\n",
+        "          cargo xtask check native\n",
+        "          if ($LASTEXITCODE -ne 0) { throw \"Native workspace checks failed\" }\n"
+    )));
     assert!(desktop.contains(concat!(
         "PATINA_PLUGIN_API_ORIGIN: https://plugins.example.invalid\n",
         "        run: cargo test --locked -p patina --features distribution --lib plugin_account::tests\n"
