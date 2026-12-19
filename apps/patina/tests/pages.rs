@@ -2143,6 +2143,19 @@ fn page_header_layout() -> Result<(), Error> {
         button(hwnd, "Browse plugin market")
     })?;
     assert!(named(hwnd, "Switch plugin").is_none());
+    let close_plugin_dialog = || -> Result<(), Error> {
+        click(hwnd, "Close")?;
+        // Clicks are posted asynchronously. The empty page stays visible under
+        // the modal, but its action is only enabled after the shield is gone.
+        wait("empty plugin page is interactive again", || {
+            button(hwnd, "Close").is_none().then_some(())?;
+            button(hwnd, "Browse plugin market").filter(|el| unsafe {
+                el.CurrentIsEnabled().is_ok_and(|enabled| enabled.as_bool())
+            })
+        })
+        .map_err(|e| format!("{e}; nodes {:?}", names(hwnd)))?;
+        Ok(())
+    };
     click(hwnd, "Browse plugin market")?;
     wait("empty page opens the plugin market directly", || {
         button(hwnd, "Reminder")?;
@@ -2150,11 +2163,7 @@ fn page_header_layout() -> Result<(), Error> {
         button(hwnd, "Notes")?;
         button(hwnd, "Close")
     })?;
-    click(hwnd, "Close")?;
-    wait(
-        "closing the market returns to the empty plugin page",
-        || button(hwnd, "Browse plugin market"),
-    )?;
+    close_plugin_dialog()?;
     click(hwnd, "Plugin management")?;
     wait("empty plugin manager", || {
         button(hwnd, "Browse")?;
@@ -2164,7 +2173,7 @@ fn page_header_layout() -> Result<(), Error> {
                 .is_ok_and(|enabled| !enabled.as_bool())
         })
     })?;
-    click(hwnd, "Close")?;
+    close_plugin_dialog()?;
     for page in ["History", "Data", "Classification", "Settings", "About"] {
         click(hwnd, page)?;
         let actions: &[&str] = match page {
