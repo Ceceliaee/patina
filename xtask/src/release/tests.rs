@@ -5,6 +5,27 @@ use patina_updater::{Artifact, Config, Manifest};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+#[test]
+fn desktop_mirror_uses_the_bundled_fallback_at_the_bucket_root() -> Result<()> {
+    let mut config = Config::bundled();
+    assert_eq!(
+        delivery::mirror_origin(&config)?,
+        "https://downloads.ceceliaee.com"
+    );
+    for invalid in [
+        "http://mirror.example/latest.json",
+        "https://mirror.example/subdir/latest.json",
+        "https://mirror.example/plugins/catalog.json",
+        "https://mirror.example/latest.json?version=1",
+    ] {
+        config.endpoints[1] = invalid.into();
+        assert!(delivery::mirror_origin(&config).is_err());
+    }
+    config.endpoints.truncate(1);
+    assert!(delivery::mirror_origin(&config).is_err());
+    Ok(())
+}
+
 fn pe_bytes(t: Target) -> Vec<u8> {
     let mut bytes = vec![0; 128];
     bytes[..2].copy_from_slice(b"MZ");
@@ -293,9 +314,8 @@ fn release_notes_validate_limits_and_visible_sections() -> Result<()> {
 }
 
 #[test]
-fn verification_binds_exact_repo_revision_attempt_and_jobs() -> Result<()> {
+fn release_uses_the_triggering_tag_or_its_peeled_commit() -> Result<()> {
     let sha = "ab".repeat(20);
-    let repo = "example/patina";
     let tag = "refs/tags/v1.10.0";
     let object = "ef".repeat(20);
     let advertised = format!("{object}\t{tag}\n{sha}\t{tag}^{{}}\n");
@@ -306,33 +326,98 @@ fn verification_binds_exact_repo_revision_attempt_and_jobs() -> Result<()> {
         delivery::tag_commit(&format!("{sha}\t{tag}\n"), tag, &sha)?,
         sha
     );
-    let run = json!({"id":7,"run_attempt":2,"path":".github/workflows/verify.yml","event":"push","head_branch":"main","head_sha":sha,"repository":{"full_name":repo},"head_repository":{"full_name":repo},"status":"completed","conclusion":"success"});
-    let names = [
-        "Verify commit",
-        "Repo checks",
-        "Headless checks (x64)",
-        "Headless checks (arm64)",
-        "Windows E2E (x64)",
-        "Windows E2E (arm64)",
-    ];
-    let jobs=names.map(|name|json!({"name":name,"run_id":7,"head_sha":sha,"status":"completed","conclusion":"success"}));
-    let inspect = |run: Value, jobs: Value, count: usize| {
-        gate::verified(repo, &sha, |url| {
-            if url.ends_with("/7/attempts/2/jobs?per_page=100") {
+    Ok(())
+}
+
+#[test]
+fn release_gates_require_verified_products_and_shared_contracts() -> Result<()> {
+    use gate::Product::{self, Desktop, Extension, Plugin};
+
+    let sha = "ab".repeat(20);
+    let repo = "example/patina";
+    let run = json!({
+        "id":7,"run_attempt":2,"path":".github/workflows/verify.yml","event":"push",
+        "head_branch":"main","head_sha":sha,"repository":{"full_name":repo},
+        "head_repository":{"full_name":repo},"status":"completed","conclusion":"success"
+    });
+    let job = |name: &str| {
+        json!({
+            "name":name,"run_id":7,"head_sha":sha,"status":"completed","conclusion":"success"
+        })
+    };
+    let mut candidate = job("Verify commit");
+    candidate["steps"] = json!([
+        {"name":"Require desktop and plugin compatibility","status":"completed","conclusion":"skipped"},
+        {"name":"Require desktop and extension compatibility","status":"completed","conclusion":"skipped"}
+    ]);
+    let common = [candidate, job("Repo checks")];
+    let jobs = |scopes: &[Product]| {
+        let mut list = common.to_vec();
+        for scope in scopes {
+            list.extend(scope.jobs().iter().map(|name| job(name)));
+        }
+        list
+    };
+    let inspect = |product: Product, run: &Value, jobs: &[Value], count: usize| {
+        gate::verified(repo, &sha, product, |url| {
+            if url == "repos/example/patina/actions/runs/7/attempts/2/jobs?per_page=100" {
                 Ok(json!({"jobs":jobs,"total_count":count}))
-            } else if url.ends_with(&format!("branch=main&event=push&head_sha={sha}&per_page=1")) {
+            } else if url
+                == format!(
+                    "repos/{repo}/actions/workflows/verify.yml/runs?branch=main&event=push&head_sha={sha}&per_page=1"
+                )
+            {
                 Ok(json!({"workflow_runs":[run]}))
             } else {
                 Err("Unexpected API route".into())
             }
         })
     };
-    assert!(inspect(run.clone(), json!(jobs), 6)?.ends_with("/7/attempts/2"));
-    for outcome in ["failure", "skipped"] {
-        let mut bad = json!(jobs);
-        bad[1]["conclusion"] = json!(outcome);
-        assert!(inspect(run.clone(), bad, 6).is_err());
+    for product in Product::ALL {
+        let mut own = jobs(&[product]);
+        assert!(inspect(product, &run, &own, own.len())?.ends_with("/7/attempts/2"));
+        for i in 0..own.len() {
+            for outcome in ["failure", "skipped", "cancelled"] {
+                let mut bad = own.clone();
+                bad[i]["conclusion"] = json!(outcome);
+                assert!(inspect(product, &run, &bad, bad.len()).is_err());
+            }
+            let mut missing = own.clone();
+            missing.remove(i);
+            assert!(inspect(product, &run, &missing, missing.len()).is_err());
+        }
+        own.push(job("Other product"));
+        own.last_mut().unwrap()["conclusion"] = json!("skipped");
+        assert!(inspect(product, &run, &own, own.len()).is_ok());
+        assert!(inspect(product, &run, &common, common.len()).is_err());
     }
+    for (index, other) in [(0usize, Plugin), (1, Extension)] {
+        for (product, required) in [(Desktop, other), (other, Desktop)] {
+            let mut own = jobs(&[product]);
+            own[0]["steps"][index]["conclusion"] = json!("success");
+            assert!(inspect(product, &run, &own, own.len()).is_err());
+            let mut mixed = jobs(&[product, required]);
+            mixed[0] = own[0].clone();
+            assert!(inspect(product, &run, &mixed, mixed.len()).is_ok());
+            let mut failed = run.clone();
+            failed["conclusion"] = json!("failure");
+            mixed.last_mut().unwrap()["conclusion"] = json!("failure");
+            assert!(inspect(product, &failed, &mixed, mixed.len()).is_err());
+            mixed[0] = common[0].clone();
+            assert!(inspect(product, &failed, &mixed, mixed.len()).is_ok());
+            mixed.last_mut().unwrap()["name"] = json!("Unknown job");
+            assert!(inspect(product, &failed, &mixed, mixed.len()).is_err());
+        }
+    }
+    let all = jobs(&Product::ALL);
+    let count = all.len();
+    let mut linked = all.clone();
+    for step in linked[0]["steps"].as_array_mut().unwrap() {
+        step["conclusion"] = json!("success");
+    }
+    assert!(inspect(Plugin, &run, &linked, count).is_ok());
+    linked.last_mut().unwrap()["conclusion"] = json!("skipped");
+    assert!(inspect(Plugin, &run, &linked, count).is_err());
     for field in [
         "head_sha",
         "status",
@@ -340,22 +425,40 @@ fn verification_binds_exact_repo_revision_attempt_and_jobs() -> Result<()> {
         "event",
         "head_branch",
         "path",
+        "id",
+        "run_attempt",
     ] {
         let mut bad = run.clone();
         bad[field] = json!("different");
-        assert!(inspect(bad, json!(jobs), 6).is_err());
+        assert!(inspect(Desktop, &bad, &all, count).is_err());
     }
     for field in ["repository", "head_repository"] {
         let mut bad = run.clone();
         bad[field]["full_name"] = json!("elsewhere/patina");
-        assert!(inspect(bad, json!(jobs), 6).is_err());
+        assert!(inspect(Desktop, &bad, &all, count).is_err());
     }
-    for field in ["run_id", "head_sha", "status", "conclusion", "name"] {
-        let mut bad = json!(jobs);
+    for field in [
+        "run_id",
+        "head_sha",
+        "status",
+        "conclusion",
+        "name",
+        "steps",
+    ] {
+        let mut bad = all.clone();
         bad[0][field] = json!("wrong");
-        assert!(inspect(run.clone(), bad, 6).is_err());
+        assert!(inspect(Desktop, &run, &bad, count).is_err());
     }
-    assert!(inspect(run, json!(jobs), 7).is_err());
+    for field in ["name", "status", "conclusion"] {
+        let mut bad = all.clone();
+        bad[0]["steps"][0][field] = json!("wrong");
+        assert!(inspect(Desktop, &run, &bad, count).is_err());
+    }
+    let mut duplicate = all.clone();
+    duplicate.push(job("Repo checks"));
+    assert!(inspect(Plugin, &run, &duplicate, count + 1).is_err());
+    assert!(inspect(Extension, &run, &all, count + 1).is_err());
+    assert!("other".parse::<Product>().is_err());
     Ok(())
 }
 

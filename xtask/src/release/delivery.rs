@@ -91,7 +91,7 @@ pub fn resolve(root: &Path) -> Result<()> {
     {
         return Err("Cannot verify absence of an existing Release".into());
     }
-    gate::verify(&repo, commit)?;
+    gate::verify(&repo, commit, gate::Product::Desktop)?;
     let mut outputs = OpenOptions::new()
         .append(true)
         .open(env::var_os("GITHUB_OUTPUT").ok_or("Missing CI output")?)?;
@@ -188,6 +188,18 @@ impl Bucket {
     }
 }
 
+pub(super) fn mirror_origin(config: &patina_updater::Config) -> Result<String> {
+    let endpoint = config
+        .endpoints
+        .get(1)
+        .ok_or("Missing desktop update mirror endpoint")?;
+    let url = patina_updater::https_url(endpoint)?;
+    if url.path().strip_prefix('/') != Some(MANIFEST) || url.query().is_some() {
+        return Err("Desktop mirror must serve latest.json at the bucket root".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
 pub fn sync_mirror(dir: &Path, repo: &str) -> Result<()> {
     let account = env::var("R2_ACCOUNT_ID")?;
     let name = env::var("R2_BUCKET")?;
@@ -204,10 +216,11 @@ pub fn sync_mirror(dir: &Path, repo: &str) -> Result<()> {
         name,
         endpoint: format!("https://{account}.r2.cloudflarestorage.com"),
     };
+    let config = patina_updater::Config::bundled();
     let next = assets::mirror(
         assets::read_manifest(&dir.join(MANIFEST))?,
         repo,
-        &env::var("R2_PUBLIC_BASE_URL")?,
+        &mirror_origin(&config)?,
     )?;
     let ver = version(&next.version)?;
     let temp = tempfile::tempdir()?;
@@ -225,12 +238,9 @@ pub fn sync_mirror(dir: &Path, repo: &str) -> Result<()> {
         )?;
         assets::advance_from_file(&next, &downloaded)?;
     }
-    publish_mirror_files(
-        dir,
-        &next,
-        &patina_updater::Config::bundled(),
-        |path, key, manifest| bucket.publish(path, key, manifest, &downloaded),
-    )?;
+    publish_mirror_files(dir, &next, &config, |path, key, manifest| {
+        bucket.publish(path, key, manifest, &downloaded)
+    })?;
     let old = bucket.list("desktop/releases/", true)?;
     for retired in old {
         let Some(released) = retired

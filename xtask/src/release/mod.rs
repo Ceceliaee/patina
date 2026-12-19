@@ -98,7 +98,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             )?;
             fs::write(path, notes)?;
         }
-        ["verify-commit", commit] => gate::verify(&env::var("GITHUB_REPOSITORY")?, commit)?,
+        ["verify-commit", product, commit] => {
+            gate::verify(&env::var("GITHUB_REPOSITORY")?, commit, product.parse()?)?
+        }
         ["resolve"] => delivery::resolve(root)?,
         ["readback", ver, dir, repo] => delivery::readback(&root.join(dir), &version(ver)?, repo)?,
         ["sync-mirror", dir, repo] => delivery::sync_mirror(&root.join(dir), repo)?,
@@ -138,7 +140,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             )?;
         }
         ["--help" | "-h"] => println!(
-            "release version | sync-version VERSION | validate-version-files VERSION | validate-changelog [VERSION] | print-release-notes [VERSION] | write-release-notes VERSION FILE | verify-commit SHA | resolve | readback VERSION DIR REPO | sync-mirror DIR REPO | package --help | prepare/verify VERSION INPUT OUTPUT REPO TAG | mirror MANIFEST REPO URL FILE | mirror-advance NEXT CURRENT"
+            "release version | sync-version VERSION | validate-version-files VERSION | validate-changelog [VERSION] | print-release-notes [VERSION] | write-release-notes VERSION FILE | verify-commit <desktop|plugin|extension> SHA | resolve | readback VERSION DIR REPO | sync-mirror DIR REPO | package --help | prepare/verify VERSION INPUT OUTPUT REPO TAG | mirror MANIFEST REPO URL FILE | mirror-advance NEXT CURRENT"
         ),
         _ => return Err("Unrecognized release command. Run cargo xtask release --help".into()),
     }
