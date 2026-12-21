@@ -3,9 +3,10 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 
-const rules = [
+const rules: [string, RegExp][] = [
   ['private key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
   ['private key', /\bMII[A-Za-z0-9+/]{3,6}IBA(?:AKC|DANBgkqhkiG9w0BAQE)[A-Za-z0-9+/=]{80,}/],
   ['Resend credential', /\bre_[A-Za-z0-9_-]{20,}/],
@@ -19,16 +20,19 @@ const rules = [
 // Read the value separately so punctuation inside a secret never ends the match.
 // An empty template entry must not consume the next property.
 const assignment = /\b(?:AUTH_SECRET|EMAIL_(?:ENCRYPTION|INDEX)_KEY|ALIPAY_PRIVATE_KEY|RESEND_API_KEY|TURNSTILE_SECRET_KEY|(?:CLOUDFLARE|CF)_API_(?:KEY|TOKEN)|(?:R2|AWS)_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)|PATINA_PLUGIN_SIGNING_KEY|(?:TAURI_)?SIGNING_PRIVATE_KEY(?:_PASSWORD)?|(?:GH|GITHUB|NPM)_TOKEN|API[_-]?KEY|CLIENT[_-]?SECRET|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|SECRET[_-]?ACCESS[_-]?KEY)["']?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*(?=["'\x60]))?/gi;
+const stringInitializer = /^string(?:[ \t]*\|[ \t]*(?:undefined|null))*[ \t]*=[ \t]*(?:\r?\n[ \t]*(?=["'\x60]))?/;
 const quotedValue = /^(["'\x60])((?:\\.|(?!\1)[^\\\r\n])*)\1/;
 const placeholder = /^(?:\$\{[^}]+\}\}?|\$(?:env:)?[a-zA-Z_][\w.]*|<[^<>]+>|REPLACE_ME|YOUR_[A-Z_]+|[xX*]+)$/;
 const expression = /^(?:(?:(?:process|import\.meta)\.)?env\.[\w$]+[;,}]?$|(?:[\w$]+\.)*[\w$]+\()/;
 
-function contentRisk(text, source = false) {
+function contentRisk(text: string, source = false) {
   for (const [label, pattern] of rules) if (pattern.test(text)) return label;
   for (const match of text.matchAll(assignment)) {
-    const value = text.slice(match.index + match[0].length);
+    let value = text.slice(match.index + match[0].length);
+    // A TypeScript string declaration can put a type between the key and its initializer.
+    if (source && match[0].includes(':')) value = value.replace(stringInitializer, '');
     const quoted = quotedValue.exec(value);
-    const literal = quoted ? quoted[2].trim() : /^\S*/.exec(value)[0];
+    const literal = quoted ? quoted[2].trim() : value.split(/\s/, 1)[0];
     if (literal.length < 12 || placeholder.test(literal)) continue;
     // Allow generated test keys and environment reads only as code expressions.
     if (source && !quoted && expression.test(literal)) continue;
@@ -36,7 +40,7 @@ function contentRisk(text, source = false) {
   }
 }
 
-function pathRisk(path) {
+function pathRisk(path: string) {
   const file = basename(path).toLowerCase();
   const template = /^(?:\.env|\.dev\.vars)\.(?:sample|example)$/.test(file);
   if (/\/(?:\.secrets|\.wrangler)\//i.test('/' + path) ||
@@ -53,13 +57,17 @@ function pathRisk(path) {
   return /\.sql(?:\.|$)/.test(file) && !/^services\/plugin-api\/migrations\/\d{4}_[^/]+\.sql$/.test(path);
 }
 
-function risk(path, bytes) {
+function risk(path: string, bytes: Buffer) {
   if (pathRisk(path)) return 'sensitive path';
   if (bytes.subarray(0, 16).toString() === 'SQLite format 3\0') return 'SQLite data';
   const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
   const text = bytes.toString(utf16 ? 'utf16le' : 'utf8');
   if (path === 'services/plugin-api/wrangler.jsonc') {
-    const template = JSON.parse(text);
+    const template: {
+      vars?: Record<string, unknown>;
+      routes?: { pattern?: unknown }[];
+      d1_databases?: { database_id?: unknown }[];
+    } = JSON.parse(text);
     const publicVars = ['PUBLIC_ORIGIN', 'PAYMENT_MODE', 'MAIL_DAILY_LIMIT', 'MAIL_MONTHLY_LIMIT'];
     if (template.vars?.PUBLIC_ORIGIN !== 'https://plugins.example.invalid' ||
         Object.keys(template.vars).some(name => !publicVars.includes(name)) ||
@@ -72,18 +80,18 @@ function risk(path, bytes) {
   return contentRisk(text, /\.[cm]?[jt]sx?$/i.test(path));
 }
 
-function git(...args) {
+function git(...args: string[]) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
     stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
   });
 }
 
-function records(...args) {
+function records(...args: string[]) {
   const output = new TextDecoder('utf-8', { fatal: true }).decode(git(...args));
   return output.split('\0').filter(Boolean);
 }
 
-function indexEntries(all) {
+function indexEntries(all: boolean) {
   const selected = all ? null : new Set(records('diff', '--cached', '--name-only', '--no-renames',
     '--no-ext-diff', '--no-textconv', '--diff-filter=ACMT', '-z', '--'));
   if (selected?.size === 0) return [];
@@ -99,7 +107,7 @@ function indexEntries(all) {
 
 // Read exact staged blobs in batches, including partial staging and renamed
 // files. Never read a working-tree substitute or print a matched line.
-function scanIndex(entries, inspect) {
+function scanIndex(entries: ReturnType<typeof indexEntries>, inspect: (path: string, bytes: Buffer) => void) {
   for (let i = 0; i < entries.length; i += 256) {
     const group = entries.slice(i, i + 256);
     const output = execFileSync('git', ['--no-replace-objects', 'cat-file', '--batch'], {
@@ -118,10 +126,10 @@ function scanIndex(entries, inspect) {
   }
 }
 
-function scan(mode) {
+function scan(mode: string) {
   let checked = 0;
   let blocked = 0;
-  function inspect(path, bytes) {
+  function inspect(path: string, bytes: Buffer) {
     checked++;
     const reason = risk(path, bytes);
     if (reason) {
@@ -147,7 +155,7 @@ function scan(mode) {
 }
 
 const stamp = '// Patina pre-commit SHA256 ';
-const hash = value => createHash('sha256').update(value).digest('hex');
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function install() {
   const hooks = git('rev-parse', '--path-format=absolute', '--git-path', 'hooks').toString().trim();
@@ -161,7 +169,8 @@ function install() {
   if (!lstatSync(hooks).isDirectory()) throw new Error('Invalid hook directory');
   const target = join(hooks, 'pre-commit');
   const source = readFileSync(import.meta.filename, 'utf8').replaceAll('\r\n', '\n');
-  const body = source.slice(source.indexOf('\n') + 1);
+  // Git runs an extensionless pre-commit file. Node only strips types from .ts files.
+  const body = stripTypeScriptTypes(source.slice(source.indexOf('\n') + 1));
   const hook = '#!/usr/bin/env node\n' + stamp + hash(body) + '\n' + body;
   const existing = lstatSync(target, { throwIfNoEntry: false });
   if (existing) {

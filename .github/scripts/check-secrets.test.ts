@@ -3,20 +3,22 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 const root = resolve(import.meta.dirname, '../..');
-const scanner = join(import.meta.dirname, 'check-secrets.mjs');
+const scanner = join(import.meta.dirname, 'check-secrets.ts');
 const token = ['re', 'FakeTest', 'notReal3'.repeat(3)].join('_');
 const marker = 'never-print-this-fixture';
 const unsafe = 'const key = "' + token + '"; // ' + marker + '\n';
 const safe = 'const key = process.env.RESEND_API_KEY;\n';
 
-function repository(t) {
+type Result = { status: number | null; log: string };
+
+function repository(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'patina hook test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // No inherited Git directory, alternate index, hook path, user config or credentials.
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     HOME: dir, USERPROFILE: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: join(dir, 'empty.gitconfig'), GIT_CEILING_DIRECTORIES: dirname(dir),
     GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C',
@@ -24,7 +26,7 @@ function repository(t) {
   for (const key of ['PATH', 'PATHEXT', 'ComSpec', 'SystemRoot', 'WINDIR', 'TMP', 'TEMP', 'TMPDIR']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  function run(program, ...args) {
+  function run(program: string, ...args: string[]): Result {
     const result = spawnSync(program, args, { cwd: dir, env, encoding: 'utf8', timeout: 15_000 });
     assert.ifError(result.error);
     assert.notEqual(result.status, null);
@@ -33,10 +35,10 @@ function repository(t) {
     assert.ok(!log.includes(token) && !log.includes(marker), 'diagnostics exposed a matching value or source line');
     return { status: result.status, log };
   }
-  function git(...args) {
+  function git(...args: string[]) {
     assert.equal(run('git', ...args).status, 0, 'fixture git ' + args[0]);
   }
-  function write(path, contents) {
+  function write(path: string, contents: string | Buffer) {
     const target = join(dir, path);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, contents);
@@ -44,10 +46,10 @@ function repository(t) {
   git('init', '-q');
   assert.ok(existsSync(join(dir, '.git', 'HEAD')));
   for (const path of ['.gitignore', 'services/plugin-api/.gitignore']) write(path, readFileSync(join(root, path)));
-  return { dir, git, write, run, check: option => run(process.execPath, scanner, option) };
+  return { dir, git, write, run, check: (option: string) => run(process.execPath, scanner, option) };
 }
 
-function blocked({ status, log }, path, rule) {
+function blocked({ status, log }: Result, path: string, rule: RegExp) {
   assert.notEqual(status, 0, 'expected rejection');
   assert.ok(log.includes(path), 'missing path');
   assert.ok(rule.test(log), 'missing risk category');
@@ -55,7 +57,7 @@ function blocked({ status, log }, path, rule) {
 
 test('the initial index controls the result even when the working copy differs', t => {
   const { git, write, check } = repository(t);
-  const path = 'release settings.mjs';
+  const path = 'release settings.ts';
   write(path, unsafe);
   git('add', '--', path);
   write(path, safe);
@@ -77,9 +79,9 @@ test('local keys and data are ignored, forced sensitive paths are blocked, publi
   write('.env.example', 'RESEND_API_KEY=\n');
   write('services/plugin-api/wrangler.jsonc', readFileSync(join(root, 'services/plugin-api/wrangler.jsonc')));
   write('services/plugin-api/migrations/0003_example.sql', 'CREATE TABLE example (id INTEGER);\n');
-  write('code.mjs', safe);
+  write('code.ts', safe);
   git('add', '--', '.env.example', 'services/plugin-api/wrangler.jsonc',
-    'services/plugin-api/migrations/0003_example.sql', 'code.mjs');
+    'services/plugin-api/migrations/0003_example.sql', 'code.ts');
   assert.equal(check('--all').status, 0);
   write(path, marker);
   git('add', '-f', '--', path);
@@ -119,7 +121,7 @@ test('plugin outputs are ignored and blocked even if force-added, while source r
 test('the public Worker template rejects local-only variables', t => {
   const { git, write, check } = repository(t);
   const path = 'services/plugin-api/wrangler.jsonc';
-  const template = JSON.parse(readFileSync(join(root, path), 'utf8'));
+  const template: { vars: Record<string, string> } = JSON.parse(readFileSync(join(root, path), 'utf8'));
   template.vars.SECURITY_ALERT_TO = marker + '@example.invalid';
   write(path, JSON.stringify(template));
   git('add', '--', path);
@@ -129,13 +131,13 @@ test('the public Worker template rejects local-only variables', t => {
 test('ordinary filenames and templates do not exempt credentials, user databases or deployment IDs', t => {
   const { git, write, check } = repository(t);
   const template = 'services/plugin-api/wrangler.jsonc';
-  const live = JSON.parse(readFileSync(join(root, template), 'utf8'));
+  const live: { d1_databases: { database_id: string }[] } = JSON.parse(readFileSync(join(root, template), 'utf8'));
   live.d1_databases[0].database_id = '11111111-1111-1111-1111-111111111111';
-  const cases = [
+  const cases: [string, string | Buffer, RegExp][] = [
     ['.env.example', ['AUTH_SECRET', marker].join('='), /credential/i],
     ['encryption.env', ['EMAIL_ENCRYPTION_KEY', marker].join('='), /credential/i],
     ['lookup.json', JSON.stringify({ EMAIL_INDEX_KEY: marker }), /credential/i],
-    ['code.mjs', JSON.stringify({ ALIPAY_PRIVATE_KEY: marker }), /credential/i],
+    ['code.ts', JSON.stringify({ ALIPAY_PRIVATE_KEY: marker }), /credential/i],
     ['captcha.json', JSON.stringify({ TURNSTILE_SECRET_KEY: marker }), /credential/i],
     ['signing.yml', ['PATINA_PLUGIN_SIGNING_KEY', marker].join(': '), /credential/i],
     ['config.yml', ['CLOUDFLARE_API_TOKEN', marker].join(': '), /credential/i],
@@ -153,13 +155,15 @@ test('ordinary filenames and templates do not exempt credentials, user databases
 test('punctuated credentials are blocked in templates, source and the standalone hook', t => {
   const { git, run, write, check } = repository(t);
   assert.equal(check('--install').status, 0);
-  const cases = [
+  const cases: [string, string][] = [
     ['.env.example', 'AUTH_SECRET=' + ('A3.p4!@_'.repeat(4))],
     ['services/plugin-api/.dev.vars.sample', 'AUTH_SECRET=' + 'X5+(y^,)' + marker],
     ['config.yml', 'CLOUDFLARE_API_TOKEN: ' + 'eF;:!Q~' + marker],
     ['setup.sh', 'export API_KEY=' + 'v1.3!' + marker],
     ['config.json', JSON.stringify({ AUTH_SECRET: 'a"b\'c.' + marker })],
-    ['config.mjs', 'const ' + 'AUTH_SECRET' + ' = ' + JSON.stringify('v1.2!' + marker) + ';'],
+    ['config.ts', 'const ' + 'AUTH_SECRET' + ' = ' + JSON.stringify('v1.2!' + marker) + ';'],
+    ['typed.ts', 'const ' + 'AUTH_SECRET' + ': string = ' + JSON.stringify(marker) + ';'],
+    ['optional.ts', 'let ' + 'API_KEY' + ': string | undefined =\n  ' + JSON.stringify(marker) + ';'],
   ];
   for (const [path, content] of cases) write(path, content);
   git('add', '--', ...cases.map(([path]) => path));
@@ -177,19 +181,20 @@ test('empty keys, references, placeholders and generated keys stay usable', t =>
   ].join('\n'));
   write('workflow.yml', [key, 'PATINA_PLUGIN_SIGNING_KEY'].map(name =>
     name + ': $' + '{{ secrets.' + name + ' }}').join('\n'));
-  write('generated.mjs', [
+  write('generated.ts', [
     'const ' + key + ' = process.env.AUTH_SECRET;',
+    'const ' + key + ': string | undefined = process.env.AUTH_SECRET;',
     'const generated = { ' + key + ': crypto.randomUUID() };',
     'const config = { ALIPAY_PRIVATE_KEY: merchant.privateKey.export({ type: "pkcs8" }) };',
   ].join('\n'));
-  git('add', '--', '.env.example', 'workflow.yml', 'generated.mjs');
+  git('add', '--', '.env.example', 'workflow.yml', 'generated.ts');
   assert.equal(check('--staged').status, 0);
 });
 
 test('worktree scan includes new source and respects ignores without changing the index', t => {
   const { git, write, check } = repository(t);
-  write('scanner.mjs', readFileSync(scanner));
-  write('scanner.test.mjs', readFileSync(import.meta.filename));
+  write('scanner.ts', readFileSync(scanner));
+  write('scanner.test.ts', readFileSync(import.meta.filename));
   write('services/plugin-api/.dev.vars', unsafe);
   write('guide.md', 'https://user:password@updates.invalid/setup.exe');
   assert.equal(check('--worktree').status, 0);
