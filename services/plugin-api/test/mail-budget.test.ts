@@ -1,24 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { database } from '../dev/local.mjs';
-import { day, minute } from '../src/common.mjs';
-import { reserveMail } from '../src/mail-budget.mjs';
-import { harness } from './account-harness.mjs';
+import { database } from '../dev/local.ts';
+import { day, minute } from '../src/common.ts';
+import { reserveMail } from '../src/mail-budget.ts';
+import { harness } from './account-harness.ts';
 
 const at = Date.UTC(2026, 10, 29, 23, 59);
-const counters = env => Object.fromEntries(env.DB.prepare(
-  "SELECT key,hits FROM limits WHERE key IN ('mail-total','mail-month')").all().results.map(r => [r.key, r.hits]));
+function counters(env: { DB: ReturnType<typeof database> }) {
+  const { results } = env.DB.prepare("SELECT key,hits FROM limits WHERE key IN ('mail-total','mail-month')")
+    .all<{ key: string; hits: number }>();
+  return Object.fromEntries(results.map(row => [row.key, row.hits]));
+}
 
 test('daily slots are shared, with capacity reserved for sign-in and account recovery', async t => {
   const env = { DB: database() };
   t.after(() => env.DB.close());
-  const send = purpose => reserveMail(env, purpose, at);
+  const send = (purpose: Parameters<typeof reserveMail>[1]) => reserveMail(env, purpose, at);
   for (let i = 0; i < 79; i++) await send('register');
   const claims = await Promise.allSettled([send('register'), send('register')]);
   assert.equal(claims.filter(c => c.status === 'fulfilled').length, 1);
-  assert.equal(claims.find(c => c.status === 'rejected').reason.status, 429);
+  assert.equal(claims.find(c => c.status === 'rejected')?.reason.status, 429);
   for (let i = 0; i < 10; i++) await send('login');
-  for (const purpose of ['register', 'login', 'desktop']) await assert.rejects(send(purpose), { status: 429 });
+  for (const purpose of ['register', 'login', 'desktop'] as const) await assert.rejects(send(purpose), { status: 429 });
   await send('notice');
   for (let i = 0; i < 9; i++) await send('email-old');
   await assert.rejects(send('delete'), { status: 429 });
@@ -49,5 +52,5 @@ test('a failed mail delivery consumes quota but leaves no valid code', async t =
   const { call, env } = harness(t, () => { throw new Error('undelivered'); });
   await call('code', { email: 'test@example.invalid' }, {}, 503);
   assert.deepEqual(counters(env), { 'mail-total': 1, 'mail-month': 1 });
-  assert.equal(env.DB.prepare('SELECT count(*) n FROM login_codes').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT count(*) n FROM login_codes').first()?.n, 0);
 });

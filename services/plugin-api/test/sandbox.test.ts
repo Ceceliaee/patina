@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
-import test from 'node:test';
-import { database, ephemeralKeys } from '../dev/local.mjs';
-import { emailIndex, encryptEmail } from '../src/privacy.mjs';
-import { day, digest, plan, random } from '../src/common.mjs';
-import worker from '../src/index.mjs';
-import { edgeBindings } from './account-harness.mjs';
+import test, { type TestContext } from 'node:test';
+import { database, ephemeralKeys } from '../dev/local.ts';
+import { emailIndex, encryptEmail } from '../src/privacy.ts';
+import { day, digest, plan, random } from '../src/common.ts';
+import worker from '../src/index.ts';
+import { type AccountResult, edgeBindings, type LocalEnv } from './account-harness.ts';
 
 // Each run creates independent, in-memory app and gateway keys.
 const app = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -13,15 +13,21 @@ const gateway = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const origin = 'https://plugins.example.invalid';
 const tradeNo = '20261217000000001234';
 const timestamp = () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
-const canonical = fields => Buffer.from(Object.keys(fields).sort().map(k => k + '=' + fields[k]).join('&'));
+const canonical = (fields: Record<string, string>) => Buffer.from(Object.keys(fields).sort().map(k => k + '=' + fields[k]).join('&'));
 
-function sandbox(t) {
-  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected external request'));
-  const env = {
+function gatewayParams(init?: RequestInit) {
+  assert.ok(typeof init?.body === 'string');
+  return new URLSearchParams(init.body);
+}
+
+function sandbox(t: TestContext) {
+  const network = t.mock.method(globalThis, 'fetch');
+  network.mock.mockImplementation(async () => assert.fail('Unexpected external request'));
+  const env: LocalEnv & { ALIPAY_APP_ID: string; ALIPAY_SELLER_ID: string } = {
     DB: database(), PAYMENT_MODE: 'sandbox', PUBLIC_ORIGIN: origin, ...ephemeralKeys(), ...edgeBindings(),
     ALIPAY_APP_ID: '1000000000000001', ALIPAY_SELLER_ID: '2000000000000002',
-    ALIPAY_PRIVATE_KEY: app.privateKey.export({ type: 'pkcs8', format: 'pem' }),
-    ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ type: 'spki', format: 'pem' }),
+    ALIPAY_PRIVATE_KEY: app.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
   };
   t.after(() => {
     env.DB.close();
@@ -38,15 +44,19 @@ function sandbox(t) {
       .bind(userId, index, await encryptEmail(env, email, userId, index), Date.now()).run();
     env.DB.prepare("INSERT INTO sessions(digest,user_id,kind,expires_at) VALUES(?,?,'browser',?)")
       .bind(await digest(token), userId, Date.now() + 7 * day).run();
-    const headers = { cookie: '__Host-patina=' + token, origin, 'content-type': 'application/json' };
-    async function request(path, input, expected = 200) {
+    const headers: Record<string, string> = { cookie: '__Host-patina=' + token, origin, 'content-type': 'application/json' };
+    async function request<Path extends string, Input = undefined, Status extends number = 200>(
+      path: Path, input?: Input, expected?: Status,
+    ): Promise<AccountResult<Path, Input, Status>> {
       const response = await worker.fetch(new Request(origin + '/v1/' + path, {
         method: input ? 'POST' : 'GET', headers, body: JSON.stringify(input),
       }), env);
-      assert.equal(response.status, expected, path);
+      assert.equal(response.status, expected ?? 200, path);
       return response.json();
     }
-    headers['x-patina-session'] = (await request('me')).session;
+    const { session } = await request('me');
+    assert.ok(session);
+    headers['x-patina-session'] = session;
     return {
       request,
       checkout: (requestId = random()) => request('orders', { sku: plan.sku, requestId }),
@@ -55,7 +65,7 @@ function sandbox(t) {
     };
   }
 
-  function receipt(orderId, extra = {}) {
+  function receipt(orderId: string, extra: Record<string, string> = {}) {
     const fields = {
       notify_id: random(), notify_time: '2026-12-17 12:00:00', notify_type: 'trade_status_sync',
       app_id: env.ALIPAY_APP_ID, auth_app_id: env.ALIPAY_APP_ID, seller_id: env.ALIPAY_SELLER_ID,
@@ -65,27 +75,28 @@ function sandbox(t) {
     const signature = sign('RSA-SHA256', canonical(fields), gateway.privateKey).toString('base64');
     return new URLSearchParams({ ...fields, sign_type: 'RSA2', sign: signature });
   }
-  async function notify(params, accepted = true, host = origin) {
+  async function notify(params: URLSearchParams, accepted = true, host = origin) {
     const response = await worker.fetch(new Request(host + '/v1/alipay/notify', {
       method: 'POST', body: params,
     }), env);
     assert.equal(response.status, accepted ? 200 : 400);
     assert.equal(await response.text(), accepted ? 'success' : 'failure');
   }
-  async function query(buyer, id, trade, status = 'TRADE_SUCCESS', paidAt = timestamp()) {
+  async function query(buyer: Awaited<ReturnType<typeof browser>>, id: string, trade: string,
+    status = 'TRADE_SUCCESS', paidAt = timestamp()) {
     const raw = JSON.stringify({
       code: '10000', msg: 'Success', out_trade_no: id, trade_no: trade,
       trade_status: status, total_amount: '0.01', send_pay_date: paidAt,
     });
     const proof = sign('RSA-SHA256', Buffer.from(raw), gateway.privateKey).toString('base64');
-    network.mock.mockImplementationOnce(() =>
+    network.mock.mockImplementationOnce(async () =>
       new Response('{"alipay_trade_query_response":' + raw + ',"sign":"' + proof + '"}'));
-    const result = await buyer.request('orders/' + id + '/query', {});
+    const result = await buyer.request(`orders/${id}/query`, {});
     assert.equal(network.mock.callCount(), 1);
     const [url, init] = network.mock.calls[0].arguments;
     assert.equal(url, 'https://openapi-sandbox.dl.alipaydev.com/gateway.do');
-    assert.equal(init.method, 'POST');
-    const { sign: signature, ...fields } = Object.fromEntries(new URLSearchParams(init.body));
+    assert.equal(init?.method, 'POST');
+    const { sign: signature, ...fields } = Object.fromEntries(gatewayParams(init));
     assert.equal(fields.app_id, env.ALIPAY_APP_ID);
     assert.equal(fields.method, 'alipay.trade.query');
     assert.equal(fields.sign_type, 'RSA2');
@@ -105,10 +116,10 @@ test('a sandbox refund checks the gateway, posts once and never grants service o
   const route = 'orders/' + id + '/refund';
   const paid = { code: '10000', out_trade_no: id, trade_no: tradeNo, total_amount: '0.01' };
   let sequence = 0;
-  function reply(method, fields) {
+  function reply(method: string, fields: Record<string, string>) {
     const data = { ...paid, ...fields };
     const signature = sign('RSA-SHA256', Buffer.from(JSON.stringify(data)), gateway.privateKey).toString('base64');
-    network.mock.mockImplementationOnce(() =>
+    network.mock.mockImplementationOnce(async () =>
       Response.json({ ['alipay_trade_' + method + '_response']: data, sign: signature }), sequence++);
   }
   reply('query', { trade_status: 'TRADE_FINISHED', send_pay_date: timestamp() });
@@ -121,7 +132,7 @@ test('a sandbox refund checks the gateway, posts once and never grants service o
   await buyer.request(route, {});
   await notify(receipt(id));
   assert.equal(await buyer.owns(), false);
-  assert.deepEqual(network.mock.calls.map(call => new URLSearchParams(call.arguments[1].body).get('method')),
+  assert.deepEqual(network.mock.calls.map(call => gatewayParams(call.arguments[1]).get('method')),
     ['alipay.trade.query', 'alipay.trade.query', 'alipay.trade.refund']);
   network.mock.resetCalls();
 });
@@ -135,12 +146,13 @@ test('an unconfirmed refund is checked by its request number even after the appl
   const paid = timestamp();
   await notify(receipt(id));
   now += 7 * day - 30_000;
-  const methods = [];
+  const methods: string[] = [];
   network.mock.mockImplementation(async (_url, init) => {
-    const form = new URLSearchParams(init.body);
+    const form = gatewayParams(init);
     const method = form.get('method');
+    assert.ok(method);
     methods.push(method);
-    const fields = { code: '10000', out_trade_no: id, trade_no: tradeNo, total_amount: '0.01' };
+    const fields: Record<string, string> = { code: '10000', out_trade_no: id, trade_no: tradeNo, total_amount: '0.01' };
     if (method === 'alipay.trade.query') Object.assign(fields, { trade_status: 'TRADE_SUCCESS', send_pay_date: paid });
     else if (method === 'alipay.trade.refund') fields.fund_change = 'N';
     else Object.assign(fields, { out_request_no: 'refund_' + id, refund_amount: '0.01', refund_status: 'REFUND_SUCCESS' });
@@ -148,12 +160,12 @@ test('an unconfirmed refund is checked by its request number even after the appl
     return Response.json({ [method.replaceAll('.', '_') + '_response']: fields, sign: signature });
   });
   await buyer.request('orders/' + id + '/refund', {}, 503);
-  assert.equal((await buyer.request('orders/' + id + '/query', {})).status, 'refund-pending');
+  assert.equal((await buyer.request(`orders/${id}/query`, {})).status, 'refund-pending');
   assert.ok(await buyer.owns());
   now += 600_000;
   await worker.scheduled({ cron: '*/10 * * * *' }, env);
   assert.deepEqual(methods, ['alipay.trade.query', 'alipay.trade.refund', 'alipay.trade.fastpay.refund.query']);
-  assert.equal(env.DB.prepare('SELECT status FROM orders').first().status, 'closed');
+  assert.equal(env.DB.prepare('SELECT status FROM orders').first()?.status, 'closed');
   network.mock.resetCalls();
 });
 
@@ -169,6 +181,7 @@ test('deployed entrypoint permits only sandbox checkout, with a signed server-pr
   await buyer.request('orders', { sku: plan.sku, requestId, amount_fen: 0 }, 400);
   const { id, status, payment } = await buyer.checkout(requestId);
   assert.equal(status, 'pending');
+  assert.ok(payment);
   assert.equal(payment.action, 'https://openapi-sandbox.dl.alipaydev.com/gateway.do');
   const { sign: signature, ...fields } = payment.fields;
   assert.ok(verify('RSA-SHA256', canonical(fields), app.publicKey, Buffer.from(signature, 'base64')));
@@ -206,7 +219,7 @@ test('a valid callback for a different product cannot settle even an equal-price
   const { id } = await buyer.checkout();
   env.DB.prepare("UPDATE orders SET sku='example:service' WHERE id=?").bind(id).run();
   await notify(receipt(id), false);
-  assert.equal(env.DB.prepare('SELECT status FROM orders WHERE id=?').bind(id).first().status, 'pending');
+  assert.equal(env.DB.prepare('SELECT status FROM orders WHERE id=?').bind(id).first()?.status, 'pending');
   assert.deepEqual(await buyer.orders(), []);
   assert.equal(await buyer.owns(), false);
 });
@@ -337,7 +350,7 @@ test('delayed notifications and queries use the signed Beijing payment time, inc
   t.mock.method(Date, 'now', () => now);
   const first = await browser(), second = await browser();
   const a = await first.checkout(), b = await second.checkout();
-  const resume = () => first.request('orders/' + a.id + '/resume', {});
+  const resume = () => first.request(`orders/${a.id}/resume`, {});
   assert.ok((await resume()).payment);
   now += 2 * day;
   const time = '2026-12-15 12:00:00';

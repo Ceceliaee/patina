@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { constants, DatabaseSync } from 'node:sqlite';
-import test from 'node:test';
-import { ephemeralKeys, wrapDatabase } from '../dev/local.mjs';
-import { accountEmail } from '../src/accounts.mjs';
-import { checkEnvironment } from '../src/database.mjs';
-import { emailIndex } from '../src/privacy.mjs';
+import test, { type TestContext } from 'node:test';
+import { ephemeralKeys, wrapDatabase } from '../dev/local.ts';
+import type { Identity } from '../src/types.ts';
+import { accountEmail } from '../src/accounts.ts';
+import { checkEnvironment } from '../src/database.ts';
+import { emailIndex } from '../src/privacy.ts';
 
 const file = new URL('../migrations/0001_accounts.sql', import.meta.url);
 const schema = readFileSync(file, 'utf8');
@@ -18,10 +19,10 @@ const hooks = registerHooks({
     return { format: 'module', shortCircuit: true, source: 'export default ' + JSON.stringify(schema) };
   },
 });
-const { default: worker } = await import('../dev/upgrade-privacy.mjs').finally(() => hooks.deregister());
+const { default: worker } = await import('../dev/upgrade-privacy.ts').finally(() => hooks.deregister());
 const failed = { message: 'Plugin sandbox privacy migration refused or failed' };
 
-function legacy(t) {
+function legacy(t: TestContext) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(`CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT;
@@ -46,7 +47,7 @@ function legacy(t) {
 }
 
 test('scheduled-only migration seals emails in one transaction, preserves links and installs account deletion', async t => {
-  assert.equal(worker.fetch, undefined);
+  assert.equal('fetch' in worker, false);
   const { db, env, upgrade, related } = legacy(t);
   const before = related();
   const { prepare } = env.DB;
@@ -65,11 +66,11 @@ test('scheduled-only migration seals emails in one transaction, preserves links 
   assert.equal(batch.mock.callCount(), 1);
   assert.deepEqual(related(), before);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-  assert.equal(db.prepare('PRAGMA defer_foreign_keys').get().defer_foreign_keys, 0);
+  assert.equal(db.prepare('PRAGMA defer_foreign_keys').get()?.defer_foreign_keys, 0);
   for (const table of ['login_codes', 'limits']) {
-    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 0);
   }
-  const users = db.prepare('SELECT * FROM users ORDER BY id').all();
+  const users = env.DB.prepare('SELECT * FROM users ORDER BY id').all<Identity & { created_at: number }>().results;
   assert.deepEqual(users.map(u => [u.id, u.created_at]), [['u', 123], ['v', 456]]);
   assert.doesNotMatch(JSON.stringify(users), /@/);
   assert.equal(await accountEmail(env, users[0]), 'user@example.invalid');
@@ -81,7 +82,7 @@ test('scheduled-only migration seals emails in one transaction, preserves links 
   assert.deepEqual(db.prepare('SELECT * FROM users ORDER BY id').all(), users);
   db.exec("DELETE FROM users WHERE id='u'");
   assert.deepEqual(related(), [[], [], [], []]);
-  assert.equal(db.prepare('SELECT id FROM users').get().id, 'v');
+  assert.equal(db.prepare('SELECT id FROM users').get()?.id, 'v');
 });
 
 test('D1 private metadata is listed but its foreign keys cannot be inspected', async t => {
@@ -92,11 +93,11 @@ test('D1 private metadata is listed but its foreign keys cannot be inspected', a
       ? constants.SQLITE_DENY : constants.SQLITE_OK);
   assert.throws(() => db.prepare("SELECT * FROM pragma_foreign_key_list('_cf_KV')").all(), /not authorized/);
   await upgrade();
-  assert.equal(db.prepare('SELECT count(email_ciphertext) AS n FROM users').get().n, 2);
+  assert.equal(db.prepare('SELECT count(email_ciphertext) AS n FROM users').get()?.n, 2);
 });
 
 test('wrong bindings, missing schema, cascading references and missing keys stop before reading emails', async t => {
-  for (const change of [
+  const changes: ((db: DatabaseSync, env: Partial<ReturnType<typeof legacy>['env']>) => void)[] = [
     (_db, env) => { delete env.PRIVACY_MIGRATION; },
     (_db, env) => { env.PAYMENT_MODE = 'demo'; },
     (_db, env) => { delete env.EMAIL_ENCRYPTION_KEY; },
@@ -109,7 +110,8 @@ test('wrong bindings, missing schema, cascading references and missing keys stop
     db => db.exec('ALTER TABLE users ADD COLUMN extra TEXT'),
     db => db.exec('CREATE TABLE extra (uid TEXT REFERENCES users(id) ON DELETE CASCADE)'),
     db => db.exec('CREATE TABLE _cf_other (uid TEXT REFERENCES USERS(id) ON DELETE CASCADE)'),
-  ]) {
+  ];
+  for (const change of changes) {
     const { db, env, upgrade } = legacy(t);
     change(db, env);
     const queries = t.mock.method(env.DB, 'prepare');
@@ -135,9 +137,9 @@ test('a changed account snapshot or marker aborts the entire write transaction',
       return batch(statements);
     };
     await assert.rejects(upgrade(), failed);
-    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='privacy_keys'").get().n, 0);
-    assert.equal(db.prepare("SELECT email FROM users WHERE id='u'").get().email, 'user@example.invalid');
-    assert.equal(db.prepare('SELECT count(*) AS n FROM login_codes').get().n, 1);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='privacy_keys'").get()?.n, 0);
+    assert.equal(db.prepare("SELECT email FROM users WHERE id='u'").get()?.email, 'user@example.invalid');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM login_codes').get()?.n, 1);
   }
 });
 
@@ -147,8 +149,8 @@ test('a duplicate normalized email rolls back even after rebuilding the parent t
   const before = related();
   await assert.rejects(upgrade(), failed);
   assert.deepEqual(related(), before);
-  assert.equal(db.prepare('SELECT count(email) AS n FROM users').get().n, 2);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM login_codes').get().n, 1);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM limits').get().n, 1);
+  assert.equal(db.prepare('SELECT count(email) AS n FROM users').get()?.n, 2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM login_codes').get()?.n, 1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM limits').get()?.n, 1);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });

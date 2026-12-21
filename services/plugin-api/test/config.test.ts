@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import { checkSandbox } from '../dev/check-config.mjs';
+import { checkSandbox } from '../dev/check-config.ts';
 
 const template = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
 const pins = {
@@ -9,8 +9,25 @@ const pins = {
   PATINA_SANDBOX_ORIGIN: 'https://sandbox.example.org',
 };
 
+type Template = {
+  name: string;
+  main: string;
+  build: { command: string };
+  d1_databases: { database_id: string; database_name: string }[];
+  vars: Record<string, string>;
+  routes: { pattern: string; custom_domain: boolean }[];
+  assets: { directory: string; run_worker_first: string[] };
+  secrets: { required: string[] };
+  ratelimits: { namespace_id: string; simple: { limit: number } }[];
+  triggers: { crons: string[] };
+  workers_dev: boolean;
+  preview_urls: boolean;
+  logpush: boolean;
+  observability: { enabled: boolean; logs: { invocation_logs: boolean }; traces: { enabled: boolean } };
+};
+
 function local() {
-  const config = JSON.parse(template);
+  const config: Template = JSON.parse(template);
   config.d1_databases[0].database_id = pins.PATINA_SANDBOX_DATABASE_ID;
   config.vars.PUBLIC_ORIGIN = pins.PATINA_SANDBOX_ORIGIN;
   config.routes[0].pattern = new URL(pins.PATINA_SANDBOX_ORIGIN).hostname;
@@ -30,29 +47,33 @@ test('the sandbox requires an independent database ID and HTTPS origin', () => {
 });
 
 test('the sandbox rejects alternate workers, environments, databases, routes and logging', () => {
-  for (const change of [
+  const changes: ((c: Template) => void)[] = [
+    c => c.main = 'src/other.ts',
+    c => c.build.command = 'node other.ts',
+    c => c.assets.directory = './public',
     c => c.name = 'another-worker',
     c => c.vars.PAYMENT_MODE = 'live',
-    c => delete c.secrets,
+    c => Reflect.deleteProperty(c, 'secrets'),
     c => c.secrets.required.splice(1, 1),
     c => c.d1_databases[0].database_name = 'another-db',
     c => c.d1_databases[0].database_name = 'patina-plugin-sandbox',
     c => c.d1_databases.push(c.d1_databases[0]),
     c => c.routes[0].pattern = 'another.example.org',
     c => c.assets.run_worker_first = ['/*'],
-    c => delete c.ratelimits,
+    c => Reflect.deleteProperty(c, 'ratelimits'),
     c => c.ratelimits[0].simple.limit++,
     c => c.ratelimits[1].namespace_id = c.ratelimits[0].namespace_id,
     c => c.triggers.crons.pop(),
     c => c.workers_dev = true,
     c => c.preview_urls = true,
-    c => c.env = { production: {} },
+    c => Object.assign(c, { env: { production: {} } }),
     c => c.logpush = true,
     c => c.observability.enabled = true,
     c => c.observability.logs.invocation_logs = true,
     c => c.observability.traces.enabled = true,
-    c => c.tail_consumers = [{ service: 'another-worker' }],
-  ]) {
+    c => Object.assign(c, { tail_consumers: [{ service: 'another-worker' }] }),
+  ];
+  for (const change of changes) {
     const config = local();
     change(config);
     assert.throws(() => checkSandbox(JSON.stringify(config), pins), /沙箱配置/);
@@ -109,16 +130,16 @@ test('unknown variables, inline secrets and malformed JSON fail without disclosi
     const config = local();
     config.vars[name] = marker;
     for (const text of [JSON.stringify(config), '{"' + name + '":' + marker + '}']) {
-      assert.throws(() => checkSandbox(text, pins), error => !error.message.includes(marker));
+      assert.throws(() => checkSandbox(text, pins), error => error instanceof Error && !error.message.includes(marker));
     }
   }
 });
 
 test('deployed account code has no direct console logging', () => {
-  for (const directory of ['src', 'public']) {
+  for (const directory of ['src', 'web', 'public']) {
     const root = new URL('../' + directory + '/', import.meta.url);
-    for (const file of readdirSync(root, { recursive: true })) {
-      if (!/\.m?js$/.test(file)) continue;
+    for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      if (!/\.[cm]?[jt]s$/.test(file)) continue;
       const code = readFileSync(new URL(file, root), 'utf8');
       assert.equal(/\bconsole\s*(?:\.|\[)/.test(code), false, file);
     }

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHmac } from 'node:crypto';
 import test from 'node:test';
-import { HttpError, random } from '../src/common.mjs';
-import { decryptEmail, emailIndex, encryptEmail, requirePrivacyKeys } from '../src/privacy.mjs';
+import { HttpError, random } from '../src/common.ts';
+import { decryptEmail, emailIndex, encryptEmail, requirePrivacyKeys } from '../src/privacy.ts';
 
 const email = 'test+privacy@example.invalid';
 const secrets = () => ({ AUTH_SECRET: random(), EMAIL_ENCRYPTION_KEY: random(), EMAIL_INDEX_KEY: random() });
-const unavailable = error => error instanceof HttpError && error.status === 503
+const unavailable = (error: unknown) => error instanceof HttpError && error.status === 503
   && error.message === '账户服务暂时不可用';
-const flip = value => (value[0] === 'A' ? 'B' : 'A') + value.slice(1);
+const flip = (value: string) => (value[0] === 'A' ? 'B' : 'A') + value.slice(1);
 
 test('privacy keys are independent canonical 256-bit secrets with no fallback', async () => {
   const env = secrets();
@@ -24,9 +24,14 @@ test('privacy keys are independent canonical 256-bit secrets with no fallback', 
   }
   assert.throws(() => requirePrivacyKeys({ ...env, EMAIL_INDEX_KEY: env.EMAIL_ENCRYPTION_KEY }), unavailable);
   assert.throws(() => requirePrivacyKeys({ ...env, AUTH_SECRET: undefined }), unavailable);
-  await assert.rejects(emailIndex({ ...env, EMAIL_INDEX_KEY: null }, email), unavailable);
+  // Exercise malformed runtime bindings as supplied by a deployment.
+  const missingIndex = { ...env };
+  Reflect.set(missingIndex, 'EMAIL_INDEX_KEY', null);
+  await assert.rejects(emailIndex(missingIndex, email), unavailable);
   const index = await emailIndex(env, email);
-  await assert.rejects(encryptEmail({ ...env, EMAIL_ENCRYPTION_KEY: null }, email, 'u', index), unavailable);
+  const missingEncryption = { ...env };
+  Reflect.set(missingEncryption, 'EMAIL_ENCRYPTION_KEY', null);
+  await assert.rejects(encryptEmail(missingEncryption, email, 'u', index), unavailable);
 });
 
 test('only the dedicated lookup key and canonical address determine the email index', async () => {
