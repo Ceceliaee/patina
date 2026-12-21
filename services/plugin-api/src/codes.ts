@@ -1,5 +1,6 @@
-import { json, limit, mac, minute, requireThat, stmt } from './common.mjs';
-import { reserveMail } from './mail-budget.mjs';
+import type { Env, Purpose, SendMail, User } from './types.ts';
+import { json, limit, mac, minute, requireThat, stmt } from './common.ts';
+import { reserveMail } from './mail-budget.ts';
 
 function otp() {
   const sample = new Uint32Array(1);
@@ -10,14 +11,14 @@ function otp() {
 // Existing databases have two code slots per address. Keep the sensitive
 // current-address checks separate from sign-in. The MAC, not the slot,
 // determines which action, product or browser session can redeem a code.
-export function codeProof(env, purpose, index, binding, code) {
+export function codeProof(env: Env, purpose: Purpose, index: string, binding: string, code: unknown) {
   requireThat(typeof code === 'string' && /^\d{6}$/.test(code), 400, '请输入 6 位验证码');
   return mac(env, `otp:${purpose}:${index}:${binding}:${code}`);
 }
 
 // Recheck identity and live session at the write. When changing email,
 // only that same browser's first verification may authorize the second.
-function currentBrowser(user, verified, at) {
+function currentBrowser(user: User | null, verified: string | null, at: number) {
   if (!user) return { sql: '1', args: [] };
   return {
     sql: `EXISTS (SELECT 1 FROM sessions JOIN users ON users.id=sessions.user_id
@@ -29,7 +30,8 @@ function currentBrowser(user, verified, at) {
   };
 }
 
-export async function issueCode(env, email, index, now, sendMail, purpose, binding, user = null, verified = null) {
+export async function issueCode(env: Env, email: string, index: string, now: number, sendMail: SendMail,
+  purpose: Purpose, binding: string, user: User | null = null, verified: string | null = null) {
   const slot = purpose === 'delete' || purpose === 'email-old' ? 'delete' : 'login';
   if (verified) {
     const guard = currentBrowser(user, verified, Date.now());
@@ -63,7 +65,8 @@ export async function issueCode(env, email, index, now, sendMail, purpose, bindi
 
 // A random claim exists only within one DB.batch transaction. An old-address
 // verification instead replaces its OTP with a short-lived, session-bound MAC.
-export function claimCode(env, index, proof, claim, at, user = null, verified = null) {
+export function claimCode(env: Env, index: string, proof: string, claim: string, at: number,
+  user: User | null = null, verified: string | null = null) {
   const guard = currentBrowser(user, verified, at);
   const oldEmail = user && !verified;
   return stmt(env, `UPDATE login_codes SET attempts=attempts+1,

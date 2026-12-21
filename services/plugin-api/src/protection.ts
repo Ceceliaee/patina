@@ -1,4 +1,5 @@
-import { body, HttpError, json, mac, requireThat } from './common.mjs';
+import type { Env } from './types.ts';
+import { body, HttpError, json, mac, requireThat } from './common.ts';
 
 // Each namespace has a separate burst budget. Do not partition by URL, order
 // ID or hostname. Migrating the desktop host must not double its allowance.
@@ -8,7 +9,7 @@ const authRoutes = new Set(['POST /v1/login', 'POST /v1/register', 'POST /v1/des
   'POST /v1/desktop/browser-ticket', 'POST /v1/desktop/exchange', 'POST /v1/browser/exchange',
   'POST /v1/account/email-verify', 'POST /v1/account/email', 'POST /v1/account/delete']);
 
-export async function guardRequest(env, request, route) {
+export async function guardRequest(env: Env, request: Request, route: string) {
   const callback = route === 'POST /v1/alipay/notify';
   let binding = env.API_LIMITER;
   if (mailRoutes.has(route)) binding = env.MAIL_LIMITER;
@@ -16,6 +17,7 @@ export async function guardRequest(env, request, route) {
   else if (route.startsWith('POST /v1/orders')) binding = env.ORDER_LIMITER;
 
   const ip = await mac(env, 'ip:' + (request.headers.get('cf-connecting-ip') ?? 'localhost'));
+  requireThat(binding, 503, '服务暂时不可用');
   const result = await binding.limit({ key: (callback ? 'notify:' : 'api:') + ip });
   requireThat(typeof result?.success === 'boolean', 503, '服务暂时不可用');
   requireThat(result.success, 429, '操作太频繁，请稍后再试');
@@ -24,7 +26,7 @@ export async function guardRequest(env, request, route) {
 
 // Only the browser code form can display a challenge. Native login, deep
 // links, account management and the payment provider never receive HTML.
-export async function challenge(env, attempts, token) {
+export async function challenge(env: Env, attempts: number, token: unknown) {
   const sitekey = env.TURNSTILE_SITE_KEY;
   const secret = env.TURNSTILE_SECRET_KEY;
   if (sitekey === undefined && secret === undefined) {

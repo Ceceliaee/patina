@@ -1,25 +1,28 @@
+import type { Env, Identity, Input, Product, Profile, SendMail, Session, SignInPurpose, SqlRow, User } from './types.ts';
 import { day, digest, isSecret, json, limit, mac, minute, productKey, random, registrationKey,
-  requireThat, stmt } from './common.mjs';
-import { claimCode, codeProof, issueCode } from './codes.mjs';
-import { decryptEmail, emailIndex, encryptEmail } from './privacy.mjs';
-import { challenge } from './protection.mjs';
-import { sessionProfile } from './orders.mjs';
+  requireThat, stmt } from './common.ts';
+import { claimCode, codeProof, issueCode } from './codes.ts';
+import { decryptEmail, emailIndex, encryptEmail } from './privacy.ts';
+import { challenge } from './protection.ts';
+import { ownedPluginIds, sessionProfile } from './orders.ts';
 
-const cookieName = env => env.PAYMENT_MODE === 'demo' ? 'patina_local' : '__Host-patina';
-export const cookie = (env, value, seconds) => `${cookieName(env)}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${env.PAYMENT_MODE === 'demo' ? '' : '; Secure'}`;
+const cookieName = (env: Env) => env.PAYMENT_MODE === 'demo' ? 'patina_local' : '__Host-patina';
+export const cookie = (env: Env, value: string, seconds: number) =>
+  `${cookieName(env)}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${env.PAYMENT_MODE === 'demo' ? '' : '; Secure'}`;
 
-export function address(input) {
+export function address(input: unknown) {
   const email = typeof input === 'string' ? input.trim().toLowerCase() : '';
   requireThat(email.length <= 254 && /^[a-z0-9._+-]{1,64}@[a-z0-9.-]+\.[a-z]{2,63}$/.test(email),
     400, '请输入有效邮箱');
   return email;
 }
 
-export function accountEmail(env, user) {
+export function accountEmail(env: Env, user: Identity) {
   return decryptEmail(env, user.email_ciphertext, user.id, user.email_index);
 }
 
-export async function requestCode(env, emailInput, ip, now, sendMail, purpose = 'login', plan, turnstileToken) {
+export async function requestCode(env: Env, emailInput: unknown, ip: string, now: number, sendMail: SendMail,
+  purpose: SignInPurpose = 'login', plan: Product, turnstileToken?: unknown) {
   requireThat(['register', 'login', 'desktop'].includes(purpose));
   const email = address(emailInput);
   const attempts = await limit(env, 'send-ip:' + ip, 10, 10 * minute, now);
@@ -30,7 +33,7 @@ export async function requestCode(env, emailInput, ip, now, sendMail, purpose = 
   return issueCode(env, email, await emailIndex(env, email), now, sendMail, purpose, plan.product);
 }
 
-async function attempt(env, data, ip, now, purpose, plan) {
+async function attempt(env: Env, data: Input, ip: string, now: number, purpose: SignInPurpose, plan: Product) {
   await limit(env, 'login:' + ip, 30, 10 * minute, now);
   const email = address(data.email);
   const index = await emailIndex(env, email);
@@ -41,15 +44,15 @@ async function attempt(env, data, ip, now, purpose, plan) {
   return { email, index, proof, claim, token, session };
 }
 
-function consumeCode(env, index, claim) {
+function consumeCode(env: Env, index: string, claim: string) {
   return stmt(env, "DELETE FROM login_codes WHERE email_index=? AND purpose='login' AND proof=?", index, claim);
 }
 
-function signedIn(env, token, grant) {
+function signedIn(env: Env, token: string, grant?: string) {
   return json({ ok: true, grant }, 200, { 'Set-Cookie': cookie(env, token, 7 * day / 1000) });
 }
 
-export async function register(env, data, ip, now, plan) {
+export async function register(env: Env, data: Input, ip: string, now: number, plan: Product) {
   requireThat(data.agreed === true, 400, '请阅读并同意用户协议和隐私政策');
   const linked = data.challenge !== undefined;
   requireThat(!linked || isSecret(data.challenge));
@@ -78,15 +81,15 @@ export async function register(env, data, ip, now, plan) {
   return signedIn(env, token, grant);
 }
 
-export function login(env, data, ip, now, plan) {
+export function login(env: Env, data: Input, ip: string, now: number, plan: Product) {
   return signIn(env, data, ip, now, plan, 'login');
 }
 
-export function desktopLogin(env, data, ip, now, plan) {
+export function desktopLogin(env: Env, data: Input, ip: string, now: number, plan: Product) {
   return signIn(env, data, ip, now, plan, 'desktop');
 }
 
-async function signIn(env, data, ip, now, plan, purpose) {
+async function signIn(env: Env, data: Input, ip: string, now: number, plan: Product, purpose: 'login' | 'desktop') {
   requireThat(Object.keys(data).length === 2);
   const { email, index, proof, claim, token, session } = await attempt(env, data, ip, now, purpose, plan);
   const desktop = purpose === 'desktop';
@@ -95,10 +98,10 @@ async function signIn(env, data, ip, now, plan, purpose) {
   const owner = await stmt(env, `SELECT users.id, users.email_index, users.email_ciphertext
     FROM users JOIN login_codes USING(email_index)
     WHERE email_index=? AND purpose='login' AND proof=? AND expires_at>? AND attempts<5`,
-    index, proof, Date.now()).first();
+    index, proof, Date.now()).first<Identity>();
   if (owner) requireThat(await accountEmail(env, owner) === email, 503);
   const at = Date.now();
-  const [otp, linked, , profile] = await env.DB.batch([
+  const [otp, linked, , profile] = await env.DB.batch<[SqlRow, SqlRow, SqlRow, ...Profile[]]>([
     claimCode(env, index, proof, claim, at),
     stmt(env, `INSERT INTO sessions(digest,user_id,kind,expires_at)
       SELECT ?,users.id,?,? FROM users JOIN login_codes USING(email_index)
@@ -111,26 +114,27 @@ async function signIn(env, data, ip, now, plan, purpose) {
   requireThat(otp.results[0]?.proof === claim, 400, '验证码错误或已过期');
   requireThat(linked.results.length === 1, 404, '此邮箱尚未注册，请先注册');
   if (!desktop) return signedIn(env, token);
+  requireThat(profile?.results[0], 503);
   return json(desktopProfile(token, email, profile.results[0]));
 }
 
-function desktopProfile(token, email, profile) {
-  return { token, email, ownedPlugins: JSON.parse(profile.ownedPlugins), sessionExpiresAt: profile.sessionExpiresAt };
+function desktopProfile(token: string, email: string, profile: Profile) {
+  return { token, email, ownedPlugins: ownedPluginIds(profile), sessionExpiresAt: profile.sessionExpiresAt };
 }
 
-function emailVerification(env, user, proof) {
+function emailVerification(env: Env, user: User, proof: unknown) {
   requireThat(isSecret(proof));
   return mac(env, `email-change:${user.id}:${user.email_index}:${user.digest}:${proof}`);
 }
 
-async function targetEmail(env, user, data) {
+async function targetEmail(env: Env, user: User, data: Input) {
   const email = address(data.email);
   const index = await emailIndex(env, email);
   requireThat(index !== user.email_index, 400, '新邮箱与原邮箱相同');
   return { email, index, verified: await emailVerification(env, user, data.proof) };
 }
 
-export async function requestEmailCode(env, user, data, now, sendMail) {
+export async function requestEmailCode(env: Env, user: User, data: Input, now: number, sendMail: SendMail) {
   if (!Object.keys(data).length) {
     return issueCode(env, await accountEmail(env, user), user.email_index, now, sendMail,
       'email-old', user.digest, user);
@@ -141,7 +145,7 @@ export async function requestEmailCode(env, user, data, now, sendMail) {
   return issueCode(env, email, index, now, sendMail, 'email-new', verified, user, verified);
 }
 
-export async function verifyEmail(env, user, data) {
+export async function verifyEmail(env: Env, user: User, data: Input) {
   requireThat(Object.keys(data).length === 1);
   const otp = await codeProof(env, 'email-old', user.email_index, user.digest, data.code);
   const proof = random();
@@ -151,7 +155,7 @@ export async function verifyEmail(env, user, data) {
   return json({ proof });
 }
 
-export async function changeEmail(env, user, data) {
+export async function changeEmail(env: Env, user: User, data: Input) {
   requireThat(Object.keys(data).length === 3);
   const { email, index, verified } = await targetEmail(env, user, data);
   const otp = await codeProof(env, 'email-new', index, verified, data.code);
@@ -179,11 +183,11 @@ export async function changeEmail(env, user, data) {
   return json({ ok: true });
 }
 
-export async function requestDeletionCode(env, user, now, sendMail) {
+export async function requestDeletionCode(env: Env, user: User, now: number, sendMail: SendMail) {
   return issueCode(env, await accountEmail(env, user), user.email_index, now, sendMail, 'delete', user.digest, user);
 }
 
-export async function deleteAccount(env, user, data) {
+export async function deleteAccount(env: Env, user: User, data: Input) {
   requireThat(typeof data.code === 'string' && /^\d{6}$/.test(data.code) && Object.keys(data).length === 1);
   const proof = await codeProof(env, 'delete', user.email_index, user.digest, data.code);
   const now = Date.now();
@@ -202,7 +206,7 @@ export async function deleteAccount(env, user, data) {
   return json({ ok: true }, 200, { 'Set-Cookie': cookie(env, '', 0) });
 }
 
-export async function authenticate(env, request, now, plan) {
+export async function authenticate(env: Env, request: Request, now: number, plan: Product) {
   const auth = request.headers.get('authorization');
   const name = cookieName(env) + '=';
   const value = auth !== null
@@ -212,12 +216,12 @@ export async function authenticate(env, request, now, plan) {
   const key = await digest(value);
   const current = await stmt(env, `SELECT users.id,users.email_index,users.email_ciphertext,sessions.kind,sessions.digest FROM sessions
     JOIN users ON users.id=sessions.user_id WHERE digest=? AND expires_at>? AND kind=?`,
-    auth !== null ? productKey(plan, key) : key, now, auth !== null ? 'desktop' : 'browser').first();
+    auth !== null ? productKey(plan, key) : key, now, auth !== null ? 'desktop' : 'browser').first<Session>();
   requireThat(current, 401, '登录已过期');
   return { ...current, plan };
 }
 
-export async function logout(env, user, all) {
+export async function logout(env: Env, user: User, all: boolean) {
   if (all) {
     requireThat(user.kind === 'browser', 403);
     // The initiating cookie may have been rotated while resolving the page
@@ -240,7 +244,7 @@ export async function logout(env, user, all) {
   return json({ ok: true }, 200, user.kind === 'browser' ? { 'Set-Cookie': cookie(env, '', 0) } : {});
 }
 
-export async function approve(env, user, challenge, now) {
+export async function approve(env: Env, user: User, challenge: unknown, now: number) {
   requireThat(user.kind === 'browser', 403);
   requireThat(isSecret(challenge));
   await limit(env, 'approve:' + user.id, 10, 10 * minute, now);
@@ -254,17 +258,18 @@ export async function approve(env, user, challenge, now) {
   return json({ ok: true });
 }
 
-export async function exchange(env, verifier, ip, now, plan) {
+export async function exchange(env: Env, verifier: unknown, ip: string, now: number, plan: Product) {
   requireThat(isSecret(verifier));
   await limit(env, 'pair:' + ip, 60, minute, now);
   const challenge = productKey(plan, await digest(verifier));
   return redeemApproval(env, challenge, plan);
 }
 
-export async function redeemApproval(env, challenge, plan) {
+export async function redeemApproval(env: Env, challenge: string, plan: Product) {
   // Check the encrypted identity before committing the single-use exchange.
   const account = await stmt(env, `SELECT users.id,users.email_index,users.email_ciphertext,consumed,expires_at
-    FROM approvals JOIN users ON users.id=approvals.user_id WHERE challenge=?`, challenge).first();
+    FROM approvals JOIN users ON users.id=approvals.user_id WHERE challenge=?`,
+    challenge).first<Identity & { consumed: number; expires_at: number }>();
   if (!account) return null;
   requireThat(!account.consumed && account.expires_at > Date.now(), 410, '本次授权已失效，请重新登录。');
   const email = await accountEmail(env, account);
@@ -273,7 +278,7 @@ export async function redeemApproval(env, challenge, plan) {
   const at = Date.now();
   // A failed profile read must roll back both session creation and grant consumption.
   // A retry after a lost success response must never issue a second token.
-  const [grant, , profile] = await env.DB.batch([
+  const [grant, , profile] = await env.DB.batch<[SqlRow, SqlRow, Profile]>([
     stmt(env, `INSERT INTO sessions(digest,user_id,kind,expires_at)
       SELECT ?,user_id,'desktop',? FROM approvals WHERE challenge=? AND user_id=? AND consumed=0
         AND expires_at>? RETURNING kind`, session, at + 30 * day, challenge, account.id, at),

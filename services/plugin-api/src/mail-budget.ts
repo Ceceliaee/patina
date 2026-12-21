@@ -1,6 +1,7 @@
-import { day, requireThat, stmt } from './common.mjs';
+import type { Env, MailLimits, Purpose } from './types.ts';
+import { day, requireThat, stmt } from './common.ts';
 
-export function mailBudget(env) {
+export function mailBudget(env: MailLimits) {
   const daily = env.MAIL_DAILY_LIMIT ?? '100';
   const monthly = env.MAIL_MONTHLY_LIMIT ?? '3000';
   requireThat([daily, monthly].every(value => typeof value === 'string' && /^[1-9]\d{1,8}$/.test(value))
@@ -8,7 +9,7 @@ export function mailBudget(env) {
   return { daily: Number(daily), monthly: Number(monthly) };
 }
 
-export async function reserveMail(env, purpose, now) {
+export async function reserveMail(env: MailLimits & Pick<Env, 'DB'>, purpose: Purpose | 'notice', now: number) {
   const { daily, monthly } = mailBudget(env);
   // Reserve a fraction of one day's capacity, even at the monthly boundary.
   const share = purpose === 'register' ? 20 : ['login', 'desktop'].includes(purpose) ? 10

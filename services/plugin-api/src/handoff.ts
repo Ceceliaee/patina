@@ -1,8 +1,9 @@
-import { authenticate, cookie, redeemApproval } from './accounts.mjs';
+import type { Env, Input, Product, User } from './types.ts';
+import { authenticate, cookie, redeemApproval } from './accounts.ts';
 import { day, digest, HttpError, isSecret, json, limit, mac, minute, productKey, random, registrationKey,
-  requireThat, stmt } from './common.mjs';
+  requireThat, stmt } from './common.ts';
 
-export async function exchangeRegistration(env, data, ip, now, plan) {
+export async function exchangeRegistration(env: Env, data: Input, ip: string, now: number, plan: Product) {
   await limit(env, 'registration:' + ip, 30, 10 * minute, now);
   requireThat(Object.keys(data).length === 2 && isSecret(data.verifier) && isSecret(data.code));
   // A link copied to another computer cannot complete a sign-in. Redemption
@@ -13,11 +14,11 @@ export async function exchangeRegistration(env, data, ip, now, plan) {
   return json(session);
 }
 
-async function ticketPrefix(plan, ticket) {
+async function ticketPrefix(plan: Product, ticket: string) {
   return '!web:' + productKey(plan, await digest(ticket)) + ':';
 }
 
-export async function issueBrowserTicket(env, user, now) {
+export async function issueBrowserTicket(env: Env, user: User, now: number) {
   requireThat(user.kind === 'desktop', 403);
   await limit(env, 'browser:' + await mac(env, 'browser-limit:' + user.id), 12, minute, now);
   const ticket = random();
@@ -31,7 +32,7 @@ export async function issueBrowserTicket(env, user, now) {
   return json({ ticket });
 }
 
-export async function exchangeBrowser(env, request, data, ip, now, plan) {
+export async function exchangeBrowser(env: Env, request: Request, data: Input, ip: string, now: number, plan: Product) {
   await limit(env, 'redeem-web:' + ip, 30, minute, now);
   requireThat(isSecret(data.ticket) && Object.keys(data).every(k => k === 'ticket' || k === 'switchAccount')
     && (data.switchAccount === undefined || data.switchAccount === true));
@@ -39,7 +40,7 @@ export async function exchangeBrowser(env, request, data, ip, now, plan) {
   const expired = '此链接已失效，请重新点击 Patina 中的「管理」。';
   // Prefix contains only a fixed namespace, product name and base64url digest.
   const grant = await stmt(env, `SELECT challenge,user_id FROM approvals
-    WHERE challenge GLOB ? AND consumed=0 AND expires_at>?`, prefix + '*', now).first();
+    WHERE challenge GLOB ? AND consumed=0 AND expires_at>?`, prefix + '*', now).first<{ challenge: string; user_id: string }>();
   requireThat(grant, 410, expired);
   let existing;
   if (request.headers.has('cookie')) {
