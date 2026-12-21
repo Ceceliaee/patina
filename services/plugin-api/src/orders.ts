@@ -1,7 +1,12 @@
-import { day, limit, minute, productKey, requireThat, stmt } from './common.mjs';
-import { orderItem, patina } from './catalog.mjs';
+import type { CatalogItem, Checkout, Env, HistoryOrder, Input, Order, OrderStatus, PaymentProof, Product, Profile, Provider,
+  QueryOrder, QueryProvider, SqlRow, User } from './types.ts';
+import { day, limit, minute, productKey, requireThat, stmt } from './common.ts';
+import { itemsFor, orderItem, patina } from './catalog.ts';
 
-export function sessionProfile(env, session, plan) {
+type HistoryRow = Omit<Order, 'user_id' | 'request_id' | 'trade_no' | 'mode'>;
+type PaymentBuilder = Pick<Provider, 'buildPayment'>;
+
+export function sessionProfile(env: Env, session: string, plan: Product) {
   // The current server catalog maps product-scoped SKUs to exact plugin IDs.
   // Closing a payment removes only that plugin, without an expiration clock.
   return stmt(env, `SELECT users.id, sessions.expires_at AS sessionExpiresAt, (
@@ -11,18 +16,25 @@ export function sessionProfile(env, session, plan) {
         AND sku=json_extract(plugin.value, '$.sku'))
   ) AS ownedPlugins FROM sessions JOIN users ON users.id=sessions.user_id
     WHERE sessions.digest=? AND sessions.expires_at>?`,
-    JSON.stringify(plan.plugins ?? [plan]), env.PAYMENT_MODE, session, Date.now());
+    JSON.stringify(itemsFor(plan)), env.PAYMENT_MODE, session, Date.now());
 }
 
-export function refundUntil(order) {
-  if (order.status !== 'paid' || !Number.isSafeInteger(order.paid_at) || order.paid_at <= 0) return null;
+export function ownedPluginIds(profile: Profile): string[] {
+  const ids: unknown = JSON.parse(profile.ownedPlugins);
+  requireThat(Array.isArray(ids) && ids.every(id => typeof id === 'string'), 503);
+  return ids;
+}
+
+export function refundUntil(order: HistoryRow) {
+  if (order.status !== 'paid' || order.paid_at === null
+    || !Number.isSafeInteger(order.paid_at) || order.paid_at <= 0) return null;
   // send_pay_date can be later than the buyer's payment. Use the earlier
   // bound until a payment notification supplies the actual time.
   const start = order.paid_at_from_query ? Math.min(order.created_at, order.paid_at) : order.paid_at;
   return start + 7 * day;
 }
 
-export async function history(env, user) {
+export async function history(env: Env, user: User): Promise<HistoryOrder[]> {
   // Never hide a refund or resume action behind a cap on historical orders.
   // The unique purchase index bounds open orders to one per catalog item.
   const { results } = await stmt(env, `WITH catalog(sku) AS (SELECT value FROM json_each(?)),
@@ -32,24 +44,24 @@ export async function history(env, user) {
       AND sku IN (SELECT sku FROM catalog) UNION ALL SELECT id FROM recent)
     SELECT id,sku,subject,amount_fen,status,created_at,paid_at,paid_at_from_query
     FROM orders WHERE id IN (SELECT id FROM visible) ORDER BY created_at DESC,id DESC`,
-    JSON.stringify((user.plan.plugins ?? [user.plan]).map(p => p.sku)),
-    user.id, env.PAYMENT_MODE, user.id, env.PAYMENT_MODE).all();
+    JSON.stringify(itemsFor(user.plan).map(p => p.sku)),
+    user.id, env.PAYMENT_MODE, user.id, env.PAYMENT_MODE).all<HistoryRow>();
   return results.map(row => {
     const { paid_at_from_query, ...order } = row;
     return { ...order, refundUntil: refundUntil(row) };
   });
 }
 
-export async function owned(env, user, id) {
+export async function owned(env: Env, user: User, id: string) {
   const order = await stmt(env, 'SELECT * FROM orders WHERE id=? AND user_id=? AND mode=?',
-    id, user.id, env.PAYMENT_MODE).first();
+    id, user.id, env.PAYMENT_MODE).first<Order>();
   requireThat(order, 404, '找不到订单');
   orderItem(user.plan, order.sku);
   return order;
 }
 
-export async function checkout(env, user, input, now, provider) {
-  const plan = (user.plan.plugins ?? [user.plan]).find(item => item.sku === input.sku);
+export async function checkout(env: Env, user: User, input: Input, now: number, provider: PaymentBuilder) {
+  const plan = itemsFor(user.plan).find(item => item.sku === input.sku);
   requireThat(plan && typeof input.requestId === 'string'
     && /^[a-zA-Z0-9_-]{16,64}$/.test(input.requestId)
     && Object.keys(input).every(key => key === 'sku' || key === 'requestId'));
@@ -58,7 +70,7 @@ export async function checkout(env, user, input, now, provider) {
   const requestId = productKey(plan, input.requestId);
   const id = crypto.randomUUID().replaceAll('-', '');
   // Every retry stays bound to its original order, even after a refund.
-  const [, , read] = await env.DB.batch([
+  const [, , read] = await env.DB.batch<[SqlRow, SqlRow, Order]>([
     stmt(env, `INSERT INTO orders(id,user_id,mode,request_id,sku,subject,amount_fen,created_at)
       SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (
         SELECT 1 FROM checkout_requests WHERE user_id=? AND mode=? AND request_id=?
@@ -82,13 +94,13 @@ export async function checkout(env, user, input, now, provider) {
   return paymentFor(env, order, provider, plan);
 }
 
-export async function resume(env, user, id, now, provider) {
+export async function resume(env: Env, user: User, id: string, now: number, provider: PaymentBuilder) {
   await limit(env, 'orders:' + user.id, 12, minute, now);
   const order = await owned(env, user, id);
   return paymentFor(env, order, provider, orderItem(user.plan, order.sku));
 }
 
-async function paymentFor(env, order, provider, plan) {
+async function paymentFor(env: Env, order: Order, provider: PaymentBuilder, plan: CatalogItem): Promise<Checkout> {
   const { id, status } = order;
   if (status !== 'pending') return { id, status, payment: null };
   requireThat(plan.pluginId && order.amount_fen === plan.amount_fen
@@ -96,15 +108,17 @@ async function paymentFor(env, order, provider, plan) {
   return { id, status, payment: await provider.buildPayment(env, order) };
 }
 
-export async function settle(env, proof, source = 'notification', product = patina, now = Date.now()) {
+export async function settle(env: Env, proof: PaymentProof, source: 'notification' | 'query' = 'notification',
+  product: Product = patina, now = Date.now()) {
   const { orderId, amountFen, tradeNo, status, paidAt } = proof;
   requireThat(['notification', 'query'].includes(source)
     && typeof orderId === 'string' && /^[a-f0-9]{32}$/.test(orderId)
     && Number.isSafeInteger(amountFen) && amountFen > 0
     && typeof tradeNo === 'string' && /^[\w-]{1,80}$/.test(tradeNo)
     && ['paid', 'pending', 'closed'].includes(status)
-    && (status !== 'paid' || (Number.isSafeInteger(paidAt) && paidAt > 0)));
-  const stored = await stmt(env, 'SELECT sku FROM orders WHERE id=? AND mode=?', orderId, env.PAYMENT_MODE).first();
+    && (status !== 'paid' || (paidAt !== null && Number.isSafeInteger(paidAt) && paidAt > 0)));
+  const stored = await stmt(env, 'SELECT sku FROM orders WHERE id=? AND mode=?',
+    orderId, env.PAYMENT_MODE).first<{ sku: string }>();
   requireThat(stored, 409, '交易信息与订单不一致');
   const plan = orderItem(product, stored.sku);
   // The first paid notification may correct a provisional payout time,
@@ -113,8 +127,8 @@ export async function settle(env, proof, source = 'notification', product = pati
   // Require Alipay payment between order creation and now, allowing a minute
   // of clock skew at either end. Delayed delivery does not reset paid_at.
   const sandboxPayment = env.PAYMENT_MODE === 'sandbox' && payment !== null;
-  if (sandboxPayment) requireThat(paidAt <= now + minute && amountFen === plan.amount_fen, 409);
-  const latestCreation = sandboxPayment ? paidAt + minute : null;
+  if (sandboxPayment) requireThat(payment <= now + minute && amountFen === plan.amount_fen, 409);
+  const latestCreation = sandboxPayment ? payment + minute : null;
   const provisional = status === 'paid' && source === 'query' ? 1 : 0;
   const confirmed = status === 'paid' && source === 'notification' ? 1 : 0;
   const result = await stmt(env, `UPDATE orders SET
@@ -130,27 +144,34 @@ export async function settle(env, proof, source = 'notification', product = pati
       AND (? IS NULL OR created_at<=?)
     RETURNING status`, tradeNo, payment, confirmed, payment, provisional, confirmed,
     status, status, orderId, env.PAYMENT_MODE, plan.sku, amountFen, tradeNo,
-    latestCreation, latestCreation).first();
+    latestCreation, latestCreation).first<{ status: OrderStatus }>();
   requireThat(result, 409, '交易信息与订单不一致');
   return result.status;
 }
 
-export async function reconcile(env, user, id, now, provider) {
+export async function reconcile(env: Env, user: User, id: string, now: number, provider: QueryProvider) {
   const order = await owned(env, user, id);
   if (order.status === 'closed') return order.status;
   await limit(env, 'query:' + user.id, 20, minute, now);
   return queryAndSettle(env, order, provider, user.plan, now);
 }
 
-export async function queryAndSettle(env, order, provider, product, now) {
+export async function queryAndSettle(env: Env, order: QueryOrder, provider: QueryProvider, product: Product, now: number) {
   requireThat(provider.mode === env.PAYMENT_MODE && order.mode === provider.mode, 409);
   const plan = orderItem(product, order.sku);
   const review = order.status === 'paid' && order.mode === 'sandbox'
-    && await stmt(env, "SELECT expires_at FROM limits WHERE key='refund:' || ? AND expires_at>?", order.id, now).first();
+    && await stmt(env, "SELECT expires_at FROM limits WHERE key='refund:' || ? AND expires_at>?",
+      order.id, now).first<{ expires_at: number }>();
   // Leave time for the original request and the gateway's status update.
   if (review && now < review.expires_at - day + minute) return 'refund-pending';
-  const proof = review ? await provider.queryRefund(env, order) : await provider.queryPayment(env, order);
-  if (review && !proof) return 'refund-pending';
+  let proof: PaymentProof | null;
+  if (review) {
+    requireThat(provider.queryRefund, 503);
+    proof = await provider.queryRefund(env, order);
+    if (!proof) return 'refund-pending';
+  } else {
+    proof = await provider.queryPayment(env, order);
+  }
   if (!proof) return order.status;
   requireThat(!review || proof.status === 'closed', 409);
   requireThat(proof.orderId === order.id && proof.amountFen === order.amount_fen

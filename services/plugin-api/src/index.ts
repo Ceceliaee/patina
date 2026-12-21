@@ -1,17 +1,17 @@
-import { handler, cleanup } from './api.mjs';
-import { buildPayment, queryPayment, queryRefund, queryRefundable, refundPayment, verifyNotification } from './alipay.mjs';
-import { json } from './common.mjs';
-import { checkEnvironment } from './database.mjs';
-import { reconcilePending } from './reconciliation.mjs';
-import { recordFailure, sendSummary } from './signals.mjs';
+import type { Env, Provider, Purpose } from './types.ts';
+import { handler, cleanup } from './api.ts';
+import { buildPayment, queryPayment, queryRefund, queryRefundable, refundPayment, verifyNotification } from './alipay.ts';
+import { json } from './common.ts';
+import { checkEnvironment } from './database.ts';
+import { reconcilePending } from './reconciliation.ts';
+import { recordFailure, sendSummary } from './signals.ts';
 
-const sandbox = {
+const sandbox: Provider = {
   mode: 'sandbox', buildPayment, queryPayment, queryRefund, queryRefundable, refundPayment, verifyNotification,
-  ready: env => ['ALIPAY_APP_ID', 'ALIPAY_SELLER_ID', 'ALIPAY_PRIVATE_KEY', 'ALIPAY_PUBLIC_KEY']
-    .every(name => Boolean(env[name])),
+  ready: env => Boolean(env.ALIPAY_APP_ID && env.ALIPAY_SELLER_ID && env.ALIPAY_PRIVATE_KEY && env.ALIPAY_PUBLIC_KEY),
 };
 
-async function sendMail(env, email, code, purpose) {
+async function sendMail(env: Env, email: string, code: string, purpose: Purpose) {
   const action = {
     register: 'Patina 账户注册',
     login: 'Patina 账户登录',
@@ -26,7 +26,7 @@ async function sendMail(env, email, code, purpose) {
     `${warning}${action}验证码为 ${code}，5 分钟内有效。请勿转发。如非本人操作，请忽略此邮件。`);
 }
 
-async function deliver(env, email, subject, text) {
+async function deliver(env: Env, email: string, subject: string, text: string) {
   if (!env.RESEND_API_KEY || !env.MAIL_FROM) throw new Error('Email is not configured');
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -46,7 +46,7 @@ const desktopRoutes = new Set([
   'POST /v1/desktop/browser-ticket', 'GET /v1/me', 'POST /v1/logout',
 ]);
 
-function fetchAccount(request, env) {
+function fetchAccount(request: Request, env: Env) {
   const { origin, pathname, protocol } = new URL(request.url);
   const legacy = protocol === 'https:' && origin === env.LEGACY_ORIGIN;
   if (pathname === '/' && ['GET', 'HEAD'].includes(request.method)
@@ -67,7 +67,7 @@ function fetchAccount(request, env) {
   return api(new Request(env.PUBLIC_ORIGIN + pathname, request), env);
 }
 
-async function scheduled(event, env) {
+async function scheduled(event: { cron?: string }, env: Env) {
   const now = Date.now();
   if (event.cron !== '*/10 * * * *') return cleanup(env, now);
   try {

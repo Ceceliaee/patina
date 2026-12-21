@@ -1,13 +1,18 @@
-import { day, limit, minute, requireThat, stmt } from './common.mjs';
-import { owned, refundUntil, settle } from './orders.mjs';
-import { orderItem } from './catalog.mjs';
+import type { Env, Order, PaidOrder, Provider, User } from './types.ts';
+import { day, limit, minute, requireThat, stmt } from './common.ts';
+import { owned, refundUntil, settle } from './orders.ts';
+import { orderItem } from './catalog.ts';
 
-function withinWindow(order, now) {
-  requireThat(order.status === 'paid' && order.trade_no && now >= order.paid_at && now < refundUntil(order),
+type RefundProvider = Pick<Provider, 'mode' | 'queryRefundable' | 'refundPayment'>;
+
+function withinWindow(order: Order, now: number): asserts order is PaidOrder {
+  const until = refundUntil(order);
+  requireThat(order.status === 'paid' && order.trade_no && order.paid_at !== null && until !== null
+    && now >= order.paid_at && now < until,
     409, '订单未支付或已超过 7 天退款申请期限');
 }
 
-export async function refund(env, user, id, provider) {
+export async function refund(env: Env, user: User, id: string, provider: RefundProvider) {
   requireThat(user.kind === 'browser' && provider.mode === env.PAYMENT_MODE, 403);
   const order = await owned(env, user, id);
   if (order.status === 'closed' && order.paid_at !== null) return 'closed';

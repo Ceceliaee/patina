@@ -1,11 +1,14 @@
-import { day, minute, stmt } from './common.mjs';
-import { patina } from './catalog.mjs';
-import { checkEnvironment } from './database.mjs';
-import { queryAndSettle } from './orders.mjs';
+import type { Env, QueryOrder, QueryProvider } from './types.ts';
+import { day, minute, stmt } from './common.ts';
+import { patina } from './catalog.ts';
+import { checkEnvironment } from './database.ts';
+import { queryAndSettle } from './orders.ts';
+
+type ReviewOrder = QueryOrder & { review_since: number };
 
 // Reserve before contacting the gateway. A failed query backs off just like a
 // pending one. Selecting from orders avoids recreating a deleted user's limit.
-function claim(env, order, now) {
+function claim(env: Env, order: ReviewOrder, now: number) {
   const age = now - order.review_since;
   const delay = age < 60 * minute ? 10 : age < 360 * minute ? 60 : 180;
   return stmt(env, `INSERT INTO limits(key, expires_at, hits)
@@ -16,7 +19,7 @@ function claim(env, order, now) {
     now + delay * minute, order.id, order.sku, order.status, now).first();
 }
 
-export async function reconcilePending(env, provider, now = Date.now()) {
+export async function reconcilePending(env: Env, provider: QueryProvider, now = Date.now()) {
   const counts = { checked: 0, paid: 0, closed: 0, failed: 0 };
   try {
     if (provider.mode !== 'sandbox' || env.PAYMENT_MODE !== 'sandbox' || !provider.ready(env)) return counts;
@@ -42,7 +45,7 @@ export async function reconcilePending(env, provider, now = Date.now()) {
           WHERE sku=json_extract(item.value,'$.sku') AND amount_fen=json_extract(item.value,'$.amount_fen'))
         AND NOT EXISTS (SELECT 1 FROM limits WHERE key='pay-sync:' || review.id AND expires_at>?)
       ORDER BY review_since, id LIMIT 4`,
-      now - day, now - 3 * minute, day, now, JSON.stringify(patina.plugins), now).all();
+      now - day, now - 3 * minute, day, now, JSON.stringify(patina.plugins), now).all<ReviewOrder>();
     for (const order of results) {
       if (!await claim(env, order, now)) continue;
       counts.checked++;

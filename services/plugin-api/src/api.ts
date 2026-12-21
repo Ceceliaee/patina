@@ -1,18 +1,19 @@
+import type { Catalog, Env, Profile, Provider, SendMail } from './types.ts';
 import { accountEmail, approve, authenticate, changeEmail, deleteAccount, desktopLogin, exchange, login,
-  logout, register, requestCode, requestDeletionCode, requestEmailCode, verifyEmail } from './accounts.mjs';
-import { exchangeBrowser, exchangeRegistration, issueBrowserTicket } from './handoff.mjs';
-import { checkEnvironment } from './database.mjs';
-import { body, checkSize, HttpError, json, mac, productKey, requireThat, stmt } from './common.mjs';
-import { productCatalog } from './catalog.mjs';
-import { checkout, history, reconcile, resume, sessionProfile, settle } from './orders.mjs';
-import { guardRequest } from './protection.mjs';
-import { refund } from './refunds.mjs';
-import { recordFailure } from './signals.mjs';
+  logout, register, requestCode, requestDeletionCode, requestEmailCode, verifyEmail } from './accounts.ts';
+import { exchangeBrowser, exchangeRegistration, issueBrowserTicket } from './handoff.ts';
+import { checkEnvironment } from './database.ts';
+import { body, checkSize, HttpError, json, mac, productKey, requireThat, stmt } from './common.ts';
+import { productCatalog } from './catalog.ts';
+import { checkout, history, ownedPluginIds, reconcile, resume, sessionProfile, settle } from './orders.ts';
+import { guardRequest } from './protection.ts';
+import { refund } from './refunds.ts';
+import { recordFailure } from './signals.ts';
 
-export function handler(provider, sendMail, service) {
+export function handler(provider: Provider, sendMail: SendMail, service?: Catalog) {
   // The server selects the product. Never accept a product or SKU mapping from a client.
   const plan = productCatalog(service);
-  return async (request, env) => {
+  return async (request: Request, env: Env) => {
     const url = new URL(request.url);
     const { pathname, origin } = url;
     const route = request.method + ' ' + pathname;
@@ -26,6 +27,7 @@ export function handler(provider, sendMail, service) {
       verified = true;
       if (notify) {
         const params = await body(request, 'application/x-www-form-urlencoded');
+        requireThat(provider.verifyNotification, 503);
         const proof = await provider.verifyNotification(env, params);
         await settle(env, proof, 'notification', plan);
         return new Response('success');
@@ -62,8 +64,9 @@ export function handler(provider, sendMail, service) {
         if (route === 'POST /v1/desktop/login') return await desktopLogin(env, data, ip, now, plan);
         if (route === 'POST /v1/login') return await login(env, data, ip, now, plan);
         const purpose = native ? 'desktop' : data.purpose ?? 'login';
-        requireThat((native || ['login', 'register'].includes(purpose)) &&
-          Object.keys(data).every(key => key === 'email' || (!native && ['purpose', 'turnstileToken'].includes(key))));
+        requireThat(purpose === 'login' || purpose === 'register' || (native && purpose === 'desktop'));
+        requireThat(Object.keys(data).every(key => key === 'email'
+          || (!native && ['purpose', 'turnstileToken'].includes(key))));
         return await requestCode(env, data.email, ip, now, sendMail, purpose, plan, data.turnstileToken);
       }
       const user = await authenticate(env, request, now, plan);
@@ -72,9 +75,9 @@ export function handler(provider, sendMail, service) {
       // browser cookie can change in another tab without updating the displayed email.
       const session = user.kind === 'browser' ? await mac(env, 'page:' + productKey(plan, user.digest)) : null;
       if (route === 'GET /v1/me' || route === 'GET /v1/service/access') {
-        const profile = await sessionProfile(env, user.digest, plan).first();
+        const profile = await sessionProfile(env, user.digest, plan).first<Profile>();
         requireThat(profile, 401, '登录已过期');
-        const ownedPlugins = JSON.parse(profile.ownedPlugins);
+        const ownedPlugins = ownedPluginIds(profile);
         if (route === 'GET /v1/me') {
           return json({ email: await accountEmail(env, user), ownedPlugins, session: session ?? undefined,
             sessionExpiresAt: user.kind === 'desktop' ? profile.sessionExpiresAt : undefined });
@@ -91,8 +94,8 @@ export function handler(provider, sendMail, service) {
       requireThat(user.kind === 'browser', 403);
       if (route === 'POST /v1/logout-all') return await logout(env, user, true);
       if (route === 'POST /v1/account/email-code') return await requestEmailCode(env, user, await body(request), now, sendMail);
-      if (route === 'POST /v1/account/email-verify') return await verifyEmail(env, user, await body(request), now);
-      if (route === 'POST /v1/account/email') return await changeEmail(env, user, await body(request), now);
+      if (route === 'POST /v1/account/email-verify') return await verifyEmail(env, user, await body(request));
+      if (route === 'POST /v1/account/email') return await changeEmail(env, user, await body(request));
       if (route === 'POST /v1/account/delete-code') {
         requireThat(Object.keys(await body(request)).length === 0);
         return await requestDeletionCode(env, user, now, sendMail);
@@ -115,7 +118,7 @@ export function handler(provider, sendMail, service) {
         }
         if (match[2] === 'resume') return json(await resume(env, user, id, now, provider));
         if (match[2] === 'simulate') {
-          requireThat(provider.mode === 'demo', 404);
+          requireThat(provider.mode === 'demo' && provider.simulate, 404);
           return json({ status: await provider.simulate(env, user, id, now) });
         }
         return json({ status: await reconcile(env, user, id, now, provider) });
@@ -132,7 +135,7 @@ export function handler(provider, sendMail, service) {
   };
 }
 
-export async function cleanup(env, now, mode = 'sandbox') {
+export async function cleanup(env: Env, now: number, mode = 'sandbox') {
   try {
     await checkEnvironment(env, mode, env.PUBLIC_ORIGIN);
     await env.DB.batch(['sessions', 'limits', 'login_codes', 'approvals']
