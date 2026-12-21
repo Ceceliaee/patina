@@ -23,7 +23,7 @@
 
 ## 下载
 
-Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请选择 **x64** 安装包，ARM 处理器请选择 **ARM64** 安装包。
+Patina 支持 Windows 10/11。Intel 或 AMD 处理器请选择 **x64** 安装包，ARM 处理器请选择 **ARM64** 安装包。
 
 <p align="center">
   <a href="https://github.com/Ceceliaee/patina/releases/latest">
@@ -36,64 +36,60 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 
 ### 浏览器扩展
 
-如需按网站查看浏览时间，可安装浏览器扩展 [Patina Web Sync](extensions/web-sync/README.zh-CN.md) 并连接桌面端。
+安装 [Patina Web Sync](extensions/web-sync/README.zh-CN.md) 并连接桌面端，即可按网站统计浏览时长。
 
 <p align="center">
-  <a href="https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"><img src=".github/assets/store-badges/chrome-web-store.png" height="36" alt="前往 Chrome 应用商店安装 Patina Web Sync"></a>
-  <a href="https://addons.mozilla.org/zh-CN/firefox/addon/patina-web-sync/"><img src=".github/assets/store-badges/firefox-add-ons.svg" height="36" alt="前往 Firefox 附加组件安装 Patina Web Sync"></a>
-  <a href="https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"><img src=".github/assets/store-badges/edge-add-ons.png" height="36" alt="前往 Microsoft Edge 加载项安装 Patina Web Sync"></a>
+  <a href="https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"><img src=".github/assets/store-badges/chrome-web-store.png" height="36" alt="前往 Chrome 应用商店安装 Patina Web Sync"></a>&emsp;<a href="https://addons.mozilla.org/zh-CN/firefox/addon/patina-web-sync/"><img src=".github/assets/store-badges/firefox-add-ons.svg" height="36" alt="前往 Firefox 附加组件安装 Patina Web Sync"></a>&emsp;<a href="https://microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai"><img src=".github/assets/store-badges/edge-add-ons.png" height="36" alt="前往 Microsoft Edge 加载项安装 Patina Web Sync"></a>
 </p>
-
-### 命令行与助手
-
-在「设置 → 服务」开启[命令行接口](docs/cli.md)，即可从终端查询时间去向，或让助手在对话中展示分类方案，等你确认后保存。
 
 ## 为什么选择 Patina
 
-- 自动追踪前台应用，记录各应用的使用时长。
-- 回顾每日应用使用情况，了解时间分布及长期变化。
-- 活动记录默认保存在本机，无需账号即可离线追踪和回看。
+- **本地**　活动记录默认保存在本机，无需账号即可离线追踪和回看。
+- **安静**　在后台自动记录，无需手动计时，不打断日常工作。
+- **可信**　自动排除空闲、锁屏和睡眠时段，统计结果可通过历史记录核对。
 
 ## 核心能力
 
 ### 自动追踪
 
-- 识别前台应用，按使用时段记录活动。
-- 播放视频或参加会议时，可根据音频等持续活动信号继续计时。
-- 关闭主窗口后可在托盘继续记录。
-- 迷你窗显示当前活动、近一小时的记录和插件计时。
+- 自动识别前台应用，记录每次使用的开始时间、结束时间和时长。
+- 观看视频或参加会议时，可根据音频等信号在设定时限内继续计时。
+- 关闭主窗口后，Patina 默认在后台运行，继续记录应用使用时长。
 
 ### 回看与分析
 
-- 查看当日活动时长、应用排行及各类应用的时间占比。
-- 按日期回看应用切换记录及已保存的窗口标题。
-- 查看不同时期的活动分布，比较各应用的使用趋势。
+- 查看今日活动总时长、应用使用排行和各分类的时间占比。
+- 按日期回看活动时间线，查看应用切换记录和已保存的窗口标题。
+- 按日期和时段筛选数据，通过趋势图和热力图了解用时变化。
+- 通过迷你窗查看今日累计时长和最近一小时的活动时间线。
 
-### 管理与控制
+<a id="管理与控制"></a>
 
-- 自定义应用和网站的显示名称、分类与颜色。
-- 合并统计关联程序的使用时长，网站按主域名自动分组。
-- 将数据备份到本机或指定的 WebDAV 服务器，支持定时备份和从备份恢复。
-- 导入或导出活动记录。
+### 分类与管理
 
-### 插件市场
+- 自定义应用和网站的显示名称、所属分类和颜色。
+- 将多个程序关联到同一应用，合并统计使用时长。
+- 网站按主域名自动分组，也可将指定子域名单独显示。
 
-新安装的 Patina 不预装插件。打开「插件」页，点击「前往插件市场」，按需安装以下免费插件。升级 Patina 时会保留已安装的插件、启用状态和数据。
+### 备份与迁移
 
-- **提醒**支持一次性或周期性提醒，也可在应用、分类或网站达到每日使用上限时提醒。
-- **专注**支持番茄计时和自由专注，可按任务查看专注与休息记录。
+- 支持本地和 WebDAV 备份，可设置备份频率和执行时间。
+- 从已有备份恢复数据，支持在不同设备之间迁移。
+- 从 CSV 文件导入活动记录，支持多种格式的手动和定时导出。
 
-进入「插件」页时会打开上次使用的插件。若该插件不可用，则打开第一个已启用的插件。启用多个插件后，可用页头的下拉菜单切换。
+### 命令行接口
 
-点击店铺图标打开「插件管理」。停用插件会保留数据。停用「专注」会暂停当前计时，重新启用「提醒」后会沿用原来的提醒安排。
+- 通过[命令行接口](docs/cli.md)查询活动记录，查看和控制追踪状态。
+- 结合脚本实现自动化数据处理和自定义统计分析。
+- 接入外部 AI 助手，通过自然语言分析用时、整理分类。
 
-在「插件管理」的「插件市场」一行点击「浏览」。打开市场后，Patina 先显示本机已有的插件信息，随后在后台刷新官方目录。距上次成功刷新不足 5 分钟时会跳过这次查询。启动 Patina 或仅打开「插件管理」不会触发目录查询。
+<a id="插件市场"></a>
 
-如需立即刷新，已安装插件时可在「插件管理」中点击「检查更新」，市场为空时可点击「重试」。刷新失败时，仍可浏览已有内容、使用已安装的插件。
+## 插件生态
 
-浏览市场、安装「提醒」和「专注」均无需登录。Patina 只从 Cloudflare R2 获取官方目录和安装包。浏览时不会下载插件包。
+通过插件市场按需安装和管理插件，扩展 Patina 的功能。
 
-点击插件卡片查看详情。选择「安装」或「更新」后，Patina 会先联网核对所选版本是否仍在架，再下载并验证安装包。核对权限并确认后才会安装。下架不会删除已安装的插件或数据。
+[探索插件生态](plugins/README.zh-CN.md)
 
 ## 界面预览
 
@@ -130,7 +126,7 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme.zh-CN/tools-dark.png">
-        <img src=".github/assets/readme.zh-CN/tools-light.png" alt="「插件」页中的定时提醒列表">
+        <img src=".github/assets/readme.zh-CN/tools-light.png" alt="尚未安装插件时，「插件」页显示「前往插件市场」按钮">
       </picture>
     </td>
   </tr>
@@ -156,11 +152,11 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 
 ## 可靠性与隐私
 
-- **有效时长**　统计时排除空闲、锁屏和睡眠时段。
-- **标题记录**　可按应用或网站关闭标题记录。
-- **网址记录**　Web Sync 默认保存完整网址，包括路径和查询参数。
-- **[匿名统计](docs/product.md#身份隐私与历史)**　为应用或网站启用后，新记录仅保留活动时段和时长。
-- **历史清理**　可在设置中按截止日期删除活动记录。
+- **时长统计**　网页用时不会重复计入总时长。
+- **标题记录**　可分别控制应用窗口标题和网站页面标题的记录。
+- **网址记录**　启用网页同步后，默认保存完整网址，包括路径和查询参数。
+- **[匿名统计](docs/product.md#匿名统计)**　新记录仅保留活动时段和网页标记。
+- **历史清理**　可按预设天数清理历史记录，确认删除后无法撤销。
 
 ## 反馈
 
@@ -189,7 +185,15 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 <a id="开发运行"></a>
 <a id="构建安装包"></a>
 
-按[首次运行指南](CONTRIBUTING.md#34-安装依赖)配置开发环境、安装依赖，再运行 `cargo xtask dev` 启动开发版。开发版可与正式版同时运行，两者使用独立的数据目录。构建正式安装包请参阅[发布规范](docs/release.md#windows-安装与更新)。
+按照[首次运行指南](CONTRIBUTING.md#34-安装依赖)配置开发环境并安装依赖，在仓库根目录执行以下命令启动开发版。
+
+```bash
+cargo xtask dev
+```
+
+开发版与正式版使用独立的数据目录，可同时运行。
+
+构建正式安装包请参阅[发布规范](docs/release.md#windows-安装与更新)。
 
 ### 技术栈
 
@@ -205,10 +209,10 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 
 ## 支持项目
 
-如果 Patina 对你有帮助，欢迎通过 Ko-fi 或微信赞赏支持项目维护。
+如果 Patina 对你有帮助，欢迎通过 Ko-fi 或微信赞赏支持项目的持续开发与维护。
 
 <div align="center">
-  <a href="https://ko-fi.com/ceceliaee"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy me a coffee"></a>
+  <a href="https://ko-fi.com/ceceliaee"><img src="apps/patina-ui/assets/about/kofi-button.png" height="36" alt="Buy me a coffee"></a>
   <br><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/support/wechat-reward-dark.png">
@@ -221,7 +225,6 @@ Patina 支持 Windows 10/11。首次安装时，Intel 或 AMD 64 位处理器请
 <a href="https://www.star-history.com/?repos=Ceceliaee%2Fpatina">
  <picture>
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Ceceliaee/patina&type=date&theme=dark&legend=top-left&sealed_token=TkOqzStKb8XlqP6BGjPQemnL7ZceKzqtuxfJf7xf_DrzNfgZeW2TjJDSbHigf23UNcY-30x56ZaebW5RV1tbcW2Q_5UczdmmdB2ndfELHsoLcpYL5hIHvw" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Ceceliaee/patina&type=date&legend=top-left&sealed_token=TkOqzStKb8XlqP6BGjPQemnL7ZceKzqtuxfJf7xf_DrzNfgZeW2TjJDSbHigf23UNcY-30x56ZaebW5RV1tbcW2Q_5UczdmmdB2ndfELHsoLcpYL5hIHvw" />
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Ceceliaee/patina&type=date&legend=top-left&sealed_token=TkOqzStKb8XlqP6BGjPQemnL7ZceKzqtuxfJf7xf_DrzNfgZeW2TjJDSbHigf23UNcY-30x56ZaebW5RV1tbcW2Q_5UczdmmdB2ndfELHsoLcpYL5hIHvw" />
  </picture>
 </a>

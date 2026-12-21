@@ -1,6 +1,6 @@
 <svg width="580" height="144" viewBox="0 0 580 144" fill="none" xmlns="http://www.w3.org/2000/svg">
   <rect x="2" y="2" width="576" height="140" rx="32" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="4"/>
-  <svg x="98" y="16" width="112" height="112" viewBox="0 0 256 256" color="#000000">
+  <svg x="36" y="20" width="104" height="104" viewBox="0 0 256 256" color="#000000">
     <g transform="translate(129.5957 128.4096) scale(1.14) translate(-128 -128)" fill="currentColor">
       <g id="orbit" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round">
         <path d="M220.8706 103.6884 A96 96 0 0 1 179.0058 209.329" />
@@ -11,6 +11,8 @@
       <path id="arrowhead" transform="translate(162.9075 101.2145) rotate(-37.5)" d="M20 0 L-10 -16 L-10 16 Z" stroke="currentColor" stroke-width="4" stroke-linejoin="round" />
     </g>
   </svg>
-  <text x="214" y="55" fill="#657287" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="0.5">Available from Releases</text>
-  <text x="212" y="107" fill="#000000" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="700">Patina</text>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="168" y="70" fill="#000000" font-size="60" font-weight="700">Patina</text>
+    <text x="172" y="115" fill="#657287" font-size="35" font-weight="600" textLength="372" lengthAdjust="spacingAndGlyphs">Available from Releases</text>
+  </g>
 </svg>
