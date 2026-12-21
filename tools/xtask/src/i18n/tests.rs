@@ -2,10 +2,6 @@ use super::*;
 use std::io::{Cursor, Read};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-fn repository() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
-}
-
 fn input_root() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let locales = dir.path().join("locales");
@@ -79,7 +75,8 @@ fn ui_separators_use_single_spaces_in_messages_and_rust_literals() -> Result<()>
     );
     fs::write(&ui, r#"fn label() { show(format!("{} ･ 42s", 1)) }"#)?;
     hardcoded(root, &catalog)?;
-    hardcoded(repository(), &Catalog::load(repository())?)
+    let repository = crate::repository_root();
+    hardcoded(repository, &Catalog::load(repository)?)
 }
 
 fn filled(kit: &Kit) -> BTreeMap<String, String> {
@@ -325,7 +322,7 @@ fn catalog_rejects_invalid_json_keys_structures_and_argument_types() {
         fs::write(&path, invalid).unwrap();
         assert!(catalog::json(&path).is_err());
     }
-    let production = Catalog::load(repository()).unwrap();
+    let production = Catalog::load(crate::repository_root()).unwrap();
     let mut bad = production.langs[&production.source].messages.clone();
     bad.insert("settings.webActivityHelpSteps".into(), json!([null]));
     assert!(

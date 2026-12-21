@@ -95,7 +95,18 @@ fn web_sync_ui(path: &str) -> bool {
                 "options.html" | "options.js" | "popup.html" | "popup.js"
             ))
 }
-fn web_sync_typescript(path: &str) -> bool {
+fn owned_typescript(path: &str) -> bool {
+    if path.starts_with(".github/scripts/")
+        || matches!(path, "plugins/catalog.ts" | "plugins/catalog.test.ts")
+    {
+        return true;
+    }
+    if let Some(file) = path.strip_prefix("services/plugin-api/") {
+        return file == "build.ts"
+            || ["src/", "dev/", "test/", "web/"]
+                .iter()
+                .any(|dir| file.starts_with(dir));
+    }
     path.strip_prefix(WEB_SYNC).is_some_and(|file| {
         file.starts_with("locales/")
             || file.starts_with("scripts/")
@@ -127,15 +138,20 @@ fn governance(p: &str) -> bool {
         || p == "crates/plugin-host/src/bin/pack-tool.rs"
         || matches!(
             p,
-            "plugins/catalog.mjs" | "plugins/catalog.test.mjs" | "plugins/origin.txt"
+            "plugins/catalog.ts" | "plugins/catalog.test.ts" | "plugins/origin.txt"
         )
-        || p.starts_with("xtask/")
+        || p.starts_with("tools/typescript/")
+        || p.starts_with("tools/xtask/")
         || p.starts_with(".cargo/")
         || p == "rust-toolchain.toml"
         || p.starts_with("extensions/web-sync/scripts/")
         || matches!(
             p,
-            "extensions/web-sync/.node-version"
+            "tsconfig.json"
+                | "plugins/tsconfig.json"
+                | "services/plugin-api/tsconfig.json"
+                | "services/plugin-api/web/tsconfig.json"
+                | "extensions/web-sync/.node-version"
                 | "extensions/web-sync/tsconfig.json"
                 | "extensions/web-sync/src/tsconfig.json"
         )
@@ -174,7 +190,7 @@ fn rules(files: &[Change], errors: &mut Vec<String>) {
         if f.status != b'D'
             && (p.starts_with("src/")
                 || p.starts_with("desktop/")
-                || (p.ends_with(".ts") && !web_sync_typescript(p))
+                || (p.ends_with(".ts") && !owned_typescript(p))
                 || p.ends_with(".tsx")
                 || p.ends_with(".css"))
         {

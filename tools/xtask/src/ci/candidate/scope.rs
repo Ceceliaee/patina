@@ -42,15 +42,16 @@ impl Scope {
             "plugins/origin.txt"
                 | "rust-toolchain.toml"
                 | ".cargo/config.toml"
-                | ".github/scripts/plugin-release/catalog.mjs"
-                | ".github/scripts/plugin-release/channel.mjs"
-                | "services/plugin-api/src/api.mjs"
-                | "services/plugin-api/src/index.mjs"
-                | "services/plugin-api/src/common.mjs"
-                | "services/plugin-api/src/codes.mjs"
-                | "services/plugin-api/src/handoff.mjs"
-                | "services/plugin-api/src/accounts.mjs"
-                | "services/plugin-api/src/orders.mjs"
+                | ".github/scripts/plugin-release/catalog.ts"
+                | ".github/scripts/plugin-release/channel.ts"
+                | "services/plugin-api/src/api.ts"
+                | "services/plugin-api/src/index.ts"
+                | "services/plugin-api/src/common.ts"
+                | "services/plugin-api/src/codes.ts"
+                | "services/plugin-api/src/handoff.ts"
+                | "services/plugin-api/src/accounts.ts"
+                | "services/plugin-api/src/orders.ts"
+                | "services/plugin-api/src/types.ts"
                 | "apps/patina/src/dev_preview.rs"
                 | "apps/patina/tests/pages/tools.rs"
                 | "crates/desktop-protocol/src/tools.rs"
@@ -105,7 +106,7 @@ impl Scope {
             self.plugin = true;
         } else if matches!(
             path,
-            ".github/workflows/extension-release.yml" | ".github/scripts/setup-web-sync-pnpm.mjs"
+            ".github/workflows/extension-release.yml" | ".github/scripts/setup-web-sync-pnpm.ts"
         ) || path.starts_with("extensions/web-sync/")
         {
             self.extension = true;
@@ -115,9 +116,9 @@ impl Scope {
                 | "Cargo.lock"
                 | "CHANGELOG.md"
                 | ".github/workflows/desktop-release.yml"
-                | "xtask/src/ci/windows.rs"
-                | "xtask/src/ci/nsis.rs"
-                | "xtask/src/desktop.rs"
+                | "tools/xtask/src/ci/windows.rs"
+                | "tools/xtask/src/ci/nsis.rs"
+                | "tools/xtask/src/desktop.rs"
         ) || under(&[
             "apps/",
             "crates/",
@@ -125,7 +126,7 @@ impl Scope {
             "packaging/",
             "vendor/",
             "examples/remote-status-bridge-worker/",
-            "xtask/src/i18n/",
+            "tools/xtask/src/i18n/",
         ]) {
             self.desktop = true;
         } else if !repo_only(path) {

@@ -12,7 +12,7 @@ const GOVERNANCE: [&str; 6] = [
     ".github/pull_request_template.md",
 ];
 const PLUGIN_API: &str = "services/plugin-api/";
-const API_TEST: &str = "node --test --test-isolation=none services/plugin-api/test/*.test.mjs";
+const API_TEST: &str = "node --test --test-isolation=none services/plugin-api/test/*.test.ts";
 fn is_documentation_path(path: &str) -> bool {
     GOVERNANCE.contains(&path)
         || crate::docs::product_guide(path)
@@ -89,7 +89,7 @@ fn test_command(s: &str, path: &str) -> bool {
                 && !tokens.any(|arg| matches!(arg, "--list" | "--no-run" | "--help" | "-h"))
         }
         Some("xtask") => match tokens.collect::<Vec<_>>().as_slice() {
-            ["check", "tools"] => path.starts_with("xtask/"),
+            ["check", "tools"] => path.starts_with("tools/xtask/"),
             ["check", "desktop"] => {
                 manifest
                     || (workspace_crate && path.ends_with("/Cargo.toml"))

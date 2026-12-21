@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn native_and_headless_suites_keep_their_explicit_feature_gates() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = crate::repository_root();
         for (project, suite, feature) in [
             ("apps/patina", "cli", "native-tests"),
             ("apps/patina", "lifecycle", "native-tests"),
@@ -358,7 +358,7 @@ mod tests {
                 {"name":"windows-resource-sample","kind":["example"]}]},
             {"name":"patina-ui","manifest_path":"/repo/apps/patina-ui/Cargo.toml","targets":[
                 {"name":"patina_ui","kind":["lib"]}]},
-            {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","targets":[
+            {"name":"xtask","manifest_path":"/repo/tools/xtask/Cargo.toml","targets":[
                 {"name":"xtask","kind":["bin"]}]}
         ]});
         assert!(check_desktop_binaries(&serde_json::to_vec(&workspace).unwrap()).is_err());

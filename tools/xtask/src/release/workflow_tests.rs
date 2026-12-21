@@ -1,11 +1,10 @@
-use std::{fs, path::Path};
+use crate::repository_root;
+use std::fs;
 
 fn workflow(name: &str) -> String {
-    fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../.github/workflows/{name}.yml")),
-    )
-    .unwrap()
-    .replace("\r\n", "\n")
+    fs::read_to_string(repository_root().join(format!(".github/workflows/{name}.yml")))
+        .unwrap()
+        .replace("\r\n", "\n")
 }
 
 fn job<'a>(workflow: &'a str, id: &str) -> &'a str {
@@ -36,7 +35,7 @@ fn workflows_pin_reviewed_actions() {
     ] {
         assert_eq!(&uses.captures(sample).unwrap()[1], "example/tool@main");
     }
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
+    let dir = repository_root().join(".github/workflows");
     let workflows = [
         ("pr-intake", "PR Intake"),
         ("verify", "Verify"),
@@ -96,7 +95,7 @@ fn windows_jobs_install_nsis_before_testing_or_signing() {
         (
             build,
             [
-                "cargo install --locked --path xtask",
+                "cargo install --locked --path tools/xtask",
                 r#"run: '"$RUNNER_TEMP/patina-tools/bin/xtask.exe" ci setup-nsis'"#,
                 "xtask.exe\" release package",
             ],
@@ -116,10 +115,9 @@ fn windows_jobs_install_nsis_before_testing_or_signing() {
 
 #[test]
 fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
-    let bootstrap = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/setup-web-sync-pnpm.mjs"),
-    )
-    .unwrap();
+    let bootstrap =
+        fs::read_to_string(repository_root().join(".github/scripts/setup-web-sync-pnpm.ts"))
+            .unwrap();
     for required in [
         r#"mkdtempSync(join(RUNNER_TEMP, "web-sync-pnpm-"))"#,
         "execFileSync(process.execPath, [",
@@ -138,7 +136,7 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
     let setup = concat!(
         "shell: bash\n",
         "        working-directory: ${{ runner.temp }}\n",
-        "        run: node \"$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs\"\n"
+        "        run: node \"$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ts\"\n"
     );
     let verify = workflow("verify");
     let release = workflow("extension-release");
@@ -169,7 +167,7 @@ fn web_sync_installs_only_from_an_isolated_cli_and_frozen_lock() {
             ),
             ("pnpm install --frozen-lockfile", "npm ci"),
             ("pnpm install --frozen-lockfile", "pnpm install"),
-            ("setup-web-sync-pnpm.mjs", "other.mjs"),
+            ("setup-web-sync-pnpm.ts", "other.ts"),
             (
                 "working-directory: ${{ runner.temp }}",
                 "working-directory: .",
@@ -229,12 +227,12 @@ fn verification_uses_one_trusted_candidate_and_read_only_product_jobs() {
     assert!(!verify.contains(": write") && !verify.contains("continue-on-error"));
     for source in [
         candidate,
-        tooling,
         &workflow("pr-intake"),
         &workflow("desktop-release"),
     ] {
-        assert!(!source.contains("pnpm ") && !source.contains("plugins/catalog.mjs"));
+        assert!(!source.contains("pnpm ") && !source.contains("plugins/catalog.ts"));
     }
+    assert!(!tooling.contains("plugins/catalog.ts"));
     let mut tail = tooling;
     for required in [
         "needs: candidate",
@@ -243,8 +241,13 @@ fn verification_uses_one_trusted_candidate_and_read_only_product_jobs() {
         "persist-credentials: false",
         "Verified candidate HEAD mismatch",
         "cargo xtask check tools",
-        "node .github/scripts/check-secrets.mjs --all",
-        "node --test --test-isolation=none .github/scripts/check-secrets.test.mjs",
+        "node-version: 24.24.0\n",
+        "node .github/scripts/check-secrets.ts --all",
+        "node --test --test-isolation=none .github/scripts/check-secrets.test.ts",
+        ".github/scripts/setup-web-sync-pnpm.ts",
+        "git ls-files -- ':(icase)*.js' ':(icase)*.mjs' ':(icase)*.cjs' ':(icase)*.jsx'",
+        "pnpm --dir tools/typescript install --frozen-lockfile --ignore-scripts",
+        "pnpm --dir tools/typescript run check:types",
         "PR_BASE: ${{ needs.candidate.outputs.base_sha }}",
         "PUSH_BASE: ${{ github.event.before }}",
         "base=\"$PUSH_BASE\"",
@@ -345,23 +348,21 @@ fn product_checks_cover_their_own_toolchains() {
             "{forbidden}"
         );
     }
-    assert!(api.contains("node-version: 24\n          package-manager-cache: false"));
+    assert!(api.contains("node-version: 24.24.0\n          package-manager-cache: false"));
     assert!(
-        api.contains(
-            "run: node --test --test-isolation=none services/plugin-api/test/*.test.mjs\n"
-        )
+        api.contains("run: node --test --test-isolation=none services/plugin-api/test/*.test.ts\n")
     );
     let mut tail = plugin;
     for required in [
         "Verified candidate HEAD mismatch",
-        "node-version: 24\n",
+        "node-version: 24.24.0\n",
         "package-manager-cache: false",
-        "node plugins/catalog.mjs\n",
-        "node --test --test-isolation=none plugins/*.test.mjs\n",
-        "node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs\n",
+        "node plugins/catalog.ts\n",
+        "node --test --test-isolation=none plugins/*.test.ts\n",
+        "node --test --test-isolation=none .github/scripts/plugin-release/*.test.ts\n",
         "cargo xtask check plugins",
         "pack-tool",
-        r#"node .github/scripts/plugin-release/compiled.mjs --check-entry "$1" "$2""#,
+        r#"node .github/scripts/plugin-release/compiled.ts --check-entry "$1" "$2""#,
         r#"./target/debug/pack-tool "$1" "$2" "$workspace/plugin.zip" "$workspace/key""#,
     ] {
         tail = tail
@@ -376,7 +377,7 @@ fn product_checks_cover_their_own_toolchains() {
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
         "working-directory: ${{ runner.temp }}",
-        ".github/scripts/setup-web-sync-pnpm.mjs",
+        ".github/scripts/setup-web-sync-pnpm.ts",
         "working-directory: extensions/web-sync\n        run: pnpm install --frozen-lockfile\n",
         "working-directory: extensions/web-sync\n        run: pnpm run check\n",
     ] {
@@ -430,7 +431,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "node-version-file: extensions/web-sync/.node-version",
         "package-manager-cache: false",
         "working-directory: ${{ runner.temp }}",
-        ".github/scripts/setup-web-sync-pnpm.mjs",
+        ".github/scripts/setup-web-sync-pnpm.ts",
         "working-directory: extensions/web-sync",
         "pnpm_config_verify_deps_before_run: 'false'",
         "(git rev-parse HEAD) -cne $env:GITHUB_SHA",
@@ -444,7 +445,7 @@ fn web_sync_package_comparison_is_read_only_and_bound_to_one_main_attempt() {
         "if (git status --porcelain)",
         "if (Test-Path node_modules)",
         "\"pnpm $pnpm\"",
-        "import {buildGeneratedOutputs} from \"./scripts/runtime.ts\"",
+        "$generated = node scripts/i18n/generate.ts --list",
         "Get-FileHash -LiteralPath $file -Algorithm SHA256",
         "Get-FileHash -LiteralPath $file -Algorithm SHA256",
         "Get-FileHash -InputStream $stream -Algorithm SHA256",
@@ -555,16 +556,16 @@ fn plugin_releases_publish_only_to_r2_from_verified_inputs() {
         "actions: read",
         "ref: ${{ github.event_name == 'push' && 'refs/heads/main' || github.sha }}",
         "persist-credentials: false",
-        "node-version: 24\n          package-manager-cache: false",
+        "node-version: 24.24.0\n          package-manager-cache: false",
         "git merge-base --is-ancestor",
         r#"release verify-commit plugin "$commit""#,
         "COMMIT: ${{ steps.source.outputs.commit }}",
-        "node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs",
-        "node plugins/catalog.mjs",
+        "node --test --test-isolation=none .github/scripts/plugin-release/*.test.ts",
+        "node plugins/catalog.ts",
         "git show HEAD:plugins/catalog.json",
         r#"git archive "$COMMIT" -- plugins/official plugins/catalog.json crates/plugin-sdk | tar -x -C "$RUNNER_TEMP/tagged""#,
         "working-directory: ${{ runner.temp }}/tagged",
-        r#"run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/candidate.mjs""#,
+        r#"run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/candidate.ts""#,
         "docker run --rm",
         "--cap-drop=ALL --security-opt=no-new-privileges",
         r#"src=$RUNNER_TEMP/tagged,dst=/src,readonly"#,
@@ -573,7 +574,7 @@ fn plugin_releases_publish_only_to_r2_from_verified_inputs() {
         r#"cargo build --locked --manifest-path plugins/official/Cargo.toml --package "patina-$NAME""#,
         "--lib --target wasm32-unknown-unknown --release --target-dir /build",
         "--message-format=json-render-diagnostics",
-        "node .github/scripts/plugin-release/compiled.mjs",
+        "node .github/scripts/plugin-release/compiled.ts",
         "cargo build --locked -p patina-plugin-host --bin pack-tool",
         "PATINA_PLUGIN_SIGNING_KEY: ${{ secrets.PATINA_PLUGIN_SIGNING_KEY }}",
         r#"exec ./target/debug/pack-tool --official "$RUNNER_TEMP/tagged/$DIRECTORY/manifest.json""#,
@@ -605,15 +606,15 @@ fn plugin_releases_publish_only_to_r2_from_verified_inputs() {
         "AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
         "R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}",
         "R2_BUCKET: ${{ secrets.R2_BUCKET }}",
-        r#"run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/r2.mjs""#,
+        r#"run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/r2.ts""#,
     ] {
         assert!(publish.contains(required), "{required}");
     }
     assert!(cleanup.contains("if: always() && steps.plugin.outcome == 'success'"));
     assert!(cleanup.contains(r#"rm -f -- "$RUNNER_TEMP/incoming/patina.$NAME.zip""#));
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/scripts/plugin-release");
+    let dir = repository_root().join(".github/scripts/plugin-release");
     for module in ["candidate", "catalog", "compiled", "channel", "r2", "zip"] {
-        let content = fs::read_to_string(dir.join(format!("{module}.mjs"))).unwrap();
+        let content = fs::read_to_string(dir.join(format!("{module}.ts"))).unwrap();
         for forbidden in [
             "delete-object",
             "plugin-channel",
@@ -639,7 +640,7 @@ fn release_jobs_publish_only_verified_immutable_assets() {
         "runner: windows-11-arm",
         "target: aarch64-pc-windows-msvc",
         "name: native-bundle-",
-        "cargo install --locked --path xtask",
+        "cargo install --locked --path tools/xtask",
         "--signing-key-env SIGNING_PRIVATE_KEY",
         "--password-env SIGNING_PASSWORD",
         "permissions:\n  contents: read",

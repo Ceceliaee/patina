@@ -7,9 +7,7 @@ use std::{env, io::Write, path::PathBuf, process::Command};
 #[ignore = "builds and signs real Windows installers using NSIS, Minisign, and a disposable key"]
 fn sign_product_installers_with_disposable_key() -> Result<()> {
     let source = env::var_os("PATINA_TEST_RELEASE_SOURCE").map(PathBuf::from);
-    let root = source
-        .as_deref()
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap());
+    let root = source.as_deref().unwrap_or(crate::repository_root());
     let private = tempfile::tempdir()?;
     let output = env::var_os("PATINA_TEST_RELEASE_OUTPUT")
         .map(PathBuf::from)

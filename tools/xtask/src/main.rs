@@ -10,8 +10,15 @@ mod release;
 
 use std::{env, error::Error, path::Path};
 
+fn repository_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("xtask must be located at tools/xtask")
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = repository_root();
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         #[cfg(windows)]

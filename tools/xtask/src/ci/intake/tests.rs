@@ -119,17 +119,17 @@ fn focused_checks_must_cover_each_changed_area() {
     let desktop = "cargo xtask check desktop";
     let native = "cargo xtask check native";
     let plugins = "cargo xtask check plugins";
-    let api = "node --test --test-isolation=none services/plugin-api/test/*.test.mjs";
+    let api = "node --test --test-isolation=none services/plugin-api/test/*.test.ts";
     let web = "pnpm --dir extensions/web-sync run check";
     let validation =
         |commands: &[&str]| BODY.replace("cargo xtask check", &commands.join("`\n- [x] `"));
-    let template = include_str!("../../../../.github/pull_request_template.md");
+    let template = include_str!("../../../../../.github/pull_request_template.md");
     let areas = [
-        (tools, "xtask/src/check.rs"),
+        (tools, "tools/xtask/src/check.rs"),
         (desktop, "locales/en-US/tools.json"),
         (native, "apps/patina/src/main.rs"),
         (plugins, "plugins/official/focus/src/lib.rs"),
-        (api, "services/plugin-api/src/accounts.mjs"),
+        (api, "services/plugin-api/src/accounts.ts"),
         (web, "extensions/web-sync/src/firefox/background.ts"),
     ];
     let commands = areas.map(|(command, _)| command);
@@ -165,12 +165,12 @@ fn focused_checks_must_cover_each_changed_area() {
         (desktop, "apps/patina/src/main.rs"),
         (plugins, "crates/plugin-sdk-copy/src/lib.rs"),
         (plugins, "apps/patina/src/plugin_account.rs"),
-        (api, "services/plugin-api-copy/test/api.test.mjs"),
+        (api, "services/plugin-api-copy/test/api.test.ts"),
         ("cargo test -p patina", "plugins/official/focus/src/lib.rs"),
     ] {
         assert!(body_fails(&validation(&[wrong]), &[change(path)]), "{path}");
     }
-    let sandbox = change("services/plugin-api/test/accounts.test.mjs");
+    let sandbox = change("services/plugin-api/test/accounts.test.ts");
     for wrong in [
         "cargo xtask check",
         "cargo test",
@@ -312,8 +312,16 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
     for path in [
         ".github/workflows/extension-release.yml",
         ".github/workflows/verify.yml",
-        ".github/scripts/setup-web-sync-pnpm.mjs",
+        ".github/scripts/setup-web-sync-pnpm.ts",
         "pnpm-workspace.yaml",
+        "tsconfig.json",
+        "tools/typescript/package.json",
+        "tools/typescript/pnpm-lock.yaml",
+        "tools/typescript/tsconfig.json",
+        ".github/scripts/tsconfig.json",
+        "plugins/tsconfig.json",
+        "services/plugin-api/tsconfig.json",
+        "services/plugin-api/web/tsconfig.json",
         "extensions/.pnpmfile.cjs",
         "extensions/web-sync/package.json",
         "extensions/web-sync/package-lock.json",
@@ -337,6 +345,29 @@ fn web_sync_exceptions_are_limited_to_owned_typescript_and_product_images() {
 }
 
 #[test]
+fn plugin_typescript_belongs_to_the_service_and_its_tools() {
+    for path in [
+        "services/plugin-api/src/api.ts",
+        "services/plugin-api/dev/server.ts",
+        "services/plugin-api/test/browser.test.ts",
+        "services/plugin-api/web/account.ts",
+        "services/plugin-api/build.ts",
+    ] {
+        let mut errors = Vec::new();
+        rules(&[change(path)], &mut errors);
+        assert!(errors.is_empty(), "{path}: {errors:?}");
+    }
+    for path in [
+        "services/plugin-api/public/account.ts",
+        "services/plugin-api/dist/account.ts",
+        "services/plugin-api-copy/src/api.ts",
+        "plugins/unowned.ts",
+    ] {
+        assert!(!owned_typescript(path), "{path}");
+    }
+}
+
+#[test]
 fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
     for path in [
         ".github/workflows/verify.yml",
@@ -345,17 +376,17 @@ fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
         ".github/workflows/extension-release.yml",
         ".github/workflows/plugin-release.yml",
         ".github/workflows/new-check.yml",
-        ".github/scripts/plugin-release/candidate.mjs",
-        ".github/scripts/plugin-release/catalog.mjs",
-        ".github/scripts/plugin-release/channel.mjs",
-        ".github/scripts/plugin-release/r2.mjs",
-        ".github/scripts/plugin-release/zip.mjs",
-        ".github/scripts/plugin-release/r2.test.mjs",
-        ".github/scripts/check-secrets.mjs",
-        ".github/scripts/check-secrets.test.mjs",
+        ".github/scripts/plugin-release/candidate.ts",
+        ".github/scripts/plugin-release/catalog.ts",
+        ".github/scripts/plugin-release/channel.ts",
+        ".github/scripts/plugin-release/r2.ts",
+        ".github/scripts/plugin-release/zip.ts",
+        ".github/scripts/plugin-release/r2.test.ts",
+        ".github/scripts/check-secrets.ts",
+        ".github/scripts/check-secrets.test.ts",
         "crates/plugin-host/src/bin/pack-tool.rs",
-        "plugins/catalog.mjs",
-        "plugins/catalog.test.mjs",
+        "plugins/catalog.ts",
+        "plugins/catalog.test.ts",
         "plugins/origin.txt",
     ] {
         for status in *b"AMD" {
@@ -377,7 +408,7 @@ fn workflows_release_helpers_and_secret_checks_require_maintainer_review() {
         ".github/ISSUE_TEMPLATE/bug.yml",
         "plugins/catalog.json",
         "plugins/official/focus/src/lib.rs",
-        "services/plugin-api/test/accounts.test.mjs",
+        "services/plugin-api/test/accounts.test.ts",
     ] {
         assert!(!governance(path), "{path}");
     }
@@ -430,7 +461,7 @@ fn manual_size_ownership_and_design_rules_apply_to_new_workspace() {
         .is_err()
     );
     for (path, lines, rule) in [
-        ("xtask/src/check.rs", vec![], "quality-gate-modified"),
+        ("tools/xtask/src/check.rs", vec![], "quality-gate-modified"),
         (
             ".github/workflows/verify.yml",
             vec![],

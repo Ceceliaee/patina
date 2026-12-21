@@ -1,6 +1,6 @@
 [workspace]
-members = ["xtask", "apps/*", "crates/*"]
-default-members = ["xtask"]
+members = ["tools/xtask", "apps/*", "crates/*"]
+default-members = ["tools/xtask"]
 exclude = ["vendor/accesskit_windows", "vendor/gpui-platform/fast", "vendor/gpui-platform/pre", "vendor/gpui-pre-windows", "plugins/official", "plugins/examples/counter", "examples/remote-status-bridge-worker"]
 resolver = "3"
 

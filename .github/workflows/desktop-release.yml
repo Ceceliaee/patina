@@ -105,7 +105,7 @@ jobs:
 
       - name: Compile the release tool
         shell: pwsh
-        run: cargo install --locked --path xtask --root "$env:RUNNER_TEMP/patina-tools"
+        run: cargo install --locked --path tools/xtask --root "$env:RUNNER_TEMP/patina-tools"
 
       - name: Install NSIS
         shell: bash

@@ -13,7 +13,7 @@ toml = "1"
 regex = "1"
 sha2 = "0.10"
 base64 = "0.22"
-patina-updater = { path = "../crates/updater", default-features = false }
+patina-updater = { path = "../../crates/updater", default-features = false }
 url = "2"
 tempfile = "3"
 toml_edit = "0.25"

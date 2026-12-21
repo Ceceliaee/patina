@@ -49,16 +49,16 @@ fn signed_bundles_require_both_programs_for_each_architecture() -> Result<()> {
         Some("RWS8Vnk9uTaDSDCjB6PAuIIr4lCVvUE9uLAT+Dfz/qeYXGtwJzkEsBYZ")
     );
     let fixture: Manifest = serde_json::from_str(include_str!(
-        "../../../crates/updater/tests/fixtures/feed/manifest.json"
+        "../../../../crates/updater/tests/fixtures/feed/manifest.json"
     ))?;
     let ver = version("0.2.0")?;
     let root = tempfile::tempdir()?;
     let input = root.path().join("input");
     let output = root.path().join("dist");
     let config: Config = serde_json::from_str(include_str!(
-        "../../../crates/updater/tests/fixtures/feed/config.json"
+        "../../../../crates/updater/tests/fixtures/feed/config.json"
     ))?;
-    let payload = include_bytes!("../../../crates/updater/tests/fixtures/feed/payload.bin");
+    let payload = include_bytes!("../../../../crates/updater/tests/fixtures/feed/payload.bin");
     for t in TARGETS {
         let dir = input.join(arch(t));
         fs::create_dir_all(&dir)?;
@@ -137,7 +137,7 @@ fn signed_bundles_require_both_programs_for_each_architecture() -> Result<()> {
     let current_path = root.path().join(MANIFEST);
     fs::write(
         &current_path,
-        include_bytes!("../../../crates/updater/tests/fixtures/tauri-1.10.0.json"),
+        include_bytes!("../../../../crates/updater/tests/fixtures/tauri-1.10.0.json"),
     )?;
     for (version, allowed) in [("1.9.0", false), ("1.10.0", false), ("1.11.0", true)] {
         let mut next = mirrored.clone();

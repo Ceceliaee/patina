@@ -535,7 +535,7 @@ mod tests {
     }
     #[test]
     fn settings_install_command_can_find_the_published_skill() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = crate::repository_root();
         let guide = fs::read_to_string(root.join("skills/patina-cli/SKILL.md")).unwrap();
         let mut lines = guide.lines();
         assert_eq!(lines.next(), Some("---"));
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn installed_cli_skill_can_reach_both_guides_without_a_checkout() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/patina-cli");
+        let source = crate::repository_root().join("skills/patina-cli");
         let dir = tempfile::tempdir().unwrap();
         let installed = ".agents/skills/patina-cli";
         let mut docs = BTreeSet::new();
@@ -625,7 +625,7 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        fs::write(root.join(".gitignore"), include_str!("../../.gitignore")).unwrap();
+        fs::write(root.join(".gitignore"), include_str!("../../../.gitignore")).unwrap();
         for entry in ENTRY {
             let path = root.join(entry);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
