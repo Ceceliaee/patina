@@ -125,7 +125,7 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 ### 数据库与恢复
 
-窗口消费具名协议结果。SQL、绑定与事务由数据层管理。[依赖检查](../xtask/src/check.rs)约束界面、存储与宿主的边界。
+窗口消费具名协议结果。SQL、绑定与事务由数据层管理。[依赖检查](../tools/xtask/src/check.rs)约束界面、存储与宿主的边界。
 
 [网页活动存储](../crates/activity/src/data/repositories/web_activity.rs)维护网页事实及其原生会话关联 `web_activity_native_sessions`，不推测关联旧历史。原生结束与关联网页裁剪、网页停用与当前网页结束，均须原子提交并更新修订。删除原生记录只清除关联，网页历史仍由其清理入口管理。
 
@@ -183,7 +183,7 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 [命令行客户端](../apps/patina-cli/src/main.rs)通过[独立协议](../crates/cli-protocol/src/lib.rs)连接宿主。管道限本机同一用户，按安装与最终资料路径隔离。授权不随备份恢复。关闭、换资料或退出时阻止新请求并等待在途操作，旧监听请求不得跨代。协议 1 允许响应追加字段，改变请求或返回语义须升版并拒绝不兼容调用。
 
-[开发入口](../xtask/src/dev/cli.rs)只连接当前工作树中唯一运行的预览及其配套客户端。用法见[连接开发版](cli.md#连接开发版)。
+[开发入口](../tools/xtask/src/dev/cli.rs)只连接当前工作树中唯一运行的预览及其配套客户端。用法见[连接开发版](cli.md#连接开发版)。
 
 [批量分类](../crates/activity/src/recording/classification/batch.rs)用资料标识和具体变更计算预览摘要，按对象复核原归属与版本。预览释放读事务。提交在同一事务内读规则、跳过冲突、创建必要分类并保存有效归属。已打开的窗口会收到独立通知，有未保存编辑时保留草稿。用户授权由调用方取得，摘要只校验方案一致性。
 
@@ -235,15 +235,15 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 「插件设置」始终显示[账户分组](../apps/patina-ui/src/features/tools/account.rs)。开启调试断言且未启用 `distribution` 的桌面端默认连接[账户中心沙箱](../services/plugin-api/README.md#在本机试用)，可登录和注册。发行版将「登录」和「注册」按钮置灰并禁用，忽略测试地址，不读取测试凭据。
 
-[常驻进程](../apps/patina/src/plugin_account.rs)负责登录和凭据管理。已有用户在桌面端用邮箱验证码登录。新用户在浏览器验证一次邮箱并同意协议后，网页将一次性授权交给[本机回环监听器](../apps/patina/src/plugin_account/registration.rs)。发起注册的进程用授权和本机保留的随机凭据兑换桌面会话。「管理」使用[短时票据](../services/plugin-api/src/handoff.mjs)在浏览器建立独立会话。桌面令牌保存在 Windows 凭据管理器中，按服务域名和本地资料目录隔离，不传给窗口或浏览器。账户请求独立于插件定时器和下载任务。
+[常驻进程](../apps/patina/src/plugin_account.rs)负责登录和凭据管理。已有用户在桌面端用邮箱验证码登录。新用户在浏览器验证一次邮箱并同意协议后，网页将一次性授权交给[本机回环监听器](../apps/patina/src/plugin_account/registration.rs)。发起注册的进程用授权和本机保留的随机凭据兑换桌面会话。「管理」使用[短时票据](../services/plugin-api/src/handoff.ts)在浏览器建立独立会话。桌面令牌保存在 Windows 凭据管理器中，按服务域名和本地资料目录隔离，不传给窗口或浏览器。账户请求独立于插件定时器和下载任务。
 
 [签名清单](../crates/plugin-sdk/src/lib.rs)的 `requires_service` 默认为 `false`。[线上目录](../apps/patina/src/tool_service/catalog.rs)中的声明必须与插件包一致。对声明为 `true` 的插件，[宿主](../crates/plugin-host/src/lib.rs)仅在桌面会话有效且已购列表包含该插件 ID 时允许安装、启用、运行面板和后台任务。失去授权时保留安装、数据和启用偏好，仍允许卸载。免费插件不检查账户。
 
 桌面端缓存会话截止时间和已购插件 ID。启动时从本机凭据恢复，超过凭据容量时仅保留身份和会话信息。打开「插件设置」或在设置打开时切回窗口会联网刷新。远程退款和退出在成功刷新后生效，离线缓存最多使用至桌面会话结束。登录过期不会改变购买记录。
 
-[测试服务](../services/plugin-api/src/index.mjs)使用 Patina 专用的 Worker 和 D1 数据库管理[账户、会话、订单和权益](../services/plugin-api/README.md#数据与会话)。网页和接口同源。处理账户请求或定时清理前，服务端核对沙箱模式、HTTPS 源地址配置和[数据库标记](../services/plugin-api/migrations/0002_sandbox.sql)。[商品目录](../services/plugin-api/src/catalog.mjs)确定插件 ID 和单价。服务端核验支付宝沙箱通知或查单回执，按账户、环境和插件分别确认买断。同一插件至多有一笔待付或已付订单。交易关闭或全额退款只撤销该笔订单的授权。[发信限额和异常提醒](../services/plugin-api/README.md#发信额度与异常提醒)与[定时查单](../services/plugin-api/README.md#下单和退款)由沙箱独立管理。
+[测试服务](../services/plugin-api/src/index.ts)使用 Patina 专用的 Worker 和 D1 数据库管理[账户、会话、订单和权益](../services/plugin-api/README.md#数据与会话)。网页和接口同源。处理账户请求或定时清理前，服务端核对沙箱模式、HTTPS 源地址配置和[数据库标记](../services/plugin-api/migrations/0002_sandbox.sql)。[商品目录](../services/plugin-api/src/catalog.ts)确定插件 ID 和单价。服务端核验支付宝沙箱通知或查单回执，按账户、环境和插件分别确认买断。同一插件至多有一笔待付或已付订单。交易关闭或全额退款只撤销该笔订单的授权。[发信限额和异常提醒](../services/plugin-api/README.md#发信额度与异常提醒)与[定时查单](../services/plugin-api/README.md#下单和退款)由沙箱独立管理。
 
-[账户服务](../services/plugin-api/src/accounts.mjs)按独立 HMAC 索引查找用户，使用 [AES-256-GCM](../services/plugin-api/src/privacy.mjs) 将邮箱绑定到账户 ID 和索引。数据库只保留密文、索引和密钥指纹。网页注销要求当前会话和专用验证码同时有效，[数据库触发器](../services/plugin-api/migrations/0001_accounts.sql)在同一事务内删除关联数据。环境隔离、新库初始化和第三方数据保留见[服务说明](../services/plugin-api/README.md#密钥和部署检查)。
+[账户服务](../services/plugin-api/src/accounts.ts)按独立 HMAC 索引查找用户，使用 [AES-256-GCM](../services/plugin-api/src/privacy.ts) 将邮箱绑定到账户 ID 和索引。数据库只保留密文、索引和密钥指纹。网页注销要求当前会话和专用验证码同时有效，[数据库触发器](../services/plugin-api/migrations/0001_accounts.sql)在同一事务内删除关联数据。环境隔离、新库初始化和第三方数据保留见[服务说明](../services/plugin-api/README.md#密钥和部署检查)。
 
 #### 页面与通知兼容
 
@@ -259,7 +259,7 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 ## 代码落点
 
-[工作区清单](../Cargo.toml)列出应用与库，[检查入口](../xtask/src/check.rs)验证两个桌面可执行目标和两种 Windows 架构上的依赖关系。
+[工作区清单](../Cargo.toml)列出应用与库，[检查入口](../tools/xtask/src/check.rs)验证两个桌面可执行目标和两种 Windows 架构上的依赖关系。
 
 - [宿主请求](../apps/patina/src/requests/)编排业务操作，[窗口进程](../apps/patina-ui/src/)负责输入和展示。跨页面复用见[共享组件](ui.md#共享组件的归属)。
 - [活动服务](../crates/activity/src/recording/)管理采样、查询和分类事务。[活动模型](../crates/activity-model/src/)负责共享领域类型，[存储](../crates/storage/src/)管理 SQLite 和迁移，[Windows 适配](../crates/windows-integration/src/)提供外部观察。

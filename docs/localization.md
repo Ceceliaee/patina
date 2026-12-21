@@ -62,7 +62,7 @@ cargo xtask i18n export-kit fr Français --from en-US
 cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.xlsx --target fr --label Français --direction ltr --from en-US
 ```
 
-[导入器](../xtask/src/i18n/)拒绝不完整或被篡改的工作簿。原文或契约变化时重新导出。核对草稿后用同一命令加 `--apply` 注册，再按[新增语言](#新增内置语言)复核。
+[导入器](../tools/xtask/src/i18n/)拒绝不完整或被篡改的工作簿。原文或契约变化时重新导出。核对草稿后用同一命令加 `--apply` 注册，再按[新增语言](#新增内置语言)复核。
 
 <a id="3-消息模型"></a>
 <a id="31-静态文案"></a>
@@ -72,7 +72,7 @@ cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.
 
 ## 消息模型
 
-[现有译文](../locales/en-US/)展示命名参数、选择和复数分支的写法。[消息检查器](../xtask/src/i18n/catalog.rs)按目标语言验证 CLDR 类别。译者按目标语言组织句子，不能从参考语言的复数形式推断所需分支。
+[现有译文](../locales/en-US/)展示命名参数、选择和复数分支的写法。[消息检查器](../tools/xtask/src/i18n/catalog.rs)按目标语言验证 CLDR 类别。译者按目标语言组织句子，不能从参考语言的复数形式推断所需分支。
 
 <a id="53-前端资源装载与-locale-激活"></a>
 <a id="6-rust-原生表面"></a>
@@ -86,4 +86,4 @@ cargo xtask i18n import-kit artifacts/i18n/patina-fr-from-en-US-translation-kit.
 
 ## 验证入口
 
-[本地化验证](quality.md#本地化验证)区分资源校验和消费者验证。运行时格式化见[本地化库](../crates/i18n/src/lib.rs)，工作簿、审校和异常输入见[工具测试](../xtask/src/i18n/tests.rs)。
+[本地化验证](quality.md#本地化验证)区分资源校验和消费者验证。运行时格式化见[本地化库](../crates/i18n/src/lib.rs)，工作簿、审校和异常输入见[工具测试](../tools/xtask/src/i18n/tests.rs)。

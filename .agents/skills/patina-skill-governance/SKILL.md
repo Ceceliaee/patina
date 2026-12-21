@@ -5,7 +5,7 @@ description: Audit, edit, restore or retire Patina project skills and review ups
 
 # Maintain Patina project skills
 
-Work in the requested scope. Check the actual skill directories, their discovery metadata and Git visibility. Project skills under `.agents/skills/` belong in Git. Keep personal installer state under the [ignore rules](../../../.gitignore). Follow [project permissions](../../../AGENTS.md) and [documentation checks](../../../xtask/src/docs.rs). The published [CLI skill](../../../skills/patina-cli/SKILL.md) has a separate distribution contract even when names match.
+Work in the requested scope. Check the actual skill directories, their discovery metadata and Git visibility. Project skills under `.agents/skills/` belong in Git. Keep personal installer state under the [ignore rules](../../../.gitignore). Follow [project permissions](../../../AGENTS.md) and [documentation checks](../../../tools/xtask/src/docs.rs). The published [CLI skill](../../../skills/patina-cli/SKILL.md) has a separate distribution contract even when names match.
 
 An audit reports findings. A requested local correction or restore includes the necessary validation. Protect unrelated edits. A group result or an unopened file alone cannot justify retiring a skill. Check its own task and the requested deletion scope first.
 

@@ -30,13 +30,13 @@ cargo build --locked --manifest-path plugins/official/Cargo.toml --workspace --t
 
 按实际消费者判断影响。公共 API、共享状态、全局样式、schema、权限和依赖变动可能跨模块。优先追踪调用与数据流，沿用输入及环境未变的有效证据。检查器、模板和操作说明要验证真实使用路径。外部 PR 另有[验证证据要求](../CONTRIBUTING.md#64-仅文档改动)。
 
-[仓库检查](../xtask/src/check.rs)负责工具、原生测试与依赖边界。发布相关改动在可用环境运行 `cargo xtask release validate-changelog`。依赖例外只接受 Windows 目标树证明不可达的精确公告。`cargo xtask audit --offline` 使用本地快照，发布仍需联网验收。
+[仓库检查](../tools/xtask/src/check.rs)负责工具、原生测试与依赖边界。发布相关改动在可用环境运行 `cargo xtask release validate-changelog`。依赖例外只接受 Windows 目标树证明不可达的精确公告。`cargo xtask audit --offline` 使用本地快照，发布仍需联网验收。
 
 ### GitHub Actions 验证范围
 
 [Verify](../.github/workflows/verify.yml) 在 `main` 推送、[PR 准入](../.github/workflows/pr-intake.yml)成功或维护者手动指定 PR 后，先用可信代码复核候选提交。手动验证 PR 时，在 `main` 选择 `mode=pr` 并填写 `pr_number`。提交确认后，公共检查与受影响的产品检查并行运行，均使用只读权限。公共检查核对文档、仓库工具、凭据泄漏和依赖公告。
 
-[范围判断](../xtask/src/ci/candidate/scope.rs)比较整次推送前后的文件。PR 从共同祖先比较到候选提交。跨目录移动同时检查新旧两端。查看 `Verify commit` 摘要可知本次选中的产品及联动关系。
+[范围判断](../tools/xtask/src/ci/candidate/scope.rs)比较整次推送前后的文件。PR 从共同祖先比较到候选提交。跨目录移动同时检查新旧两端。查看 `Verify commit` 摘要可知本次选中的产品及联动关系。
 
 | 改动 | 运行的产品验证 |
 | --- | --- |
@@ -74,7 +74,7 @@ Windows 登录自启的日常回归用自动化测试验证启动项迁移、系
 
 [插件市场交互测试](../apps/patina-ui/src/features/tools/store/tests.rs)分别从「浏览」和「前往插件市场」进入，核对仅打开管理页、上次成功检查后不足 5 分钟、刚满 5 分钟及手动刷新时的请求次数。模拟断网，确认已有内容仍可浏览。[插件服务测试](../apps/patina/src/tool_service/update_tests.rs)核对启动时不查询目录，刷新无需登录、不会下载插件包，安装前仍要联网核对所选版本。
 
-[测试入口和特性](../xtask/src/check.rs)由 Cargo 清单和 CI 核对。可用环境从根目录运行 `cargo test --locked -p <crate> --test <target> -- --list` 查找具名用例。对应原生特性及过滤方式见 [Windows 验收用例](../xtask/src/ci/windows.rs)。资源、凭据或专用会话用例保持 `#[ignore]`，按名运行。禁止无差别启用全部忽略项。
+[测试入口和特性](../tools/xtask/src/check.rs)由 Cargo 清单和 CI 核对。可用环境从根目录运行 `cargo test --locked -p <crate> --test <target> -- --list` 查找具名用例。对应原生特性及过滤方式见 [Windows 验收用例](../tools/xtask/src/ci/windows.rs)。资源、凭据或专用会话用例保持 `#[ignore]`，按名运行。禁止无差别启用全部忽略项。
 
 零匹配和只编译均不能证明用例通过。移动测试要核对新旧清单、断言和忽略原因。原生窗口在临时非输入桌面中运行。测量托盘重开时以实际可操作的排行行出现为终点，窗口句柄出现的时间另计。
 
@@ -109,7 +109,7 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 ### 命令行与宿主
 
-[命令行测试](../apps/patina-cli/tests/commands.rs)覆盖离线行为。[双进程验收](../apps/patina/tests/cli.rs)需要同目录的客户端和使用临时资料的真实宿主，见 [Windows 验收用例](../xtask/src/ci/windows.rs)中的 `paired_cli_lifecycle`。
+[命令行测试](../apps/patina-cli/tests/commands.rs)覆盖离线行为。[双进程验收](../apps/patina/tests/cli.rs)需要同目录的客户端和使用临时资料的真实宿主，见 [Windows 验收用例](../tools/xtask/src/ci/windows.rs)中的 `paired_cli_lifecycle`。
 
 安装验收另查命令解析、当前用户 PATH 所有权、命令行启用与关闭后的重启、双程序替换失败时的回滚，以及卸载后用户资料与其他 PATH 项是否保留。开发目录下的双进程测试不覆盖真实安装登记。 [命令行原生专项](../apps/patina/tests/cli/resources.rs)分别检查双终端解析和常驻资源。在临时安装目录使用非发行测试程序时，[安装交接测试](../crates/updater/tests/installer/handoff.rs)可通过进程变量 `PATINA_TEST_CLI_PROFILE_MARKER=1` 模拟已开启访问。发行程序的授权保存在注册表，不能用此变量替代实际设置操作。
 
@@ -137,7 +137,7 @@ cargo test --locked -p patina --features native-tests --test pages foreground_re
 
 ## 外部 PR 的风险与证据
 
-先判断改动是否降低维护者解决已接受问题的成本。按[贡献指南](../CONTRIBUTING.md#33-pull-request-intake-gate)和[可信基线检查](../xtask/src/ci/)准入。未通过就停止完整评审。通过后按真实风险核验证据。
+先判断改动是否降低维护者解决已接受问题的成本。按[贡献指南](../CONTRIBUTING.md#33-pull-request-intake-gate)和[可信基线检查](../tools/xtask/src/ci/)准入。未通过就停止完整评审。通过后按真实风险核验证据。
 
 | 风险域 | 需要保护的事实 |
 | --- | --- |

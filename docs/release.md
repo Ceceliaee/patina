@@ -13,7 +13,7 @@
 
 ## 稳定发布线
 
-[工作区清单](../Cargo.toml)持有产品版本。[版本工具](../xtask/src/release/version.rs)核对继承关系与锁文件。桌面标签加 `v` 前缀。默认使用稳定 SemVer，只有明确要求测试版、候选版或灰度验证时才用 `beta.1` 或 `rc.1` 等可辨认的预发布后缀。跨主版本升级在发布说明中交代兼容范围和迁移方法。
+[工作区清单](../Cargo.toml)持有产品版本。[版本工具](../tools/xtask/src/release/version.rs)核对继承关系与锁文件。桌面标签加 `v` 前缀。默认使用稳定 SemVer，只有明确要求测试版、候选版或灰度验证时才用 `beta.1` 或 `rc.1` 等可辨认的预发布后缀。跨主版本升级在发布说明中交代兼容范围和迁移方法。
 
 ## 版本升级策略
 
@@ -58,7 +58,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ## `CHANGELOG.md` 规则
 
-[更新日志](../CHANGELOG.md)是发布正文来源。结构、日期、必填摘要、可见分类与条数上限由[发布解析器](../xtask/src/release/changelog.rs)校验。
+[更新日志](../CHANGELOG.md)是发布正文来源。结构、日期、必填摘要、可见分类与条数上限由[发布解析器](../tools/xtask/src/release/changelog.rs)校验。
 
 ### `Release:` 与 `App note:`
 
@@ -80,7 +80,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ## GitHub Release 规则
 
-[正文生成器](../xtask/src/release/changelog.rs)把总括语整段加粗，展开面向用户的分类并附两个架构的下载入口。Internal 不公开。预览正文时核对摘要是否能独立读懂，确认安装和升级注意事项没有遗漏。
+[正文生成器](../tools/xtask/src/release/changelog.rs)把总括语整段加粗，展开面向用户的分类并附两个架构的下载入口。Internal 不公开。预览正文时核对摘要是否能独立读懂，确认安装和升级注意事项没有遗漏。
 
 ### 应用内更新说明
 
@@ -88,7 +88,7 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 ### 附件命名
 
-[打包和资产验证](../xtask/src/release/)负责安装包名称、双架构清单、最终公开文件的摘要和签名匹配。[发布工作流](../.github/workflows/desktop-release.yml)只发布两个签名 NSIS 安装包、`SHA256SUMS.txt` 和 `latest.json`。
+[打包和资产验证](../tools/xtask/src/release/)负责安装包名称、双架构清单、最终公开文件的摘要和签名匹配。[发布工作流](../.github/workflows/desktop-release.yml)只发布两个签名 NSIS 安装包、`SHA256SUMS.txt` 和 `latest.json`。
 
 校验和用于核对文件字节。Artifact Attestation 关联仓库、源码和工作流。客户端用 Minisign 验证更新包与目标版本、架构的绑定。三者均不表示 Windows Authenticode 签名。ARM64 以原生 CI 和资产验证为门槛，实机未验证的行为应明确保留。
 
@@ -117,9 +117,9 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 **发布一个版本**
 
 1. 在[官方插件工作区](../plugins/official/Cargo.toml)维护 `plugins/official/<slug>/`。每个插件只占一个目录，包名为 `patina-<slug>`，ID 为 `patina.<slug>`，后缀遵循[路径规则](../crates/plugin-host/src/official.rs)。修改源码或译文时，在该插件的 `Cargo.toml` 和 `manifest.json` 同步递增稳定版本号，并更新[锁文件](../plugins/official/Cargo.lock)。
-2. 在仓库根目录用 Node.js 24 执行 `node plugins/catalog.mjs --write`，把[候选清单](../plugins/catalog.json)与插件一起合入 `main`，确认同一提交符合[插件发布门槛](#发布前的最低验证门槛)。候选清单仅供发布校验，客户端不读取这份文件。
+2. 在仓库根目录用 Node.js 24.24.0 或更高版本执行 `node plugins/catalog.ts --write`，把[候选清单](../plugins/catalog.json)与插件一起合入 `main`，确认同一提交符合[插件发布门槛](#发布前的最低验证门槛)。候选清单仅供发布校验，客户端不读取这份文件。
 3. 推送前确认目标和范围，按[授权规则](../AGENTS.md#github-push-and-issue-rules)分别取得签名、打标签和发布授权。向已验证的 `main` 提交打上 `plugin-<slug>-vX.Y.Z` 标签。推送新标签即触发公开发布。
-4. 工作流核对标签、提交和候选清单，在隔离容器中从标签对应的插件和 SDK 源码编译 Wasm。编译时不提供签名密钥或 R2 凭据。[校验编译产物和插件入口](../.github/scripts/plugin-release/compiled.mjs)后，工作流用 `main` 的 `pack-tool --official` 自动签名、打包，再回读 ZIP 验签，逐项比对发布者、清单、语言资源和 Wasm。
+4. 工作流核对标签、提交和候选清单，在隔离容器中从标签对应的插件和 SDK 源码编译 Wasm。编译时不提供签名密钥或 R2 凭据。[校验编译产物和插件入口](../.github/scripts/plugin-release/compiled.ts)后，工作流用 `main` 的 `pack-tool --official` 自动签名、打包，再回读 ZIP 验签，逐项比对发布者、清单、语言资源和 Wasm。
 5. 上传前工作流再次核对标签指向的提交、最新主分支清单和 ZIP 摘要。安装包写入 R2 的 `plugins/<slug>/<version>/patina.<slug>.zip`，同一路径禁止覆盖。工作流从公开地址下载 ZIP，核对 SHA-256 后才更新目录。写入时要求目录自上次读取以来未发生变化，以免覆盖其他发布或下架记录。
 6. 检查公开目录的修订号、插件版本和摘要，再从「插件 → 插件管理」检查更新，核对版本和权限。
 
@@ -135,20 +135,20 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 | 已发版本需要下架 | 选择 `withdraw`，填写当前在架版本的完整标签。工作流移除该条目，将此版本及以下版本记入 `withdrawn`。核对公开目录，再检查客户端。下架保留历史 ZIP、已安装实例及用户数据。离线客户端要等下次成功同步才知道下架 |
 | 已修复插件 | 用更高版本重新走发布流程。重跑旧任务无法恢复已下架版本 |
 
-[Verify](../.github/workflows/verify.yml) 在涉及插件的候选提交上离线检查目录生成、[R2 发布、下架与核验](../.github/scripts/plugin-release)和[账户沙箱](../services/plugin-api/README.md)。本机可在仓库根目录用 Node.js 24 运行这些检查，无需安装额外依赖。
+[Verify](../.github/workflows/verify.yml) 在涉及插件的候选提交上离线检查目录生成、[R2 发布、下架与核验](../.github/scripts/plugin-release)和[账户沙箱](../services/plugin-api/README.md)。本机可在仓库根目录用 Node.js 24.24.0 或更高版本运行这些检查，无需安装额外依赖。
 
 ```powershell
-node plugins/catalog.mjs
-node --test --test-isolation=none plugins/*.test.mjs
-node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
-node --test --test-isolation=none services/plugin-api/test/*.test.mjs
+node plugins/catalog.ts
+node --test --test-isolation=none plugins/*.test.ts
+node --test --test-isolation=none .github/scripts/plugin-release/*.test.ts
+node --test --test-isolation=none services/plugin-api/test/*.test.ts
 ```
 
 ### 更新源与镜像规则
 
 GitHub Release 保留桌面版完整历史。桌面端优先读取 GitHub 的更新清单，获取或解析失败时再尝试[备用清单](https://downloads.ceceliaee.com/latest.json)。旧格式清单只能确认已安装同版或更高版本，不能用于提供原生安装。
 
-[R2 同步](../xtask/src/release/delivery.rs)只镜像桌面稳定版。发布工具从[桌面更新配置](../crates/updater/config.json)的第二个地址取得下载域名，用它生成两个架构的安装包链接。回读新包后再发布清单，确认清单后再清理旧镜像。不得回退版本或用内容不同的文件覆盖同版本资产。镜像失败不影响已公开的 Release。
+[R2 同步](../tools/xtask/src/release/delivery.rs)只镜像桌面稳定版。发布工具从[桌面更新配置](../crates/updater/config.json)的第二个地址取得下载域名，用它生成两个架构的安装包链接。回读新包后再发布清单，确认清单后再清理旧镜像。不得回退版本或用内容不同的文件覆盖同版本资产。镜像失败不影响已公开的 Release。
 
 公共开发地址停用后，内置该地址的旧版只能从 GitHub 更新。更换域名后，首次发布更高的稳定版时，核对备用清单中两个安装包的域名和下载结果。
 
@@ -164,11 +164,11 @@ Tauri v1.10.0 通过 `latest.json` 取得同一架构的签名安装包。首个
 
 [更新器配置](../crates/updater/config.json)持有端点和公钥。稳定版不接受预发布更新。已签名的版本与架构必须和下载目标一致，防止用旧包或另一平台包替代当前更新。
 
-[打包工具](../xtask/src/release/package.rs)与[安装器](../packaging/windows/patina.nsi)将 GUI 程序和命令行客户端一起交付和回滚。升级保留命令行开关，卸载只移除本安装登记的 PATH 项，保留预先存在的路径和用户资料。私钥及密码仅进入受控签名步骤。
+[打包工具](../tools/xtask/src/release/package.rs)与[安装器](../packaging/windows/patina.nsi)将 GUI 程序和命令行客户端一起交付和回滚。升级保留命令行开关，卸载只移除本安装登记的 PATH 项，保留预先存在的路径和用户资料。私钥及密码仅进入受控签名步骤。
 
 ## 发布前的最低验证门槛
 
-推标签前，找到同一仓库、同一完整提交 SHA 下最近一次 `main` 推送触发的 [Verify](../.github/workflows/verify.yml)。[发布门禁](../xtask/src/release/gate.rs)只接受该次运行最新一轮的结果。三个产品均须通过 `Verify commit` 和 `Repo checks`，再按下表核对。
+推标签前，找到同一仓库、同一完整提交 SHA 下最近一次 `main` 推送触发的 [Verify](../.github/workflows/verify.yml)。[发布门禁](../tools/xtask/src/release/gate.rs)只接受该次运行最新一轮的结果。三个产品均须通过 `Verify commit` 和 `Repo checks`，再按下表核对。
 
 | 发布入口 | 标签 | 额外必需作业 |
 | --- | --- | --- |

@@ -40,4 +40,4 @@ These details can look historical but affect current behavior.
 
 Turn a list of files and tests into one demonstrable user outcome, for example “After a failed backup replacement, the previous database remains available.” Check that the issue existed in the last public version before calling it a fix.
 
-For desktop drafts, align the Chinese summary and both in-app note fields by meaning. The [renderer](../../../../xtask/src/release/changelog.rs) bolds the whole GitHub synopsis. Check the rendered result before adding markup to source fields. Web Sync has a [separate release format](../../../../extensions/web-sync/docs/release.md#版本与发布说明). Leave published text intact during routine draft edits.
+For desktop drafts, align the Chinese summary and both in-app note fields by meaning. The [renderer](../../../../tools/xtask/src/release/changelog.rs) bolds the whole GitHub synopsis. Check the rendered result before adding markup to source fields. Web Sync has a [separate release format](../../../../extensions/web-sync/docs/release.md#版本与发布说明). Leave published text intact during routine draft edits.

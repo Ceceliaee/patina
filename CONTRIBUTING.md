@@ -78,7 +78,7 @@ For larger work, discuss the direction first when the change:
 
 Before marking a draft ready, link one accepted issue or explicit maintainer decision, complete the [template](.github/pull_request_template.md), and include only the changes and focused tests needed for that problem. Discuss large features first. A reviewer must be able to verify scope, placement and [risk coverage](docs/quality.md#外部-pr-的风险与证据) without rewriting the contribution. Keep existing tests reachable. Changes to gates, workflows or budgets need a separate maintenance request.
 
-[PR Intake](.github/workflows/pr-intake.yml) uses the trusted base to check the [diff](xtask/src/ci/intake.rs) and [submission](xtask/src/ci/intake/body.rs). Split external PRs above 1,000 manually maintained changed lines or 25 manually maintained files. Commit exceptions do not apply. Labels, author claims and approval to run Actions cannot grant scope. Fix failed intake before full review or [Verify](.github/workflows/verify.yml).
+[PR Intake](.github/workflows/pr-intake.yml) uses the trusted base to check the [diff](tools/xtask/src/ci/intake.rs) and [submission](tools/xtask/src/ci/intake/body.rs). Split external PRs above 1,000 manually maintained changed lines or 25 manually maintained files. Commit exceptions do not apply. Labels, author claims and approval to run Actions cannot grant scope. Fix failed intake before full review or [Verify](.github/workflows/verify.yml).
 
 ### 3.4 Install Dependencies
 
@@ -91,6 +91,15 @@ cargo xtask dev
 ```
 
 The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`cargo xtask cli tracking status`](docs/cli.md#连接开发版) from this checkout in another terminal. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
+
+Use Node.js 24.24.0 or later for repository scripts and the [plugin account sandbox](services/plugin-api/README.md). Keep the sources in strict TypeScript. The shared compiler and Node types live in [tools/typescript](tools/typescript/package.json). Run these commands from the repository root with pnpm 12.30.1 to install them and repeat the CI checks.
+
+```sh
+pnpm --dir tools/typescript install --frozen-lockfile --ignore-scripts
+pnpm --dir tools/typescript run check:types
+```
+
+Web Sync keeps its own [toolchain and checks](extensions/web-sync/README.md). Keep generated browser scripts out of Git.
 
 ## 4. Branch And Commit Workflow
 
@@ -139,15 +148,15 @@ open a follow-up issue instead of expanding the current diff.
 
 ### 4.3 Write Clear Commits
 
-From the repository root, use Node.js 24 to install the [local secret scan](.github/scripts/check-secrets.mjs) after cloning and after reviewing updates to the scanner.
+From the repository root, use Node.js 24.24.0 or later to install the [local secret scan](.github/scripts/check-secrets.ts) after cloning and after reviewing updates to the scanner.
 
 ```sh
-node .github/scripts/check-secrets.mjs --install
+node .github/scripts/check-secrets.ts --install
 ```
 
-This installs a standalone pre-commit hook for this repository. If you already use a custom hook or hooks directory, keep it and call `node .github/scripts/check-secrets.mjs --staged` from your hook. Propagate a failed check to Git. The scan checks staged file contents and paths, including files added with force. A finding reports the path and risk category. Remove the secret, stage the corrected file and retry. Revoke any credential that was exposed.
+This installs a standalone pre-commit hook for this repository. If you already use a custom hook or hooks directory, keep it and call `node .github/scripts/check-secrets.ts --staged` from your hook. Propagate a failed check to Git. The scan checks staged file contents and paths, including files added with force. A finding reports the path and risk category. Remove the secret, stage the corrected file and retry. Revoke any credential that was exposed.
 
-Use `node .github/scripts/check-secrets.mjs --worktree` to check tracked files and untracked files outside ignore rules before staging. Verify runs `node .github/scripts/check-secrets.mjs --all` against the full checked-out index. These checks cover known patterns. Review the diff for private data and credentials they might miss.
+Use `node .github/scripts/check-secrets.ts --worktree` to check tracked files and untracked files outside ignore rules before staging. Verify runs `node .github/scripts/check-secrets.ts --all` against the full checked-out index. These checks cover known patterns. Review the diff for private data and credentials they might miss.
 
 Inspect `git diff --cached --stat` and `git diff --cached --numstat` before committing. Where [local checks](docs/quality.md#验证范围) permit, `cargo xtask ci staged` checks the index. Review splits above 1,000 manually maintained additions plus deletions or 25 files. Documentation and wholly new files are exempt only from the commit line count. Isolate generated output, bulk assets, lockfiles and mechanical migrations when practical.
 
@@ -173,7 +182,7 @@ Choose [targeted checks and local restrictions](docs/quality.md#验证范围) fo
 
 ### 6.1 Documentation-Only Changes
 
-Check links, wording and operational claims against the [current references](docs/documentation.md#验证文档). Mark only completed checks in the PR. [Intake](xtask/src/ci/intake/body.rs) accepts `cargo xtask check` or the relevant focused checks. For a documentation-only PR, focused evidence includes `cargo xtask docs check` and, for governance files, the documentation tests or a covering suite.
+Check links, wording and operational claims against the [current references](docs/documentation.md#验证文档). Mark only completed checks in the PR. [Intake](tools/xtask/src/ci/intake/body.rs) accepts `cargo xtask check` or the relevant focused checks. For a documentation-only PR, focused evidence includes `cargo xtask docs check` and, for governance files, the documentation tests or a covering suite.
 
 <a id="65-risk-based-additional-checks"></a>
 
@@ -469,7 +478,7 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 
 草稿转为待审前，关联一项已接受的 issue 或维护者明确批准的范围，完成[模板](.github/pull_request_template.md)。只保留解决该问题所需的改动与专项测试。大型功能先讨论。审阅人应能直接核对范围、代码归属和[风险覆盖](docs/quality.md#外部-pr-的风险与证据)。保留现有测试入口。修改门禁、工作流或预算须有独立的维护请求。
 
-[PR Intake](.github/workflows/pr-intake.yml) 使用受信任的基线检查[差异](xtask/src/ci/intake.rs)和[提交说明](xtask/src/ci/intake/body.rs)。外部 PR 中人工维护的改动超过 1,000 行或 25 个文件时须拆分，单次提交的豁免不适用。标签、作者自述、允许运行 Actions 都不能授予范围。准入失败先修正，通过后再进入完整审阅和 [Verify](.github/workflows/verify.yml)。
+[PR Intake](.github/workflows/pr-intake.yml) 使用受信任的基线检查[差异](tools/xtask/src/ci/intake.rs)和[提交说明](tools/xtask/src/ci/intake/body.rs)。外部 PR 中人工维护的改动超过 1,000 行或 25 个文件时须拆分，单次提交的豁免不适用。标签、作者自述、允许运行 Actions 都不能授予范围。准入失败先修正，通过后再进入完整审阅和 [Verify](.github/workflows/verify.yml)。
 
 #### 3.4 安装依赖
 
@@ -553,7 +562,7 @@ git rebase upstream/main
 
 #### 6.1 仅文档改动
 
-对照[当前约定](docs/documentation.md#验证文档)核对链接、表述与实际操作。PR 只勾选已经完成的检查。[准入检查](xtask/src/ci/intake/body.rs)接受 `cargo xtask check` 或相应的定向证据。纯文档 PR 走定向路径时须有 `cargo xtask docs check`，治理文件还须有文档专项测试或覆盖该测试的检查。
+对照[当前约定](docs/documentation.md#验证文档)核对链接、表述与实际操作。PR 只勾选已经完成的检查。[准入检查](tools/xtask/src/ci/intake/body.rs)接受 `cargo xtask check` 或相应的定向证据。纯文档 PR 走定向路径时须有 `cargo xtask docs check`，治理文件还须有文档专项测试或覆盖该测试的检查。
 
 <a id="65-基于风险追加验证"></a>
 

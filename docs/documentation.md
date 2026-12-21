@@ -27,6 +27,6 @@
 
 ## 验证文档
 
-[Verify](../.github/workflows/verify.yml) 用[仓库检查器](../xtask/src/docs.rs)检查现行文档，并按整次推送的前一提交或 PR 共同祖先比较归档。旧断链可以随原文修订，新添或重复增加的断链会阻止通过。首次推送无基准时检查全部归档。
+[Verify](../.github/workflows/verify.yml) 用[仓库检查器](../tools/xtask/src/docs.rs)检查现行文档，并按整次推送的前一提交或 PR 共同祖先比较归档。旧断链可以随原文修订，新添或重复增加的断链会阻止通过。首次推送无基准时检查全部归档。
 
 按[本机限制](quality.md#验证范围)选择可用环境。从仓库根运行 `cargo xtask docs check`，跨提交复核用 `cargo xtask docs check --archives --base <提交>`。改名后还要查找纯文字引用、跨仓链接与真实使用者。

@@ -28,7 +28,7 @@ patina tracking status
 cargo xtask cli tracking status
 ```
 
-[开发入口](../xtask/src/dev/cli.rs)自动选用当前预览的客户端和资料目录，不能指定 `--profile-parent`。热更新构建失败时沿用上一版。没有预览或同时运行多个预览时，命令会报错，不会转连安装版。
+[开发入口](../tools/xtask/src/dev/cli.rs)自动选用当前预览的客户端和资料目录，不能指定 `--profile-parent`。热更新构建失败时沿用上一版。没有预览或同时运行多个预览时，命令会报错，不会转连安装版。
 
 命令会原样转发标准输入。在 Windows PowerShell 5.1 中，含中文的分类方案请保存为 UTF-8 文件，用 `--file` 传入。
 
