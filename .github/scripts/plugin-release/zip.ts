@@ -2,8 +2,8 @@ import { crc32, inflateRawSync } from 'node:zlib';
 
 // pack-tool writes a seekable, single-disk ZIP with at most 64 entries.
 // Only inspect a digest-pinned archive. Never extract paths or run a plugin.
-export function readManifest(zip, id, limit) {
-  const invalid = () => { throw new Error('Invalid plugin ZIP or manifest'); };
+export function readManifest(zip: Buffer, id: string, limit: number): Buffer {
+  function invalid(): never { throw new Error('Invalid plugin ZIP or manifest'); }
   const end = zip.length - 22;
   if (end < 0 || zip.readUInt32LE(end) !== 0x06054b50 ||
       zip.readUInt32LE(end + 4) !== 0 || zip.readUInt16LE(end + 20) !== 0) invalid();
@@ -14,8 +14,8 @@ export function readManifest(zip, id, limit) {
 
   let cursor = directory;
   let nextLocal = 0;
-  let manifest;
-  const names = new Set();
+  let manifest: Buffer | undefined;
+  const names = new Set<string>();
   for (let i = 0; i < count; ++i) {
     const header = cursor;
     if (header + 46 > end || zip.readUInt32LE(header) !== 0x02014b50) invalid();

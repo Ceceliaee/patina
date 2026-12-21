@@ -1,10 +1,11 @@
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { run as checkCatalog } from '../../../plugins/catalog.mjs';
-import { parseSource, parseTag } from './catalog.mjs';
+import { run as checkCatalog } from '../../../plugins/catalog.ts';
+import { parseSource, parseTag } from './catalog.ts';
 
-export function candidate({ GITHUB_REF_NAME, GITHUB_OUTPUT, RUNNER_TEMP }, root = process.cwd()) {
+export function candidate({ GITHUB_REF_NAME, GITHUB_OUTPUT, RUNNER_TEMP }: NodeJS.ProcessEnv, root = process.cwd()) {
+  if (!GITHUB_OUTPUT || !RUNNER_TEMP) throw new Error('Missing GitHub runner paths');
   const { name, id, version } = parseTag(GITHUB_REF_NAME);
   const plugins = join(root, 'plugins');
   if (!lstatSync(plugins).isDirectory()) throw new Error('Expected a plugin directory');

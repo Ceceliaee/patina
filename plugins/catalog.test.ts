@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { entry, run } from './catalog.mjs';
+import test, { type TestContext } from 'node:test';
+import { entry, run } from './catalog.ts';
 
 const note = { id: 'patina.note', version: '1.2.3', name: '便签', api: 8 };
 
@@ -34,11 +34,11 @@ test('only safe paths, stable versions and displayable metadata are indexed', ()
   }
 });
 
-function sourceTree(t) {
+function sourceTree(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'patina-catalog-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const output = join(root, 'catalog.json');
-  function add(slug, group = 'official') {
+  function add(slug: string, group = 'official') {
     const path = join(root, group, slug);
     mkdirSync(join(path, 'src'), { recursive: true });
     writeFileSync(join(path, 'manifest.json'), JSON.stringify({
@@ -87,7 +87,7 @@ test('mismatched crates, incomplete sources and published files cannot overwrite
     assert.throws(() => run(root, ['--write']), /Cargo package/);
   }
   writeFileSync(join(dir, 'Cargo.toml'), cargo);
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  const manifest: Record<string, unknown> = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   for (const patch of [{ entry: '' }, { capabilities: ['timer'] }]) {
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...manifest, ...patch }));
     assert.throws(() => run(root, ['--write']), /panel entry/);

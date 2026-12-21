@@ -3,17 +3,25 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { candidate } from './candidate.mjs';
-import { compareVersions, encodeSnapshot, parseJson, parseSnapshot, parseSource } from './catalog.mjs';
+import { candidate } from './candidate.ts';
+import { compareVersions, encodeSnapshot, parseJson, parseSnapshot, parseSource, type Snapshot } from './catalog.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const { plugins } = parseSource(readFileSync(join(root, 'plugins/catalog.json')));
-const empty = { schema: 2, revision: 1n, plugins: [], withdrawn: [] };
+const empty: Snapshot = { schema: 2, revision: 1n, plugins: [], withdrawn: [] };
+
+function official(slug: string) {
+  const item = plugins.find(row => row.id === 'patina.' + slug);
+  assert.ok(item, 'Missing official plugin ' + slug);
+  return item;
+}
 
 test('only plugin rows can opt into individual purchase, with a boolean flag', () => {
   const item = { id: 'patina.note', version: '1.0.0', name: 'Note', api: 8 };
-  const source = extra => parseSource(JSON.stringify({ schema: 1, plugins: [{ ...item, ...extra }] }));
-  const snapshot = extra => encodeSnapshot({ ...empty, plugins: [{ ...item, sha256: 'a'.repeat(64), ...extra }] });
+  const source = (extra: Record<string, unknown>) => parseSource(JSON.stringify({ schema: 1, plugins: [{ ...item, ...extra }] }));
+  const snapshot = (extra: Record<string, unknown>) => encodeSnapshot({
+    ...empty, plugins: [{ ...item, sha256: 'a'.repeat(64), ...extra }],
+  });
   for (const requires_service of [true, false]) {
     assert.equal(source({ requires_service }).plugins[0].requires_service, requires_service);
     assert.equal(parseSnapshot(snapshot({ requires_service })).plugins[0].requires_service, requires_service);
@@ -32,10 +40,10 @@ test('validate the real sources and reject wrong tags or a stale main catalog be
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const main = join(temp, 'main-catalog.json');
   const out = join(temp, 'output');
-  const check = tag => candidate({ GITHUB_REF_NAME: tag, GITHUB_OUTPUT: out, RUNNER_TEMP: temp }, root);
+  const check = (tag: string) => candidate({ GITHUB_REF_NAME: tag, GITHUB_OUTPUT: out, RUNNER_TEMP: temp }, root);
   writeFileSync(main, JSON.stringify({ schema: 1, plugins }));
   for (const slug of ['focus', 'reminders']) {
-    const item = plugins.find(row => row.id === 'patina.' + slug);
+    const item = official(slug);
     writeFileSync(out, '');
     check('plugin-' + slug + '-v' + item.version);
     const [name, metadata, path, tail] = readFileSync(out, 'utf8').split('\n');
@@ -44,7 +52,7 @@ test('validate the real sources and reject wrong tags or a stale main catalog be
     assert.equal(path, 'directory=plugins/official/' + slug);
     assert.equal(tail, '');
   }
-  const version = plugins.find(item => item.id === 'patina.focus').version;
+  const { version } = official('focus');
   writeFileSync(out, '');
   for (const tag of ['plugin-focus-v' + version + '-preview', 'plugin-focus-v01.0.0',
     'plugin-../focus-v1.2.3', 'plugin-focus-v999.0.0', 'plugin-aux-v1.0.0', 'plugin-focus-v1.2.3\n']) {
@@ -64,11 +72,11 @@ test('main validates extracted tag data without loading the tagged catalog scrip
   for (const file of ['manifest.json', 'Cargo.toml', 'src/lib.rs']) {
     copyFileSync(join(root, dir, file), join(tagged, dir, file));
   }
-  const focus = plugins.find(item => item.id === 'patina.focus');
+  const focus = official('focus');
   const out = join(temp, 'output');
   const env = { GITHUB_REF_NAME: 'plugin-focus-v' + focus.version, GITHUB_OUTPUT: out, RUNNER_TEMP: temp };
   writeFileSync(join(temp, 'main-catalog.json'), JSON.stringify({ schema: 1, plugins }));
-  writeFileSync(join(tagged, 'plugins/catalog.mjs'), 'throw new Error("unexpected tagged script")');
+  writeFileSync(join(tagged, 'plugins/catalog.ts'), 'throw new Error("unexpected tagged script")');
   writeFileSync(join(tagged, 'plugins/catalog.json'), JSON.stringify({ schema: 1, plugins: [focus] }, null, 2) + '\n');
   candidate(env, tagged);
   assert.match(readFileSync(out, 'utf8'), /directory=plugins\/official\/focus\n/);

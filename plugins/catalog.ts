@@ -2,17 +2,17 @@
 import { lstatSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { entry, INDEX_LIMIT, parseJson } from '../.github/scripts/plugin-release/catalog.mjs';
+import { byId, entry, INDEX_LIMIT, parseJson, type Plugin } from '../.github/scripts/plugin-release/catalog.ts';
 
 export { entry };
 
-function requireFile(path) {
+function requireFile(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat?.isFile() || !stat.size) throw new Error('Missing or empty plugin source file: ' + path);
   return path;
 }
 
-function sourceFiles(dir) {
+function sourceFiles(dir: string) {
   const files = readdirSync(dir, { withFileTypes: true });
   for (const file of files) {
     const path = join(dir, file.name);
@@ -27,7 +27,7 @@ function sourceFiles(dir) {
   return files;
 }
 
-function sourceEntry(dir, slug) {
+function sourceEntry(dir: string, slug: string) {
   const manifest = parseJson(readFileSync(requireFile(join(dir, 'manifest.json'))));
   const item = entry(slug, manifest);
   if (typeof manifest.entry !== 'string' || !/^[a-z][a-z0-9._-]{0,79}$/.test(manifest.entry) ||
@@ -48,22 +48,22 @@ function sourceEntry(dir, slug) {
   return item;
 }
 
-function generate(root) {
-  const plugins = new Map();
+function generate(root: string) {
+  const plugins: Plugin[] = [];
   const base = join(root, 'official');
   if (!lstatSync(base).isDirectory()) throw new Error('Expected an official plugin directory');
   for (const file of sourceFiles(base)) {
     if (!file.isDirectory() || file.name === 'target') continue;
     const item = sourceEntry(join(base, file.name), file.name);
-    plugins.set(item.id, item);
+    plugins.push(item);
   }
-  if (!plugins.size || plugins.size > 256) throw new Error('Expected 1 to 256 official plugins');
-  return [...plugins.keys()].sort().map(id => plugins.get(id));
+  if (!plugins.length || plugins.length > 256) throw new Error('Expected 1 to 256 official plugins');
+  return plugins.sort(byId);
 }
 
-export function run(root, args) {
+export function run(root: string, args: string[]) {
   if (args.length > 1 || (args.length && args[0] !== '--write')) {
-    throw new Error('Usage: node plugins/catalog.mjs [--write]');
+    throw new Error('Usage: node plugins/catalog.ts [--write]');
   }
   const path = join(root, 'catalog.json');
   const plugins = generate(root);
@@ -76,7 +76,7 @@ export function run(root, args) {
     writeFileSync(tmp, json, { flag: 'wx' });
     renameSync(tmp, path);
   } else if (!stat || stat.size > INDEX_LIMIT || readFileSync(path, 'utf8').replaceAll('\r\n', '\n') !== json) {
-    throw new Error('Stale plugin catalog. Run node plugins/catalog.mjs --write');
+    throw new Error('Stale plugin catalog. Run node plugins/catalog.ts --write');
   }
   return plugins;
 }
