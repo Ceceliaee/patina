@@ -1,34 +1,82 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import test from 'node:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import test, { type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { demo } from '../dev/local.mjs';
-import { digest, plan, random } from '../src/common.mjs';
+import { build } from '../build.ts';
+import { demo } from '../dev/local.ts';
+import { digest, isObject, plan, random } from '../src/common.ts';
+import type { CatalogItem } from '../src/types.ts';
 
-const script = readFileSync(new URL('../public/account.js', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+const dist = build();
+const script = readFileSync(new URL('account.js', dist), 'utf8');
+const html = readFileSync(new URL('index.html', dist), 'utf8');
 
-function navigation(location, state = null) {
-  const listeners = new Map();
+type TestLocation = URL & { replace?(url: string): void; assign?(url: string): void };
+type HistoryState = { services: boolean } | null;
+type PageEvent = { persisted?: boolean };
+type Timer = () => void;
+type PageOptions = {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+  credentials: RequestCredentials;
+  redirect: RequestRedirect;
+};
+type PageFetch = (path: string, options: PageOptions) => Response | Promise<Response>;
+
+function requestBody(options: PageOptions): Record<string, unknown> {
+  assert.ok(options.body);
+  const data: unknown = JSON.parse(options.body);
+  assert.ok(isObject(data));
+  return data;
+}
+
+type Platform = {
+  location?: TestLocation;
+  onSubmit?(form: Control): void;
+  confirm?(text: string): boolean;
+  Date?: Pick<typeof Date, 'now'> & (new (value: number) => Date);
+  setTimeout?(fn: Timer, delay: number): Timer | NodeJS.Timeout;
+  clearTimeout?(fn: Timer): void;
+  AbortSignal?: Pick<typeof AbortSignal, 'timeout'>;
+  BroadcastChannel?: new () => { postMessage(data: string): void };
+};
+interface Challenge {
+  action: string;
+  sitekey: string;
+  'response-field': boolean;
+  callback(token: string): Promise<void> | void;
+  'expired-callback'(): void;
+  'timeout-callback'(): void;
+  'error-callback'(): void;
+}
+interface Widget {
+  render(target: Control, config: Challenge): string;
+  remove(id: string): void;
+}
+
+function navigation(location: TestLocation, state: HistoryState = null) {
+  const listeners = new Map<string, (event: PageEvent) => void>();
   const stack = [{ href: location.href, state }];
   let current = 0;
-  function go(index) {
+  function go(index: number) {
     if (!stack[index]) return;
     current = index;
     location.href = stack[index].href;
-    listeners.get('popstate')?.();
+    listeners.get('popstate')?.({});
   }
   return {
     location,
-    addEventListener(name, listener) { listeners.set(name, listener); },
-    emit(name, event = {}) { listeners.get(name)?.(event); },
+    addEventListener(name: string, listener: (event: PageEvent) => void) { listeners.set(name, listener); },
+    emit(name: string, event: PageEvent = {}) { listeners.get(name)?.(event); },
     history: {
       get state() { return stack[current].state; },
-      replaceState(state, _, path) {
+      replaceState(state: HistoryState, _: string, path: string) {
         location.href = new URL(path, location).href;
         stack[current] = { href: location.href, state };
       },
-      pushState(state, title, path) {
+      pushState(state: HistoryState, title: string, path: string) {
         stack.length = ++current;
         this.replaceState(state, title, path);
       },
@@ -38,40 +86,84 @@ function navigation(location, state = null) {
   };
 }
 
+// The page assigns the event handlers and element properties exercised by each test.
+class Control {
+  tag?: string;
+  classList = { toggle() {} };
+  hidden = true;
+  children: Control[] = [];
+  value = '';
+  open = false;
+  declare textContent: string;
+  declare disabled: boolean;
+  declare checked: boolean;
+  declare required: boolean;
+  declare readOnly: boolean;
+  declare src: string;
+  declare referrerPolicy: string;
+  declare name: string;
+  declare action: string;
+  declare method: string;
+  declare 'aria-expanded': string;
+  declare 'aria-current': string;
+  declare onclick: (event?: { isTrusted: boolean }) => void | Promise<void>;
+  declare onsubmit: (event: { preventDefault(): void }) => Promise<void>;
+  declare oninput: () => void;
+  declare onchange: () => void;
+  declare onerror: () => void;
+  declare onload: () => void;
+  declare remove: () => void;
+  declare submit: () => void;
+  focus() {}
+  scrollIntoView() {}
+  reportValidity() { return true; }
+  setAttribute(name: string, value: string) { Object.assign(this, { [name]: value }); }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  replaceChildren(...items: Control[]) { this.children = items; }
+  append(...items: Control[]) {
+    for (const item of items) item.remove = () => this.children.splice(this.children.indexOf(item), 1);
+    this.children.push(...items);
+  }
+}
+
 // Exercise the shipped page script with no browser session or network.
-async function page(fetch, route = '', origin = 'https://plugins.example.invalid', platform = {}) {
-  const controls = new Map();
-  const element = tag => ({
-    tag, classList: { toggle() {} }, hidden: true, children: [], value: '',
-    focus() {}, scrollIntoView() {}, reportValidity() { return true; },
-    setAttribute(name, value) { this[name] = value; },
-    showModal() { this.open = true; }, close() { this.open = false; },
-    replaceChildren(...items) { this.children = items; },
-    append(...items) {
-      for (const item of items) item.remove = () => this.children.splice(this.children.indexOf(item), 1);
-      this.children.push(...items);
-    },
-    submit() { platform.onSubmit?.(this); },
-  });
-  function get(id) {
+async function page(fetch: PageFetch, route = '', origin = 'https://plugins.example.invalid', platform: Platform = {}) {
+  const controls = new Map<string, Control>();
+  const element = (tag?: string) => {
+    const control = new Control();
+    control.tag = tag;
+    control.submit = () => platform.onSubmit?.(control);
+    return control;
+  };
+  function get(id: string) {
     assert.ok(html.includes(`id="${id}"`), 'missing page control ' + id);
-    if (!controls.has(id)) controls.set(id, element());
-    return controls.get(id);
+    const control = controls.get(id) ?? element();
+    controls.set(id, control);
+    return control;
   }
   const client = {
     document: { getElementById: get, createElement: element, head: element('head'), body: element('body'),
       querySelectorAll: () => [] },
     ...navigation(platform.location ?? new URL(origin + '/' + route)),
+    turnstile: undefined as Widget | undefined,
     URLSearchParams, AbortSignal, AbortController, setTimeout, clearTimeout, fetch, crypto, confirm: () => true, ...platform,
   };
   await runInNewContext(script, client);
   get.client = client;
   return get;
 }
+type Page = Awaited<ReturnType<typeof page>>;
+
+function displayedCode(get: Page, label = '验证码') {
+  const match = get('message').textContent.match(new RegExp(label + '为 (\\d{6})$'));
+  assert.ok(match);
+  return match[1];
+}
 
 test('the hosted page refuses demo or live API responses before requesting an account', async () => {
   for (const mode of ['demo', 'live']) {
-    const paths = [];
+    const paths: string[] = [];
     const get = await page(async path => {
       paths.push(path);
       return Response.json({ mode, plugins: [plan], ready: true });
@@ -81,8 +173,16 @@ test('the hosted page refuses demo or live API responses before requesting an ac
   }
 });
 
+test('only the compiled page and its static assets are served', () => {
+  assert.deepEqual(readdirSync(dist).sort(), ['_headers', '_redirects', 'account.css', 'account.js', 'index.html']);
+  assert.match(html, /<script type="module" src="\/account\.js"><\/script>/);
+  for (const name of ['_headers', '_redirects', 'account.css', 'index.html']) {
+    assert.deepEqual(readFileSync(new URL(name, dist)), readFileSync(new URL('../public/' + name, import.meta.url)));
+  }
+});
+
 test('account assets restrict external resources and never preload a challenge', () => {
-  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  const headers = readFileSync(new URL('_headers', dist), 'utf8');
   assert.match(headers, /Cache-Control: no-store/);
   assert.match(headers, /Referrer-Policy: no-referrer/);
   assert.match(headers, /Cross-Origin-Opener-Policy: same-origin/);
@@ -97,16 +197,16 @@ test('account assets restrict external resources and never preload a challenge',
 });
 
 const challenge = () => Response.json({ error: '需要验证', turnstileSiteKey: 'demo_KEY-1' }, { status: 403 });
-const hostedInfo = (plugins = [plan]) => Response.json({ mode: 'sandbox', plugins, ready: true });
+const hostedInfo = (plugins: CatalogItem[] = [plan]) => Response.json({ mode: 'sandbox', plugins, ready: true });
 const anonymous = () => Response.json({ error: '登录已过期' }, { status: 401 });
 
-async function challengePage(route, retry = () => Response.json({ ok: true })) {
-  const calls = [], removed = [];
+async function challengePage(route: string, retry = () => Response.json({ ok: true })) {
+  const calls: unknown[] = [], removed: string[] = [];
   const get = await page(async (path, options) => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return anonymous();
     assert.equal(path, '/v1/code');
-    calls.push(JSON.parse(options.body));
+    calls.push(requestBody(options));
     return calls.length === 1 ? challenge() : retry();
   }, route);
   const scripts = get.client.document.head.children;
@@ -118,7 +218,7 @@ async function challengePage(route, retry = () => Response.json({ ok: true })) {
   assert.equal(asset.src, 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit');
   assert.equal(asset.referrerPolicy, 'no-referrer');
   const render = () => {
-    let config;
+    let config: Challenge | undefined;
     get.client.turnstile = {
       render(node, options) { assert.equal(node, get('verification')); config = options; return 'widget'; },
       remove(id) { removed.push(id); },
@@ -133,6 +233,7 @@ test('only challenged email requests retry once with the same address and purpos
   for (const route of ['login', 'register#register=' + random() + '&state=' + random() + '&port=49152']) {
     const { calls, removed, scripts, get, render } = await challengePage(route, route === 'login' ? challenge : undefined);
     const options = render();
+    assert.ok(options);
     assert.equal(options.action, 'patina_code');
     assert.equal(options.sitekey, 'demo_KEY-1');
     assert.equal(options['response-field'], false);
@@ -140,7 +241,7 @@ test('only challenged email requests retry once with the same address and purpos
     assert.ok(get('send').disabled && !get('verification').hidden);
     await options.callback('solved');
     await options.callback('stale');
-    const body = { email: 'buyer@example.invalid' };
+    const body: { email: string; purpose?: string } = { email: 'buyer@example.invalid' };
     if (route !== 'login') body.purpose = 'register';
     assert.deepEqual(calls, [body, { ...body, turnstileToken: 'solved' }]);
     assert.deepEqual(removed, ['widget']);
@@ -151,9 +252,10 @@ test('only challenged email requests retry once with the same address and purpos
 });
 
 test('expired or abandoned challenges cannot retry after a navigation or changed address', async () => {
-  for (const event of ['input', 'switch', 'pagehide', 'expired-callback', 'error-callback', 'timeout-callback']) {
+  for (const event of ['input', 'switch', 'pagehide', 'expired-callback', 'error-callback', 'timeout-callback'] as const) {
     const { calls, removed, scripts, get, render } = await challengePage('login');
     const options = render();
+    assert.ok(options);
     if (event === 'input') {
       // Even changing back to the original input must not revive this request.
       get('email').oninput();
@@ -193,7 +295,7 @@ test('other endpoints and ordinary email requests never load the challenge scrip
 test('reconnecting after a timeout never replays a desktop management ticket', async () => {
   for (const timeout of ['/v1/info', '/v1/browser/exchange', '/v1/me']) {
     let failed = false;
-    const paths = [];
+    const paths: string[] = [];
     const code = 'abcdef' + 'x'.repeat(37);
     const get = await page(async path => {
       paths.push(path);
@@ -214,7 +316,7 @@ test('reconnecting after a timeout never replays a desktop management ticket', a
 });
 
 test('returning from history drops launch credentials, unsubmitted codes and pending redirects', async () => {
-  const paths = [];
+  const paths: string[] = [];
   const get = await page(async path => {
     paths.push(path);
     if (paths.length === 1) throw new Error('timeout');
@@ -225,10 +327,10 @@ test('returning from history drops launch credentials, unsubmitted codes and pen
   await get('retry').onclick();
   assert.deepEqual(paths, ['/v1/info', '/v1/info', '/v1/me']);
 
-  const registration = Promise.withResolvers();
+  const registration = Promise.withResolvers<Response>();
   const route = 'register#register=' + random() + '&state=' + random() + '&port=49152';
-  const redirects = [];
-  let signal;
+  const redirects: string[] = [];
+  let signal: AbortSignal | undefined;
   const reg = await page(async (path, options) => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return anonymous();
@@ -241,7 +343,7 @@ test('returning from history drops launch credentials, unsubmitted codes and pen
   reg('code').value = '123456';
   const submit = reg('login').onsubmit({ preventDefault() {} });
   reg.client.emit('pagehide');
-  assert.ok(signal.aborted && !reg('agree').checked && reg('login').hidden);
+  assert.ok(signal?.aborted && !reg('agree').checked && reg('login').hidden);
   assert.equal(reg('email').value, '');
   reg('code').value = '123456';
   reg.client.emit('pageshow', { persisted: true });
@@ -256,7 +358,7 @@ test('returning from history drops launch credentials, unsubmitted codes and pen
 test('a different account on refresh or after login is not silently substituted', async () => {
   for (const flow of ['login', 'refresh']) {
     let rotated = false;
-    const paths = [];
+    const paths: string[] = [];
     const get = await page(async path => {
       paths.push(path);
       if (path === '/v1/info') return hostedInfo();
@@ -281,7 +383,7 @@ test('a different account on refresh or after login is not silently substituted'
 });
 
 test('an uncertain logout clears local details and reconnects without replay', async () => {
-  const requests = [];
+  const requests: string[] = [];
   const get = await page(async path => {
     requests.push(path);
     if (path === '/v1/info') return hostedInfo();
@@ -299,7 +401,7 @@ test('an uncertain logout clears local details and reconnects without replay', a
   assert.deepEqual(requests.slice(3), ['/v1/logout', '/v1/info', '/v1/me', '/v1/orders']);
 });
 
-function sandboxOrder(id = 'a'.repeat(32), plugin = plan) {
+function sandboxOrder(id = 'a'.repeat(32), plugin: CatalogItem = plan) {
   const origin = 'https://plugins.example.invalid';
   return {
     id, sku: plugin.sku, status: 'pending', payment: {
@@ -318,13 +420,15 @@ function sandboxOrder(id = 'a'.repeat(32), plugin = plan) {
 }
 
 test('only the exact sandbox order and payment fields reach the temporary POST form', async () => {
-  const submissions = [], attempts = [];
-  let result;
+  const submissions: Control[] = [], attempts: [string, string | undefined, string | undefined][] = [];
+  let result: unknown;
   const get = await page(async (path, options) => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return Response.json({ ownedPlugins: [], session: 'current', email: 'buyer@example.invalid' });
     if (!options.method) return Response.json({ orders: [] });
-    attempts.push([path, options.headers['X-Patina-Session'], JSON.parse(options.body).requestId]);
+    const { requestId } = requestBody(options);
+    assert.ok(requestId === undefined || typeof requestId === 'string');
+    attempts.push([path, options.headers?.['X-Patina-Session'], requestId]);
     return Response.json(result);
   }, 'account/services', undefined, { onSubmit: form => submissions.push(form) });
   const order = sandboxOrder();
@@ -352,7 +456,7 @@ test('only the exact sandbox order and payment fields reach the temporary POST f
   assert.deepEqual(form.children.map(item => [item.name, item.value]), [['biz_content', biz_content]]);
   result = sandboxOrder('b'.repeat(32));
   await get('buy').onclick();
-  assert.equal(attempts.at(-1)[0], '/v1/orders/' + order.id + '/resume');
+  assert.equal(attempts.at(-1)?.[0], '/v1/orders/' + order.id + '/resume');
   assert.equal(submissions.length, 1);
   get.client.emit('pagehide');
   assert.equal(get.client.document.body.children.length, 0);
@@ -360,7 +464,7 @@ test('only the exact sandbox order and payment fields reach the temporary POST f
   assert.ok(get('account').hidden && get('buy').disabled);
 });
 
-function orderControls(get) {
+function orderControls(get: Page) {
   const [row, details] = get('orders').children[0].children;
   const [, , toggle, action] = row.children[1].children;
   const refund = details.children.flatMap(item => item.children).find(item => item.textContent === '申请全额退款');
@@ -371,7 +475,7 @@ function orderControls(get) {
 const second = {
   product: 'patina', sku: 'plugin:example.second', pluginId: 'example.second', subject: '另一个测试插件', amount_fen: 2,
 };
-function selectPlugin(get, plugin) {
+function selectPlugin(get: Page, plugin: CatalogItem) {
   get('plugin').value = plugin.sku;
   get('plugin').onchange();
   assert.equal(get('offer').textContent, plugin.subject);
@@ -380,7 +484,7 @@ function selectPlugin(get, plugin) {
 test('plugin checkout selection keeps ownership, pending orders and sandbox fields separate', async () => {
   const a = sandboxOrder(), b = sandboxOrder('b'.repeat(32), second);
   const profile = { email: 'buyer@example.invalid', session: 'current', ownedPlugins: [second.pluginId] };
-  const calls = [], submissions = [];
+  const calls: [string, string | undefined][] = [], submissions: string[] = [];
   let result = a;
   const get = await page(async (path, options) => {
     if (path === '/v1/info') return hostedInfo([plan, second]);
@@ -413,12 +517,16 @@ test('plugin checkout selection keeps ownership, pending orders and sandbox fiel
 });
 
 test('lost checkout responses retain one request ID per plugin even after switching or refreshing', async () => {
-  const attempts = [];
+  const attempts: { sku: string; requestId: string }[] = [];
   const get = await page(async (path, options) => {
     if (path === '/v1/info') return hostedInfo([plan, second]);
     if (path === '/v1/me') return Response.json({ email: 'buyer@example.invalid', session: 'current', ownedPlugins: [] });
     if (!options.method) return Response.json({ orders: [] });
-    attempts.push(JSON.parse(options.body));
+    const data = requestBody(options);
+    const { sku, requestId } = data;
+    assert.ok(typeof sku === 'string' && typeof requestId === 'string');
+    assert.deepEqual(data, { sku, requestId });
+    attempts.push({ sku, requestId });
     throw new Error('lost response');
   }, 'account/services');
   for (const plugin of [plan, second, plan]) {
@@ -433,7 +541,7 @@ test('lost checkout responses retain one request ID per plugin even after switch
 
 test('a paid plugin cannot be purchased between payment confirmation and the next ownership refresh', async () => {
   const paid = { id: 'c'.repeat(32), sku: plan.sku, subject: plan.subject, amount_fen: 1, status: 'paid' };
-  const requests = [];
+  const requests: string[] = [];
   const get = await page(async path => {
     requests.push(path);
     if (path === '/v1/info') return hostedInfo();
@@ -452,7 +560,7 @@ test('a paid plugin cannot be purchased between payment confirmation and the nex
 test('a confirmed demo refund posts once with the displayed session and reloads the entitlement', async t => {
   const { login, fetch, origin, db } = browser(t);
   await login('buyer@example.invalid');
-  const requests = [], prompts = [];
+  const requests: [string, ...Array<string | undefined>][] = [], prompts: string[] = [];
   let approve = false;
   const get = await page(async (path, options) => {
     requests.push([path, options.method, options.headers?.['X-Patina-Session'], options.body]);
@@ -468,9 +576,12 @@ test('a confirmed demo refund posts once with the displayed session and reloads 
   await get('buy').onclick();
   await orderControls(get).action.onclick();
   assert.ok(!get('active').hidden && get('buy').hidden && get('buy').disabled);
-  const { id } = db.prepare('SELECT id FROM orders').first();
-  const session = requests.at(-1)[2];
+  const row = db.prepare('SELECT id FROM orders').first<{ id: string }>();
+  assert.ok(row);
+  const { id } = row;
+  const session = requests.at(-1)?.[2];
   const { details, toggle, refund } = orderControls(get);
+  assert.ok(refund);
   assert.ok(details.hidden && refund.hidden && session);
   toggle.onclick();
   assert.ok(!details.hidden && !refund.hidden);
@@ -491,13 +602,13 @@ test('a confirmed demo refund posts once with the displayed session and reloads 
   assert.match(html, /支付宝沙箱。每笔订单自付款成功起最长 7 天内.*可退状态.*签约期限.*全额退款后.*授权失效，其他插件不受影响/);
   await get('buy').onclick();
   assert.equal(get('buy').textContent, '继续付款');
-  assert.equal(db.prepare("SELECT count(*) AS n FROM orders WHERE status='pending'").first().n, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM orders WHERE status='pending'").first()?.n, 1);
 });
 
 test('only a paid order inside its server-supplied refund window is actionable', async () => {
   let now = Date.now();
-  const order = { id: 'a'.repeat(32), sku: plan.sku, subject: plan.subject, amount_fen: 1, status: 'paid', paid_at: now };
-  const timers = new Set(), requests = [];
+  const order = { id: 'a'.repeat(32), sku: plan.sku, subject: plan.subject, amount_fen: 1, status: 'paid', paid_at: now, refundUntil: undefined as number | undefined };
+  const timers = new Set<Timer>(), requests: string[] = [];
   const get = await page(async path => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return Response.json({ ownedPlugins: [], session: 'current', email: 'buyer@example.invalid' });
@@ -507,7 +618,7 @@ test('only a paid order inside its server-supplied refund window is actionable',
   }, 'account/services', undefined, {
     Date: class extends Date { static now() { return now; } },
     setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
-    confirm() { now = order.refundUntil; return true; },
+    confirm() { assert.ok(order.refundUntil); now = order.refundUntil; return true; },
   });
   assert.equal(orderControls(get).refund, undefined);
   for (const [status, until] of [['pending', now + 1], ['closed', now + 1], ['paid', null], ['paid', now]]) {
@@ -519,6 +630,7 @@ test('only a paid order inside its server-supplied refund window is actionable',
     order.refundUntil = now + 500;
     await get('refresh').onclick();
     const { toggle, refund } = orderControls(get);
+    assert.ok(refund);
     toggle.onclick();
     assert.ok(!refund.hidden);
     if (expire === 'timer') {
@@ -535,8 +647,8 @@ test('an uncertain sandbox refund requires manual payment verification and never
   for (const outcome of ['timeout', 'rejected', 'unexpected']) {
     const order = { id: 'a'.repeat(32), sku: plan.sku, subject: plan.subject, status: 'paid',
       amount_fen: 1, refundUntil: Date.now() + 60_000 };
-    const requests = [];
-    let deadline;
+    const requests: [string, number | undefined][] = [];
+    let deadline: number | undefined;
     const get = await page(async path => {
       if (path === '/v1/info') return hostedInfo();
       if (path === '/v1/me') return Response.json({ ownedPlugins: [], session: 'current', email: 'buyer@example.invalid' });
@@ -551,6 +663,7 @@ test('an uncertain sandbox refund requires manual payment verification and never
       setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
     });
     const { toggle, refund, action } = orderControls(get);
+    assert.ok(refund);
     toggle.onclick();
     await refund.onclick();
     assert.match(get('message').textContent, /请先核对支付状态/);
@@ -566,8 +679,8 @@ test('an uncertain sandbox refund requires manual payment verification and never
 });
 
 test('a failed refresh clears stale orders, permits retry and drops the identity on 401', async () => {
-  let failure;
-  const options = [];
+  let failure: 'expired' | 'timeout' | null | undefined;
+  const options: PageOptions[] = [];
   const get = await page(async (path, config) => {
     options.push(config);
     if (path === '/v1/info') return hostedInfo();
@@ -599,30 +712,32 @@ test('a failed refresh clears stale orders, permits retry and drops the identity
 });
 
 // Model multiple tabs with independent page state and a shared HttpOnly cookie.
-function browser(t) {
+function browser(t: TestContext) {
   const origin = 'http://127.0.0.1:8787';
   const app = demo(origin);
   t.after(() => app.env.DB.close());
   let cookie = '';
-  const fetch = async (path, options = {}) => {
+  const fetch = async (path: string, options: Partial<PageOptions> = {}) => {
     const headers = { ...options.headers, cookie, origin, 'Content-Type': 'application/json' };
     const response = await app.fetch(new Request(origin + path, { ...options, headers }));
     const next = response.headers.get('set-cookie');
     if (next) cookie = next.split(';')[0];
     return response;
   };
-  const post = async (path, data) => {
+  const post = async (path: string, data: object) => {
     const response = await fetch('/v1/' + path, { method: 'POST', body: JSON.stringify(data) });
     assert.equal(response.status, 200, path);
     return response.json();
   };
-  const login = async email => {
+  const login = async (email: string) => {
     const { demoCode } = await post('code', { email, purpose: 'register' });
     await post('register', { email, code: demoCode, agreed: true });
-    return app.env.DB.prepare('SELECT user_id FROM sessions WHERE digest=?')
-      .bind(await digest(cookie.split('=')[1])).first().user_id;
+    const session = app.env.DB.prepare('SELECT user_id FROM sessions WHERE digest=?')
+      .bind(await digest(cookie.split('=')[1])).first<{ user_id: string }>();
+    assert.ok(session);
+    return session.user_id;
   };
-  const native = (path, body, token) => app.fetch(new Request(origin + '/v1/' + path, {
+  const native = (path: string, body: object, token?: string) => app.fetch(new Request(origin + '/v1/' + path, {
     method: 'POST', body: JSON.stringify(body), headers: {
       'Content-Type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}),
     },
@@ -638,7 +753,7 @@ test('web login is separate from registration and never offers legacy pairing', 
   assert.equal(get('heading').textContent, '登录 Patina 账户');
   assert.ok(get('consent').hidden && get('registrationNote').hidden);
   await get('send').onclick();
-  get('code').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  get('code').value = displayedCode(get);
   await get('login').onsubmit({ preventDefault() {} });
   assert.match(get('message').textContent, /尚未注册/);
   assert.equal((await fetch('/v1/me')).status, 401);
@@ -648,10 +763,10 @@ test('the retired host forwards only a known path and the launch fragment, witho
   const fragment = '#manage=' + random();
   for (const [path, expected] of [['/', '/account'], ['/register', '/register'],
     ['/account/services', '/account/services'], ['//other.example/login', '/account']]) {
-    const location = new URL('https://account.ceceliaee.com' + path + '?payment=untrusted' + fragment);
-    const redirects = [], requests = [];
+    const location: TestLocation = new URL('https://account.ceceliaee.com' + path + '?payment=untrusted' + fragment);
+    const redirects: string[] = [], requests: string[] = [];
     location.replace = url => redirects.push(url);
-    await page(path => requests.push(path), '', undefined, { location });
+    await page(path => { requests.push(path); throw new Error('Unexpected request'); }, '', undefined, { location });
     assert.equal(location.hash + location.search, '');
     assert.deepEqual(redirects, ['https://patina.ceceliaee.com' + expected + fragment]);
     assert.deepEqual(requests, []);
@@ -660,9 +775,9 @@ test('the retired host forwards only a known path and the launch fragment, witho
 
 test('direct policy links work without fetching an account and strip incoming parameters', async () => {
   for (const [path, id] of [['/terms', 'agreement'], ['/privacy', 'privacy']]) {
-    const location = new URL('https://patina.ceceliaee.com' + path + '?debug=1#manage=' + random());
-    const requests = [];
-    const get = await page(path => requests.push(path), '', undefined, { location });
+    const location: TestLocation = new URL('https://patina.ceceliaee.com' + path + '?debug=1#manage=' + random());
+    const requests: string[] = [];
+    const get = await page(path => { requests.push(path); throw new Error('Unexpected request'); }, '', undefined, { location });
     assert.deepEqual(requests, []);
     assert.equal(location.href, location.origin + path);
     assert.ok(get('policy').open && !get(id).hidden && get('account').hidden && get('login').hidden);
@@ -671,7 +786,7 @@ test('direct policy links work without fetching an account and strip incoming pa
 
 test('services deep link survives sign-in reload, registration, policies and history navigation', async t => {
   const { fetch, origin } = browser(t);
-  const location = new URL(origin + '/account/services?next=https://other.example/');
+  const location: TestLocation = new URL(origin + '/account/services?next=https://other.example/');
   const first = navigation(location);
   const login = await page(fetch, '', origin, first);
   assert.equal(location.href, origin + '/login');
@@ -687,7 +802,7 @@ test('services deep link survives sign-in reload, registration, policies and his
   assert.ok(!get('consent').hidden);
   get('email').value = 'service@example.invalid';
   await get('send').onclick();
-  const code = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  const code = displayedCode(get);
   get('code').value = code;
   get('termsLink').onclick();
   assert.equal(location.pathname, '/terms');
@@ -720,7 +835,7 @@ test('direct registration and legacy desktop registration both show consent with
   const { fetch, origin } = browser(t);
   const fragment = '#register=' + random() + '&state=' + random() + '&port=49152';
   for (const path of ['/register', '/' + fragment, '/account' + fragment]) {
-    const location = new URL(origin + path);
+    const location: TestLocation = new URL(origin + path);
     const get = await page(fetch, '', origin, { location });
     assert.equal(location.href, origin + '/register');
     assert.ok(!get('consent').hidden && get('agree').required);
@@ -735,7 +850,7 @@ test('payment return drops query fields and restores services after signing into
   db.prepare('DELETE FROM limits').run();
   const active = await page(fetch, 'account', origin);
   await active('logout').onclick();
-  const location = new URL(origin + '/account/services?trade_status=TRADE_SUCCESS');
+  const location: TestLocation = new URL(origin + '/account/services?trade_status=TRADE_SUCCESS');
   const get = await page((path, options) => {
     assert.equal(location.search, '');
     return fetch(path, options);
@@ -743,7 +858,7 @@ test('payment return drops query fields and restores services after signing into
   assert.equal(location.pathname, '/login');
   get('email').value = email;
   await get('send').onclick();
-  get('code').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  get('code').value = displayedCode(get);
   await get('login').onsubmit({ preventDefault() {} });
   assert.equal(location.pathname, '/account/services');
   assert.equal(get('identity').textContent, email);
@@ -755,8 +870,8 @@ test('desktop registration takes one code, requires consent and only returns the
   await login('other@example.invalid');
   const verifier = random(), state = random();
   const hash = '#register=' + await digest(verifier) + '&state=' + state + '&port=49152';
-  const location = new URL(origin + '/register' + hash);
-  const redirects = [], paths = [];
+  const location: TestLocation = new URL(origin + '/register' + hash);
+  const redirects: URL[] = [], paths: string[] = [];
   location.replace = url => redirects.push(new URL(url));
   const get = await page((path, options) => {
     assert.equal(location.hash, '');
@@ -773,7 +888,7 @@ test('desktop registration takes one code, requires consent and only returns the
   assert.equal(location.pathname, '/register');
   get('email').value = 'desktop@example.invalid';
   await get('send').onclick();
-  get('code').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  get('code').value = displayedCode(get);
   await get('login').onsubmit({ preventDefault() {} });
   assert.deepEqual(paths, ['/v1/info', '/v1/code']);
   get('agree').checked = true;
@@ -784,8 +899,8 @@ test('desktop registration takes one code, requires consent and only returns the
   assert.equal(callback.origin + callback.pathname, 'http://127.0.0.1:49152/callback');
   assert.equal(callback.searchParams.size, 2);
   assert.equal(callback.searchParams.get('state'), state);
-  assert.match(callback.searchParams.get('code'), /^[\w-]{43}$/);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM approvals').first().n, 1);
+  assert.match(callback.searchParams.get('code') ?? '', /^[\w-]{43}$/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM approvals').first()?.n, 1);
   const success = await page(fetch, 'account#registered', origin);
   assert.equal(success('identity').textContent, 'desktop@example.invalid');
   assert.match(success('message').textContent, /已登录本机 Patina/);
@@ -793,7 +908,7 @@ test('desktop registration takes one code, requires consent and only returns the
     verifier, code: callback.searchParams.get('code'),
   })).json();
   assert.equal(email, 'desktop@example.invalid');
-  const launchManage = async (confirm = () => { throw new Error('Unexpected switch'); }) => {
+  const launchManage = async (confirm: () => boolean = () => { throw new Error('Unexpected switch'); }) => {
     const { ticket } = await (await native('desktop/browser-ticket', {}, token)).json();
     assert.ok(ticket);
     return page(fetch, 'account#manage=' + ticket, origin, { confirm });
@@ -820,7 +935,7 @@ test('changing the account address verifies both inboxes and preserves the accou
   assert.ok(get('changeAddress').readOnly);
   async function verify() {
     await get('sendChangeCode').onclick();
-    get('changeCode').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+    get('changeCode').value = displayedCode(get);
     await get('change').onsubmit({ preventDefault() {} });
     assert.equal(get('changeCode').value, '');
   }
@@ -843,11 +958,11 @@ test('login with a previously registered email loads the profile without registr
   await get('logout').onclick();
   get('email').value = email;
   await get('send').onclick();
-  get('code').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  get('code').value = displayedCode(get);
   await get('login').onsubmit({ preventDefault() {} });
   assert.equal(get('identity').textContent, email);
   assert.ok(get('login').hidden && !get('profile').hidden);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first().n, 1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first()?.n, 1);
 });
 
 test('legacy, malformed, ambiguous and non-loopback launches never exchange a ticket or link registration', async t => {
@@ -855,7 +970,7 @@ test('legacy, malformed, ambiguous and non-loopback launches never exchange a ti
   const key = random(), reg = '#register=' + key + '&state=' + key + '&port=';
   for (const launch of ['#link=' + key, '#manage=a', '#manage=' + key + '&manage=' + key,
     reg + '8080@evil.org', reg + '443', reg + '65536', reg + '8100&manage=' + key]) {
-    const paths = [];
+    const paths: string[] = [];
     const get = await page((path, options) => {
       paths.push(path);
       return fetch(path, options);
@@ -867,17 +982,17 @@ test('legacy, malformed, ambiguous and non-loopback launches never exchange a ti
 });
 
 // Use a fake Location and a controllable clock. No navigation or network occurs.
-async function launchedPage(hash, conflict = false) {
+async function launchedPage(hash: string, conflict = false) {
   let now = 1000;
   let expired = false;
-  const location = new URL('https://plugins.example.invalid/' + hash);
-  const navigations = [], exchanges = [];
+  const location: TestLocation = new URL('https://plugins.example.invalid/' + hash);
+  const navigations: string[] = [], exchanges: unknown[] = [];
   location.assign = value => navigations.push(value);
   const get = await page(async (path, options) => {
     assert.equal(location.hash, '');
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/browser/exchange') {
-      exchanges.push(JSON.parse(options.body));
+      exchanges.push(requestBody(options));
       if (conflict) return Response.json({ error: 'switch' }, { status: 409 });
       return Response.json({ ok: true });
     }
@@ -891,7 +1006,7 @@ async function launchedPage(hash, conflict = false) {
     confirm: () => !conflict,
   });
   const back = () => get('back').onclick({ isTrusted: true });
-  return { get, back, navigations, exchanges, advance: ms => { now += ms; }, expire: value => { expired = value; } };
+  return { get, back, navigations, exchanges, advance: (ms: number) => { now += ms; }, expire: (value: boolean) => { expired = value; } };
 }
 
 test('return to Patina consumes only a valid loopback target once, on trusted click', async () => {
@@ -971,8 +1086,8 @@ test('switching tabs cannot sign out or buy against a different displayed accoun
     assert.ok(get('buy').disabled && !get('retry').hidden);
     assert.match(get('message').textContent, /账户已变化/);
   }
-  assert.equal(db.prepare('SELECT count(*) AS n FROM approvals').first().n, 0);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').first().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM approvals').first()?.n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM orders').first()?.n, 0);
   await a('retry').onclick();
   assert.equal(a('identity').textContent, 'second@example.invalid');
   await a('logout').onclick();
@@ -980,7 +1095,7 @@ test('switching tabs cannot sign out or buy against a different displayed accoun
   assert.equal((await fetch('/v1/me')).status, 401);
 });
 
-const submitDeletion = (get, code) => {
+const submitDeletion = (get: Page, code: string) => {
   get('deleteCode').value = code;
   return get('deletion').onsubmit({ preventDefault() {} });
 };
@@ -992,14 +1107,14 @@ test('the demo page clears login and deletion inputs and the deleted session can
   get('agree').checked = true;
   get('email').value = 'buyer@example.invalid';
   await get('send').onclick();
-  get('code').value = get('message').textContent.match(/验证码为 (\d{6})$/)[1];
+  get('code').value = displayedCode(get);
   await get('login').onsubmit({ preventDefault() {} });
   assert.equal(get('identity').textContent, 'buyer@example.invalid');
   assert.equal(get('email').value, '');
   assert.equal(get('code').value, '');
   await get('openDelete').onclick();
   await get('sendDeleteCode').onclick();
-  await submitDeletion(get, get('message').textContent.match(/注销码为 (\d{6})$/)[1]);
+  await submitDeletion(get, displayedCode(get, '注销码'));
   assert.match(get('message').textContent, /账户已注销/);
   assert.equal(get('identity').textContent, '');
   assert.equal(get('deleteCode').value, '');
@@ -1007,13 +1122,13 @@ test('the demo page clears login and deletion inputs and the deleted session can
 });
 
 test('deletion requires a dedicated code, explicit confirmation and the displayed browser session', async () => {
-  const calls = [], prompts = [];
+  const calls: [string, string | undefined, string | undefined, unknown][] = [], prompts: string[] = [];
   let approve = false;
   const get = await page(async (path, config) => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return Response.json({ email: 'buyer@example.invalid', ownedPlugins: [], session: 'current' });
     if (path === '/v1/orders') return Response.json({ orders: [{ id: 'a'.repeat(32), sku: plan.sku, status: 'pending', amount_fen: 1 }] });
-    calls.push([path, config.method, config.headers['X-Patina-Session'], JSON.parse(config.body)]);
+    calls.push([path, config.method, config.headers?.['X-Patina-Session'], requestBody(config)]);
     if (path === '/v1/account/delete-code') return Response.json({ ok: true, expiresIn: 300 });
     if (calls.length === 3) return Response.json({ error: '注销码无效' }, { status: 400 });
     return Response.json({ ok: true });
@@ -1062,7 +1177,7 @@ test('changing accounts while entering a deletion code cannot delete either acco
   assert.equal(get('hostedPrivacy').hidden, true);
   await get('openDelete').onclick();
   await get('sendDeleteCode').onclick();
-  const [, code] = get('message').textContent.match(/注销码为 (\d{6})$/);
+  const code = displayedCode(get, '注销码');
   await login('second@example.invalid');
   await submitDeletion(get, code);
   assert.match(get('message').textContent, /账户已变化/);
@@ -1072,20 +1187,21 @@ test('changing accounts while entering a deletion code cannot delete either acco
   await get('retry').onclick();
   assert.equal(get('identity').textContent, 'second@example.invalid');
   assert.equal(get('confirmDelete').disabled, true);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first().n, 2);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first()?.n, 2);
 });
 
 test('deletion invalidates other tabs and discards a profile fetched before the notification', async () => {
-  const peers = [], notices = [];
+  const peers: BroadcastChannel[] = [], notices: string[] = [];
   class BroadcastChannel {
     constructor() { peers.push(this); }
-    postMessage(data) {
+    declare onmessage: (message: { data: string }) => void;
+    postMessage(data: string) {
       notices.push(data);
       for (const peer of peers) if (peer !== this) peer.onmessage({ data });
     }
   }
   const platform = { BroadcastChannel, confirm: () => true };
-  const fetch = async path => {
+  const fetch = async (path: string) => {
     if (path === '/v1/info') return hostedInfo();
     if (path === '/v1/me') return Response.json({ ownedPlugins: [], session: 'current', email: 'buyer@example.invalid' });
     if (path === '/v1/orders') return Response.json({ orders: [] });
@@ -1093,10 +1209,10 @@ test('deletion invalidates other tabs and discards a profile fetched before the 
   };
   const active = await page(fetch, '', undefined, platform);
   const stale = await page(fetch, '', undefined, platform);
-  let delayed;
+  let delayed: PromiseWithResolvers<Response> | undefined;
   const refreshing = await page(path => path === '/v1/me' && delayed ? delayed.promise : fetch(path),
     '', undefined, platform);
-  delayed = Promise.withResolvers();
+  delayed = Promise.withResolvers<Response>();
   const refresh = refreshing('refresh').onclick();
   for (const get of [active, stale]) {
     await get('openDelete').onclick();
@@ -1116,7 +1232,7 @@ test('deletion invalidates other tabs and discards a profile fetched before the 
 
 test('a lost deletion response clears private details and reconnects without replay or registration', async t => {
   const { fetch, origin, login, db } = browser(t);
-  const paths = [];
+  const paths: string[] = [];
   await login('buyer@example.invalid');
   const get = await page(async (path, options) => {
     paths.push(path);
@@ -1126,7 +1242,7 @@ test('a lost deletion response clears private details and reconnects without rep
   }, '', origin, { confirm: () => true });
   await get('openDelete').onclick();
   await get('sendDeleteCode').onclick();
-  const [, code] = get('message').textContent.match(/注销码为 (\d{6})$/);
+  const code = displayedCode(get, '注销码');
   await submitDeletion(get, code);
   assert.match(get('message').textContent, /未能确认注销结果/);
   assert.equal(get('identity').textContent, '');
@@ -1135,7 +1251,7 @@ test('a lost deletion response clears private details and reconnects without rep
   await get('retry').onclick();
   assert.ok(!get('login').hidden && get('account').hidden);
   assert.deepEqual(paths.slice(-3), ['/v1/account/delete', '/v1/info', '/v1/me']);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first().n, 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM users').first()?.n, 0);
 });
 
 test('stale continue payment and a lost checkout response cannot repurchase an owned plugin', async t => {
@@ -1161,12 +1277,15 @@ test('stale continue payment and a lost checkout response cannot repurchase an o
   const [row, details] = paid('orders').children[0].children;
   const actions = row.children[1].children;
   const toggle = actions.find(item => item.textContent === '详情');
+  assert.ok(toggle);
   toggle.onclick();
   assert.ok(!details.hidden && !paid('service').hidden && paid('profile').hidden);
   assert.equal(toggle['aria-expanded'], 'true');
   toggle.onclick();
   assert.ok(details.hidden);
-  await actions.find(item => item.textContent === '确认模拟付款').onclick();
+  const confirmPayment = actions.find(item => item.textContent === '确认模拟付款');
+  assert.ok(confirmPayment);
+  await confirmPayment.onclick();
   assert.match(paid('message').textContent, /支付已确认/);
   await resume('buy').onclick();
   await create('buy').onclick();
