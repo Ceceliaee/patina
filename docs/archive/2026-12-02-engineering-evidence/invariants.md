@@ -70,7 +70,7 @@
 
 ## 10. 本地化与翻译
 
-**已证明，能成功导入的消息分支保留每个占位符的出现次数，可改变顺序。** 工作簿读取拒绝缺行、重复 ID、未知 ID、指纹及不可编辑列变化。`materialize` 按原消息树逐分支读取译文，`pattern` 比较排序后的占位符序列。因此两个相同参数只保留一个会失败，重排则不影响计数。该结论涵盖译文和参数，不涵盖将译者疑问列写入运行时资源，亦不能证明词义翻译正确。单元 ID 唯一且使用对应版本的翻译契约是前提。[工作簿解析](../../../xtask/src/i18n/workbook.rs) · [消息重建](../../../xtask/src/i18n/kit.rs)
+**已证明，能成功导入的消息分支保留每个占位符的出现次数，可改变顺序。** 工作簿读取拒绝缺行、重复 ID、未知 ID、指纹及不可编辑列变化。`materialize` 按原消息树逐分支读取译文，`pattern` 比较排序后的占位符序列。因此两个相同参数只保留一个会失败，重排则不影响计数。该结论涵盖译文和参数，不涵盖将译者疑问列写入运行时资源，亦不能证明词义翻译正确。单元 ID 唯一且使用对应版本的翻译契约是前提。[工作簿解析](../../../tools/xtask/src/i18n/workbook.rs) · [消息重建](../../../tools/xtask/src/i18n/kit.rs)
 
 **已证明，桌面和插件有各自的回退顺序。** 桌面消息先计算选中语言，缺失或求值错误时再计算源语言，仍失败返回键名。插件在英语表上依次覆盖语言及逐级更具体的标签，某键由最后命中的表提供。插件 SDK 对剩余缺键返回键名。依赖有效的 catalog 以及已编译入二进制的 ICU 复数规则。[桌面格式化](../../../crates/i18n/src/lib.rs) · [插件选词](../../../crates/plugin-host/src/locales.rs) · [SDK](../../../crates/plugin-sdk/src/lib.rs)
 
@@ -78,13 +78,13 @@
 
 **已证明，具名 Windows 验收在当前单目标、真实 libtest 摘要的调用方式下不能因零命中而通过。** 脚本先检查 Cargo 退出码，再检查成功摘要中的通过数。`--exact` 要求等于 1，组过滤要求至少 1。没有摘要也抛错。前提是执行单一测试目标和可信的标准输出。汇总数量不能单独保证测试断言有效。[PowerShell 验收入口](https://github.com/Ceceliaee/patina/blob/bf41da2fe3a68b6f390fd6aef069f10f47ee3c9a/.github/scripts/native-test.ps1) · [CI 调用](https://github.com/Ceceliaee/patina/blob/bf41da2fe3a68b6f390fd6aef069f10f47ee3c9a/.github/workflows/verify.yml)
 
-**已证明，接受的发布候选绑定精确提交。** 校验源码要求同仓、main、push、对应 Verify 工作流、完整 SHA、完成且成功，同时检查该次尝试的全部作业及六个具名作业。任一条件不符则返回错误。发布构建依赖该作业输出的提交并据此 checkout。前提为可信 CI、GitHub API 和底层 Git 内容寻址，无法据此证明一台用户机器的安装结果。[提交与作业门槛](../../../xtask/src/release/gate.rs) · [发布工作流](../../../.github/workflows/desktop-release.yml)
+**已证明，接受的发布候选绑定精确提交。** 校验源码要求同仓、main、push、对应 Verify 工作流、完整 SHA、完成且成功，同时检查该次尝试的全部作业及六个具名作业。任一条件不符则返回错误。发布构建依赖该作业输出的提交并据此 checkout。前提为可信 CI、GitHub API 和底层 Git 内容寻址，无法据此证明一台用户机器的安装结果。[提交与作业门槛](../../../tools/xtask/src/release/gate.rs) · [发布工作流](../../../.github/workflows/desktop-release.yml)
 
 ## 12. 公开文档、示例和许可证
 
-**已证明，文档差量检查不会以“旧文档原有错误”为由豁免新增的同文同目标断链。** 检查器对本文件内相同原始引用按出现次数累计。只有基准树文件已存在、原次数不少于当前次数、目标在基准中也坏才可豁免。因此把同一个坏引用从一次增为两次，第二次必报。基准中本来有效的入站引用也不能豁免。前提是 Git 基准可读，文件和语法在检查器能枚举、解析的范围内。外部网址直接跳过。[检查器](../../../xtask/src/docs.rs) · [基准树判定](../../../xtask/src/docs/baseline.rs)
+**已证明，文档差量检查不会以“旧文档原有错误”为由豁免新增的同文同目标断链。** 检查器对本文件内相同原始引用按出现次数累计。只有基准树文件已存在、原次数不少于当前次数、目标在基准中也坏才可豁免。因此把同一个坏引用从一次增为两次，第二次必报。基准中本来有效的入站引用也不能豁免。前提是 Git 基准可读，文件和语法在检查器能枚举、解析的范围内。外部网址直接跳过。[检查器](../../../tools/xtask/src/docs.rs) · [基准树判定](../../../tools/xtask/src/docs/baseline.rs)
 
-**已核对源码与署名入口。** 中文 README 的源码运行入口指向贡献指南，Cargo 别名交给 xtask，开发命令向子进程传开发资料父目录。默认使用开发目录。显式传入父目录可改变目的地。因此“任何环境均与正式资料隔离”不成立。仓库 MIT、QuietPro 使用的 Lucide 许可与 Windows 补丁自带许可有独立文件。公开商店可用性、新机依赖安装、第三方代码逐行的归属仍不能由内部链接检查证明。[公开指南](../../../README.zh-CN.md) · [开发入口](../../../xtask/src/dev/mod.rs) · [仓库许可](../../../LICENSE) · [Lucide](../../../crates/quietpro/assets/LICENSE-Lucide) · [Windows 补丁许可](../../../vendor/accesskit_windows/LICENSE-APACHE)
+**已核对源码与署名入口。** 中文 README 的源码运行入口指向贡献指南，Cargo 别名交给 xtask，开发命令向子进程传开发资料父目录。默认使用开发目录。显式传入父目录可改变目的地。因此“任何环境均与正式资料隔离”不成立。仓库 MIT、QuietPro 使用的 Lucide 许可与 Windows 补丁自带许可有独立文件。公开商店可用性、新机依赖安装、第三方代码逐行的归属仍不能由内部链接检查证明。[公开指南](../../../README.zh-CN.md) · [开发入口](../../../tools/xtask/src/dev/mod.rs) · [仓库许可](../../../LICENSE) · [Lucide](../../../crates/quietpro/assets/LICENSE-Lucide) · [Windows 补丁许可](../../../vendor/accesskit_windows/LICENSE-APACHE)
 
 ## 复核与适用范围
 

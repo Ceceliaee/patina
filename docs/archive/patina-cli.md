@@ -31,7 +31,7 @@ Patina 提供本地读写和校验。用户选择的外部 Agent 负责推理、
 | `apps/patina/src/cli.rs`、`cli/registration.rs`、`requests/cli.rs` | 接收本机请求，核对身份和目标资料，接入[后台调度](../../apps/patina/src/window_process.rs)及[现有服务](../../apps/patina/src/requests.rs) |
 | `crates/activity/src/recording/` | 复用[活动查询](../../crates/activity/src/recording/queries.rs)、[分类服务](../../crates/activity/src/recording/classification.rs)和[导出入口](../../crates/activity/src/recording/storage.rs)。批量分类用例放在 `classification/batch.rs` |
 | [设置页服务区](../../apps/patina-ui/src/features/settings/services.rs)、[后台设置保存](../../apps/patina/src/requests/settings.rs) | 展示开关和说明，协调保存、取消、监听和用户 PATH 登记 |
-| [仓库检查](../../xtask/src/check.rs)、[打包](../../xtask/src/release/package.rs)、[产物校验](../../xtask/src/release/assets.rs)、[安装器](../../packaging/windows/patina.nsi) | 约束依赖、构建双架构程序，负责随包安装、升级、回滚与卸载 |
+| [仓库检查](../../tools/xtask/src/check.rs)、[打包](../../tools/xtask/src/release/package.rs)、[产物校验](../../tools/xtask/src/release/assets.rs)、[安装器](../../packaging/windows/patina.nsi) | 约束依赖、构建双架构程序，负责随包安装、升级、回滚与卸载 |
 
 ## 执行清单
 

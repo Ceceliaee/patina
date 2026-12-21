@@ -30,7 +30,7 @@
 
 ## 二、先固定可恢复的基线
 
-编写时只读盘点如下。Patina 为 `9ab676cb`，扩展为 `c40d0f9`，两边都有未提交的同步修复。主仓有 8 篇顶层专题，[检查器](../../xtask/src/docs.rs)上限为 10，尚未覆盖 `extensions/`。扩展有 29 份 Markdown，其中 6 份归档占 3,829 行。两份协议正文的工作区 SHA-256 相同。以上结论在实际迁移前重查，结果见第七节。
+编写时只读盘点如下。Patina 为 `9ab676cb`，扩展为 `c40d0f9`，两边都有未提交的同步修复。主仓有 8 篇顶层专题，[检查器](../../tools/xtask/src/docs.rs)上限为 10，尚未覆盖 `extensions/`。扩展有 29 份 Markdown，其中 6 份归档占 3,829 行。两份协议正文的工作区 SHA-256 相同。以上结论在实际迁移前重查，结果见第七节。
 
 - [x] B1 在两仓根目录分别运行 `git status --short --branch --untracked-files=all`、`git rev-parse HEAD`、`git ls-files --cached --others --exclude-standard -- '*.md'`。记录来源提交、工作区差异、未跟踪文件和文档清单。核对主仓新增的 `stops.rs` 及扩展新增的可靠性归档均可恢复。
 - [x] B2 在隔离目录建立可恢复的两仓工作区副本。逐文件核对内容摘要，保留已跟踪修改、删除状态和明确纳入的新文件。排除凭据、依赖、构建产物和日常浏览器资料。验证能重建原有目录及改动，原工作区保持可用。
@@ -69,7 +69,7 @@
 
 在隔离副本逐次注入一处错误，先确认检查在预期位置失败，再恢复并确认通过。保存用例、命中位置和结果，避免仅以文件数减少判定完成。
 
-- [x] V1 扩展[主仓文档检查范围](../../xtask/src/docs.rs)，覆盖扩展双语入口、现行专题、公开材料、素材索引和保留的目录指引。归档仍单独检查。分别破坏协议锚点、跨目录链接、图片路径和 `srcset`，确认能定位文件与行号。
+- [x] V1 扩展[主仓文档检查范围](../../tools/xtask/src/docs.rs)，覆盖扩展双语入口、现行专题、公开材料、素材索引和保留的目录指引。归档仍单独检查。分别破坏协议锚点、跨目录链接、图片路径和 `srcset`，确认能定位文件与行号。
 - [x] V2 同步 `scripts/check-store-assets.ts` 和 `check-parity.ts` 的读取位置与差异清单。删掉一种浏览器安装步骤、替换一个商店 ID、篡改旧包哈希或混入审核状态时，相关检查必须拒绝。移除废弃 README 路径的例外。
 - [x] V3 核对 `check-toolchain.ts` 和 `write-release-notes.ts`。改错双语 README 中的 Node 版本、去掉正式扩展版本的 `Release:` 摘要，检查必须失败。扩展版本与桌面版本故意不同时，两套脚本仍能读取各自的版本和更新日志。
 - [x] V4 按下表从真实入口演练。记录每次必读文档、实际执行的检查及意外依赖。新增桌面必读材料或削弱原验证时，返回对应来源修正。
@@ -87,7 +87,7 @@
 
 - [x] M1 在隔离仓演练保留双方提交历史，扩展最终落在 `extensions/web-sync/`。导入扩展提交时不带旧标签。在候选中分别用 `git merge-base --is-ancestor` 验证两条原历史可达，另比对 B2 保存的工作区修复。无嵌套 `.git` 或子模块。主仓 `v0.2.0`、`v0.2.1`、`v0.2.2` 的指向保持不变。
 - [x] M2 维持[桌面工作区](../../Cargo.toml)与扩展 npm 项目独立。比较迁入前后 Cargo 成员、锁文件、语言资源、版本号与打包输入。无 Node 的桌面环境仍能走原生入口。扩展生成与打包不写入主仓的 `locales/`、`CHANGELOG.md` 或桌面产物目录。
-- [x] M3 在[现有 Verify](../../.github/workflows/verify.yml)的受信候选提交上接入扩展验证。检查 [PR 准入](../../xtask/src/ci/intake.rs)、[工作流测试](../../xtask/src/release/workflow_tests.rs)与[发布检查](../../xtask/src/release/gate.rs)。仅对扩展所属路径处理必要例外。分别测桌面单改、扩展单改、协议混改、未准入 PR 和失败检查。未准入时不执行候选 npm 脚本，桌面正式发布保留原完整验证。
+- [x] M3 在[现有 Verify](../../.github/workflows/verify.yml)的受信候选提交上接入扩展验证。检查 [PR 准入](../../tools/xtask/src/ci/intake.rs)、[工作流测试](../../tools/xtask/src/release/workflow_tests.rs)与[发布检查](../../tools/xtask/src/release/gate.rs)。仅对扩展所属路径处理必要例外。分别测桌面单改、扩展单改、协议混改、未准入 PR 和失败检查。未准入时不执行候选 npm 脚本，桌面正式发布保留原完整验证。
 - [x] M4 在根目录演练 `.github/workflows/web-sync-release.yml`，同步 `check-toolchain.ts` 和 `check-release-workflow.ts` 的路径及断言。核对固定提交、工作目录、Node 版本、缓存、上传下载及来源证明路径。扩展 `web-sync-vX.Y.Z` 与桌面 `vX.Y.Z` 各自只触发对应流程。用非法前缀和版本作反例，不推标签。
 - [x] M5 用模拟发布数据验证新建、编辑、公开草稿和重跑均不抢占桌面 Latest。用 `--latest=false` 并核对最终指向。[桌面更新器](../../crates/updater/config.json)仍得到桌面清单。扩展包混入桌面资产、桌面清单混入扩展资产、旧附件同名异哈希或远端查询失败时均停止。
 - [ ] M6 用 Windows 和 Linux 干净检出对照生成文件、ZIP 清单与哈希。分别核对平台内重复构建和跨平台差异，逐项解释与 B3 的差异。检查换行、权限、Gecko ID、四种语言及包内禁入文件。
@@ -143,8 +143,8 @@
 - D2、D3 对照[开发](../../extensions/web-sync/docs/development.md)、[审核](../../extensions/web-sync/docs/reviewer-guide.md)与接收端。具名与匿名存储分别检查。私密页不发页面信息。固定停止通知无来源证明时不能提前终止其他记录，可能等到原生截止、页面切换或末次观察后 45 秒。已公开的 0.2.1 应停用扩展来停止请求。
 - D3 复用[相同哈希的三浏览器无头记录](web-sync/0.2.2-sync-reliability-execution-plan.md#执行证据)。另用包内代码、虚构配对与内存接收器，按 Chrome、Edge、Firefox × 中英文 × 清空端口或 Token 跑 12 路，152 次模拟请求覆盖 401 更正、私密页、停止与 Firefox 权限变化。未把模拟权限或弹窗当真实安装。
 - D4 对照[素材记录](web-sync/three-store-shared-listing-materials-execution-record-2026-07-10.md)和 [0.2.0 上传哈希](../../extensions/web-sync/docs/store-releases/0.2.0.md)。[0.2.1 分发记录](../../extensions/web-sync/docs/store-releases/0.2.1.md)区分运行内容 `3f765cfe`、原仓补发 `818db4ca`、CRX、AMO XPI 和重建 ZIP。未找回原上传 ZIP 哈希。D4.5 与 V2 继续受 P2、P5、P7 和 G02 约束。
-- V1 由 `62b69b62` 扩展检查范围。[文档用例](../../xtask/src/docs.rs)分别定位错误锚点、跨目录链接、图片与 `srcset` 的源行。受本机隔离限制，未执行 `cargo xtask`。另用 UTF-8、相对路径、HTML 属性和锚点扫描，比对两份基线与归档后目录。主仓原 22 份和扩展原 23 份现行文档均无断链。归档后 34 份现行文档无断链，326 份归档中相对 `1fb4ca47` 新增失效引用为零。替代扫描在原 319 份归档中发现 606 处既有失效引用，未改写旧史。正式检查仍须在可运行环境复核。
-- V2、V3 在独立目录逐项注错并恢复。初次拒绝 30/34，遗漏三店标识被替换及空白摘要。修正[商店检查](../../extensions/web-sync/scripts/check-store-assets.ts)和[发布说明](../../extensions/web-sync/scripts/write-release-notes.ts)后，34/34 被拒绝，83 份输入恢复一致。其余反例覆盖双语安装步骤、商店地址、旧包哈希、审核状态、工具版本和目标差异。扩展拒绝桌面版本。[桌面用例](../../xtask/src/release/tests.rs)用不同版本读取各自说明，提交 `84ecd196`。
+- V1 由 `62b69b62` 扩展检查范围。[文档用例](../../tools/xtask/src/docs.rs)分别定位错误锚点、跨目录链接、图片与 `srcset` 的源行。受本机隔离限制，未执行 `cargo xtask`。另用 UTF-8、相对路径、HTML 属性和锚点扫描，比对两份基线与归档后目录。主仓原 22 份和扩展原 23 份现行文档均无断链。归档后 34 份现行文档无断链，326 份归档中相对 `1fb4ca47` 新增失效引用为零。替代扫描在原 319 份归档中发现 606 处既有失效引用，未改写旧史。正式检查仍须在可运行环境复核。
+- V2、V3 在独立目录逐项注错并恢复。初次拒绝 30/34，遗漏三店标识被替换及空白摘要。修正[商店检查](../../extensions/web-sync/scripts/check-store-assets.ts)和[发布说明](../../extensions/web-sync/scripts/write-release-notes.ts)后，34/34 被拒绝，83 份输入恢复一致。其余反例覆盖双语安装步骤、商店地址、旧包哈希、审核状态、工具版本和目标差异。扩展拒绝桌面版本。[桌面用例](../../tools/xtask/src/release/tests.rs)用不同版本读取各自说明，提交 `84ecd196`。
 - V4 从根指引进入界面与质量专题无需浏览器工具链。从扩展入口可查 Firefox 权限与隐私，从同一协议可查两端停止测试，从商店记录可查原仓提交。四条路径均可独立完成资料定位。
 
 ### 构建与发布隔离

@@ -45,10 +45,10 @@
 | UI、QuietPro 与 Windows 补丁 | 两页的日期、语言及活动修订允许相似的预读检查；各自持有的结果与恢复状态仍由页面消费。Windows 缩放与已销毁窗口的 UIA 坐标有明确使用者。保留本地补丁，四份上游源包另行计数。[数据页预读](../../../apps/patina-ui/src/features/data/snapshot.rs) · [窗口缩放](../../../apps/patina/tests/pages/window_scale.rs) · [UIA 补丁](../../../vendor/accesskit_windows/README.md) |
 | Web Sync 与远程状态桥 | 网页观察写入和到期封口影响本机活动；示例 Worker 解析快照、鉴权和合并机器状态。移除任一入口会分别中断计时或远程展示。[网页存储](../../../crates/activity/src/data/repositories/web_activity.rs) · [Worker](../../../examples/remote-status-bridge-worker/src/lib.rs) |
 | 插件、SDK、预装包与示例 | 安装器校验签名和 Wasm，运行时按代次处理卸载。已签名二进制和源码服务安装与重建两条路径；计数器示例另有安装、更新和卸载消费者。[验签](../../../crates/plugin-host/src/package.rs) · [安装与卸载](../../../crates/plugin-host/src/lib.rs) · [原生用例](../../../apps/patina/tests/pages/tools.rs) |
-| 更新、Windows 安装、发布 | 更新器验证所下载字节，宿主收尾后写退出凭据，发布工具检查最终资产。这三项各能独立失败，消除任一检查会改变已发布安装包的交接条件。[验签](../../../crates/updater/src/manifest.rs) · [退出凭据](../../../crates/updater/src/service.rs) · [交付验证](../../../xtask/src/release/workflow_tests.rs) |
-| 本地化与翻译工具 | 四套消息与 Rust 生成物由同一生成器检查。工作簿往返保留参数及复数语义；直接删除生成物不会免去运行时的消息查找责任。[生成器](../../../xtask/src/i18n/generate.rs) · [工作簿用例](../../../xtask/src/i18n/tests.rs) |
-| 仓库、构建、CI | 主工作区缺省只构建 xtask，Worker 与两个插件工作区另有 Wasm 编译路径。保留各个锁文件和独立构建入口，锁文件按生成物单列。[工作区边界](../../../Cargo.toml) · [卫星工程构建](../../../xtask/src/check.rs) |
-| 文档、示例、素材、许可证 | 文档检查区分当前入口、历史归档和基线已存在的坏链接。许可证和原图保留归属及使用入口。这些文件逐项进全树清单，编辑它们不会产生手写代码减量。[文档检查](../../../xtask/src/docs.rs) · [历史差量](../../../xtask/src/docs/baseline.rs) · [公开入口](../../../README.zh-CN.md) |
+| 更新、Windows 安装、发布 | 更新器验证所下载字节，宿主收尾后写退出凭据，发布工具检查最终资产。这三项各能独立失败，消除任一检查会改变已发布安装包的交接条件。[验签](../../../crates/updater/src/manifest.rs) · [退出凭据](../../../crates/updater/src/service.rs) · [交付验证](../../../tools/xtask/src/release/workflow_tests.rs) |
+| 本地化与翻译工具 | 四套消息与 Rust 生成物由同一生成器检查。工作簿往返保留参数及复数语义；直接删除生成物不会免去运行时的消息查找责任。[生成器](../../../tools/xtask/src/i18n/generate.rs) · [工作簿用例](../../../tools/xtask/src/i18n/tests.rs) |
+| 仓库、构建、CI | 主工作区缺省只构建 xtask，Worker 与两个插件工作区另有 Wasm 编译路径。保留各个锁文件和独立构建入口，锁文件按生成物单列。[工作区边界](../../../Cargo.toml) · [卫星工程构建](../../../tools/xtask/src/check.rs) |
+| 文档、示例、素材、许可证 | 文档检查区分当前入口、历史归档和基线已存在的坏链接。许可证和原图保留归属及使用入口。这些文件逐项进全树清单，编辑它们不会产生手写代码减量。[文档检查](../../../tools/xtask/src/docs.rs) · [历史差量](../../../tools/xtask/src/docs/baseline.rs) · [公开入口](../../../README.zh-CN.md) |
 
 单凭精确复制区间无法产生 75,819 行减量。当前规模最大的手写部分是活动数据与录制（52,266 行）、窗口 UI（33,906 行）和桌面宿主（19,237 行），均含各自测试。进一步的整仓减量必须识别仍能履行现有承诺的替代实现，并在正常、恢复与旧资料路径实测。本轮保留 50% 为未达标，尚无依据证明它在所有架构方案下不可达。
 

@@ -74,7 +74,7 @@
 | --- | --- |
 | 局部 Rust 模块或包 | 对最终包名运行 `cargo test --locked -p <包名>` 和相关格式、Clippy 检查。改测试名或 Cargo target 时，对比变更前后的测试枚举和筛选结果，原断言仍有入口。 |
 | 公共类型、依赖或多个模块 | 运行 `cargo test-headless --locked` 及相应静态检查。工作区汇总入口是 `cargo xtask check native`。进程、原生交互和安装行为另运行受影响的 Windows 具名用例。[工程质量](../quality.md#验证范围) |
-| xtask、CI、Cargo 路径、示例或插件构建 | `cargo xtask check tools` 覆盖依赖边界、仓库工具、独立示例及插件构建。额外核实按字符串匹配的任务名和产物名能被实际下游找到。[工具检查入口](../../xtask/src/check.rs) |
+| xtask、CI、Cargo 路径、示例或插件构建 | `cargo xtask check tools` 覆盖依赖边界、仓库工具、独立示例及插件构建。额外核实按字符串匹配的任务名和产物名能被实际下游找到。[工具检查入口](../../tools/xtask/src/check.rs) |
 | 文档、翻译或使用示例 | 运行 `cargo xtask docs check`。翻译源变化运行 `cargo xtask i18n generate` 和 `cargo xtask i18n check`。核对改过的命令能选中目标，链接能到达新位置。 |
 
 以下记录按改名前的名称查找。SQL、JSON、CLI 和界面控件的稳定标识按实际消费者核对。
