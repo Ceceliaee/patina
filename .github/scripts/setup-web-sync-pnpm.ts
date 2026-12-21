@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const version = "12.15.0";
+const version = "12.30.1";
 const target = `${process.platform}-${process.arch}`;
 if (!["linux-x64", "win32-x64"].includes(target)) throw new Error(`Unsupported Web Sync runner ${target}`);
 const { RUNNER_TEMP, GITHUB_PATH } = process.env;

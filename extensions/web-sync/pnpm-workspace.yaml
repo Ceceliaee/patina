@@ -14,3 +14,5 @@ overrides:
   # parent changes. 8.1.0 fixes the three selector advisories in the lint chain.
   'cheerio-select@2.1.0>css-what': 8.1.0
   'css-select@5.2.2>css-what': 8.1.0
+  # Remove when web-ext updates addons-linter past its exact semver 7.8.5 pin.
+  'addons-linter@10.14.0>semver': 7.8.6

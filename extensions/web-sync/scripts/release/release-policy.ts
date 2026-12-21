@@ -1,3 +1,25 @@
+import type { Target } from "../runtime.ts";
+import { zipEntries } from "./zip.ts";
+
+export function readManifest(bytes: Buffer, target: Target, version: string) {
+  const manifest: {
+    version?: unknown;
+    browser_specific_settings?: { gecko?: { id?: unknown } };
+  } | null = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (manifest?.version !== version) throw new Error(`${target} manifest version mismatch.`);
+  if (target === "firefox" && manifest.browser_specific_settings?.gecko?.id !== "web-sync@patina.local") {
+    throw new Error("Firefox Gecko id mismatch.");
+  }
+  return manifest;
+}
+
+export function verifyReleaseManifest(bytes: Buffer, target: Target, version: string) {
+  const entries = zipEntries(bytes, target === "firefox" ? "amo" : "unsigned");
+  const root = entries.find(({ name }) => name === "manifest.json");
+  if (!root) throw new Error(`Missing root manifest in ${target} package.`);
+  readManifest(root.data, target, version);
+}
+
 export type AssetComparison = {
   matching: string[];
   missing: string[];

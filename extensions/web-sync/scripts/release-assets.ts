@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalChecksumText } from "./release/release-policy.ts";
+import { canonicalChecksumText, verifyReleaseManifest } from "./release/release-policy.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
@@ -22,14 +22,18 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-async function sha256(path: string) {
-  return createHash("sha256").update(await readFile(path)).digest("hex");
+async function assetChecksums(verifyManifests: boolean) {
+  const digests = new Map<string, string>();
+  for (const file of binaries) {
+    const bytes = await readFile(join(directory, file));
+    if (verifyManifests) verifyReleaseManifest(bytes, file.endsWith(".xpi") ? "firefox" : "chromium", version);
+    digests.set(file, createHash("sha256").update(bytes).digest("hex"));
+  }
+  return canonicalChecksumText(digests);
 }
 
 async function checksums() {
-  const digests = new Map<string, string>();
-  for (const file of binaries) digests.set(file, await sha256(join(directory, file)));
-  await writeFile(join(directory, "SHA256SUMS"), canonicalChecksumText(digests), "utf8");
+  await writeFile(join(directory, "SHA256SUMS"), await assetChecksums(false), "utf8");
   console.log(`Wrote SHA256SUMS for ${binaries.length} release assets.`);
 }
 
@@ -44,13 +48,8 @@ async function verify() {
     fail(`Expected exactly ${expectedFiles.join(", ")}; found ${actualFiles.join(", ") || "(none)"}.`);
   }
   const checksum = await readFile(join(directory, "SHA256SUMS"), "utf8");
-  const digests = new Map<string, string>();
-  for (const file of binaries) digests.set(file, await sha256(join(directory, file)));
-  const expected = canonicalChecksumText(digests);
+  const expected = await assetChecksums(true);
   if (checksum !== expected) fail("SHA256SUMS does not match the final ZIP/XPI bytes or canonical ordering.");
-  for (const file of binaries) {
-    if ((await readFile(join(directory, file))).length === 0) fail(`${basename(file)} is empty.`);
-  }
   console.log(`Release asset verification passed for ${version}.`);
 }
 

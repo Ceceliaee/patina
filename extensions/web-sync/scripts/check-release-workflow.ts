@@ -47,8 +47,7 @@ for (const required of [
   '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/extension-release.yml"',
   'TAG="$GITHUB_REF_NAME"', "Release tag or title mismatch",
   "node scripts/release/github-release.ts version",
-  "metadata.channel !== \"listed\"", "metadata.file?.status !== \"public\"", "sha256sum --check --strict",
-  "Remote manifest version mismatch", "Remote Gecko id mismatch",
+  'mapfile -t AMO < "$FIELDS"', 'curl --fail --silent --show-error --location "${AMO[0]}" --output "$XPI"',
   'ACTUAL_NAMES="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq',
 ]) {
   if (!workflow.includes(required)) errors.push(`extension-release.yml is missing required contract: ${required}`);
@@ -70,6 +69,7 @@ const buildCommands = [
   "pnpm run release:notes ${{ steps.release.outputs.version }}",
   "pnpm run extension:chromium:package",
   "pnpm run extension:firefox:package",
+  'node scripts/release/verify-firefox.ts "$VERSION" --metadata "$METADATA" > "$FIELDS"',
   'echo "${AMO[1]}  $XPI" | sha256sum --check --strict',
   verifyFirefox,
   'pnpm run release:checksums dist-release "$VERSION"',

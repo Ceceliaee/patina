@@ -100,7 +100,7 @@ for (const [name, command] of Object.entries(packageJson.scripts ?? {})) {
   }
 }
 
-const bootstrapPath = ".github/scripts/setup-web-sync-pnpm.mjs";
+const bootstrapPath = ".github/scripts/setup-web-sync-pnpm.ts";
 const bootstrap = await readFile(join(REPO_ROOT, "../..", bootstrapPath), "utf8");
 if (!bootstrap.split(/\r?\n/).includes(`const version = "${pnpmVersion}";`)
   || !bootstrap.includes('npm, "install", "--prefix", prefix, "--no-save", "--no-package-lock", "--ignore-scripts", "--no-audit", "--no-fund"')

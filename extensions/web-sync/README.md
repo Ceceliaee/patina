@@ -72,7 +72,7 @@ See the [privacy policy](PRIVACY.md) for data handling, local storage and contro
 
 ## Run From Source
 
-Use [Node.js](https://nodejs.org/) 24.23.0 and pnpm 12.15.0 for extension work. Check both versions with `node --version` and `pnpm --version`. If needed, follow the [PowerShell setup](docs/development.md#准备工具链) to select pnpm for this terminal only. Install dependencies inside the extension directory using its lockfile.
+Use [Node.js](https://nodejs.org/) 24.24.0 and pnpm 12.30.1 for extension work. Check both versions with `node --version` and `pnpm --version`. If needed, follow the [PowerShell setup](docs/development.md#准备工具链) to select pnpm for this terminal only. Install dependencies inside the extension directory using its lockfile.
 
 ```bash
 git clone https://github.com/Ceceliaee/patina.git

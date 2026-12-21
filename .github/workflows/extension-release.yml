@@ -83,7 +83,7 @@ jobs:
       - name: Set up pnpm for Web Sync
         shell: bash
         working-directory: ${{ runner.temp }}
-        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ts"
 
       - name: Resolve version
         id: release
@@ -116,23 +116,7 @@ jobs:
           trap 'rm -f "$METADATA" "$FIELDS"' EXIT
           API_URL="https://addons.mozilla.org/api/v5/addons/addon/patina-web-sync/versions/v${VERSION}/"
           curl --fail --silent --show-error --location "$API_URL" --output "$METADATA"
-          node --input-type=module - "$METADATA" "$VERSION" > "$FIELDS" <<'NODE'
-          import { readFileSync } from "node:fs";
-          const [metadataFile, expectedVersion] = process.argv.slice(2);
-          const metadata = JSON.parse(readFileSync(metadataFile, "utf8"));
-          const downloadUrl = metadata.file?.url;
-          const hash = metadata.file?.hash;
-          if (metadata.version !== expectedVersion) throw new Error(`AMO returned ${metadata.version}; expected ${expectedVersion}.`);
-          if (metadata.channel !== "listed" || metadata.file?.status !== "public") {
-            throw new Error("The Firefox version is not public and listed.");
-          }
-          if (!/^https:\/\/addons\.mozilla\.org\/firefox\/downloads\/file\/\d+\/[A-Za-z0-9._+-]+\.xpi$/.test(downloadUrl ?? "")) {
-            throw new Error("AMO returned an unexpected XPI URL.");
-          }
-          if (!/^sha256:[0-9a-f]{64}$/i.test(hash ?? "")) throw new Error("AMO returned an invalid SHA-256.");
-          console.log(downloadUrl);
-          console.log(hash.slice(7).toLowerCase());
-          NODE
+          node scripts/release/verify-firefox.ts "$VERSION" --metadata "$METADATA" > "$FIELDS"
           mapfile -t AMO < "$FIELDS"
           XPI="dist/extensions/firefox/patina-firefox-extension-v${VERSION}.xpi"
           mkdir -p "$(dirname "$XPI")"
@@ -264,16 +248,6 @@ jobs:
           mkdir -p remote-verify
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir remote-verify
           node scripts/release-assets.ts verify remote-verify "$VERSION"
-          CHROMIUM_MANIFEST="$(unzip -p "remote-verify/patina-chromium-extension-v${VERSION}.zip" manifest.json)"
-          FIREFOX_MANIFEST="$(unzip -p "remote-verify/patina-firefox-extension-v${VERSION}.xpi" manifest.json)"
-          CHROMIUM_MANIFEST="$CHROMIUM_MANIFEST" FIREFOX_MANIFEST="$FIREFOX_MANIFEST" \
-            node --input-type=module - "$VERSION" <<'NODE'
-          const expected = process.argv[2];
-          const chromium = JSON.parse(process.env.CHROMIUM_MANIFEST ?? "");
-          const firefox = JSON.parse(process.env.FIREFOX_MANIFEST ?? "");
-          if (chromium.version !== expected || firefox.version !== expected) throw new Error("Remote manifest version mismatch.");
-          if (firefox.browser_specific_settings?.gecko?.id !== "web-sync@patina.local") throw new Error("Remote Gecko id mismatch.");
-          NODE
 
       - name: Publish verified draft and confirm desktop Latest
         env:

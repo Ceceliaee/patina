@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { crc32, deflateRawSync } from "node:zlib";
-import { verifyFirefox } from "./verify-firefox.ts";
+import { verifyReleaseManifest } from "./release-policy.ts";
+import { amoFields, verifyFirefox } from "./verify-firefox.ts";
 import { MAX_PACKAGE_BYTES } from "./zip.ts";
 
 type File = [string, string];
@@ -43,6 +44,17 @@ function archive(files: File[], compressed = false) {
 
 export function checkFirefoxPayload() {
   const version = "1.2.3";
+  const url = "https://addons.mozilla.org/firefox/downloads/file/1234/patina-1.2.3.xpi";
+  const file = { status: "public", url, hash: "sha256:" + "A".repeat(64) };
+  const amo = { version, channel: "listed", file };
+  assert.equal(amoFields(JSON.stringify(amo), version), url + "\n" + "a".repeat(64));
+  for (const patch of [
+    { version: "1.2.4" }, { channel: "unlisted" }, { file: null }, { file: { ...file, status: "disabled" } },
+    { file: { ...file, url: url.replace("mozilla.org", "mozilla.org.invalid") } },
+    { file: { ...file, url: [url] } }, { file: { ...file, url: url + "\nother" } },
+    { file: { ...file, hash: file.hash.slice(1) } }, { file: { ...file, hash: [file.hash] } },
+  ]) assert.throws(() => amoFields(JSON.stringify({ ...amo, ...patch }), version));
+
   const settings = { gecko: { id: "web-sync@patina.local" } };
   const permissions = ["tabs", "storage"];
   const manifest = { version, permissions, browser_specific_settings: settings };
@@ -52,6 +64,13 @@ export function checkFirefoxPayload() {
   const metadata: File[] = ["cose.sig", "manifest.mf", "mozilla.sf", "mozilla.rsa", "cose.manifest"]
     .map((file) => ["META-INF/" + file, "fixture"]);
   const signed = [background, formatted, ...metadata];
+  const chromium = archive([["manifest.json", JSON.stringify({ version })]]);
+  verifyReleaseManifest(chromium, "chromium", version);
+  verifyReleaseManifest(archive(signed, true), "firefox", version);
+  assert.throws(() => verifyReleaseManifest(archive([background]), "chromium", version), /Missing root manifest/);
+  assert.throws(() => verifyReleaseManifest(chromium, "chromium", "1.2.4"), /version mismatch/);
+  assert.throws(() => verifyReleaseManifest(archive(signed, true), "firefox", "1.2.4"), /version mismatch/);
+  assert.throws(() => verifyReleaseManifest(chromium, "firefox", version), /Gecko id mismatch/);
   const check = (files: File[]) => verifyFirefox(local, archive(files, true), version);
   assert.equal(check(signed), 2);
   assert.throws(() => check([["background.js", "let value = 2"], formatted, ...metadata]), /differs.*background\.js/);

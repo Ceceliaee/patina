@@ -72,7 +72,7 @@ Patina 的本地网页活动同步扩展。
 
 ## 从源码运行
 
-扩展开发使用 [Node.js](https://nodejs.org/) 24.23.0 和 pnpm 12.15.0。请先用 `node --version` 和 `pnpm --version` 核对版本。如需在本次终端中安装指定的 pnpm，见[准备工具链](docs/development.md#准备工具链)。安装依赖时只使用扩展目录内的锁文件。
+扩展开发使用 [Node.js](https://nodejs.org/) 24.24.0 和 pnpm 12.30.1。请先用 `node --version` 和 `pnpm --version` 核对版本。如需在本次终端中安装指定的 pnpm，见[准备工具链](docs/development.md#准备工具链)。安装依赖时只使用扩展目录内的锁文件。
 
 ```bash
 git clone https://github.com/Ceceliaee/patina.git
