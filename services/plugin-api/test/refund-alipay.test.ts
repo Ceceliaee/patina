@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
-import { queryPayment, queryRefund, queryRefundable, refundPayment } from '../src/alipay.mjs';
+import { type GatewayFetch, queryPayment, queryRefund, queryRefundable, refundPayment } from '../src/alipay.ts';
+
+type GatewayCall = { url: string; init: Parameters<GatewayFetch>[1] };
 
 const merchant = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const gateway = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const env = {
   PAYMENT_MODE: 'sandbox', ALIPAY_APP_ID: '1001', ALIPAY_SELLER_ID: '2002',
-  ALIPAY_PRIVATE_KEY: merchant.privateKey.export({ type: 'pkcs8', format: 'pem' }),
-  ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ type: 'spki', format: 'pem' }),
+  ALIPAY_PRIVATE_KEY: merchant.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
 };
 const order = {
   mode: 'sandbox', status: 'paid', id: 'a'.repeat(32), trade_no: '20261201000000012345', amount_fen: 109,
@@ -21,20 +23,20 @@ const refundQuery = {
   refund_status: 'REFUND_SUCCESS',
 };
 
-function reply(data, method = 'refund', key = gateway.privateKey) {
+function reply(data: object, method = 'refund', key = gateway.privateKey) {
   const raw = JSON.stringify(data, null, 2);
   const signature = sign('RSA-SHA256', Buffer.from(raw), key).toString('base64');
   return new Response('{"alipay_trade_' + method + '_response":' + raw + ',"sign":"' + signature + '"}');
 }
 
 test('refund eligibility requires an original paid sandbox transaction and verified TRADE_SUCCESS', async () => {
-  const check = extra => queryRefundable(env, order, () => reply({ ...query, ...extra }, 'query'));
+  const check = (extra: object) => queryRefundable(env, order, () => reply({ ...query, ...extra }, 'query'));
   assert.equal(await check({}), true);
   for (const trade_status of ['TRADE_FINISHED', 'TRADE_CLOSED', 'WAIT_BUYER_PAY']) {
     assert.equal(await check({ trade_status }), false);
   }
   const finished = await queryPayment(env, order, () => reply({ ...query, trade_status: 'TRADE_FINISHED' }, 'query'));
-  assert.equal(finished.status, 'paid');
+  assert.equal(finished?.status, 'paid');
   assert.equal(await check({ refund_fee: '1.09' }), false);
   assert.equal(await check({ refund_amount: '0.10' }), false);
   assert.equal(await check({ refund_status: 'REFUND_SUCCESS' }), false);
@@ -48,8 +50,8 @@ test('refund eligibility requires an original paid sandbox transaction and verif
 });
 
 test('explicit retries sign exactly one full original refund with the same request number', async () => {
-  const calls = [];
-  const send = (url, init) => {
+  const calls: GatewayCall[] = [];
+  const send: GatewayFetch = (url, init) => {
     calls.push({ url, init });
     return reply(refunded);
   };
@@ -59,7 +61,7 @@ test('explicit retries sign exactly one full original refund with the same reque
       orderId: order.id, amountFen: 109, tradeNo: order.trade_no, status: 'closed', paidAt: null,
     });
     assert.equal(calls.length, i);
-    const { url, init } = calls.at(-1);
+    const { url, init } = calls[i - 1];
     assert.equal(url, 'https://openapi-sandbox.dl.alipaydev.com/gateway.do');
     assert.equal(init.method, 'POST');
     assert.equal(init.redirect, 'manual');
@@ -117,7 +119,7 @@ test('missing trade references, unrelated modes and unpaid orders cannot start a
 });
 
 test('refund reconciliation reads the original request once and requires signed full success', async () => {
-  const calls = [];
+  const calls: GatewayCall[] = [];
   const proof = await queryRefund(env, order, (url, init) => {
     calls.push({ url, init });
     return reply(refundQuery, 'fastpay_refund_query');

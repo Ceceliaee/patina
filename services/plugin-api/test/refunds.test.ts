@@ -1,23 +1,23 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { harness } from './account-harness.mjs';
-import { authenticate } from '../src/accounts.mjs';
-import { day, digest, minute, plan, random } from '../src/common.mjs';
-import { refund } from '../src/refunds.mjs';
-import { settle } from '../src/orders.mjs';
+import test, { type TestContext } from 'node:test';
+import { harness } from './account-harness.ts';
+import { authenticate } from '../src/accounts.ts';
+import { day, digest, minute, plan, random } from '../src/common.ts';
+import { refund } from '../src/refunds.ts';
+import { settle } from '../src/orders.ts';
 
-async function fixture(t) {
+async function fixture(t: TestContext) {
   const { env, call, login } = harness(t);
   const clock = { now: Date.now() };
   t.mock.method(Date, 'now', () => clock.now);
   const web = await login();
   const user = await authenticate(env, new Request(env.PUBLIC_ORIGIN, { headers: web }), clock.now, plan);
   const { id } = await call('orders', { requestId: random(), sku: plan.sku }, web);
-  const route = 'orders/' + id + '/refund';
-  const paid = { orderId: id, tradeNo: '12345', amountFen: 1, status: 'paid', paidAt: clock.now };
-  const closed = { ...paid, status: 'closed', paidAt: null };
+  const route = `orders/${id}/refund` as const;
+  const paid = { orderId: id, tradeNo: '12345', amountFen: 1, status: 'paid' as const, paidAt: clock.now };
+  const closed = { ...paid, status: 'closed' as const, paidAt: null };
   const profile = async () => (await call('me', undefined, web)).ownedPlugins;
-  const provider = { mode: 'demo', queryRefundable: () => true, refundPayment: () => closed };
+  const provider = { mode: 'demo' as const, queryRefundable: () => true, refundPayment: () => closed };
   return { env, call, login, clock, web, user, id, route, paid, closed, profile, provider };
 }
 
@@ -88,7 +88,10 @@ test('overlap, uncertain delivery and inconsistent evidence cannot remove paid s
   const issue = t.mock.method(provider, 'refundPayment', () => ({ ...closed, orderId: random() }));
   const request = () => refund(env, user, id, provider);
   const results = await Promise.allSettled([request(), request()]);
-  assert.deepEqual(results.map(result => result.reason.status).sort(), [409, 503]);
+  assert.deepEqual(results.map(result => {
+    assert.equal(result.status, 'rejected');
+    return result.reason.status;
+  }).sort(), [409, 503]);
   assert.equal(issue.mock.callCount(), 1);
   assert.deepEqual(await profile(), [plan.pluginId]);
   clock.now += minute;

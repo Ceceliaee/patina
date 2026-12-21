@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { day, digest, minute, plan, random } from '../src/common.mjs';
-import { productCatalog } from '../src/catalog.mjs';
-import { harness } from './account-harness.mjs';
+import { day, digest, minute, plan, random } from '../src/common.ts';
+import type { CatalogItem } from '../src/types.ts';
+import { productCatalog } from '../src/catalog.ts';
+import { harness } from './account-harness.ts';
 
 const other = { ...plan, pluginId: 'example.timer', sku: 'plugin:example.timer', subject: 'Timer 测试插件', amount_fen: 2 };
 
@@ -12,14 +13,14 @@ test('paid plugins are individually owned, retained after re-login, and refunded
   t.mock.method(Date, 'now', () => now);
   const page = await login();
   assert.deepEqual((await call('info')).plugins, [plan, other]);
-  const buy = (item, requestId = random()) => call('orders', { sku: item.sku, requestId }, page);
+  const buy = (item: CatalogItem, requestId = random()) => call('orders', { sku: item.sku, requestId }, page);
   const same = random();
   const [one, retry] = await Promise.all([buy(plan, same), buy(plan)]);
   assert.equal(one.id, retry.id);
   await call('orders', { sku: other.sku, requestId: same }, page, 409);
   const two = await buy(other);
   assert.notEqual(one.id, two.id);
-  const access = (item, status) => call('service/access?pluginId=' + item.pluginId, undefined, page, status);
+  const access = (item: CatalogItem, status: number) => call('service/access?pluginId=' + item.pluginId, undefined, page, status);
   await call('orders/' + one.id + '/simulate', {}, page);
   await access(plan, 200);
   await access(other, 403);
@@ -48,7 +49,7 @@ test('paid plugins are individually owned, retained after re-login, and refunded
 test('recent closed orders never displace a refundable purchase or a pending payment', async t => {
   const { call, login, env } = harness(t, undefined, [plan, other]);
   const page = await login();
-  const buy = sku => call('orders', { sku, requestId: random() }, page);
+  const buy = (sku: string) => call('orders', { sku, requestId: random() }, page);
   const paid = await buy(plan.sku);
   await call('orders/' + paid.id + '/simulate', {}, page);
   const pending = await buy(other.sku);
@@ -59,12 +60,13 @@ test('recent closed orders never displace a refundable purchase or a pending pay
   }
   const { orders } = await call('orders', undefined, page);
   assert.equal(orders.length, 22);
-  assert.ok(orders.find(order => order.id === paid.id).refundUntil > Date.now());
-  assert.equal(orders.find(order => order.id === pending.id).status, 'pending');
+  const refundUntil = orders.find(order => order.id === paid.id)?.refundUntil;
+  assert.ok(refundUntil && refundUntil > Date.now());
+  assert.equal(orders.find(order => order.id === pending.id)?.status, 'pending');
 });
 
 test('the catalog only sells plugin IDs the desktop host accepts', () => {
-  const entry = pluginId => ({ ...plan, pluginId, sku: 'plugin:' + pluginId });
+  const entry = (pluginId: string) => ({ ...plan, pluginId, sku: 'plugin:' + pluginId });
   assert.doesNotThrow(() => productCatalog(entry('a' + '0'.repeat(79))));
   for (const id of ['1counter', 'Example', 'a'.repeat(81), 'a/b']) {
     assert.throws(() => productCatalog(entry(id)));

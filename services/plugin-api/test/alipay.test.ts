@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
-import { buildPayment, queryPayment, verifyNotification } from '../src/alipay.mjs';
+import { buildPayment, queryPayment, verifyNotification } from '../src/alipay.ts';
 
 // Separate ephemeral keys for the simulated app and gateway. Never load configured keys.
 const merchant = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -10,8 +10,8 @@ const endpoint = 'https://openapi-sandbox.dl.alipaydev.com/gateway.do';
 const env = {
   PAYMENT_MODE: 'sandbox', PUBLIC_ORIGIN: 'https://plugins.example.invalid',
   ALIPAY_APP_ID: '1000000000000001', ALIPAY_SELLER_ID: '2000000000000002',
-  ALIPAY_PRIVATE_KEY: merchant.privateKey.export({ format: 'pem', type: 'pkcs8' }),
-  ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ format: 'pem', type: 'spki' }),
+  ALIPAY_PRIVATE_KEY: merchant.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+  ALIPAY_PUBLIC_KEY: gateway.publicKey.export({ format: 'pem', type: 'spki' }).toString(),
 };
 const order = { id: 'order_0123', subject: 'Patina 插件测试', amount_fen: 109 };
 const trade = {
@@ -22,25 +22,25 @@ const paymentTime = '2026-01-01 00:01:02';
 const paid = { orderId: order.id, tradeNo: trade.trade_no, amountFen: 109, status: 'paid',
   paidAt: Date.parse('2025-12-31T16:01:02Z') };
 
-function message(values) {
+function message(values: Record<string, string>) {
   return Object.entries(values).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(pair => pair.join('=')).join('&');
 }
 
-function verifyRequest({ sign: proof, ...fields }) {
+function verifyRequest({ sign: proof, ...fields }: Record<string, string>) {
   assert.equal(fields.app_id, env.ALIPAY_APP_ID);
   assert.equal(fields.sign_type, 'RSA2');
   assert.equal(fields.charset, 'utf-8');
   assert.match(fields.timestamp, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
   assert.ok(verify('RSA-SHA256', Buffer.from(message(fields)), merchant.publicKey, Buffer.from(proof, 'base64')));
-  return JSON.parse(fields.biz_content);
+  return JSON.parse(fields.biz_content) as Record<string, string>;
 }
 
-function proof(raw) {
+function proof(raw: string) {
   return sign('RSA-SHA256', Buffer.from(raw), gateway.privateKey).toString('base64');
 }
 
-function notification(overrides = {}) {
+function notification(overrides: Record<string, string | undefined> = {}) {
   const data = {
     ...trade, app_id: env.ALIPAY_APP_ID, seller_id: env.ALIPAY_SELLER_ID,
     notify_type: 'trade_status_sync', subject: '插件 A+B', gmt_payment: paymentTime, ...overrides,
@@ -49,18 +49,18 @@ function notification(overrides = {}) {
   return new URLSearchParams(form.toString());
 }
 
-function reply(data, transform = raw => raw) {
+function reply(data: object, transform = (raw: string) => raw) {
   const raw = JSON.stringify(data, null, 2).replace('测试', '\\u6d4b\\u8bd5');
   return () => new Response('{"alipay_trade_query_response":' + transform(raw) + ',"sign":"' + proof(raw) + '"}');
 }
 
 test('checkout is a signed sandbox POST form with exact amounts and fixed callback origins', async () => {
-  for (const [fen, value] of [[1, '0.01'], [109, '1.09'], [1010, '10.10'], [10000000000, '100000000.00']]) {
+  for (const [fen, value] of [[1, '0.01'], [109, '1.09'], [1010, '10.10'], [10000000000, '100000000.00']] as const) {
     const { action, fields } = await buildPayment(env, { ...order, amount_fen: fen });
     assert.equal(action, endpoint);
     assert.equal(fields.method, 'alipay.trade.page.pay');
     assert.equal(fields.notify_url, env.PUBLIC_ORIGIN + '/v1/alipay/notify');
-  assert.equal(fields.return_url, env.PUBLIC_ORIGIN + '/account/services');
+    assert.equal(fields.return_url, env.PUBLIC_ORIGIN + '/account/services');
     assert.ok(Object.values(fields).every(value => typeof value === 'string'));
     assert.deepEqual(verifyRequest(fields), {
       out_trade_no: order.id, product_code: 'FAST_INSTANT_TRADE_PAY', total_amount: value, subject: order.subject,
@@ -89,7 +89,10 @@ test('live, demo and unconfigured modes never sign, query or accept a callback',
 test('invalid order, amount, subject and callback URLs fail before checkout', async () => {
   for (const id of ['', 'with-hyphens', 'x'.repeat(65)]) await assert.rejects(buildPayment(env, { ...order, id }));
   for (const amount_fen of [0, -1, 1.2, 10000000001, '1', NaN]) {
-    await assert.rejects(buildPayment(env, { ...order, amount_fen }));
+    const invalidOrder = { ...order };
+    // Include a string from an untyped request as well as out-of-range numbers.
+    Reflect.set(invalidOrder, 'amount_fen', amount_fen);
+    await assert.rejects(buildPayment(env, invalidOrder));
   }
   await assert.rejects(buildPayment(env, { ...order, subject: 'a&b' }));
   await assert.rejects(buildPayment({ ...env, PUBLIC_ORIGIN: 'https://other.invalid/path' }, order));
@@ -99,7 +102,7 @@ test('verified retries return the same evidence, including decimal normalization
   const params = notification();
   assert.deepEqual(await verifyNotification(env, params), paid);
   assert.deepEqual(await verifyNotification(env, params), paid);
-  for (const [total_amount, amountFen] of [['2', 200], ['1.2', 120], ['0.01', 1]]) {
+  for (const [total_amount, amountFen] of [['2', 200], ['1.2', 120], ['0.01', 1]] as const) {
     assert.deepEqual(await verifyNotification(env, notification({ total_amount, trade_status: 'TRADE_FINISHED' })),
       { ...paid, amountFen });
   }
@@ -162,10 +165,10 @@ test('query distinguishes verified missing trades, pending, closed and provider 
   await assert.rejects(queryPayment(env, order, () => new Response('', { status: 503 })));
   const waiting = { code: '10000', ...trade, trade_status: 'WAIT_BUYER_PAY' };
   assert.equal(await queryPayment(env, order, reply({ ...waiting, trade_no: undefined })), null);
-  assert.equal((await queryPayment(env, order, reply(waiting))).status, 'pending');
-  assert.equal((await queryPayment(env, order, reply({ ...waiting, trade_status: 'TRADE_CLOSED' }))).status, 'closed');
+  assert.equal((await queryPayment(env, order, reply(waiting)))?.status, 'pending');
+  assert.equal((await queryPayment(env, order, reply({ ...waiting, trade_status: 'TRADE_CLOSED' })))?.status, 'closed');
   const unsettled = { code: '10000', ...trade, additional_status: 'SELLER_NOT_RECEIVED' };
-  assert.equal((await queryPayment(env, order, reply(unsettled))).status, 'pending');
+  assert.equal((await queryPayment(env, order, reply(unsettled)))?.status, 'pending');
 });
 
 test('validly signed queries cannot substitute a different order, amount or merchant', async () => {
