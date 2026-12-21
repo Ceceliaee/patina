@@ -3,22 +3,29 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { publish } from './r2.mjs';
-import { readManifest } from './zip.mjs';
+import type { Release, Withdrawal } from './catalog.ts';
+import { publish, type Run } from './r2.ts';
+import { readManifest } from './zip.ts';
 
 const CATALOG = 'plugins/catalog.json';
 const FOCUS = 'plugins/focus/0.5.0/patina.focus.zip';
 const ASSET = 'plugins/quick-note/1.2.3/patina.quick-note.zip';
 const BASE = 'https://downloads.ceceliaee.com/';
 const ORIGIN = readFileSync(join(import.meta.dirname, '../../../plugins/origin.txt'));
-const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const json = value => Buffer.from(JSON.stringify(value));
-const catalog = (plugins = [], revision = 2, withdrawn = []) => json({ schema: 2, revision, plugins, withdrawn });
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const json = (value: unknown) => Buffer.from(JSON.stringify(value));
+const catalog = (plugins: Release[] = [], revision = 2, withdrawn: Withdrawal[] = []) =>
+  json({ schema: 2, revision, plugins, withdrawn });
+
+function readCatalog(bytes: Buffer | undefined): { plugins: Release[] } {
+  assert.ok(bytes, 'Missing catalog');
+  return JSON.parse(bytes.toString());
+}
 
 // Minimal seekable ZIP fixtures with local and central records, as written by pack-tool.
-function zip(entries, method = 8) {
+function zip(entries: [string, Buffer][], method = 8) {
   const files = [], directory = [];
   let offset = 0;
   for (const [name, bytes] of entries) {
@@ -49,7 +56,7 @@ function zip(entries, method = 8) {
   return Buffer.concat([...files, ...directory, end]);
 }
 
-function fixture(slug, version, name) {
+function fixture(slug: string, version: string, name: string): [Release, Buffer] {
   const id = 'patina.' + slug;
   const item = { id, version, name, api: 8 };
   const bytes = zip([[id + '/manifest.json', json({ ...item, entry: 'panel' })], [id + '/plugin.wasm', Buffer.from('wasm')]]);
@@ -60,24 +67,28 @@ const [RELEASE, ZIP] = fixture('quick-note', '1.2.3', '便签');
 const [OTHER, OTHER_ZIP] = fixture('focus', '0.5.0', 'Focus');
 const REMOVED = { id: RELEASE.id, through: RELEASE.version };
 
-function fixtureR2(t) {
+function fixtureR2(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'patina-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { sha256, ...entry } = RELEASE;
   mkdirSync(join(root, 'incoming'));
-  const write = (file, bytes) => writeFileSync(join(root, file), bytes);
+  const write = (file: string, bytes: string | Buffer) => writeFileSync(join(root, file), bytes);
   write('incoming/' + entry.id + '.zip', ZIP);
   write('origin.txt', ORIGIN);
   write('main-catalog.json', json({ schema: 1, plugins: [entry] }));
-  const objects = new Map([[CATALOG, catalog([], 1)]]);
+  const objects = new Map<string, Buffer>([[CATALOG, catalog([], 1)]]);
   const env = {
     R2_ACCOUNT_ID: 'a'.repeat(32), R2_BUCKET: 'patina-releases',
     AWS_ACCESS_KEY_ID: 'test', AWS_SECRET_ACCESS_KEY: 'test', PATH: '',
   };
-  const writes = [], reads = [], delays = [];
-  const ok = data => ({ status: 0, stdout: json(data) });
-  const mock = { env, objects, reads, writes, delays, execute, write };
-  function execute(operation = 'publish', changes = {}) {
+  const writes: string[] = [], reads: string[] = [], delays: number[] = [];
+  const ok = (data: unknown) => ({ status: 0, stdout: json(data) });
+  const fixture = { env, objects, reads, writes, delays, execute, write };
+  const mock: typeof fixture & {
+    race?: Buffer | null; afterPut?: Buffer; failure?: string | null;
+    status?: number; badRead?: string | null; conflicts?: boolean;
+  } = fixture;
+  function execute(operation = 'publish', changes: NodeJS.ProcessEnv = {}) {
     const tag = ['publish', 'withdraw'].includes(operation) ? 'plugin-quick-note-v1.2.3' : '';
     const push = operation === 'publish';
     return publish({
@@ -85,22 +96,29 @@ function fixtureR2(t) {
       GITHUB_EVENT_NAME: push ? 'push' : 'workflow_dispatch',
       GITHUB_REF: push ? 'refs/tags/' + tag : 'refs/heads/main',
       ENTRY: JSON.stringify(entry), SHA256: sha256, ...changes,
-    }, { root, run, wait: ms => delays.push(ms) });
+    }, { root, run, wait: async ms => { delays.push(ms); } });
   }
-  function run(program, args, options) {
-    const arg = flag => args[args.indexOf(flag) + 1];
+  const run: Run = (program, args, options) => {
+    const arg = (flag: string) => {
+      const index = args.indexOf(flag);
+      assert.ok(index >= 0 && index + 1 < args.length, 'Expected argument after ' + flag);
+      return args[index + 1];
+    };
+    const last = args.at(-1);
+    assert.ok(last);
     if (program === 'curl') {
       assert.equal(args[0], '--disable');
       assert.deepEqual(options.env, { PATH: '' });
       assert.ok(!args.includes('--location'));
       assert.equal(arg('--proto'), '=https');
       assert.equal(arg('--write-out'), '%{http_code}');
-      assert.ok(args.at(-1).startsWith(BASE));
-      const key = args.at(-1).slice(BASE.length);
+      assert.ok(last.startsWith(BASE));
+      const key = last.slice(BASE.length);
       assert.equal(arg('--max-filesize'), key === CATALOG ? '131072' : '8388608');
       reads.push(key);
-      assert.ok(objects.has(key), key);
-      writeFileSync(arg('--output'), key === mock.badRead ? 'wrong' : objects.get(key));
+      const bytes = objects.get(key);
+      assert.ok(bytes, key);
+      writeFileSync(arg('--output'), key === mock.badRead ? 'wrong' : bytes);
       return ok(mock.status ?? 200);
     }
     assert.equal(program, 'aws');
@@ -117,9 +135,10 @@ function fixtureR2(t) {
     assert.ok([CATALOG, ASSET, FOCUS].includes(key));
     if (action === 'get-object') {
       assert.equal(arg('--range'), key.endsWith('.zip') ? 'bytes=0-8388608' : 'bytes=0-131072');
-      if (!objects.has(key)) return { status: 1, stderr: mock.failure ?? '(NoSuchKey)' };
-      writeFileSync(args.at(-1), objects.get(key));
-      return ok({ ETag: '"' + digest(objects.get(key)) + '"' });
+      const bytes = objects.get(key);
+      if (!bytes) return { status: 1, stderr: mock.failure ?? '(NoSuchKey)' };
+      writeFileSync(last, bytes);
+      return ok({ ETag: '"' + digest(bytes) + '"' });
     }
     assert.equal(action, 'put-object');
     assert.equal(arg('--content-type'), key === CATALOG ? 'application/json' : 'application/zip');
@@ -137,13 +156,14 @@ function fixtureR2(t) {
     } else {
       assert.equal(key, CATALOG);
       assert.ok(args.includes('--if-match'));
-      if (arg('--if-match') !== '"' + digest(objects.get(key)) + '"') return { status: 1, stderr: '412' };
+      const prior = objects.get(key);
+      if (!prior || arg('--if-match') !== '"' + digest(prior) + '"') return { status: 1, stderr: '412' };
     }
     objects.set(key, readFileSync(arg('--body')));
     if (key === CATALOG && mock.afterPut) objects.set(key, mock.afterPut);
     writes.push(key);
     return ok({});
-  }
+  };
   return mock;
 }
 
@@ -160,7 +180,7 @@ test('only explicit initialization can create revision one in an empty prefix', 
   assert.deepEqual(writes, []);
   objects.clear();
   assert.equal(await execute('initialize'), 1n);
-  assert.deepEqual(JSON.parse(objects.get(CATALOG)), JSON.parse(catalog([], 1)));
+  assert.deepEqual(readCatalog(objects.get(CATALOG)), readCatalog(catalog([], 1)));
   await execute('initialize');
   assert.deepEqual(writes, [CATALOG]);
 });
@@ -179,7 +199,7 @@ test('publish a ZIP once, then promote the catalog and preserve it on retries', 
   assert.equal(await execute(), 2n);
   assert.deepEqual(reads, [ASSET, CATALOG]);
   assert.deepEqual(objects.get(ASSET), ZIP);
-  assert.deepEqual(JSON.parse(objects.get(CATALOG)), JSON.parse(catalog([RELEASE])));
+  assert.deepEqual(readCatalog(objects.get(CATALOG)), readCatalog(catalog([RELEASE])));
   assert.equal(await execute(), 2n);
   assert.equal(await execute('initialize'), 2n);
   assert.deepEqual(writes, [ASSET, CATALOG]);
@@ -219,7 +239,7 @@ test('withdrawal works even for missing assets and cannot be reversed by a retry
   objects.set(CATALOG, catalog([RELEASE]));
   assert.equal(await execute('withdraw'), 3n);
   assert.equal(await execute('withdraw'), 3n);
-  assert.deepEqual(JSON.parse(objects.get(CATALOG)), JSON.parse(catalog([], 3, [REMOVED])));
+  assert.deepEqual(readCatalog(objects.get(CATALOG)), readCatalog(catalog([], 3, [REMOVED])));
   await assert.rejects(execute(), /withdrawn/);
   assert.deepEqual(reads, [CATALOG, CATALOG]);
   assert.deepEqual(writes, [CATALOG]);
@@ -229,7 +249,7 @@ test('concurrent edits are merged on a fresh revision without reviving withdrawn
   const mock = fixtureR2(t);
   mock.race = catalog([OTHER]);
   assert.equal(await mock.execute(), 3n);
-  assert.deepEqual(JSON.parse(mock.objects.get(CATALOG)).plugins, [OTHER, RELEASE]);
+  assert.deepEqual(readCatalog(mock.objects.get(CATALOG)).plugins, [OTHER, RELEASE]);
   assert.deepEqual(mock.delays, [100]);
   const blocked = fixtureR2(t);
   blocked.race = catalog([], 3, [REMOVED]);
@@ -288,7 +308,7 @@ test('publish and readback require the same purchase flag in the manifest and ca
   assert.deepEqual(writes, []);
   write(path, bytes);
   await execute('publish', { ENTRY, SHA256: digest(bytes) });
-  assert.deepEqual(JSON.parse(objects.get(CATALOG)).plugins, [{ ...paid, sha256: digest(bytes) }]);
+  assert.deepEqual(readCatalog(objects.get(CATALOG)).plugins, [{ ...paid, sha256: digest(bytes) }]);
   await execute('verify');
   objects.set(CATALOG, catalog([{ ...free, sha256: digest(bytes) }]));
   await assert.rejects(execute('verify'), /Manifest differs/);
@@ -323,8 +343,8 @@ test('invalid snapshots and mismatched endpoint configurations never write', asy
 
 test('ZIP reader bounds inflation and rejects duplicates, corruption and truncation', () => {
   const id = RELEASE.id;
-  const entry = [id + '/manifest.json', json(RELEASE)];
-  const read = bytes => readManifest(bytes, id, 1024);
+  const entry: [string, Buffer] = [id + '/manifest.json', json(RELEASE)];
+  const read = (bytes: Buffer) => readManifest(bytes, id, 1024);
   assert.deepEqual(read(zip([entry], 0)), entry[1]);
   assert.deepEqual(read(zip([entry])), entry[1]);
   assert.throws(() => read(zip([entry, entry])));

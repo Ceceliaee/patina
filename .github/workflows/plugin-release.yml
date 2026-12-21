@@ -46,7 +46,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Verify the tagged main commit
@@ -71,8 +71,8 @@ jobs:
           COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           set -euo pipefail
-          node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
-          node plugins/catalog.mjs
+          node --test --test-isolation=none .github/scripts/plugin-release/*.test.ts
+          node plugins/catalog.ts
           git show HEAD:plugins/catalog.json > "$RUNNER_TEMP/main-catalog.json"
           mkdir "$RUNNER_TEMP/tagged" "$RUNNER_TEMP/incoming"
           git archive "$COMMIT" -- plugins/official plugins/catalog.json crates/plugin-sdk | tar -x -C "$RUNNER_TEMP/tagged"
@@ -81,7 +81,7 @@ jobs:
         if: github.event_name == 'push'
         id: plugin
         working-directory: ${{ runner.temp }}/tagged
-        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/candidate.mjs"
+        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/candidate.ts"
 
       - name: Compile the tagged plugin in isolation
         if: github.event_name == 'push'
@@ -102,7 +102,7 @@ jobs:
             cargo build --locked --manifest-path plugins/official/Cargo.toml --package "patina-$NAME" \
               --lib --target wasm32-unknown-unknown --release --target-dir /build \
               --message-format=json-render-diagnostics > "$RUNNER_TEMP/plugin-build.jsonl"
-          node .github/scripts/plugin-release/compiled.mjs
+          node .github/scripts/plugin-release/compiled.ts
 
       - name: Build the trusted signing tool from main
         if: github.event_name == 'push'
@@ -168,7 +168,7 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/r2.mjs"
+        run: node "$GITHUB_WORKSPACE/.github/scripts/plugin-release/r2.ts"
 
       - name: Remove the local plugin files
         if: always() && steps.plugin.outcome == 'success'
