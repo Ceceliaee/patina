@@ -54,8 +54,7 @@ mod tests {
     use crate::domain::tool_notifications::{Delivery, Sound};
     use sqlx::Executor;
 
-    #[tokio::test]
-    async fn notification_preferences_patch_restore_and_write_failure() {
+    async fn preferences_pool() -> sqlx::SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -64,6 +63,37 @@ mod tests {
         for migration in crate::data::schema::tracker_migrations() {
             pool.execute(migration.sql).await.unwrap();
         }
+        pool
+    }
+
+    #[tokio::test]
+    async fn save_succeeds_on_reused_connection_after_sqlite_auto_rollback() {
+        let pool = preferences_pool().await;
+        pool.execute(
+            "CREATE TRIGGER reject_preferences BEFORE INSERT ON settings
+             BEGIN SELECT RAISE(ROLLBACK, 'injected'); END",
+        )
+        .await
+        .unwrap();
+        let patch = || PreferencesPatch {
+            delivery: None,
+            sound: Some(Sound::Bell),
+        };
+        let error = save(&pool, patch()).await.unwrap_err();
+        assert!(error.contains("injected"), "{error}");
+        assert_eq!(load(&pool).await.unwrap(), Preferences::default());
+
+        pool.execute("DROP TRIGGER reject_preferences")
+            .await
+            .unwrap();
+        let saved = save(&pool, patch()).await.unwrap();
+        assert_eq!(saved.sound, Sound::Bell);
+        assert_eq!(load(&pool).await.unwrap(), saved);
+    }
+
+    #[tokio::test]
+    async fn notification_preferences_patch_restore_and_write_failure() {
+        let pool = preferences_pool().await;
         assert_eq!(load(&pool).await.unwrap(), Preferences::default());
         save(
             &pool,
