@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node dev/server.mjs",
-    "check:sandbox": "node dev/check-config.mjs",
-    "test": "node --test --test-isolation=none test/*.test.mjs"
+    "build": "node build.ts",
+    "dev": "node dev/server.ts",
+    "check:sandbox": "node dev/check-config.ts",
+    "test": "node --test --test-isolation=none test/*.test.ts"
   },
-  "engines": { "node": ">=24" }
+  "engines": { "node": ">=24.24.0" }
 }

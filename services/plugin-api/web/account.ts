@@ -1,17 +1,61 @@
-const $ = id => document.getElementById(id);
-const validToken = value => typeof value === 'string' && /^[\w-]{43}$/.test(value);
-const validOrderId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
-const validPort = port => /^[1-9]\d{3,4}$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535;
+import type { CatalogItem, Checkout, HistoryOrder, OrderStatus, Payment } from '../src/types.ts';
+
+type Info = { mode: 'demo' | 'sandbox'; ready: boolean; plugins: CatalogItem[] };
+type Purchase = {
+  plugin: CatalogItem;
+  owned: boolean;
+  needsRefresh: boolean;
+  pendingOrder?: string;
+  requestId?: string | null;
+};
+type CodeRequest = {
+  email: string;
+  register: boolean;
+  timer?: number;
+  script?: HTMLScriptElement;
+  widget?: string;
+};
+interface Turnstile {
+  render(box: HTMLElement, options: {
+    sitekey: string;
+    action: 'patina_code';
+    'response-field': false;
+    retry: 'never';
+    'error-callback'(): boolean;
+    'expired-callback'(): boolean;
+    'timeout-callback'(): boolean;
+    callback(token: string): void | boolean | Promise<void>;
+  }): string;
+  remove(widget: string): void;
+}
+const platform = globalThis as typeof globalThis & { turnstile?: Turnstile };
+
+type Control<Id> =
+  Id extends 'email' | 'code' | 'agree' | 'changeAddress' | 'changeCode' | 'deleteCode' ? HTMLInputElement :
+  Id extends 'plugin' ? HTMLSelectElement : Id extends 'policy' ? HTMLDialogElement :
+  Id extends 'buy' | 'confirmDelete' | 'send' ? HTMLButtonElement : HTMLElement;
+
+function $<Id extends string>(id: Id): Control<Id> {
+  const element = document.getElementById(id);
+  if (!element) throw new Error('Missing account control ' + id);
+  return element as Control<Id>;
+}
+const validToken = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{43}$/.test(value);
+const validOrderId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+const validPort = (port: string | null): port is string => port !== null && /^[1-9]\d{3,4}$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535;
 const demo = location.protocol === 'http:' && location.hostname === '127.0.0.1';
 const services = '/account/services';
 const titles = {
   '/account': '个人资料', [services]: '插件与订单',
   '/login': '登录', '/register': '注册', '/terms': '用户协议', '/privacy': '隐私政策',
 };
-const isPolicy = path => path === '/terms' || path === '/privacy';
+type Path = keyof typeof titles;
+type Policy = '/terms' | '/privacy';
+const isPath = (path: string): path is Path => Object.hasOwn(titles, path);
+const isPolicy = (path: string): path is Policy => path === '/terms' || path === '/privacy';
 const wantsServices = () => location.pathname === services || history.state?.services === true;
 
-function navigate(path, push = false) {
+function navigate(path: Path, push = false) {
   // Keep only the intended account tab across an anonymous reload. Never put
   // tickets, callback data or an arbitrary return URL into history state.
   const state = (path === '/login' || path === '/register') && wantsServices() ? { services: true } : null;
@@ -20,11 +64,22 @@ function navigate(path, push = false) {
   document.title = titles[path] + ' · Patina 账户中心';
 }
 
-function readLaunch() {
+type Launch = {
+  redirected?: true;
+  policy?: Policy;
+  invalid?: true;
+  registered?: true;
+  target?: { back: string; port: string; opened: number } | null;
+  ticket?: string;
+  opened?: number;
+  registration?: { port: string; challenge: string; state: string };
+};
+
+function readLaunch(): Launch {
   const fragment = location.hash;
   const params = new URLSearchParams(fragment.slice(1));
   const path = location.pathname.replace(/\/$/, '');
-  const entry = Object.hasOwn(titles, path) ? path : '/account';
+  const entry = isPath(path) ? path : '/account';
   // Discard the fragment and unsigned payment return parameters before any API call.
   navigate(entry);
   if (location.origin === 'https://account.ceceliaee.com') {
@@ -52,33 +107,33 @@ function readLaunch() {
 }
 const launch = readLaunch();
 let registering = false;
-let emailProof;
-let info;
-let session;
-const purchases = new Map();
-let deletionSession;
-let paymentForm;
+let emailProof: string | null = null;
+let info: Info | undefined;
+let session: string | null = null;
+const purchases = new Map<string, Purchase>();
+let deletionSession: string | null = null;
+let paymentForm: HTMLFormElement | null = null;
 let busy = false;
 let navigationPending = false;
 let ordersLoaded = false;
 let accountVersion = 0;
-let pendingRequest;
-let codeRequest;
-const refundTimers = new Set();
+let pendingRequest: AbortController | null = null;
+let codeRequest: CodeRequest | null = null;
+const refundTimers = new Set<number>();
 const notices = globalThis.BroadcastChannel ? new BroadcastChannel('patina-plugin-account') : null;
-const money = fen => '¥' + (fen / 100).toFixed(2);
-const date = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
+const money = (fen: number) => '¥' + (fen / 100).toFixed(2);
+const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: false });
 
-function message(text, error = false) {
+function message(text: string, error = false) {
   $('message').textContent = text;
   $('message').classList.toggle('error', error);
 }
 
-function showSection(id, push = false) {
+function showSection(id: 'profile' | 'service' | 'change' | 'deletion', push = false) {
   if (session) navigate(id === 'service' ? services : '/account', push);
   $('profile').hidden = id !== 'profile';
   $('service').hidden = id !== 'service';
-  for (const name of ['profile', 'service']) {
+  for (const name of ['profile', 'service'] as const) {
     $(name + 'Tab').setAttribute('aria-current', name === id ? 'page' : 'false');
   }
   emailProof = null;
@@ -92,7 +147,7 @@ function showSection(id, push = false) {
   $('overview').hidden = $('profile').hidden && $('service').hidden;
 }
 
-function authForm(register, push = false) {
+function authForm(register: boolean, push = false) {
   clearVerification();
   registering = register;
   navigate(register ? '/register' : '/login', push);
@@ -109,7 +164,7 @@ function authForm(register, push = false) {
   $('login').hidden = false;
 }
 
-function clearAccount(showLogin) {
+function clearAccount(showLogin: boolean) {
   clearVerification();
   delete launch.target;
   delete launch.ticket;
@@ -163,19 +218,49 @@ globalThis.addEventListener?.('pageshow', event => {
   if (event.persisted && !launch.policy) invalidatePage();
 });
 
-async function api(path, body) {
+class RequestError extends Error {
+  status: number;
+  sitekey?: string;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type EmptyBody = Record<string, never>;
+type CodeResult = { demoCode?: string };
+type Success = { ok: true };
+function api(path: 'info'): Promise<Info>;
+function api(path: 'me'): Promise<{ email: string; session: string; ownedPlugins: string[] }>;
+function api(path: 'orders'): Promise<{ orders: HistoryOrder[] }>;
+function api(path: 'orders', body: { sku: string; requestId: string }): Promise<Checkout>;
+function api(path: `orders/${string}/resume`, body: EmptyBody): Promise<Checkout>;
+function api(path: `orders/${string}/${'refund' | 'simulate' | 'query'}`, body: EmptyBody): Promise<{ status: OrderStatus | 'refund-pending' }>;
+function api(path: 'login' | 'register', body: { email: string; code: string; agreed?: boolean; challenge?: string }): Promise<{ grant?: string }>;
+function api(path: 'code', body: { email: string; purpose?: 'register'; turnstileToken?: string }): Promise<CodeResult>;
+function api(path: 'account/email-code', body: EmptyBody | { email: string; proof: string }): Promise<CodeResult>;
+function api(path: 'account/delete-code', body: EmptyBody): Promise<CodeResult>;
+function api(path: 'account/email-verify', body: { code: string }): Promise<{ proof: string }>;
+function api(path: 'account/email', body: { email: string; code: string; proof: string }): Promise<Success>;
+function api(path: 'account/delete', body: { code: string }): Promise<Success>;
+function api(path: 'logout' | 'logout-all', body: EmptyBody): Promise<Success>;
+function api(path: 'browser/exchange', body: { ticket: string; switchAccount?: boolean }): Promise<Success>;
+async function api(path: string, body?: object): Promise<unknown> {
   const version = accountVersion;
-  const options = {
+  const options: Omit<RequestInit, 'headers'> & { signal: AbortSignal; headers?: Record<string, string> } = {
     cache: 'no-store', credentials: 'same-origin', redirect: 'error',
     signal: AbortSignal.timeout(path.endsWith('/refund') ? 25_000 : 15_000),
   };
-  if (globalThis.AbortController && AbortSignal.any) {
+  if (typeof AbortController !== 'undefined' && typeof AbortSignal.any === 'function') {
     pendingRequest = new AbortController();
     options.signal = AbortSignal.any([options.signal, pendingRequest.signal]);
   }
-  if (body !== undefined) Object.assign(options, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
+  if (body !== undefined) {
+    options.method = 'POST';
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
   if (session && !['info', 'me', 'login', 'register', 'code', 'browser/exchange'].includes(path)) {
     options.headers = { ...options.headers, 'X-Patina-Session': session };
   }
@@ -183,23 +268,24 @@ async function api(path, body) {
   if (version === accountVersion && (response.status === 401 || response.status === 412) && info) {
     clearAccount(response.status === 401);
   }
-  const data = await response.json();
+  const data: unknown = await response.json();
   if (version !== accountVersion) {
-    throw Object.assign(new Error('登录状态可能已变化，请重新连接并核对账户。'), { status: 401 });
+    throw new RequestError(401, '登录状态可能已变化，请重新连接并核对账户。');
   }
   if (!response.ok) {
-    const error = new Error(data.error ?? '请求失败');
-    error.status = response.status;
+    const details = data && typeof data === 'object' ? data : {};
+    const error = new RequestError(response.status,
+      'error' in details && typeof details.error === 'string' ? details.error : '请求失败');
     if (!demo && path === 'code' && response.status === 403 &&
-        typeof data.turnstileSiteKey === 'string' && /^[\w-]{1,100}$/.test(data.turnstileSiteKey)) {
-      error.sitekey = data.turnstileSiteKey;
+        'turnstileSiteKey' in details && typeof details.turnstileSiteKey === 'string' && /^[\w-]{1,100}$/.test(details.turnstileSiteKey)) {
+      error.sitekey = details.turnstileSiteKey;
     }
     throw error;
   }
   return data;
 }
 
-async function run(task) {
+async function run(task: () => void | Promise<void>) {
   if (busy) return;
   const version = accountVersion;
   busy = true;
@@ -212,7 +298,7 @@ async function run(task) {
   try {
     await task();
   } catch (error) {
-    if (version === accountVersion) message(error.status ? error.message : '连接失败，请稍后重试', true);
+    if (version === accountVersion) message(error instanceof RequestError ? error.message : '连接失败，请稍后重试', true);
   } finally {
     pendingRequest = null;
     busy = false;
@@ -233,14 +319,14 @@ function clearOrders() {
 }
 
 const selectedPurchase = () => purchases.get($('plugin').value);
-const canBuy = item => Boolean(session && ordersLoaded && info?.ready &&
+const canBuy = (item: Purchase | undefined): item is Purchase => Boolean(session && ordersLoaded && info?.ready &&
   item && !item.owned && !item.needsRefresh);
 
 function showPlugin() {
   const item = selectedPurchase();
   $('offer').textContent = item?.plugin.subject ?? '暂无可购买的插件';
   $('terms').textContent = !item ? '' : item.needsRefresh ? '订单状态已变化，请刷新后核对。'
-    : !info.ready && !item.owned ? '支付宝沙箱尚未配置，暂时不能下单。'
+    : !info?.ready && !item.owned ? '支付宝沙箱尚未配置，暂时不能下单。'
     : `${money(item.plugin.amount_fen)} · 单独买断，仅供测试，不扣真实款项。`;
   $('active').hidden = !item?.owned;
   $('buy').hidden = !item || item.owned || item.needsRefresh;
@@ -253,7 +339,8 @@ $('plugin').onchange = () => {
   showPlugin();
 };
 
-function loadPlugins(ownedPlugins, orders) {
+function loadPlugins(ownedPlugins: string[], orders: HistoryOrder[]) {
+  if (!info) throw new Error('Missing catalog');
   const previous = $('plugin').value;
   const options = info.plugins.map(plugin => {
     const { sku, pluginId, subject } = plugin;
@@ -278,11 +365,11 @@ function loadPlugins(ownedPlugins, orders) {
   showPlugin();
 }
 
-function refundDetails(order, details, add) {
+function refundDetails(order: HistoryOrder, details: HTMLElement, add: (title: string, value: string) => HTMLElement) {
   // Only the server knows if a signed payment notification has arrived.
   // Never infer eligibility from a provisional payment time on this page.
   const until = order.refundUntil;
-  if (!info.ready || order.status !== 'paid' || !Number.isSafeInteger(until) || until <= Date.now() ||
+  if (!info?.ready || order.status !== 'paid' || until == null || !Number.isSafeInteger(until) || until <= Date.now() ||
       !validOrderId(order.id) ||
       !Number.isSafeInteger(order.amount_fen) || order.amount_fen <= 0) return;
   const owner = session;
@@ -292,10 +379,10 @@ function refundDetails(order, details, add) {
   button.textContent = '申请全额退款';
   button.hidden = true;
   row.append(button);
-  let timer, submitted = false;
+  let timer: number | undefined, submitted = false;
   const update = () => {
     clearTimeout(timer);
-    refundTimers.delete(timer);
+    if (timer !== undefined) refundTimers.delete(timer);
     const remaining = until - Date.now();
     button.hidden = details.hidden || submitted || remaining <= 0;
     if (!button.hidden) {
@@ -304,7 +391,7 @@ function refundDetails(order, details, add) {
     }
   };
   const canSubmit = () => {
-    if (!ordersLoaded || session !== owner || button.hidden || !refundTimers.has(timer)) return false;
+    if (!ordersLoaded || session !== owner || button.hidden || timer === undefined || !refundTimers.has(timer)) return false;
     if (Date.now() < until) return true;
     update();
     message('该订单已超过退款申请期限。', true);
@@ -312,7 +399,7 @@ function refundDetails(order, details, add) {
   };
   button.onclick = () => run(async () => {
     if (!canSubmit()) return;
-    const source = info.mode === 'demo' ? '本机模拟' : '支付宝沙箱';
+    const source = info?.mode === 'demo' ? '本机模拟' : '支付宝沙箱';
     if (!confirm(
       `确认申请全额退款 ${money(order.amount_fen)}？\n${order.subject}\n${source}订单 ${order.id}\n退款成功后，该订单对应的授权失效，其他插件不受影响。`
     )) return;
@@ -337,7 +424,7 @@ function refundDetails(order, details, add) {
   return update;
 }
 
-function orderRow(order) {
+function orderRow(order: HistoryOrder) {
   const article = document.createElement('article');
   const row = document.createElement('div');
   row.className = 'row';
@@ -358,7 +445,7 @@ function orderRow(order) {
   const details = document.createElement('dl');
   details.id = 'order-' + order.id;
   details.hidden = true;
-  const add = (title, value) => {
+  const add = (title: string, value: string) => {
     const dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = title;
     dd.textContent = value;
@@ -366,7 +453,7 @@ function orderRow(order) {
     return dd;
   };
   add('订单号', order.id);
-  add('支付方式', info.mode === 'demo' ? '本机模拟' : '支付宝沙箱');
+  add('支付方式', info?.mode === 'demo' ? '本机模拟' : '支付宝沙箱');
   if (order.paid_at) add('支付时间', date(order.paid_at));
   const updateRefund = refundDetails(order, details, add);
   toggle.textContent = '详情';
@@ -385,7 +472,7 @@ function orderRow(order) {
   if (item && validOrderId(order.id) && (order.status === 'paid' ||
       (order.status === 'pending' && item.pendingOrder === order.id && !item.owned && !item.needsRefresh))) {
     const action = document.createElement('button');
-    const demo = order.status === 'pending' && info.mode === 'demo';
+    const demo = order.status === 'pending' && info?.mode === 'demo';
     action.textContent = demo ? '确认模拟付款' : '核对支付状态';
     action.onclick = () => run(async () => {
       if (!ordersLoaded || purchases.get(order.sku) !== item) return;
@@ -431,14 +518,14 @@ async function load(expectedSession = session, expectedEmail = $('identity').tex
   ordersLoaded = true;
 }
 
-for (const section of ['profile', 'service']) {
+for (const section of ['profile', 'service'] as const) {
   $(section + 'Tab').onclick = () => run(() => showSection(section, true));
 }
 $('back').onclick = event => {
   if (!event?.isTrusted || busy || !session) return;
   const target = launch.target;
   delete launch.target;
-  const age = target && Date.now() - target.opened;
+  const age = target ? Date.now() - target.opened : -1;
   if (target && age >= 0 && age < 14 * 60_000) {
     // A single explicit click gives the local listener permission to show Patina.
     // Its 204 leaves this account page open. No sign-in credential is forwarded.
@@ -447,7 +534,7 @@ $('back').onclick = event => {
   }
   message('请切换到已打开的 Patina 窗口，可关闭此网页。');
 };
-function policy(path, push = false) {
+function policy(path: Policy, push = false) {
   navigate(path, push);
   const privacy = path === '/privacy';
   $('agreement').hidden = privacy;
@@ -502,7 +589,7 @@ function clearVerification() {
   current.script?.remove();
   if (current.widget != null) {
     try {
-      globalThis.turnstile.remove(current.widget);
+      platform.turnstile?.remove(current.widget);
     } catch {
       // A failed third-party cleanup must not interrupt local sign-out.
     }
@@ -515,7 +602,7 @@ function clearVerification() {
 // Only an explicit challenge from the hosted code endpoint loads Turnstile.
 // Never pass account data or launch parameters to the widget, or put its
 // response in a form. A solved token belongs to one request and one retry.
-function verifySender(current, sitekey) {
+function verifySender(current: CodeRequest, sitekey: string) {
   const fail = () => {
     if (codeRequest === current) {
       clearVerification();
@@ -529,7 +616,8 @@ function verifySender(current, sitekey) {
     const box = $('verification');
     box.hidden = false;
     try {
-      current.widget = globalThis.turnstile.render(box, {
+      if (!platform.turnstile) { fail(); return; }
+      current.widget = platform.turnstile.render(box, {
         sitekey, action: 'patina_code', 'response-field': false, retry: 'never',
         'error-callback': fail, 'expired-callback': fail, 'timeout-callback': fail,
         callback(token) {
@@ -545,7 +633,7 @@ function verifySender(current, sitekey) {
     }
   };
   message('请完成安全验证以获取验证码。');
-  if (globalThis.turnstile) return render();
+  if (platform.turnstile) return render();
   const script = document.createElement('script');
   current.script = script;
   current.timer = setTimeout(fail, 15_000);
@@ -556,22 +644,20 @@ function verifySender(current, sitekey) {
   document.head.append(script);
 }
 
-async function sendCode(turnstileToken) {
+async function sendCode(turnstileToken?: string) {
   const email = $('email').value;
   const current = { email, register: registering };
   codeRequest = current;
-  const body = { email, turnstileToken };
-  if (registering) body.purpose = 'register';
   try {
-    const result = await api('code', body);
+    const result = await api('code', { email, turnstileToken, purpose: registering ? 'register' : undefined });
     if (current !== codeRequest) return;
     clearVerification();
     if ($('email').value !== email) return;
-    message(info.mode === 'demo' ? '本机模拟验证码为 ' + result.demoCode : '验证码已发送，请查看邮箱。');
+    message(info?.mode === 'demo' ? '本机模拟验证码为 ' + result.demoCode : '验证码已发送，请查看邮箱。');
     $('code').focus();
   } catch (error) {
     if (current !== codeRequest) return;
-    if (error.sitekey && !turnstileToken) return verifySender(current, error.sitekey);
+    if (error instanceof RequestError && error.sitekey && !turnstileToken) return verifySender(current, error.sitekey);
     clearVerification();
     throw error;
   }
@@ -590,9 +676,7 @@ $('login').onsubmit = event => {
     clearVerification();
     const code = $('code').value;
     $('code').value = '';
-    const data = { email: $('email').value, code };
-    if (registering) data.agreed = true;
-    if (launch.registration) data.challenge = launch.registration.challenge;
+    const data = { email: $('email').value, code, agreed: registering || undefined, challenge: launch.registration?.challenge };
     const result = await api(registering ? 'register' : 'login', data);
     $('email').value = '';
     $('code').value = '';
@@ -617,14 +701,14 @@ $('login').onsubmit = event => {
 // Accept only the sandbox pageExecute payload issued for the displayed offer.
 // Compare the exact business JSON generated by buildPayment and submit it
 // unchanged. Only the server and gateway handle signature verification.
-function checkedPayment({ id, status, payment, sku }, { plugin, pendingOrder }) {
+function checkedPayment({ id, status, payment, sku }: Checkout, { plugin, pendingOrder }: Purchase): Payment {
   const { action, fields } = payment ?? {};
   const { amount_fen, subject } = plugin;
   const business = JSON.stringify({
     out_trade_no: id, total_amount: (amount_fen / 100).toFixed(2),
     subject, product_code: 'FAST_INSTANT_TRADE_PAY',
   });
-  if (info.mode !== 'sandbox' || status !== 'pending' || (pendingOrder && pendingOrder !== id) ||
+  if (info?.mode !== 'sandbox' || status !== 'pending' || (pendingOrder && pendingOrder !== id) ||
       (sku !== undefined && sku !== plugin.sku) || !validOrderId(id) ||
       !Number.isSafeInteger(amount_fen) || amount_fen < 1 || !subject ||
       action !== 'https://openapi-sandbox.dl.alipaydev.com/gateway.do' ||
@@ -635,9 +719,9 @@ function checkedPayment({ id, status, payment, sku }, { plugin, pendingOrder }) 
       !/^[A-Za-z0-9+/]{342,}={0,2}$/.test(fields.sign) ||
       fields.notify_url !== location.origin + '/v1/alipay/notify' ||
       fields.return_url !== location.origin + services || fields.biz_content !== business) {
-    throw Object.assign(new Error('支付信息与当前订单不符，请刷新后重试。'), { status: 400 });
+    throw new RequestError(400, '支付信息与当前订单不符，请刷新后重试。');
   }
-  return payment;
+  return { action, fields };
 }
 
 $('buy').onclick = () => run(async () => {
@@ -648,19 +732,21 @@ $('buy').onclick = () => run(async () => {
   if (item !== selectedPurchase() || !canBuy(item)) return;
   // Keep retries separate for each plugin. Never create a new order from
   // a stale "continue" action or forward a checkout after switching plugins.
-  if (!pendingOrder) item.requestId ??= crypto.randomUUID();
-  let result;
+  let result: Checkout;
   try {
-    result = pendingOrder
-      ? await api(`orders/${pendingOrder}/resume`, {})
-      : await api('orders', { sku: plugin.sku, requestId: item.requestId });
+    if (pendingOrder) {
+      result = await api(`orders/${pendingOrder}/resume`, {});
+    } else {
+      item.requestId ??= crypto.randomUUID();
+      result = await api('orders', { sku: plugin.sku, requestId: item.requestId });
+    }
   } catch (error) {
-    if (error.status !== 409) throw error;
+    if (!(error instanceof RequestError) || error.status !== 409) throw error;
     await load();
     return message(error.message, true);
   }
   if (item !== selectedPurchase() || !canBuy(item)) return;
-  if (!result.payment && (info.mode === 'demo' || ['paid', 'closed'].includes(result.status))) {
+  if (!result.payment && (info?.mode === 'demo' || ['paid', 'closed'].includes(result.status))) {
     item.requestId = null;
     await load();
     if (result.status === 'pending') {
@@ -698,13 +784,13 @@ $('buy').onclick = () => run(async () => {
 });
 
 $('refresh').onclick = () => run(load);
-for (const [id, route] of [['logout', 'logout'], ['logoutAll', 'logout-all']]) {
+for (const [id, route] of [['logout', 'logout'], ['logoutAll', 'logout-all']] as const) {
   $(id).onclick = () => run(async () => {
     if (id === 'logoutAll' && !confirm('在所有浏览器和设备上退出 Patina 账户 ' + $('identity').textContent + '？')) return;
     try {
       await api(route, {});
     } catch (error) {
-      if (!session || (error.status && error.status < 500)) throw error;
+      if (!session || (error instanceof RequestError && error.status < 500)) throw error;
       invalidatePage();
       notices?.postMessage('invalidate');
       return message('未能确认退出结果，请重新连接后核对。', true);
@@ -715,7 +801,7 @@ for (const [id, route] of [['logout', 'logout'], ['logoutAll', 'logout-all']]) {
   });
 }
 
-function emailStep(proof) {
+function emailStep(proof: string | null) {
   emailProof = proof;
   $('changeHeading').textContent = proof ? '验证新邮箱' : '验证原邮箱';
   $('changeNote').textContent = proof ? '验证后请使用新邮箱登录。已有订单和插件授权将保留。' : '更换邮箱前，请先验证当前邮箱。';
@@ -739,7 +825,7 @@ $('sendChangeCode').onclick = () => run(async () => {
   $('changeCode').value = '';
   const result = await api('account/email-code', emailProof ? { email, proof: emailProof } : {});
   if ($('changeAddress').value !== email) return;
-  message(info.mode === 'demo' ? '本机模拟验证码为 ' + result.demoCode : '验证码已发送，5 分钟内有效。');
+  message(info?.mode === 'demo' ? '本机模拟验证码为 ' + result.demoCode : '验证码已发送，5 分钟内有效。');
   $('changeCode').focus();
 });
 $('change').onsubmit = event => {
@@ -758,7 +844,7 @@ $('change').onsubmit = event => {
     try {
       await api('account/email', { email, code, proof: emailProof });
     } catch (error) {
-      if (!session || (error.status && error.status < 500)) throw error;
+      if (!session || (error instanceof RequestError && error.status < 500)) throw error;
       invalidatePage();
       notices?.postMessage('invalidate');
       return message('未能确认邮箱更换结果，请重新连接后核对。', true);
@@ -785,7 +871,7 @@ $('sendDeleteCode').onclick = () => run(async () => {
   const result = await api('account/delete-code', {});
   deletionSession = session;
   $('deleteCode').value = '';
-  message(info.mode === 'demo' ? '本机模拟注销码为 ' + result.demoCode : '注销码已发送至当前账户邮箱，5 分钟内有效。');
+  message(info?.mode === 'demo' ? '本机模拟注销码为 ' + result.demoCode : '注销码已发送至当前账户邮箱，5 分钟内有效。');
   $('deleteCode').focus();
 });
 
@@ -801,7 +887,7 @@ $('deletion').onsubmit = event => {
       const result = await api('account/delete', { code });
       if (!result.ok) throw new Error();
     } catch (error) {
-      if (!session || (error.status && error.status < 500)) throw error;
+      if (!session || (error instanceof RequestError && error.status < 500)) throw error;
       // A lost response can follow a successful removal. Never replay it.
       clearAccount(false);
       notices?.postMessage('invalidate');
@@ -813,11 +899,11 @@ $('deletion').onsubmit = event => {
   });
 };
 
-async function exchangeTicket(ticket) {
+async function exchangeTicket(ticket: string) {
   try {
     await api('browser/exchange', { ticket });
   } catch (error) {
-    if (error.status !== 409) throw error;
+    if (!(error instanceof RequestError) || error.status !== 409) throw error;
     if (!confirm('此浏览器已登录其他账户，是否切换至 Patina 当前账户？')) return false;
     await api('browser/exchange', { ticket, switchAccount: true });
   }
@@ -846,7 +932,7 @@ async function connect() {
     const { ticket, target, opened } = launch;
     delete launch.ticket;
     delete launch.target;
-    const age = Date.now() - opened;
+    const age = opened === undefined ? -1 : Date.now() - opened;
     if (age < 0 || age >= 60_000) {
       return message('此链接已失效，请重新点击 Patina 中的「管理」。', true);
     }
@@ -861,7 +947,7 @@ async function connect() {
     } catch (e) {
       delete launch.target;
       delete launch.registered;
-      if (e.status !== 401) throw e;
+      if (!(e instanceof RequestError) || e.status !== 401) throw e;
     }
     delete launch.registered;
   }

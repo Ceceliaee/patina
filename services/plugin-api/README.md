@@ -4,15 +4,17 @@
 
 [Patina 账户中心](https://patina.ceceliaee.com/account)使用邮箱验证码。新用户在[注册页](https://patina.ceceliaee.com/register)验证邮箱并同意[用户协议](https://patina.ceceliaee.com/terms)和[隐私政策](https://patina.ceceliaee.com/privacy)。已有用户可以在 Patina 内直接登录，或从[网页登录](https://patina.ceceliaee.com/login)后查看[插件与订单](https://patina.ceceliaee.com/account/services)。现有官方插件和本地追踪均免费，使用它们无需登录。
 
-每个付费插件单独买断，同一账户购买一次即可使用，无需续费。当前[测试目录](src/catalog.mjs)只提供 0.01 元的 Counter 测试插件（`example.counter`）。本机模拟和支付宝沙箱均不收取真实款项。测试订单不会转为正式授权。
+每个付费插件单独买断，同一账户购买一次即可使用，无需续费。当前[测试目录](src/catalog.ts)只提供 0.01 元的 Counter 测试插件（`example.counter`）。本机模拟和支付宝沙箱均不收取真实款项。测试订单不会转为正式授权。
 
 ## 在本机试用
 
-安装 Node.js 24 后，在仓库根目录运行以下命令，无需额外依赖。
+安装 Node.js 24.24.0 或更高版本后，在仓库根目录运行以下命令，无需额外依赖。
 
 ```powershell
-node services/plugin-api/dev/server.mjs
+node services/plugin-api/dev/server.ts
 ```
+
+启动时，[构建脚本](build.ts)会从[账户页源码](web/account.ts)生成浏览器脚本，并将它和静态资源写入已忽略的 `dist/`。修改页面后重启模拟器即可。要单独生成这些文件，在仓库根目录运行 `node services/plugin-api/build.ts`。
 
 打开[本机注册页](http://127.0.0.1:8787/register)，用示例邮箱获取页面显示的模拟验证码。注册后在「插件与订单」选择「购买」，在订单记录中点「确认模拟付款」。核对插件显示「已购买」，再展开订单详情，选择「申请全额退款」并确认。退款成功后可再次购买。关闭进程后，内存中的账户、订单和登录状态失效。
 
@@ -33,9 +35,11 @@ $env:PATINA_PLUGIN_API_ORIGIN = 'http://127.0.0.1:8787'
 
 ## 支付宝沙箱
 
+已有本地配置时，对照[配置模板](wrangler.jsonc)更新 `main`、`build` 和 `assets.directory`。入口为 `src/index.ts`。Wrangler 在打包前运行 `node build.ts`，静态资源目录为 `./dist`。保留本机原有的域名、数据库和密钥绑定。
+
 提交前按[仓库说明](../../CONTRIBUTING.md#43-write-clear-commits)安装密钥扫描钩子。仓库只保留带占位地址和数据库 ID 的 `wrangler.jsonc`。本地部署配置、密钥、数据库备份、订单与用户导出文件均应留在仓库之外或本机的忽略目录中。只有建表和升级脚本放入 `migrations/`，按 `0001_accounts.sql` 的格式命名。密钥保存在 [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) 中。
 
-[Worker 入口](src/index.mjs)只接受 `sandbox`，仅连接[支付宝网页应用收款沙箱](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/ai-web-app-payment-integration-guide.md)。本地模拟器单独运行，不能以修改线上环境变量的方式启用模拟付款。正式收款没有实现。
+[Worker 入口](src/index.ts)只接受 `sandbox`，仅连接[支付宝网页应用收款沙箱](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/ai-web-app-payment-integration-guide.md)。本地模拟器单独运行，不能以修改线上环境变量的方式启用模拟付款。正式收款没有实现。
 
 1. 准备独立测试域名和全新的 D1 库 `patina-plugin-purchases-sandbox`。复制 [wrangler.jsonc](wrangler.jsonc) 为本目录下已忽略的 `wrangler.local.jsonc`，使用测试库 ID。将 `routes[0].pattern` 改为域名，将 `PUBLIC_ORIGIN` 设为同一域名的 HTTPS 源地址，不带路径或结尾斜线。[静态页面](public/_redirects)与 `/v1/` 接口共用该域名。官网首页上线前，根路径临时跳转至 `/account`。示例的域名和库 ID 不能用于上线。
 2. 发布 Worker **之前**，核对绑定 `DB` 的实际数据库 ID 确属专用沙箱。按[密钥和部署检查](#密钥和部署检查)配置密钥，再按[数据库初始化与升级](#数据库初始化与升级)准备表结构和沙箱标记。
@@ -77,21 +81,21 @@ $env:PATINA_PLUGIN_API_ORIGIN = 'http://127.0.0.1:8787'
 
 ### 发信额度与异常提醒
 
-[边缘限流](src/protection.mjs)在访问 D1 前按来源 IP 摘要分别限制发信、身份验证、订单和一般请求，每分钟上限依次为 12、40、60 和 120 次。支付通知单独计数。[Workers 限流](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)按节点近似计数，跨节点的业务限额仍由 D1 执行。
+[边缘限流](src/protection.ts)在访问 D1 前按来源 IP 摘要分别限制发信、身份验证、订单和一般请求，每分钟上限依次为 12、40、60 和 120 次。支付通知单独计数。[Workers 限流](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)按节点近似计数，跨节点的业务限额仍由 D1 执行。
 
-[发信预算](src/mail-budget.mjs)按 UTC 自然日和自然月同时计数，发送失败也占额度。默认每日 100 次、每月 3,000 次。注册请求为其他用途预留日额度的 20%，登录预留 10%，安全提醒预留 6%，更换邮箱与注销可以使用余量。月末同样按一天的额度计算预留量。达到任一上限时暂停相应用途的发送。
+[发信预算](src/mail-budget.ts)按 UTC 自然日和自然月同时计数，发送失败也占额度。默认每日 100 次、每月 3,000 次。注册请求为其他用途预留日额度的 20%，登录预留 10%，安全提醒预留 6%，更换邮箱与注销可以使用余量。月末同样按一天的额度计算预留量。达到任一上限时暂停相应用途的发送。
 
 扩容时先核对 [Resend 账户额度](https://resend.com/docs/api-reference/rate-limit)和其他应用的占用，再把 `vars.MAIL_DAILY_LIMIT`、`vars.MAIL_MONTHLY_LIMIT` 设为新的十进制字符串。检查进程独立设置等值的 `PATINA_MAIL_DAILY_LIMIT`、`PATINA_MAIL_MONTHLY_LIMIT`。日额度至少 10，月额度不低于日额度，两者最多九位。调整总量不会放宽单邮箱和单来源限制。
 
 [Turnstile](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) 默认关闭。启用时限制站点域名，在 `vars.TURNSTILE_SITE_KEY` 和检查进程的 `PATINA_TURNSTILE_SITE_KEY` 填入公开站点标识，在 `secrets.required` 末尾添加 `TURNSTILE_SECRET_KEY` 并单独配置密钥。同一来源 10 分钟内第 4 次及之后请求网页登录或注册验证码，需通过服务端校验。仅配置一项会阻止网页发码。桌面登录和支付宝通知不显示网页验证。
 
-配置 `SECURITY_ALERT_TO` 后，定时任务每 10 分钟检查一次[汇总计数](src/signals.mjs)。发信日或月额度达到 70%，或拒绝登录、限流、支付通知、查单和服务错误达到阈值时，发送不含用户标识的摘要。每小时最多尝试一次，24 小时内最多四次，计入发信预算。邮件通道或额度不可用时可能收不到提醒。
+配置 `SECURITY_ALERT_TO` 后，定时任务每 10 分钟检查一次[汇总计数](src/signals.ts)。发信日或月额度达到 70%，或拒绝登录、限流、支付通知、查单和服务错误达到阈值时，发送不含用户标识的摘要。每小时最多尝试一次，24 小时内最多四次，计入发信预算。邮件通道或额度不可用时可能收不到提醒。
 
 部署前另行核对管理员的[双重验证](https://developers.cloudflare.com/fundamentals/user-profiles/2fa/)、访问权限和[预算提醒](https://developers.cloudflare.com/billing/manage/budget-alerts/)。预算提醒不会自动停止计费。若配置站点防火墙，确保桌面接口和支付通知可以收到预期的接口响应。
 
 ## 数据与会话
 
-[服务端](src/api.mjs)只为 Patina 提供服务。商品目录决定插件 ID、名称和金额。每个插件使用固定的 `plugin:<插件 ID>` 作为商品标识。不要将同一标识重新分配给其他插件。其他产品应使用独立域名、Worker、数据库和密钥，避免共用账户、会话和注销范围。
+[服务端](src/api.ts)只为 Patina 提供服务。商品目录决定插件 ID、名称和金额。每个插件使用固定的 `plugin:<插件 ID>` 作为商品标识。不要将同一标识重新分配给其他插件。其他产品应使用独立域名、Worker、数据库和密钥，避免共用账户、会话和注销范围。
 
 账户表保存随机 ID、邮箱密文、独立索引和注册时间。每次加密使用新的随机向量，密文绑定账户 ID 和索引。验证码表使用邮箱索引和摘要。注册、网页登录和桌面登录的验证码按用途和产品区分，更换邮箱与注销的验证绑定当前浏览器会话。注册、登录和验证新邮箱共用每分钟一次的发送限额，验证原邮箱和注销共用另一组限额。每个邮箱合计每小时最多 5 次。每个来源 IP 在 10 分钟内最多请求 10 次注册或登录验证码，包含重试。验证码 5 分钟有效，错误尝试 5 次后失效。每日清理过期验证码、会话、授权和限流记录。
 
@@ -107,9 +111,9 @@ $env:PATINA_PLUGIN_API_ORIGIN = 'http://127.0.0.1:8787'
 
 服务端按北京时间读取验签后的付款通知 `gmt_payment`。如果[查单](https://aipay.alipay.com/docs/subscribe/api-list/other-basic-interfaces/alipay-trade-query.html)先确认成功，暂用 `send_pay_date` 的打款时间。首条有效的成功通知可以将它校正到更早的付款时间。缺少有效时间时暂不授权。
 
-[退款](src/refunds.mjs)仅允许登录网页的订单所有者在付款起 7 × 24 小时内发起，达到截止时刻即停止受理。只有查单结果时，暂取创建时间和打款时间中的较早者计算截止时间。实际可退状态和期限还受[支付宝退款规则与签约条件](https://aipay.alipay.com/docs/subscribe/api-list/other-basic-interfaces/alipay-trade-refund.html)限制。仅支持整笔全额退款。同一订单始终使用同一个退款请求号。超时后先[查询退款结果](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/api-list/alipay-trade-fastpay-refund-query.html)，未确认时保留授权。超过申请期限仍处理已确认的交易关闭或全额退款。
+[退款](src/refunds.ts)仅允许登录网页的订单所有者在付款起 7 × 24 小时内发起，达到截止时刻即停止受理。只有查单结果时，暂取创建时间和打款时间中的较早者计算截止时间。实际可退状态和期限还受[支付宝退款规则与签约条件](https://aipay.alipay.com/docs/subscribe/api-list/other-basic-interfaces/alipay-trade-refund.html)限制。仅支持整笔全额退款。同一订单始终使用同一个退款请求号。超时后先[查询退款结果](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/api-list/alipay-trade-fastpay-refund-query.html)，未确认时保留授权。超过申请期限仍处理已确认的交易关闭或全额退款。
 
-[定时查单](src/reconciliation.mjs)每 10 分钟最多检查 4 笔，覆盖创建后 3 分钟至 24 小时的待付订单和最近 24 小时内申请、尚未确认的退款。定时任务只查询，不主动发起退款。窗口外或多次无法确认的订单需人工核对。
+[定时查单](src/reconciliation.ts)每 10 分钟最多检查 4 笔，覆盖创建后 3 分钟至 24 小时的待付订单和最近 24 小时内申请、尚未确认的退款。定时任务只查询，不主动发起退款。窗口外或多次无法确认的订单需人工核对。
 
 `GET /v1/me` 返回 `ownedPlugins`。[桌面端](../../docs/architecture.md#插件账户与服务)按已购买的插件 ID 判断能否运行，离线时沿用最近一次成功同步的结果，最迟在桌面登录会话到期时暂停付费插件。重新登录原账户无需再次购买。需要联网授权的接口须按当前会话和插件 ID 复核，例如 `GET /v1/service/access?pluginId=example.counter`。退款后仅撤销对应插件，其他插件不受影响。
 
@@ -119,14 +123,16 @@ $env:PATINA_PLUGIN_API_ORIGIN = 'http://127.0.0.1:8787'
 
 本机活动记录不受影响。桌面端下次联网核对时撤销本地登录状态。来源 IP、更换邮箱和管理票据的摘要限流计数及总发送计数按原期限清理。邮件投递需要将邮箱及正文发送给 [Resend](https://resend.com/security/gdpr/)。注销不会清除收件箱、邮件服务商或支付宝的记录。[D1 历史恢复点](https://developers.cloudflare.com/d1/reference/time-travel/)在保留期内可能含有旧数据。
 
-恢复时保持服务隔离，验证密钥指纹，撤销恢复点中的会话、验证码和未使用的授权。核对并重新执行恢复点以后的删除请求，复核支付、退款与已购插件后再恢复访问。[离线恢复演练](test/restore.test.mjs)使用合成数据，不能替代实际沙箱的恢复验证。
+恢复时保持服务隔离，验证密钥指纹，撤销恢复点中的会话、验证码和未使用的授权。核对并重新执行恢复点以后的删除请求，复核支付、退款与已购插件后再恢复访问。[离线恢复演练](test/restore.test.ts)使用合成数据，不能替代实际沙箱的恢复验证。
 
 ## 验证
+
+从仓库根目录按[开发依赖说明](../../CONTRIBUTING.md#34-install-dependencies)安装依赖，运行 `pnpm --dir tools/typescript run check:types`。服务端与测试使用 Node 类型，账户页面单独按浏览器环境检查。两者都启用严格模式。
 
 在仓库根目录执行离线测试。测试使用临时 SQLite、临时密钥和模拟外部响应，涵盖沙箱绑定、限流与发信预算、登录和注销、支付验签、独立买断、退款边界、定时查单和数据恢复。
 
 ```powershell
-node --test --test-isolation=none services/plugin-api/test/*.test.mjs
+node --test --test-isolation=none services/plugin-api/test/*.test.ts
 ```
 
 安装 Wrangler 4 后，可在本目录进行本地检查。第一条仅打包，第二条仅用于全新的本机沙箱数据库。
