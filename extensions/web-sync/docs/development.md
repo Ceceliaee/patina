@@ -48,6 +48,11 @@ if ((pnpm --version) -ne $version) { throw "Unexpected pnpm version" }
 
 私密浏览、失焦或内部页不得回退到其他标签。此前可能有记录时，按[停止通知](../../../docs/web-sync-protocol.md#无页面信息的停止通知)处理。收到确认只说明请求已处理。无法识别来源时，旧记录仍可能持续至有效截止。Token 只用于本机鉴权，日志和复现材料均需脱敏。
 
+### 0.2.1 版兼容性
+
+- 清空端口或 Token 后，扩展仍可能沿用旧配对。要停止请求，请在浏览器中停用或卸载扩展。
+- 如果未在 Firefox 中允许提供可选技术信息，从其他浏览器切回已打开的网页时，短暂访问可能漏记。请保持 Firefox 在前台，稍等片刻后打开扩展弹窗，点击「同步当前页」。计时从匹配成功时开始，之前的时间不会补记。
+
 ## 状态与错误
 
 弹窗的「已同步」只对应当前页最近一次有效确认，不能由服务连通推断。确认摘要留在后台内存。[状态模型](../src/shared/background-status.ts)管理迁移和错误映射，只持久化稳定代码及受限参数。服务自由文本不得用于显示、记录或控制流程。
@@ -69,3 +74,5 @@ if ((pnpm --version) -ne $version) { throw "Unexpected pnpm version" }
 依赖改动和候选均执行 `pnpm audit --prod --audit-level high` 和 `pnpm audit`。涉及 manifest、工作流、签名或打包产物时运行 `pnpm run release:check`，按[候选验证](release.md#候选验证)处理告警。
 
 模拟检查不能替代[真实浏览器与公开桌面版联调](reviewer-guide.md)。记录实际使用的浏览器、版本、安装来源、包哈希和脱敏结果。无法执行时说明原因与未覆盖范围。
+
+构建安装包、提交商店审核和发布扩展附件的步骤见[打包与发布](release.md)。

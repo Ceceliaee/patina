@@ -70,12 +70,12 @@ pnpm run extension:firefox:package
 
 **同一版本在三店全部审核通过并公开、维护者确认且授权齐备后，才可推送扩展标签。** 复核标签提交包含正式版本说明且所有构建输入与已验证候选一致。标签使用 `web-sync-vX.Y.Z` 或 `web-sync-vX.Y.Z.N`，标题为 `Patina Web Sync vX.Y.Z`，四段版本也保留末段。桌面 `vX.Y.Z` 标签禁止复用。
 
-[发布工作流](../../../.github/workflows/extension-release.yml)从标签生成 Chromium ZIP，取用 AMO 上同版本已公开的 listed XPI，并[比对运行文件](../scripts/release/verify-firefox.ts)。保留签名原件。发现来源、哈希或内容不一致时停止，不能重签、重打或覆盖同名文件。
+[发布工作流](../../../.github/workflows/extension-release.yml)从标签生成 Chromium ZIP，确保 ZIP 根目录直接包含 `manifest.json`。Firefox 附件取用 AMO 上同版本已公开的 listed XPI，并[比对运行文件](../scripts/release/verify-firefox.ts)。保留签名原件。发现来源、哈希或内容不一致时停止，不能重签、重打或覆盖同名文件。
 
 重跑时固定候选与 AMO 文件，按[草稿和公开版本的恢复规则](../scripts/release/github-release.ts)复核远端。[附件](../scripts/release-assets.ts)、校验和与来源证明均须验收，并确认桌面 Latest 未变。保留三家商店的公开结果、维护者确认和接收端兼容证据。两端可以不同日发布。
 
 ## 历史证据
 
-- 独立扩展从 `0.1.1` 起统一两个浏览器目标的版本。合仓前标签保留在原仓库。查旧版本时用原仓库链接和提交号，主仓同名标签属于桌面。
+- 独立扩展从 `0.1.1` 起统一两个浏览器目标的版本。合仓前标签保留在[原扩展仓库](https://github.com/Ceceliaee/patina-web-sync/releases)。查旧版本时用原仓库链接和提交号，主仓同名标签属于桌面。
 - [首个三店版本 0.2.0](./store-releases/0.2.0.md)分别列出 Chromium 上传 ZIP、Firefox 上传 ZIP 和 AMO 公开 XPI。前两个哈希可与[商店素材执行记录](../../../docs/archive/web-sync/three-store-shared-listing-materials-execution-record-2026-07-10.md)第 3.3 节逐一核对。第 4 节说明为何舍弃只保留来源地址的旧包。
 - [0.2.1 公开包及补发核验](./store-releases/0.2.1.md)从 Chrome、Edge 的分发 CRX 和 AMO 的 XPI 追到[运行内容基线](https://github.com/Ceceliaee/patina-web-sync/commit/3f765cfe276dc8fa44fce672931e2a336feb5c10)、[补发提交](https://github.com/Ceceliaee/patina-web-sync/commit/818db4ca751587650966423e88de8dfc91e57364)和[原仓库发布页](https://github.com/Ceceliaee/patina-web-sync/releases/tag/v0.2.1)。原上传 ZIP 哈希未找回。不能用 CRX 或补发重建 ZIP 的哈希替代。原工作流和证明仍按当时仓库、标签与路径查验。

@@ -155,6 +155,14 @@ async function checkDocumentation() {
   if (!storeSubmission.includes("./store-releases/0.2.0.md")) {
     report("docs/release.md must link the 0.2.0 version record.");
   }
+  for (const required of [
+    "ZIP 根目录直接包含 `manifest.json`",
+    "AMO 上同版本已公开的 listed XPI",
+    "保留签名原件",
+    "不能重签、重打或覆盖同名文件",
+  ]) {
+    if (!storeSubmission.includes(required)) report(`docs/release.md must document the release package policy: ${required}`);
+  }
   const storeIds = {
     "Item ID": "gimdckblhckibmeklhemgccabmbnoemd",
     "Stable Gecko ID": "web-sync@patina.local",
@@ -189,6 +197,12 @@ async function checkDocumentation() {
   }
   if (!privacy.includes(supportUrl)) {
     report("PRIVACY.md must use the Patina Issues URL for privacy contact.");
+  }
+  for (const required of [
+    "The extension does not transmit tab ID, window ID, capture timestamp, or sync event reason.",
+    "扩展不会发送标签页 ID、窗口 ID、采集时间或同步事件原因。",
+  ]) {
+    if (!privacy.includes(required)) report(`PRIVACY.md must document fields excluded from sync: ${required}`);
   }
 
   const localizedDescriptions = [
@@ -237,11 +251,11 @@ async function checkDocumentation() {
         "chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd",
         "microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai",
         "chrome://extensions", "edge://extensions", "Load unpacked",
-        "The zip root contains `manifest.json`.",
-        "addons.mozilla.org/firefox/addon/patina-web-sync/", "public listed AMO `.xpi`",
+        "[Chromium ZIP](", "folder containing `manifest.json`",
+        "addons.mozilla.org/firefox/addon/patina-web-sync/", "[signed Firefox XPI](",
         "about:addons", "Install Add-on From File",
-        "The formal GitHub Release XPI is not signed locally.",
-        "Tab/window id, timestamps, and event reason stay out of the payload.",
+        "[SHA256SUMS](",
+        "[privacy policy](PRIVACY.md)",
       ],
       forbidden: [
         "not published in either store yet", "The zip contains a versioned extension folder.",
@@ -255,10 +269,10 @@ async function checkDocumentation() {
         "chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd",
         "microsoftedge.microsoft.com/addons/detail/gogmlpjhbfjghilmpcciedplifdiibai",
         "chrome://extensions", "edge://extensions", "加载已解压的扩展程序",
-        "zip 根目录直接包含 `manifest.json`",
-        "addons.mozilla.org/zh-CN/firefox/addon/patina-web-sync/", "AMO 同版本公开 listed XPI",
+        "[Chromium ZIP](", "包含 `manifest.json` 的目录",
+        "addons.mozilla.org/zh-CN/firefox/addon/patina-web-sync/", "[已签名的 Firefox XPI](",
         "about:addons", "从文件安装附加组件",
-        "正式 GitHub Release XPI 不在本地重新签名", "不发送标签页/窗口 ID、采集时间或事件原因",
+        "[SHA256SUMS](", "[隐私政策](PRIVACY.md#简体中文)",
       ],
       forbidden: [
         "当前扩展尚未发布到这两个商店", "zip 内包含一个带版本号的扩展目录",
