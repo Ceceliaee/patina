@@ -1,0 +1,14 @@
+{
+  "name": "patina-tools",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": { "node": ">=24.24.0" },
+  "scripts": {
+    "check:types": "tsc && tsc -p ../../services/plugin-api && tsc -p ../../services/plugin-api/web"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
+  }
+}

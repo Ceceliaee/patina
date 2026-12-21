@@ -3,6 +3,7 @@ logs
 *.log
 
 /dist-release/
+/tools/typescript/node_modules/
 /release-inputs/
 /artifacts/
 target/
