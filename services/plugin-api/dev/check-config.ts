@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { mailBudget } from '../src/mail-budget.mjs';
+import type { Env, MailLimits } from '../src/types.ts';
+import { isObject } from '../src/common.ts';
+import { mailBudget } from '../src/mail-budget.ts';
+
+type SandboxVars = MailLimits & Pick<Env, 'PUBLIC_ORIGIN' | 'PAYMENT_MODE' | 'TURNSTILE_SITE_KEY' | 'LEGACY_ORIGIN'>;
 
 // Pins come from the operator, independently of the file under review. A D1
 // binding name alone cannot establish which database its ID selects.
-export function checkSandbox(text, pins) {
+export function checkSandbox(text: string, pins: Record<string, string | undefined>) {
   const id = pins.PATINA_SANDBOX_DATABASE_ID;
   const origin = pins.PATINA_SANDBOX_ORIGIN;
   if (typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)
@@ -17,7 +21,7 @@ export function checkSandbox(text, pins) {
     throw new Error('请独立核对并设置 PATINA_SANDBOX_ORIGIN，使用不带路径的 HTTPS 域名。');
   }
   const routes = [{ pattern: url.hostname, custom_domain: true }];
-  const vars = {
+  const vars: SandboxVars = {
     PUBLIC_ORIGIN: origin, PAYMENT_MODE: 'sandbox',
     MAIL_DAILY_LIMIT: pins.PATINA_MAIL_DAILY_LIMIT ?? '100',
     MAIL_MONTHLY_LIMIT: pins.PATINA_MAIL_MONTHLY_LIMIT ?? '3000',
@@ -42,20 +46,21 @@ export function checkSandbox(text, pins) {
 
   // Never include JSON.parse diagnostics or a config diff in logs. Both can
   // expose secrets accidentally written to the local file.
-  let config;
+  let config: unknown;
   try { config = JSON.parse(text); }
   catch { throw new Error('沙箱配置必须使用标准 JSON。'); }
 
   const name = 'patina-plugin-sandbox';
-  const date = config?.compatibility_date;
+  const date = isObject(config) && config.compatibility_date;
   if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || !isDeepStrictEqual(config, {
-    name, main: 'src/index.mjs', compatibility_date: date,
+    name, main: 'src/index.ts', compatibility_date: date,
     workers_dev: false, preview_urls: false, logpush: false,
     observability: {
       enabled: false, logs: { enabled: false, invocation_logs: false }, traces: { enabled: false },
     },
     routes,
-    assets: { directory: './public', run_worker_first: ['/', '/v1/*'] },
+    build: { command: 'node build.ts' },
+    assets: { directory: './dist', run_worker_first: ['/', '/v1/*'] },
     ratelimits: [
       { name: 'MAIL_LIMITER', namespace_id: '27101', simple: { limit: 12, period: 60 } },
       { name: 'AUTH_LIMITER', namespace_id: '27102', simple: { limit: 40, period: 60 } },
@@ -78,7 +83,7 @@ if (import.meta.main) {
     checkSandbox(text, process.env);
     console.log('沙箱配置离线检查通过。请在部署前另行核对 D1 环境标记。');
   } catch (error) {
-    console.error(error.code ? '无法读取 wrangler.local.jsonc。' : error.message);
+    console.error(error instanceof Error && !('code' in error) ? error.message : '无法读取 wrangler.local.jsonc。');
     process.exitCode = 1;
   }
 }

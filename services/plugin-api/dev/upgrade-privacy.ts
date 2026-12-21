@@ -1,12 +1,15 @@
+import type { Env } from '../src/types.ts';
 // One-off maintenance Worker for the stopped plugin sandbox. No fetch handler,
 // routes or assets. Load the same definitions as a new database via a Text rule.
 import schema from '../migrations/0001_accounts.sql';
-import { address } from '../src/accounts.mjs';
-import { stmt } from '../src/common.mjs';
-import { keyFingerprint } from '../src/database.mjs';
-import { emailIndex, encryptEmail } from '../src/privacy.mjs';
+import { address } from '../src/accounts.ts';
+import { stmt } from '../src/common.ts';
+import { keyFingerprint } from '../src/database.ts';
+import { emailIndex, encryptEmail } from '../src/privacy.ts';
 
-function definition(prefix, terminator = ') STRICT;') {
+type MigrationEnv = Env & { PRIVACY_MIGRATION?: string };
+
+function definition(prefix: string, terminator = ') STRICT;') {
   const start = schema.indexOf('CREATE ' + prefix);
   const end = schema.indexOf(terminator, start);
   if (start < 0 || end < 0) throw new Error('Missing schema definition');
@@ -25,7 +28,7 @@ const sandbox = `(SELECT count(*) FROM plugin_environment)=1
   AND NOT EXISTS (SELECT 1 FROM sqlite_schema s, pragma_foreign_key_list(s.name) fk
     WHERE s.type='table' AND s.name<>'_cf_KV' AND fk."table"='users' COLLATE NOCASE AND fk.on_delete<>'NO ACTION')`;
 
-async function upgrade(env) {
+async function upgrade(env: MigrationEnv) {
   if (env.PRIVACY_MIGRATION !== 'encrypt-sandbox' || env.PAYMENT_MODE !== 'sandbox') {
     throw new Error('Maintenance disabled');
   }
@@ -36,7 +39,7 @@ async function upgrade(env) {
 
   // The legacy service has no change-email operation. Stop all writers first,
   // then check the complete set of immutable account identities at commit.
-  const { results } = await stmt(env, 'SELECT id, email, created_at FROM users').all();
+  const { results } = await stmt(env, 'SELECT id, email, created_at FROM users').all<{ id: string; email: string; created_at: number }>();
   const rows = [];
   for (const { id, email, created_at } of results) {
     if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || !Number.isSafeInteger(created_at)) {
@@ -71,7 +74,7 @@ async function upgrade(env) {
 }
 
 export default {
-  async scheduled(event, env) {
+  async scheduled(event: { noRetry?(): void }, env: MigrationEnv) {
     event?.noRetry?.();
     try {
       await upgrade(env);
