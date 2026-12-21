@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import test from 'node:test';
-import { database, ephemeralKeys } from '../dev/local.mjs';
-import { accountClient, edgeBindings, harness } from './account-harness.mjs';
-import { cleanup, handler } from '../src/api.mjs';
-import { day, digest, plan, random } from '../src/common.mjs';
-import { settle } from '../src/orders.mjs';
-import { emailIndex, encryptEmail } from '../src/privacy.mjs';
-import worker from '../src/index.mjs';
+import test, { type TestContext } from 'node:test';
+import { database, demoProvider, ephemeralKeys } from '../dev/local.ts';
+import { accountClient, edgeBindings, harness, responseString } from './account-harness.ts';
+import { cleanup, handler } from '../src/api.ts';
+import { day, digest, plan, random } from '../src/common.ts';
+import { settle } from '../src/orders.ts';
+import { emailIndex, encryptEmail } from '../src/privacy.ts';
+import worker from '../src/index.ts';
 
-async function seedUser(db) {
+async function seedUser(db: DatabaseSync) {
   const keys = ephemeralKeys();
   const email = 'tester@example.invalid';
   const index = await emailIndex(keys, email);
@@ -18,7 +18,7 @@ async function seedUser(db) {
     .run(index, await encryptEmail(keys, email, 'u', index));
 }
 
-const migration = file => readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8');
+const migration = (file: string) => readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8');
 
 test('the shared schema supports checkout without marking the database as a sandbox', async t => {
   const db = new DatabaseSync(':memory:');
@@ -30,7 +30,7 @@ test('the shared schema supports checkout without marking the database as a sand
     VALUES ('one','u','request','demo','service','test',1,1);
     INSERT INTO checkout_requests(user_id,mode,request_id,order_id)
       VALUES ('u','demo','request','one');`);
-  assert.equal(db.prepare('SELECT paid_at_from_query FROM orders').get().paid_at_from_query, 0);
+  assert.equal(db.prepare('SELECT paid_at_from_query FROM orders').get()?.paid_at_from_query, 0);
   assert.throws(() => db.exec('UPDATE orders SET paid_at_from_query=2'), /CHECK constraint failed/);
   assert.throws(() => db.exec("INSERT INTO checkout_requests VALUES ('u','demo','request','one')"),
     /UNIQUE constraint failed/);
@@ -55,13 +55,13 @@ test('the sandbox migration preserves account history and refuses mixed orders',
     const before = history();
     if (mixed) {
       assert.throws(() => db.exec(mark), /CHECK constraint failed/);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM plugin_environment').get().n, 0);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM plugin_environment').get()?.n, 0);
     } else {
       db.exec(mark);
-      assert.equal(db.prepare('SELECT mode FROM plugin_environment WHERE id=1').get().mode, 'sandbox');
+      assert.equal(db.prepare('SELECT mode FROM plugin_environment WHERE id=1').get()?.mode, 'sandbox');
     }
     assert.deepEqual(history(), before);
-    assert.equal(db.prepare("SELECT order_id FROM checkout_requests WHERE request_id='request'").get().order_id, 'one');
+    assert.equal(db.prepare("SELECT order_id FROM checkout_requests WHERE request_id='request'").get()?.order_id, 'one');
   }
 });
 
@@ -92,7 +92,7 @@ test('an unmarked, wrong or incomplete sandbox cannot issue codes or run cleanup
     assert.doesNotMatch(await result.text(), /SELECT|plugin_environment|sqlite|test-only/i);
     await assert.rejects(worker.scheduled({}, config));
     assert.deepEqual(DB.prepare('SELECT key FROM limits').all().results.map(r => r.key), ['expired']);
-    assert.equal(DB.prepare('SELECT count(*) AS n FROM login_codes').first().n, 0);
+    assert.equal(DB.prepare('SELECT count(*) AS n FROM login_codes').first()?.n, 0);
   }
   assert.equal(send.mock.callCount(), 0);
 });
@@ -112,7 +112,7 @@ test('only the configured HTTPS origin serves account requests before checkout i
   const previous = 'https://previous.example.invalid';
   const env = { DB: database(), ...ephemeralKeys(), ...edgeBindings(), PUBLIC_ORIGIN: host, PAYMENT_MODE: 'sandbox' };
   t.after(() => env.DB.close());
-  const get = url => worker.fetch(new Request(url), env);
+  const get = (url: string) => worker.fetch(new Request(url), env);
   const response = await get(host + '/v1/info');
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { plugins: [plan], mode: 'sandbox', ready: false });
@@ -123,7 +123,7 @@ test('only the configured HTTPS origin serves account requests before checkout i
     body: JSON.stringify({ email: 'tester@example.invalid' }),
   }), env);
   assert.equal(denied.status, 403);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_codes').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_codes').first()?.n, 0);
 });
 
 test('sandbox email never returns a code to the browser or follows a redirect', async t => {
@@ -134,25 +134,27 @@ test('sandbox email never returns a code to the browser or follows a redirect', 
   };
   t.after(() => env.DB.close());
   const email = 'tester@example.invalid';
-  let code;
+  let code: string | undefined;
   let redirect = false;
   let deleting = false;
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
     assert.equal(url, 'https://api.resend.com/emails');
     assert.equal(options.method, 'POST');
     assert.equal(options.redirect, 'manual');
-    assert.equal(options.headers.Authorization, 'Bearer ' + env.RESEND_API_KEY);
-    assert.equal(options.headers['Content-Type'], 'application/json');
-    const message = JSON.parse(options.body);
+    const headers = new Headers(options.headers);
+    assert.equal(headers.get('Authorization'), 'Bearer ' + env.RESEND_API_KEY);
+    assert.equal(headers.get('Content-Type'), 'application/json');
+    assert.ok(typeof options.body === 'string');
+    const message: { from: string; to: string[]; subject: string; text: string } = JSON.parse(options.body);
     assert.equal(message.from, env.MAIL_FROM);
     assert.deepEqual(message.to, [redirect ? 'other@example.invalid' : email]);
     assert.equal(message.subject, deleting ? 'Patina 账户注销验证码' : redirect ? 'Patina 账户登录验证码' : 'Patina 账户注册验证码');
     if (deleting) assert.match(message.text, /Patina 账户.*沙箱订单.*权益/);
     assert.match(message.text, /验证码为 \d{6}，5 分钟内有效/);
-    code = message.text.match(/[0-9]{6}/)[0];
+    code = message.text.match(/[0-9]{6}/)?.[0];
     return redirect ? Response.redirect('https://invalid.example') : Response.json({ id: crypto.randomUUID() });
   });
-  const post = (path, input) => worker.fetch(new Request(https + '/v1/' + path, {
+  const post = (path: string, input: unknown) => worker.fetch(new Request(https + '/v1/' + path, {
     method: 'POST', headers: { origin: https, 'content-type': 'application/json' },
     body: JSON.stringify(input),
   }), env);
@@ -160,6 +162,7 @@ test('sandbox email never returns a code to the browser or follows a redirect', 
   assert.deepEqual(await sent.json(), { ok: true, expiresIn: 300 });
   const response = await post('register', { email, code, agreed: true });
   const session = response.headers.get('set-cookie');
+  assert.ok(session);
   assert.match(session, /^__Host-patina=/);
   assert.match(session, /HttpOnly; SameSite=Lax; Secure/);
   deleting = true;
@@ -167,7 +170,7 @@ test('sandbox email never returns a code to the browser or follows a redirect', 
   const profile = await worker.fetch(new Request(https + '/v1/me', { headers: { cookie } }), env);
   const deletion = await worker.fetch(new Request(https + '/v1/account/delete-code', {
     method: 'POST', body: '{}', headers: { origin: https, cookie, 'content-type': 'application/json',
-      'x-patina-session': (await profile.json()).session },
+      'x-patina-session': await responseString(profile, 'session') },
   }), env);
   assert.deepEqual(await deletion.json(), { ok: true, expiresIn: 300 });
   deleting = false;
@@ -193,8 +196,8 @@ test('Resend test-domain rejection hides provider details and invalidates the co
   assert.equal(send.mock.callCount(), 1);
   assert.equal(result.status, 503);
   assert.deepEqual(await result.json(), { error: '验证码暂时无法发送，请稍后再试' });
-  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_codes').first().n, 0);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM users').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM login_codes').first()?.n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()?.n, 0);
 });
 
 test('codes are short-lived, throttled and single-use, without a user record until verification', async t => {
@@ -203,8 +206,9 @@ test('codes are short-lived, throttled and single-use, without a user record unt
   await call('code', { email: 'wrong' }, {}, 400);
   const { demoCode } = await call('code', { email, purpose: 'register' });
   const stored = env.DB.prepare('SELECT * FROM login_codes').first();
+  assert.ok(stored);
   assert.notEqual(stored.proof, demoCode);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM users').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()?.n, 0);
   await call('code', { email: email.toUpperCase() }, {}, 429);
   await call('register', { email, code: demoCode, agreed: true });
   await call('register', { email, code: demoCode, agreed: true }, {}, 400);
@@ -214,7 +218,7 @@ test('codes are short-lived, throttled and single-use, without a user record unt
   await call('login', { email: another, code: next.demoCode }, {}, 400);
   await cleanup(env, Date.now() + 31 * day, 'demo');
   for (const table of ['limits', 'login_codes', 'sessions']) {
-    assert.equal(env.DB.prepare('SELECT count(*) n FROM ' + table).first().n, 0);
+    assert.equal(env.DB.prepare('SELECT count(*) n FROM ' + table).first()?.n, 0);
   }
 });
 
@@ -227,7 +231,7 @@ test('five wrong attempts lock an OTP, failed delivery leaves no usable code', a
   await call('login', { email, code: demoCode }, {}, 400);
   const mailFailure = harness(t, () => { throw new Error('mail unavailable'); });
   await mailFailure.call('code', { email }, {}, 503);
-  assert.equal(mailFailure.env.DB.prepare('SELECT count(*) AS n FROM login_codes').first().n, 0);
+  assert.equal(mailFailure.env.DB.prepare('SELECT count(*) AS n FROM login_codes').first()?.n, 0);
 });
 
 test('browser approval requires same-origin login, native proof and a single-use unexpired grant', async t => {
@@ -235,7 +239,8 @@ test('browser approval requires same-origin login, native proof and a single-use
   const cookie = await login();
   const verifier = random();
   const challenge = await digest(verifier);
-  const exchange = (proof, status) => call('device/exchange', { verifier: proof }, {}, status, null);
+  const exchange = <Status extends number>(proof: string, status: Status) =>
+    call('device/exchange', { verifier: proof }, {}, status, null);
   await call('device/approve', { challenge }, {}, 401);
   await call('device/approve', { challenge }, cookie, 403, 'https://untrusted.invalid');
   await exchange(verifier, 202);
@@ -286,15 +291,15 @@ test('logout-all between authentication and approval prevents a later desktop se
   const { DB } = env;
   const prepare = DB.prepare.bind(DB);
   let revoked = false;
-  t.mock.method(DB, 'prepare', sql => {
+  t.mock.method(DB, 'prepare', (sql: string) => {
     const statement = prepare(sql);
     if (sql.includes('INSERT INTO approvals')) {
       const insert = statement.first;
-      statement.first = async () => {
+      return { ...statement, first: async () => {
         await call('logout-all', {}, browser);
         revoked = true;
         return insert();
-      };
+      } };
     }
     return statement;
   });
@@ -302,7 +307,7 @@ test('logout-all between authentication and approval prevents a later desktop se
   assert.ok(revoked);
   await call('device/exchange', { verifier }, {}, 202, null);
   for (const table of ['sessions', 'approvals']) {
-    assert.equal(DB.prepare('SELECT COUNT(*) AS n FROM ' + table).first().n, 0);
+    assert.equal(DB.prepare('SELECT COUNT(*) AS n FROM ' + table).first()?.n, 0);
   }
 });
 
@@ -312,10 +317,10 @@ test('failed entitlement lookup rolls back exchange, then a lost response cannot
   const verifier = random();
   await call('device/approve', { challenge: await digest(verifier) }, browser);
   const { DB } = env;
-  const count = () => DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind='desktop'").first().n;
+  const count = () => DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind='desktop'").first()?.n;
   const prepare = DB.prepare.bind(DB);
   let failed = false;
-  t.mock.method(DB, 'prepare', sql => {
+  t.mock.method(DB, 'prepare', (sql: string) => {
     const statement = prepare(sql);
     if (!failed && sql.includes('AS ownedPlugins')) {
       statement.all = () => { failed = true; throw new Error('Temporary read failure'); };
@@ -325,7 +330,7 @@ test('failed entitlement lookup rolls back exchange, then a lost response cannot
   await call('device/exchange', { verifier }, {}, 503, null);
   assert.ok(failed);
   assert.equal(count(), 0);
-  assert.equal(DB.prepare('SELECT consumed FROM approvals').first().consumed, 0);
+  assert.equal(DB.prepare('SELECT consumed FROM approvals').first()?.consumed, 0);
   const device = await call('device/exchange', { verifier }, {}, 200, null);
   assert.equal(device.email, 'person@example.test');
   const duplicate = await call('device/exchange', { verifier }, {}, 410, null);
@@ -380,7 +385,7 @@ test('a refund permits a new purchase without reopening the original order', asy
   const owned = async () => (await call('me', undefined, browser)).ownedPlugins;
   const buy = { sku: plan.sku, requestId: random() };
   const { id } = await call('orders', buy, browser);
-  const proof = { orderId: id, amountFen: plan.amount_fen, tradeNo: id, status: 'paid', paidAt: day };
+  const proof = { orderId: id, amountFen: plan.amount_fen, tradeNo: id, status: 'paid' as const, paidAt: day };
   await settle(env, proof);
   assert.deepEqual(await owned(), [plan.pluginId]);
   await settle(env, { ...proof, status: 'closed' });
@@ -394,22 +399,24 @@ test('a refund permits a new purchase without reopening the original order', asy
 });
 
 // Only the test installs a second product handler against the same account database.
-async function sharedAccount(t) {
+async function sharedAccount(t: TestContext) {
   const { env, call, login } = harness(t);
   const page = await login();
   const second = { ...plan, product: 'example', sku: 'example:service', subject: 'Example' };
-  const provider = {
-    mode: 'demo', ready: () => true, buildPayment: () => null,
+  const provider: typeof demoProvider = {
+    ...demoProvider,
     queryPayment: (_env, order) => ({ orderId: order.id, tradeNo: order.id,
       amountFen: order.amount_fen, status: 'paid', paidAt: Date.now() }),
   };
-  assert.throws(() => handler(provider, null, { ...second, sku: plan.sku }));
-  const serve = handler(provider, null, second);
+  const noMail = () => assert.fail('unexpected email');
+  assert.throws(() => handler(provider, noMail, { ...second, sku: plan.sku }));
+  const serve = handler(provider, noMail, second);
   const other = accountClient(request => serve(request, env));
   const { session, email } = await other('me', undefined, { cookie: page.cookie });
   assert.equal(email, 'person@example.test');
+  assert.ok(session);
   assert.notEqual(session, page['x-patina-session']);
-  assert.equal(env.DB.prepare('SELECT count(*) AS n FROM users').first().n, 1);
+  assert.equal(env.DB.prepare('SELECT count(*) AS n FROM users').first()?.n, 1);
   return { env, call, page, other, second, otherPage: { cookie: page.cookie, 'x-patina-session': session } };
 }
 
@@ -420,7 +427,7 @@ test('one browser identity shares sign-out but approvals and desktop sessions ar
   await call('device/approve', { challenge, product: 'example' }, page, 400);
   await other('device/approve', { challenge }, page, 412);
   await call('device/approve', { challenge }, page);
-  assert.equal(env.DB.prepare('SELECT challenge FROM approvals').first().challenge, challenge);
+  assert.equal(env.DB.prepare('SELECT challenge FROM approvals').first()?.challenge, challenge);
   await other('device/exchange', { verifier }, {}, 202, null);
   await call('device/exchange', { verifier, product: 'example' }, {}, 400, null);
   const a = await call('device/exchange', { verifier }, {}, 200, null);
@@ -435,7 +442,7 @@ test('one browser identity shares sign-out but approvals and desktop sessions ar
   await call('logout-all', {}, page);
   await other('me', undefined, second, 401);
   await other('me', undefined, otherPage, 401);
-  assert.equal(env.DB.prepare('SELECT count(*) AS n FROM approvals').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT count(*) AS n FROM approvals').first()?.n, 0);
 });
 
 test('same user and checkout key keep separate orders, plugin ownership and settlement by product', async t => {
@@ -449,7 +456,7 @@ test('same user and checkout key keep separate orders, plugin ownership and sett
   const a = await call('orders', buy, page);
   const b = await other('orders', another, otherPage);
   assert.notEqual(a.id, b.id);
-  assert.equal(env.DB.prepare('SELECT id FROM orders WHERE request_id=?').bind(requestId).first().id, a.id);
+  assert.equal(env.DB.prepare('SELECT id FROM orders WHERE request_id=?').bind(requestId).first()?.id, a.id);
   for (const action of ['resume', 'query', 'simulate']) {
     await call('orders/' + b.id + '/' + action, {}, page, 404);
   }
@@ -470,6 +477,6 @@ test('same user and checkout key keep separate orders, plugin ownership and sett
   await call('account/delete', { code: demoCode }, page);
   await other('me', undefined, otherPage, 401);
   for (const table of ['orders', 'checkout_requests', 'users']) {
-    assert.equal(env.DB.prepare('SELECT count(*) AS n FROM ' + table).first().n, 0);
+    assert.equal(env.DB.prepare('SELECT count(*) AS n FROM ' + table).first()?.n, 0);
   }
 });

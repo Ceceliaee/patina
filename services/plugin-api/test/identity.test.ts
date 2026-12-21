@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { handler } from '../src/api.mjs';
-import { day, digest, minute, plan, random } from '../src/common.mjs';
-import { emailIndex } from '../src/privacy.mjs';
-import { accountClient, harness } from './account-harness.mjs';
+import test, { type TestContext } from 'node:test';
+import { demoProvider } from '../dev/local.ts';
+import type { Identity } from '../src/types.ts';
+import { handler } from '../src/api.ts';
+import { day, digest, minute, plan, random } from '../src/common.ts';
+import { emailIndex } from '../src/privacy.ts';
+import { accountClient, type Client, harness } from './account-harness.ts';
 
 const email = 'reader@example.invalid';
 const next = 'new@example.invalid';
-const native = call => (action, input, status = 200) => call('desktop/' + action, input, {}, status, null);
-const wrong = code => code === '000000' ? '000001' : '000000';
+const native = (call: Client) => <Action extends 'code' | 'login', Status extends number = 200>(
+  action: Action, input: unknown, status?: Status,
+) => call(`desktop/${action}`, input, {}, status, null);
+const wrong = (code: string) => code === '000000' ? '000001' : '000000';
 
-function clock(t) {
+function clock(t: TestContext) {
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   return (minutes = 1) => { now += minutes * minute; };
@@ -19,7 +23,9 @@ function clock(t) {
 test('login never creates an account, and only identifies an unknown address after OTP verification', async t => {
   const { env, call } = harness(t);
   const advance = clock(t);
-  const browser = (action, input, status) => call(action, input, {}, status);
+  const browser = <Action extends 'code' | 'login', Status extends number = 200>(
+    action: Action, input: unknown, status?: Status,
+  ) => call(action, input, {}, status);
   for (const send of [browser, native(call)]) {
     const { demoCode: code } = await send('code', { email });
     await send('login', { email, code: wrong(code) }, 400);
@@ -30,7 +36,7 @@ test('login never creates an account, and only identifies an unknown address aft
     advance();
   }
   for (const table of ['users', 'sessions', 'approvals', 'login_codes']) {
-    assert.equal(env.DB.prepare('SELECT count(*) AS n FROM ' + table).first().n, 0);
+    assert.equal(env.DB.prepare('SELECT count(*) AS n FROM ' + table).first()?.n, 0);
   }
 });
 
@@ -47,6 +53,7 @@ test('registration requires consent and its own code; duplicate and replay never
   }
   await call('register', { email, code, agreed: true, challenge: 'bad' }, {}, 400);
   const registered = await call('register', { email, code, agreed: true });
+  assert.ok(registered.cookieHeader);
   assert.match(registered.cookieHeader, /HttpOnly/);
   assert.equal(registered.grant, undefined);
   await call('register', { email, code, agreed: true }, {}, 400);
@@ -55,15 +62,16 @@ test('registration requires consent and its own code; duplicate and replay never
   const rejected = await call('register', { email, code: again.demoCode, agreed: true, challenge: random() }, {}, 409);
   assert.equal(rejected.grant, undefined);
   assert.equal(rejected.cookieHeader, null);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM sessions').first().n, 1);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM sessions').first()?.n, 1);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first()?.n, 0);
 });
 
 test('native sign-in returns a product-specific session and the exact purchased plugin IDs', async t => {
   const { call, env, login } = harness(t);
   const advance = clock(t);
   const desktop = native(call);
-  const otherProduct = handler({ mode: 'demo' }, null, { ...plan, product: 'second', sku: 'second:service' });
+  const otherProduct = handler(demoProvider, () => assert.fail('unexpected email'),
+    { ...plan, product: 'second', sku: 'second:service' });
   const other = accountClient(request => otherProduct(request, env));
   const web = await login(email);
   const { id } = await call('orders', { requestId: random(), sku: plan.sku }, web);
@@ -102,10 +110,11 @@ test('a damaged email cannot receive new sessions, and a failed profile query ro
   const before = DB.prepare('SELECT email_ciphertext FROM users').first();
   DB.prepare("UPDATE users SET email_ciphertext='v1.broken.data'").run();
   await desktop('login', { email, code }, 503);
+  assert.ok(before);
   DB.prepare('UPDATE users SET email_ciphertext=?').bind(before.email_ciphertext).run();
   DB.prepare('ALTER TABLE orders RENAME TO unavailable').run();
   await desktop('login', { email, code }, 503);
-  assert.equal(DB.prepare("SELECT count(*) AS n FROM sessions WHERE kind='desktop'").first().n, 0);
+  assert.equal(DB.prepare("SELECT count(*) AS n FROM sessions WHERE kind='desktop'").first()?.n, 0);
   DB.prepare('ALTER TABLE unavailable RENAME TO orders').run();
   await desktop('login', { email, code });
 });
@@ -153,14 +162,14 @@ test('a stale logout-all cannot revoke a newer browser or clear its pending auth
   advance();
   const { demoCode: code } = await call('code', { email });
   const batch = env.DB.batch.bind(env.DB);
-  t.mock.method(env.DB, 'batch', statements => {
+  t.mock.method(env.DB, 'batch', (statements: Parameters<typeof batch>[0]) => {
     env.DB.prepare('DELETE FROM sessions WHERE digest=?').bind(key).run();
     return batch(statements);
   }, { times: 1 });
   const denied = await call('logout-all', {}, stale, 401);
   assert.equal(denied.cookieHeader, null);
   await call('me', undefined, fresh);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first().n, 1);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first()?.n, 1);
   await call('login', { email, code });
 });
 
@@ -178,11 +187,11 @@ test('a failed logout-all rolls back OTP and approval deletion with all sessions
   await call('logout-all', {}, web, 503);
   await call('me', undefined, web);
   await call('me', undefined, second);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first().n, 1);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM login_codes').first().n, 1);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first()?.n, 1);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM login_codes').first()?.n, 1);
 });
 
-async function changeStart(call, web, target = next) {
+async function changeStart(call: Client, web: Record<string, string>, target = next) {
   const { demoCode } = await call('account/email-code', {}, web);
   const { proof } = await call('account/email-verify', { code: demoCode }, web);
   const { demoCode: code } = await call('account/email-code', { email: target, proof }, web);
@@ -190,14 +199,14 @@ async function changeStart(call, web, target = next) {
 }
 
 test('email change verifies both addresses in one browser and preserves orders, service and active sessions', async t => {
-  const sent = [];
+  const sent: [string, string][] = [];
   const { call, env, login } = harness(t, (to, _, purpose) => sent.push([to, purpose]));
   const advance = clock(t);
   const web = await login(email);
   const { id } = await call('orders', { requestId: random(), sku: plan.sku }, web);
   await call('orders/' + id + '/simulate', {}, web);
   const before = await call('me', undefined, web);
-  const user = env.DB.prepare('SELECT * FROM users').first();
+  const user = env.DB.prepare('SELECT * FROM users').first<Identity>();
   advance();
   const other = await login(email);
   advance();
@@ -229,7 +238,8 @@ test('email change verifies both addresses in one browser and preserves orders, 
   assert.equal((await call('me', undefined, auth)).email, next);
   assert.equal((await call('me', undefined, other)).email, next);
   assert.equal((await call('orders', undefined, web)).orders[0].id, id);
-  const after = env.DB.prepare('SELECT * FROM users').first();
+  const after = env.DB.prepare('SELECT * FROM users').first<Identity>();
+  assert.ok(after && user);
   assert.equal(after.id, user.id);
   assert.equal(after.email_index, await emailIndex(env, next));
   assert.notEqual(after.email_ciphertext, user.email_ciphertext);
@@ -237,8 +247,8 @@ test('email change verifies both addresses in one browser and preserves orders, 
     const rows = JSON.stringify(env.DB.prepare('SELECT * FROM ' + table).all());
     for (const value of [email, next, proof, user.email_index]) assert.ok(!rows.includes(value));
   }
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first().n, 0);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM login_codes').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM approvals').first()?.n, 0);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM login_codes').first()?.n, 0);
 });
 
 test('an email collision never overwrites the other account or its pending login', async t => {
@@ -265,11 +275,11 @@ test('a failed email update rolls back revocation and verification and may be re
   env.DB.prepare("CREATE TRIGGER failed BEFORE DELETE ON approvals BEGIN SELECT RAISE(ABORT,'stop'); END").run();
   await call('account/email', update, web, 503);
   assert.equal((await call('me', undefined, web)).email, email);
-  assert.equal(env.DB.prepare('SELECT count(*) n FROM approvals').first().n, 1);
+  assert.equal(env.DB.prepare('SELECT count(*) n FROM approvals').first()?.n, 1);
   env.DB.prepare('DROP TRIGGER failed').run();
   await call('account/email', update, web);
   assert.equal((await call('me', undefined, web)).email, next);
-  assert.equal(env.DB.prepare('SELECT count(*) n FROM approvals').first().n, 0);
+  assert.equal(env.DB.prepare('SELECT count(*) n FROM approvals').first()?.n, 0);
 });
 
 test('email verification expires, locks after five guesses and cannot commit after revocation', async t => {
@@ -285,10 +295,10 @@ test('email verification expires, locks after five guesses and cannot commit aft
   await call('account/email', update, web, 400);
   update = await changeStart(call, web);
   const batch = env.DB.batch.bind(env.DB);
-  t.mock.method(env.DB, 'batch', statements => {
+  t.mock.method(env.DB, 'batch', (statements: Parameters<typeof batch>[0]) => {
     env.DB.prepare('DELETE FROM sessions').run();
     return batch(statements);
   });
   await call('account/email', update, web, 400);
-  assert.equal(env.DB.prepare('SELECT email_index FROM users').first().email_index, await emailIndex(env, email));
+  assert.equal(env.DB.prepare('SELECT email_index FROM users').first()?.email_index, await emailIndex(env, email));
 });

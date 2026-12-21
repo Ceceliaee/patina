@@ -1,22 +1,26 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { handler } from '../src/api.mjs';
-import { digest, plan, random } from '../src/common.mjs';
-import { accountClient, harness } from './account-harness.mjs';
+import test, { type TestContext } from 'node:test';
+import { demoProvider } from '../dev/local.ts';
+import { handler } from '../src/api.ts';
+import { digest, plan, random } from '../src/common.ts';
+import { accountClient, harness } from './account-harness.ts';
 
-async function registration(t) {
+async function registration(t: TestContext) {
   const { env, call } = harness(t);
   const verifier = random(), email = 'register@example.test';
   const { demoCode } = await call('code', { email, purpose: 'register' });
   const { grant, cookieHeader } = await call('register', {
     email, code: demoCode, agreed: true, challenge: await digest(verifier),
   });
+  assert.ok(cookieHeader);
   const cookie = cookieHeader.split(';')[0];
   const { session } = await call('me', undefined, { cookie });
+  assert.ok(session);
   const auth = { cookie, 'x-patina-session': session };
-  const other = handler({ mode: 'demo' }, () => assert.fail('unexpected email'),
+  const other = handler(demoProvider, () => assert.fail('unexpected email'),
     { ...plan, product: 'second', sku: 'second:test' });
   const secondary = accountClient(request => other(request, env));
+  assert.ok(grant);
   const input = { code: grant, verifier };
   const connect = async () => {
     const { token, cookieHeader, email: linked } = await call('desktop/exchange', input, {}, 200, null);
@@ -63,12 +67,14 @@ test('one management click grants one browser session and rotates the prior cook
   const desktop = await connect();
   const { ticket } = await call('desktop/browser-ticket', {}, desktop, 200, null);
   const { cookieHeader } = await call('browser/exchange', { ticket }, auth);
+  assert.ok(cookieHeader);
   assert.match(cookieHeader, /HttpOnly; SameSite=Lax/);
   const cookie = cookieHeader.split(';')[0];
   assert.notEqual(cookie, auth.cookie);
   await call('me', undefined, auth, 401);
   await call('browser/exchange', { ticket }, {}, 410);
   const { session } = await call('me', undefined, { cookie });
+  assert.ok(session);
   const next = await call('desktop/browser-ticket', {}, desktop, 200, null);
   await call('logout-all', {}, { cookie, 'x-patina-session': session });
   await call('me', undefined, desktop, 401);
@@ -86,7 +92,7 @@ test('logout in another tab during ticket exchange cannot be overwritten', async
   };
   const result = await call('browser/exchange', { ticket }, auth, 410);
   assert.equal(result.cookieHeader, null);
-  assert.equal(env.DB.prepare("SELECT COUNT(*) n FROM sessions WHERE kind='browser'").first().n, 0);
+  assert.equal(env.DB.prepare("SELECT COUNT(*) n FROM sessions WHERE kind='browser'").first()?.n, 0);
   await call('me', undefined, desktop);
 });
 
@@ -96,6 +102,6 @@ test('expired or revoked registration link cannot complete desktop sign-in', asy
     if (expired) env.DB.prepare('UPDATE approvals SET expires_at=0').run();
     else await call('logout-all', {}, auth);
     await call('desktop/exchange', input, {}, 410, null);
-    assert.equal(env.DB.prepare("SELECT COUNT(*) n FROM sessions WHERE kind='desktop'").first().n, 0);
+    assert.equal(env.DB.prepare("SELECT COUNT(*) n FROM sessions WHERE kind='desktop'").first()?.n, 0);
   }
 });
