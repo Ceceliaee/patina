@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanup } from '../src/api.mjs';
-import { day, digest, minute, plan, random } from '../src/common.mjs';
-import { emailIndex } from '../src/privacy.mjs';
-import { harness } from './account-harness.mjs';
+import { cleanup } from '../src/api.ts';
+import { day, digest, minute, plan, random } from '../src/common.ts';
+import { emailIndex } from '../src/privacy.ts';
+import type { Identity } from '../src/types.ts';
+import { harness, type LocalEnv } from './account-harness.ts';
 
 const address = 'private+login@example.invalid';
 const tables = ['users', 'login_codes', 'limits', 'sessions', 'approvals', 'orders', 'checkout_requests', 'privacy_keys'];
-const rows = db => JSON.stringify(tables.map(name => db.prepare('SELECT * FROM ' + name).all().results));
+const rows = (db: LocalEnv['DB']) => JSON.stringify(tables.map(name => db.prepare('SELECT * FROM ' + name).all().results));
 const buy = () => ({ sku: plan.sku, requestId: random() });
 
 test('login, limits and profile data use ciphertext and a stable lookup without public identifiers', async t => {
@@ -18,17 +19,20 @@ test('login, limits and profile data use ciphertext and a stable lookup without 
   const { demoCode } = await call('code', { email: address, purpose: 'register' });
   const index = await emailIndex(env, address);
   const challenge = DB.prepare('SELECT * FROM login_codes').first();
+  assert.ok(challenge);
   assert.equal(challenge.email_index, index);
   assert.notEqual(challenge.proof, demoCode);
   assert.ok(!rows(DB).includes(address));
   const { cookieHeader } = await call('register', { email: address.toUpperCase(), code: demoCode, agreed: true });
+  assert.ok(cookieHeader);
   const token = cookieHeader.split(';')[0].split('=')[1];
-  const saved = DB.prepare('SELECT * FROM users').first();
+  const saved = DB.prepare('SELECT * FROM users').first<Identity>();
+  assert.ok(saved);
   assert.equal(saved.email_index, index);
   assert.match(saved.email_ciphertext, /^v1\./);
   now += 2 * minute;
   const again = await login(address);
-  assert.equal(DB.prepare('SELECT COUNT(*) n FROM users').first().n, 1);
+  assert.equal(DB.prepare('SELECT COUNT(*) n FROM users').first()?.n, 1);
   assert.deepEqual(DB.prepare('SELECT * FROM users').first(), saved);
   const profile = await call('me', undefined, again);
   assert.equal(profile.email, address);
@@ -44,10 +48,10 @@ test('absent or changed keys never send mail, authorize access, clean up or dupl
   const { env, call, login } = harness(t, () => sent++);
   const browser = await login(address);
   const snapshot = rows(env.DB);
-  for (const name of ['EMAIL_ENCRYPTION_KEY', 'EMAIL_INDEX_KEY']) {
+  for (const name of ['EMAIL_ENCRYPTION_KEY', 'EMAIL_INDEX_KEY'] as const) {
     const original = env[name];
     for (const key of [undefined, random()]) {
-      env[name] = key;
+      Object.assign(env, { [name]: key });
       await call('me', undefined, browser, 503);
       await call('code', { email: address }, {}, 503);
       await assert.rejects(cleanup(env, Date.now() + 31 * day, 'demo'), /cleanup failed/);
@@ -75,7 +79,7 @@ test('tampered email data cannot be returned, mailed or consume a desktop author
   await call('me', undefined, browser, 503);
   await call('account/delete-code', {}, browser, 503);
   await call('device/exchange', { verifier }, {}, 503, null);
-  assert.equal(env.DB.prepare('SELECT consumed FROM approvals').first().consumed, 0);
+  assert.equal(env.DB.prepare('SELECT consumed FROM approvals').first()?.consumed, 0);
   assert.equal(sent, 2);
   await call('me', undefined, other);
 });
@@ -103,7 +107,7 @@ test('deletion requires the same live web session, same origin and a separate li
   const fresh = await call('account/delete-code', {}, browser);
   now += 5 * minute;
   await call('account/delete', { code: fresh.demoCode }, browser, 400);
-  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM users').first().n, 1);
+  assert.equal(env.DB.prepare('SELECT COUNT(*) n FROM users').first()?.n, 1);
 });
 
 test('deletion erases only this account, invalidates outstanding login and all device access', async t => {
@@ -111,8 +115,9 @@ test('deletion erases only this account, invalidates outstanding login and all d
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   const browser = await login(address);
-  const oldUser = env.DB.prepare('SELECT * FROM users').first();
+  const oldUser = env.DB.prepare('SELECT * FROM users').first<Identity>();
   const other = await login('other@example.invalid');
+  assert.ok(oldUser);
   const otherOrder = await call('orders', buy(), other);
   const { id } = await call('orders', buy(), browser);
   for (const order of [id, otherOrder.id]) {
@@ -136,6 +141,7 @@ test('deletion erases only this account, invalidates outstanding login and all d
   const result = await call('account/delete', { code }, browser);
   assert.ok(env.DB.prepare('SELECT 1 FROM limits WHERE key=?').bind('pay-sync:' + otherOrder.id).first());
   assert.ok(env.DB.prepare('SELECT 1 FROM limits WHERE key=?').bind('refund:' + otherOrder.id).first());
+  assert.ok(result.cookieHeader);
   assert.match(result.cookieHeader, /Max-Age=0/);
   const after = rows(env.DB);
   for (const value of [oldUser.id, oldUser.email_index, oldUser.email_ciphertext, id]) assert.ok(!after.includes(value));
@@ -161,20 +167,20 @@ test('rollback preserves orders and proof, and revocation wins against an in-fli
   assert.equal(rows(DB), before);
   DB.prepare('DROP TRIGGER stop_delete').run();
   const original = DB.batch.bind(DB);
-  t.mock.method(DB, 'batch', statements => {
+  t.mock.method(DB, 'batch', (statements: Parameters<typeof original>[0]) => {
     DB.prepare('DELETE FROM sessions').run();
     return original(statements);
   });
   await call('account/delete', { code }, browser, 400);
   for (const table of ['orders', 'users', 'checkout_requests']) {
-    assert.equal(DB.prepare('SELECT count(*) n FROM ' + table).first().n, 1);
+    assert.equal(DB.prepare('SELECT count(*) n FROM ' + table).first()?.n, 1);
   }
 });
 
 test('unexpected provider and storage errors do not print or return private fields', async t => {
-  const events = [];
-  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'trace']) {
-    t.mock.method(console, name, (...args) => events.push(args));
+  const events: unknown[][] = [];
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const) {
+    t.mock.method(console, name, (...args: unknown[]) => events.push(args));
   }
   const { env, call } = harness(t, (email, code) => { throw new Error(email + code); });
   const failed = await call('code', { email: address }, {}, 503);

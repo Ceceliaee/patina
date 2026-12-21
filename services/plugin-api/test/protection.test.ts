@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { database, ephemeralKeys } from '../dev/local.mjs';
-import { day, minute, random } from '../src/common.mjs';
-import worker from '../src/index.mjs';
-import { edgeBindings } from './account-harness.mjs';
+import test, { type TestContext } from 'node:test';
+import { database, ephemeralKeys } from '../dev/local.ts';
+import { day, minute, random } from '../src/common.ts';
+import worker from '../src/index.ts';
+import { edgeBindings, type LocalEnv, responseString } from './account-harness.ts';
 
 const origin = 'https://patina.example.invalid';
 const legacy = 'https://legacy.example.invalid';
@@ -11,22 +11,24 @@ const ip = '192.0.2.36';
 const register = { email: 'sample@example.invalid', purpose: 'register' };
 const cron = { cron: '*/10 * * * *' };
 
-function setup(t, limit) {
-  const env = { ...ephemeralKeys(), ...edgeBindings(limit), PAYMENT_MODE: 'sandbox', PUBLIC_ORIGIN: origin,
+function setup(t: TestContext, limit?: Parameters<typeof edgeBindings>[0]) {
+  const env: LocalEnv = { ...ephemeralKeys(), ...edgeBindings(limit), PAYMENT_MODE: 'sandbox', PUBLIC_ORIGIN: origin,
     LEGACY_ORIGIN: legacy, DB: database(), RESEND_API_KEY: random(), MAIL_FROM: 'test@example.invalid' };
-  const network = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network'); });
+  const network = t.mock.method(globalThis, 'fetch');
+  network.mock.mockImplementation(async () => { throw new Error('Unexpected network'); });
   t.after(() => env.DB.close());
-  const post = (path, data, extra = {}, host = origin) => worker.fetch(new Request(host + '/v1/' + path, {
-    method: 'POST', body: JSON.stringify(data),
-    headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip,
-      ...(!path.startsWith('desktop/') && { origin }), ...extra },
-  }), env);
-  const hits = key => env.DB.prepare('SELECT hits FROM limits WHERE key=?').bind(key).first()?.hits;
+  const post = (path: string, data: unknown, extra: Record<string, string> = {}, host = origin) =>
+    worker.fetch(new Request(host + '/v1/' + path, {
+      method: 'POST', body: JSON.stringify(data),
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip,
+        ...(!path.startsWith('desktop/') && { origin }), ...extra },
+    }), env);
+  const hits = (key: string) => env.DB.prepare('SELECT hits FROM limits WHERE key=?').bind(key).first()?.hits;
   return { env, post, network, hits };
 }
 
 test('edge denial precedes D1 and shares opaque buckets across hosts, orders and anonymous clients', async t => {
-  const seen = [];
+  const seen: [string, string][] = [];
   const { env, post, network } = setup(t, (bucket, { key }) => {
     seen.push([bucket, key]);
     return { success: false };
@@ -44,7 +46,7 @@ test('edge denial precedes D1 and shares opaque buckets across hosts, orders and
   assert.equal(await refused.text(), 'failure');
   assert.deepEqual(seen.map(row => row[0]), ['MAIL', 'MAIL', 'AUTH', 'AUTH', 'ORDER', 'ORDER', 'ORDER', 'API', 'API']);
   assert.equal(new Set(seen.slice(0, -1).map(row => row[1])).size, 1);
-  assert.notEqual(seen.at(-1)[1], seen.at(-2)[1]);
+  assert.notEqual(seen.at(-1)?.[1], seen.at(-2)?.[1]);
   assert.equal(JSON.stringify(seen).includes(ip), false);
   delete env.MAIL_LIMITER;
   assert.equal((await post('code', register)).status, 503);
@@ -63,6 +65,7 @@ test('only repeated browser code requests require a verified token and no email 
   network.mock.mockImplementation(async (url, options) => {
     if (url === 'https://api.resend.com/emails') return Response.json({});
     assert.equal(url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    assert.ok(options?.body instanceof URLSearchParams);
     assert.equal(options.redirect, 'manual');
     assert.deepEqual(Object.fromEntries(options.body), { secret: env.TURNSTILE_SECRET_KEY, response: token });
     return Response.json(verified);
@@ -72,11 +75,11 @@ test('only repeated browser code requests require a verified token and no email 
   }
   const prompt = await post('code', register);
   assert.equal(prompt.status, 403);
-  assert.equal((await prompt.json()).turnstileSiteKey, env.TURNSTILE_SITE_KEY);
+  assert.equal(await responseString(prompt, 'turnstileSiteKey'), env.TURNSTILE_SITE_KEY);
   assert.equal(network.mock.callCount(), 3);
   const input = { ...register, turnstileToken: token };
   for (const mismatch of [{ success: false }, { hostname: 'other.invalid' }, { action: 'other' }]) {
-    network.mock.mockImplementationOnce(() => Response.json({ ...verified, ...mismatch }));
+    network.mock.mockImplementationOnce(async () => Response.json({ ...verified, ...mismatch }));
     assert.equal((await post('code', input)).status, 403);
   }
   assert.equal(hits('mail-total'), 3);
@@ -113,16 +116,18 @@ test('security summaries contain only aggregates, coalesce overlapping triggers 
   assert.equal(network.mock.callCount(), 0);
   env.SECURITY_ALERT_TO = 'admin@example.invalid';
   env.DB.prepare("INSERT INTO limits VALUES('mail-total',?,70)").bind(Date.now() + day).run();
-  network.mock.mockImplementation(() => Response.json({}));
+  network.mock.mockImplementation(async () => Response.json({}));
   await Promise.all([worker.scheduled(cron, env), worker.scheduled(cron, env)]);
   assert.equal(network.mock.callCount(), 1);
   const [url, options] = network.mock.calls[0].arguments;
   assert.equal(url, 'https://api.resend.com/emails');
-  const message = JSON.parse(options.body);
+  assert.ok(typeof options?.body === 'string');
+  const message: { to: string[]; text: string } = JSON.parse(options.body);
   assert.deepEqual(message.to, [env.SECURITY_ALERT_TO]);
   assert.match(message.text, /拒绝 12 次/);
   assert.match(message.text, /支付通知未被接受 3 次/);
   assert.match(message.text, /当日发信额度已使用 70 次/);
+  assert.ok(env.RESEND_API_KEY);
   for (const secret of [register.email, ip, '123456', env.AUTH_SECRET, env.RESEND_API_KEY]) {
     assert.equal(message.text.includes(secret), false);
   }
