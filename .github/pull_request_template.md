@@ -83,7 +83,7 @@ For mixed changes, select checks for each affected area. Web Sync and plugin API
 - [ ] `cargo xtask check desktop` for desktop dependencies, release notes, translations and the remote status bridge example
 - [ ] `cargo xtask check native` for headless Rust workspace checks
 - [ ] `cargo xtask check plugins` for Wasm plugins, the SDK and the plugin host
-- [ ] `node --test --test-isolation=none services/plugin-api/test/*.test.mjs` for plugin API changes
+- [ ] `node --test --test-isolation=none services/plugin-api/test/*.test.ts` for plugin API changes
 - [ ] `cargo xtask check` when required by the [validation scope](../docs/quality.md#验证范围)
 - [ ] `pnpm --dir extensions/web-sync run check` for Web Sync extension code or assets
 - [ ] Named native Windows tests for window, process, desktop integration, or installer changes

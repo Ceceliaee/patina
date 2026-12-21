@@ -114,7 +114,7 @@ jobs:
       - name: Set up Node for repository checks
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Scan the verified Git index for credentials and test the local hook
@@ -122,8 +122,24 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          node .github/scripts/check-secrets.mjs --all
-          node --test --test-isolation=none .github/scripts/check-secrets.test.mjs
+          node .github/scripts/check-secrets.ts --all
+          node --test --test-isolation=none .github/scripts/check-secrets.test.ts
+
+      - name: Install pinned pnpm for TypeScript checks
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ts"
+
+      - name: Type-check repository scripts, plugin service and account page
+        shell: bash
+        run: |
+          scripts=$(git ls-files -- ':(icase)*.js' ':(icase)*.mjs' ':(icase)*.cjs' ':(icase)*.jsx')
+          if [[ -n "$scripts" ]]; then
+            echo "Keep TypeScript sources in Git and generate JavaScript at build time." >&2
+            exit 1
+          fi
+          pnpm --dir tools/typescript install --frozen-lockfile --ignore-scripts
+          pnpm --dir tools/typescript run check:types
 
       - name: Check newly broken archive references
         shell: bash
@@ -203,7 +219,7 @@ jobs:
       - name: Set up Node for plugin checks
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Verify plugin catalog and publishing offline
@@ -211,9 +227,9 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          node plugins/catalog.mjs
-          node --test --test-isolation=none plugins/*.test.mjs
-          node --test --test-isolation=none .github/scripts/plugin-release/*.test.mjs
+          node plugins/catalog.ts
+          node --test --test-isolation=none plugins/*.test.ts
+          node --test --test-isolation=none .github/scripts/plugin-release/*.test.ts
 
       - name: Install repository Rust toolchain
         run: rustup toolchain install --no-self-update
@@ -229,7 +245,7 @@ jobs:
           workspace=$(mktemp -d)
           trap 'rm -f -- "$workspace/key" "$workspace/plugin.zip"; rmdir -- "$workspace"' EXIT
           pack() {
-            node .github/scripts/plugin-release/compiled.mjs --check-entry "$1" "$2"
+            node .github/scripts/plugin-release/compiled.ts --check-entry "$1" "$2"
             ./target/debug/pack-tool "$1" "$2" "$workspace/plugin.zip" "$workspace/key"
           }
           for manifest in plugins/official/*/manifest.json; do
@@ -267,11 +283,11 @@ jobs:
       - name: Set up Node for plugin API checks
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Test the plugin account sandbox offline
-        run: node --test --test-isolation=none services/plugin-api/test/*.test.mjs
+        run: node --test --test-isolation=none services/plugin-api/test/*.test.ts
 
   web-sync:
     name: Web Sync checks
@@ -305,7 +321,7 @@ jobs:
       - name: Set up pnpm for Web Sync
         shell: bash
         working-directory: ${{ runner.temp }}
-        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ts"
 
       - name: Install Web Sync dependencies
         working-directory: extensions/web-sync
@@ -419,7 +435,7 @@ jobs:
       - name: Set up pnpm for Web Sync
         shell: bash
         working-directory: ${{ runner.temp }}
-        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.mjs"
+        run: node "$GITHUB_WORKSPACE/.github/scripts/setup-web-sync-pnpm.ts"
 
       - name: Verify generated files and repeat unsigned packaging
         shell: pwsh
@@ -431,7 +447,7 @@ jobs:
           if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git status --porcelain)) { throw "Unexpected checkout" }
           if (Test-Path node_modules) { throw "Expected a dependency-free checkout" }
           $package = Get-Content -Raw package.json | ConvertFrom-Json
-          $node = node -p process.versions.node
+          $node = (node --version).TrimStart('v')
           $pnpm = pnpm --version
           if ($node -cne $package.engines.node -or $pnpm -cne $package.engines.pnpm) { throw "Unexpected Node or pnpm version" }
           pnpm run check:toolchain
@@ -446,7 +462,7 @@ jobs:
           if (Test-Path node_modules) { throw "Packaging installed dependencies" }
 
           $lines = @("commit $env:GITHUB_SHA", "node $node", "pnpm $pnpm")
-          $generated = node --input-type=module -e 'import {buildGeneratedOutputs} from "./scripts/runtime.ts"; for (const file of await buildGeneratedOutputs()) console.log(file.relativePath)'
+          $generated = node scripts/i18n/generate.ts --list
           if (!$generated) { throw "No generated files" }
           foreach ($file in $generated) {
             $lines += "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)  $file"
