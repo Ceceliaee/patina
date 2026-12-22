@@ -36,7 +36,11 @@ impl RenderOnce for ServiceGuideSteps {
     fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
         self.0
             .update(cx, |settings, cx| {
-                settings.service_guide_steps(settings.client.palette(win), cx)
+                settings.service_guide_steps(
+                    settings.client.palette(win),
+                    MainLayout::for_window(win).scale,
+                    cx,
+                )
             })
             .unwrap_or_else(|_| div())
     }
@@ -48,51 +52,52 @@ fn guide_step(
     title: String,
     description: String,
     c: quietpro::Palette,
+    scale: f32,
 ) -> Stateful<Div> {
-    content_card(c.border, c.canvas)
+    scaled_content_card(c.border, c.canvas, scale)
         .id((id, index))
         .role(Role::Group)
         .accessibility_id(format!("{id}-{index}"))
         .flex_none()
-        .gap(px(CARD_TITLE_GAP))
+        .gap(px(CARD_TITLE_GAP * scale))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(8. * scale))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .min_w(px(24.))
-                        .h(px(20.))
-                        .px(px(4.))
-                        .rounded(px(8.))
+                        .min_w(px(24. * scale))
+                        .h(px(20. * scale))
+                        .px(px(4. * scale))
+                        .rounded(px(8. * scale))
                         .border_1()
                         .border_color(c.border)
                         .bg(c.panel)
                         .text_color(c.secondary)
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .child((index + 1).to_string()),
                 )
-                .child(quietpro::group_heading(title).min_w_0()),
+                .child(settings_group_heading(title, scale).min_w_0()),
         )
         .child(label(description).flex_none().text_color(c.secondary))
 }
 
-fn guide_detail(line: Div, c: quietpro::Palette) -> Div {
+fn guide_detail(line: Div, c: quietpro::Palette, scale: f32) -> Div {
     div()
         .flex()
         .flex_none()
         .items_start()
-        .gap(px(8.))
+        .gap(px(8. * scale))
         .child(div().text_color(c.secondary).child("•"))
         .child(line.flex_1().min_w_0())
 }
 
-fn store_badges(c: quietpro::Palette, cx: &Context<Settings>) -> Div {
+fn store_badges(c: quietpro::Palette, scale: f32, cx: &Context<Settings>) -> Div {
     use std::sync::{Arc, LazyLock};
     static IMAGES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| {
         [
@@ -117,8 +122,8 @@ fn store_badges(c: quietpro::Palette, cx: &Context<Settings>) -> Div {
         .flex_wrap()
         .items_center()
         .justify_center()
-        .gap(px(8.))
-        .py(px(4.));
+        .gap(px(8. * scale))
+        .py(px(4. * scale));
     for (index, (name, width, url)) in [
         ("Chrome Web Store", 128., "https://chromewebstore.google.com/detail/patina-web-sync/gimdckblhckibmeklhemgccabmbnoemd"),
         ("Firefox Add-ons", 104., "https://addons.mozilla.org/firefox/addon/patina-web-sync/"),
@@ -126,12 +131,12 @@ fn store_badges(c: quietpro::Palette, cx: &Context<Settings>) -> Div {
     ].into_iter().enumerate() {
         row = row.child(gpui_kit::base::Button::new(name)
             .accessibility_label(name)
-            .rounded(px(4.))
+            .rounded(px(4. * scale))
             .cursor_pointer()
                 .border_1()
                 .border_color(transparent_black())
                 .focus_visible(move |s| s.border_color(c.secondary))
-            .child(img(IMAGES[index].clone()).w(px(width)).h(px(36.)))
+            .child(img(IMAGES[index].clone()).w(px(width * scale)).h(px(36. * scale)))
             .on_click(cx.listener(move |s, _, _, cx| s.open_web_link(url, cx))));
     }
     row
@@ -291,7 +296,13 @@ impl Settings {
         });
         cx.notify();
     }
-    fn service_field(&self, field: Field, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    fn service_field(
+        &self,
+        field: Field,
+        c: quietpro::Palette,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let tr = |k| text(self.client.locale.get(), k);
         let idx = field as usize;
         let prefs = self.draft.as_ref().expect("settings loaded");
@@ -306,6 +317,7 @@ impl Settings {
         };
         let mut input =
             quietpro::TextInput::new(("service-input", idx), &self.services.inputs[idx], c)
+                .scaled(scale)
                 .fixed_mask()
                 .disabled(self.busy())
                 .invalid(error.is_some());
@@ -316,6 +328,7 @@ impl Settings {
                     tr("accessibility.settings.generateServiceToken"),
                     Icon::Dices,
                 )
+                .scaled(scale)
                 .with_tooltip()
                 .disabled(self.busy())
                 .action(
@@ -341,6 +354,7 @@ impl Settings {
                         Icon::Eye
                     },
                 )
+                .scaled(scale)
                 .with_tooltip()
                 .disabled(self.busy())
                 .action(
@@ -359,13 +373,13 @@ impl Settings {
                 ),
             );
         }
-        let row = settings_row()
-            .gap(px(8.))
+        let row = scaled_settings_row(scale)
+            .gap(px(8. * scale))
             .child(
-                settings_row_label(tr(field.label()))
+                scaled_settings_row_label(tr(field.label()), scale)
                     .font_weight(FontWeight::BOLD)
                     .id(("service-field-label", idx))
-                    .w(px(84.))
+                    .w(px(84. * scale))
                     .flex_none(),
             )
             .child(input);
@@ -377,8 +391,9 @@ impl Settings {
             .when_some(error, |d, key| {
                 d.child(
                     label(tr(key))
+                        .text_size(px(14. * scale))
                         .text_color(c.danger)
-                        .pb(px(8.))
+                        .pb(px(8. * scale))
                         .id(("service-error", idx))
                         .test_support()
                         .role(Role::Status)
@@ -389,20 +404,23 @@ impl Settings {
     pub(super) fn service_panel(
         &self,
         c: quietpro::Palette,
-        page_width: Pixels,
+        layout: &MainLayout,
         cx: &Context<Self>,
     ) -> Div {
         let tr = |k| text(self.client.locale.get(), k);
         let p = self.draft.as_ref().expect("settings loaded");
-        let panel = content_card(c.border, c.panel)
+        let scale = layout.scale;
+        let scaled = |v: f32| px(v * scale);
+        let panel = scaled_content_card(c.border, c.panel, scale)
             .flex_none()
-            .gap(px(CARD_TITLE_GAP))
-            .child(settings_title(
+            .gap(scaled(CARD_TITLE_GAP))
+            .child(scaled_settings_title(
                 c,
                 Icon::Server,
                 tr("settings.servicesTitle"),
+                scale,
             ));
-        let mut sections = div().flex().flex_col().gap(px(SECTION_GROUP_GAP));
+        let mut sections = div().flex().flex_col().gap(scaled(SECTION_GROUP_GAP));
         for (enabled, title) in [
             (p.web.enabled, "settings.webActivityTitle"),
             (p.cli_enabled, "settings.cliTitle"),
@@ -411,12 +429,13 @@ impl Settings {
             let web = title == "settings.webActivityTitle";
             let cli = title == "settings.cliTitle";
             let view = cx.weak_entity();
-            let switch = quietpro::switch_control(
+            let switch = quietpro::scaled_switch_control(
                 title,
                 tr(title),
                 enabled,
                 !self.busy(),
                 c,
+                scale,
                 move |on, _, win, cx| {
                     let _ = view.update(cx, |s, cx| {
                         let Some(p) = s.draft.as_mut() else { return };
@@ -450,8 +469,8 @@ impl Settings {
             let mut header = div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(quietpro::group_heading(tr(title)).text_color(c.secondary));
+                .gap(scaled(8.))
+                .child(settings_group_title(tr(title), c, scale));
             if cli || (web && enabled) {
                 let trigger = if cli {
                     &self.services.cli_trigger
@@ -472,7 +491,7 @@ impl Settings {
                             tr("settings.webActivityHelpAction")
                         })
                         .group(badge)
-                        .h(px(28.))
+                        .h(scaled(28.))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -484,6 +503,10 @@ impl Settings {
                         .focus_visible(move |s| s.border_color(c.secondary))
                         .child(
                             quietpro::badge(tr("settings.webActivityHelpAction"), c)
+                                .h(scaled(20.))
+                                .px(scaled(8.))
+                                .text_size(scaled(12.))
+                                .line_height(scaled(16.))
                                 .id(if cli {
                                     "cli-guide-badge-face"
                                 } else {
@@ -505,20 +528,21 @@ impl Settings {
             let mut group = div()
                 .flex()
                 .flex_col()
-                .gap(px(SUBHEADING_GAP))
+                .gap(scaled(SUBHEADING_GAP))
                 .child(header.child(div().flex_1()).child(switch));
             if enabled && cli {
-                group = group.child(self.cli_skills_row(c, cx));
+                group = group.child(self.cli_skills_row(c, scale, cx));
             } else if enabled {
-                let left = self.service_field(if web { Port } else { Machine }, c, cx);
-                let right = self.service_field(if web { WebToken } else { RemoteToken }, c, cx);
-                let pair = if page_width >= px(680.) {
+                let left = self.service_field(if web { Port } else { Machine }, c, scale, cx);
+                let right =
+                    self.service_field(if web { WebToken } else { RemoteToken }, c, scale, cx);
+                let pair = if use_paired_rows(layout) {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(scaled(12.))
                         .child(left.flex_initial().w(relative(0.4)))
-                        .child(vertical_divider(c))
+                        .child(vertical_divider(c).h(scaled(28.)))
                         .child(right.flex_1())
                 } else {
                     div()
@@ -527,12 +551,12 @@ impl Settings {
                         .child(left)
                         .child(line_above(right, c, 0.))
                 };
-                let mut card = settings_rows_card(c);
+                let mut card = scaled_settings_rows_card(c, scale);
                 if web {
                     card = card.child(pair);
                 } else {
                     card = card
-                        .child(self.service_field(Url, c, cx))
+                        .child(self.service_field(Url, c, scale, cx))
                         .child(line_above(pair, c, 0.));
                 }
                 group = group.child(card);
@@ -556,16 +580,16 @@ impl Settings {
         cx.notify();
     }
 
-    fn service_guide_steps(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    fn service_guide_steps(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
         let tr = |k| text(self.client.locale.get(), k);
         if self.services.cli_guide {
-            return self.cli_guide_steps(c, cx);
+            return self.cli_guide_steps(c, scale, cx);
         }
         let steps =
             patina_i18n::localized_data(self.client.locale.get(), "settings.webActivityHelpSteps")
                 .expect("validated web sync guide");
         let p = self.draft.as_ref().expect("settings loaded");
-        let mut list = div().flex().flex_col().flex_none().gap(px(12.));
+        let mut list = div().flex().flex_col().flex_none().gap(px(12. * scale));
         for (index, step) in steps.as_array().expect("guide steps").iter().enumerate() {
             let mut card = guide_step(
                 "web-sync-guide-step",
@@ -573,31 +597,41 @@ impl Settings {
                 step["title"].as_str().unwrap().into(),
                 step["description"].as_str().unwrap().into(),
                 c,
+                scale,
             );
             if step["showStoreBadges"].as_bool() == Some(true) {
-                card = card.child(store_badges(c, cx));
+                card = card.child(store_badges(c, scale, cx));
             }
             let details = step["details"].as_array().unwrap();
             for (detail_index, detail) in details.iter().enumerate() {
                 let value = detail.as_str().or_else(|| detail["text"].as_str()).unwrap();
-                let mut line = div().flex().flex_wrap().items_center().gap(px(8.)).child(
-                    label(value.into())
-                        .text_size(px(12.))
-                        .text_color(c.secondary),
-                );
+                let mut line = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8. * scale))
+                    .child(
+                        label(value.into())
+                            .text_size(px(12. * scale))
+                            .text_color(c.secondary),
+                    );
                 if let Some(links) = detail["links"].as_array() {
                     for link in links {
                         let url = link["href"].as_str().unwrap().to_owned();
                         let name = link["label"].as_str().unwrap().to_owned();
                         line = line.child(
-                            text_button(SharedString::from(url.clone()), name, c, true)
-                                .min_h(px(24.))
-                                .px(px(8.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.open_web_link(&url, cx)),
-                                ),
+                            scaled_text_button(
+                                SharedString::from(url.clone()),
+                                name,
+                                c,
+                                true,
+                                scale,
+                            )
+                            .min_h(px(24. * scale))
+                            .px(px(8. * scale))
+                            .text_size(px(12. * scale))
+                            .font_weight(FontWeight::MEDIUM)
+                            .on_click(cx.listener(move |s, _, _, cx| s.open_web_link(&url, cx))),
                         );
                     }
                 }
@@ -613,11 +647,11 @@ impl Settings {
                         ),
                     ] {
                         line = line.child(
-                            text_button(key, tr(key), c, !value.is_empty())
+                            scaled_text_button(key, tr(key), c, !value.is_empty(), scale)
                                 .accessibility_label(tr(key))
-                                .min_h(px(24.))
-                                .px(px(8.))
-                                .text_size(px(12.))
+                                .min_h(px(24. * scale))
+                                .px(px(8. * scale))
+                                .text_size(px(12. * scale))
                                 .font_weight(FontWeight::MEDIUM)
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
@@ -630,7 +664,7 @@ impl Settings {
                         );
                     }
                 }
-                card = card.child(guide_detail(line, c));
+                card = card.child(guide_detail(line, c, scale));
             }
             list = list.child(card);
         }
@@ -644,6 +678,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tr = |k| text(self.client.locale.get(), k);
+        let scale = MainLayout::for_window(win).scale;
         let cli = self.services.cli_guide;
         let title = tr(if cli {
             "settings.cliGuideTitle"
@@ -658,18 +693,18 @@ impl Settings {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(12. * scale))
             .child(ServiceGuideSteps(cx.weak_entity()));
         let body = if cli {
             let scroll = &self.services.cli_scroll;
             scrollable_rows(
                 "cli-guide-scrollbar",
                 body.flex_1().min_w_0().track_scroll(scroll).test_support(),
-                scroll,
-                win.line_height(),
+                (scroll, win.line_height() * scale),
                 title.clone(),
                 self.client.locale.get(),
                 c,
+                scale,
             )
             .flex_initial()
             .into_any_element()
@@ -683,23 +718,23 @@ impl Settings {
                     .font_weight(FontWeight::NORMAL)
                     .children(tr("settings.webActivityHelpNote").lines().enumerate().map(
                         |(i, line)| {
-                            label(line.to_owned()).text_size(px(if i == 0 { 14. } else { 12. }))
+                            label(line.to_owned())
+                                .text_size(px(if i == 0 { 14. } else { 12. }) * scale)
                         },
                     )),
             )
             .into_any_element()
         };
-        let content = quietpro::dialog_surface(c, win.viewport_size())
+        let content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
             .id("web-sync-guide")
             .role(Role::Group)
             .accessibility_id("web-sync-guide-surface")
             .when(cli, |surface| {
-                surface.w(px(460. + 2. * quietpro::DIALOG_FRAME_INSET))
+                surface.w(px((460. + 2. * quietpro::CONTENT_INSET) * scale + 2.))
             })
             .when(!cli, |surface| {
-                surface.max_w(px((f32::from(win.viewport_size().width) - 48.).min(760.)))
+                surface.max_w(dialog_max_width(win, 760., scale))
             })
-            .gap(px(CARD_TITLE_GAP))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, win, cx| {
                 if e.keystroke.key == "escape" {
                     s.close_service_guide(win, cx);
@@ -711,17 +746,20 @@ impl Settings {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(
                         heading(title.clone())
+                            .text_size(px(16. * scale))
                             .flex_1()
                             .track_focus(&self.services.guide_title_focus),
                     )
                     .child(
-                        IconControl::new("close-sync-guide", tr("common.close"), Icon::X).action(
-                            c,
-                            cx.listener(|s, _, win, cx| s.close_service_guide(win, cx)),
-                        ),
+                        IconControl::new("close-sync-guide", tr("common.close"), Icon::X)
+                            .scaled(scale)
+                            .action(
+                                c,
+                                cx.listener(|s, _, win, cx| s.close_service_guide(win, cx)),
+                            ),
                     ),
             )
             .child(body);

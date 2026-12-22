@@ -23,14 +23,20 @@ fn library_key(dark: bool) -> &'static str {
 }
 
 impl Settings {
-    pub(super) fn scheme_row(&self, c: Palette, win: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn scheme_row(
+        &self,
+        c: Palette,
+        scale: f32,
+        win: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let tr = |key| text(self.client.locale.get(), key);
         let active_dark = self
             .picker
             .as_ref()
             .map_or_else(|| self.client.dark(win), |picker| picker.dark);
-        let mut row = settings_row().gap(px(8.)).child(
-            settings_row_label(tr("settings.colorSchemeLabel"))
+        let mut row = scaled_settings_row(scale).gap(px(8. * scale)).child(
+            scaled_settings_row_label(tr("settings.colorSchemeLabel"), scale)
                 .font_weight(FontWeight::BOLD)
                 .flex_1(),
         );
@@ -42,11 +48,18 @@ impl Settings {
                 c.secondary
             };
             row = row.child(
-                quietpro::inline_choice_entry(key, tr(key), !self.busy(), c, label_color)
-                    .text_size(px(12.))
-                    .control_size(ControlSize::Medium)
-                    .track_focus(&self.scheme_triggers[usize::from(dark)])
-                    .on_click(cx.listener(move |s, _, win, cx| s.open_schemes(dark, win, cx))),
+                quietpro::scaled_inline_choice_entry(
+                    key,
+                    tr(key),
+                    !self.busy(),
+                    c,
+                    label_color,
+                    scale,
+                )
+                .text_size(px(12. * scale))
+                .control_size(ControlSize::Medium.scaled(scale))
+                .track_focus(&self.scheme_triggers[usize::from(dark)])
+                .on_click(cx.listener(move |s, _, win, cx| s.open_schemes(dark, win, cx))),
             );
         }
         row
@@ -147,6 +160,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
         let tr = |key| text(self.client.locale.get(), key);
+        let scale = MainLayout::for_window(win).scale;
         let dark = picker.dark;
         let title = tr(library_key(dark));
         let entries: Vec<_> = ThemePreset::options(dark).collect();
@@ -158,16 +172,16 @@ impl Settings {
                 run.font.weight = FontWeight::MEDIUM;
                 let label_width = f32::from(
                     win.text_system()
-                        .shape_line(name.into(), px(14.), &[run], None)
+                        .shape_line(name.into(), px(14. * scale), &[run], None)
                         .width,
                 );
-                let swatches_width = preset.swatches().len() as f32 * 16. - 4.;
-                label_width.max(swatches_width) + quietpro::CONTENT_INSET * 2.
+                let swatches_width = (preset.swatches().len() as f32 * 16. - 4.) * scale;
+                label_width.max(swatches_width) + quietpro::CONTENT_INSET * 2. * scale
             })
             .fold(0_f32, f32::max);
         let width = ((item_width * COLUMNS as f32
-            + GRID_GAP * (COLUMNS - 1) as f32
-            + 2. * quietpro::DIALOG_FRAME_INSET)
+            + GRID_GAP * scale * (COLUMNS - 1) as f32
+            + 2. * (1. + quietpro::CONTENT_INSET * scale))
             / 4.)
             .ceil()
             * 4.;
@@ -178,64 +192,80 @@ impl Settings {
             .track_scroll(&picker.scroll)
             .flex()
             .flex_col()
-            .gap(px(GRID_GAP));
+            .gap(px(GRID_GAP * scale));
         for (row_index, group) in entries.chunks(COLUMNS).enumerate() {
             let mut row = div()
                 .grid()
                 .grid_cols(COLUMNS as u16)
-                .gap(px(GRID_GAP))
+                .gap(px(GRID_GAP * scale))
                 .flex_none();
             for (offset, &(id, preset)) in group.iter().enumerate() {
                 let name = preset.label.clone().unwrap_or_else(|| tr("common.default"));
                 let selected = id == picker.selected;
                 row = row.child(
-                    choice_card(id, name.clone(), selected, !picker.saving, c)
-                        .track_focus(&picker.options[row_index * COLUMNS + offset])
-                        .aria_toggled(if selected {
-                            Toggled::True
-                        } else {
-                            Toggled::False
-                        })
-                        .child(quietpro::choice_swatches(
-                            name,
-                            preset.swatches(),
-                            !picker.saving,
-                            c,
-                        ))
-                        .on_click(cx.listener(move |s, _, win, cx| {
-                            if let Some(picker) = &mut s.picker
-                                && !picker.saving
-                            {
-                                picker.selected = id;
-                                picker.failed = false;
-                                s.preview_scheme(dark, id, win, cx);
-                            }
-                        })),
+                    quietpro::scaled_choice_card(
+                        id,
+                        name.clone(),
+                        selected,
+                        !picker.saving,
+                        c,
+                        scale,
+                    )
+                    .track_focus(&picker.options[row_index * COLUMNS + offset])
+                    .aria_toggled(if selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .child(quietpro::scaled_choice_swatches(
+                        name,
+                        preset.swatches(),
+                        !picker.saving,
+                        c,
+                        scale,
+                    ))
+                    .on_click(cx.listener(move |s, _, win, cx| {
+                        if let Some(picker) = &mut s.picker
+                            && !picker.saving
+                        {
+                            picker.selected = id;
+                            picker.failed = false;
+                            s.preview_scheme(dark, id, win, cx);
+                        }
+                    })),
                 );
             }
             list = list.child(row);
         }
-        let content = quietpro::dialog_surface(c, win.viewport_size())
+        let content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, win, cx| {
                 if e.keystroke.key == "escape" {
                     s.close_schemes(win, cx);
                     cx.stop_propagation();
                 }
             }))
-            .w(px(width)
-                .min(win.viewport_size().width - px(48.))
-                .min(px(572.)))
-            .child(heading(title.clone()).flex_none())
+            .w(px(width).min(dialog_max_width(win, 572., scale)))
+            .child(
+                heading(title.clone())
+                    .text_size(px(16. * scale))
+                    .flex_none(),
+            )
             .child(list)
             .when(picker.failed, |d| d.child(label(tr("settings.saveFailed"))))
             .child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        text_button("scheme-cancel", tr("common.cancel"), c, !picker.saving)
-                            .on_click(cx.listener(|s, _, win, cx| s.close_schemes(win, cx))),
+                        scaled_text_button(
+                            "scheme-cancel",
+                            tr("common.cancel"),
+                            c,
+                            !picker.saving,
+                            scale,
+                        )
+                        .on_click(cx.listener(|s, _, win, cx| s.close_schemes(win, cx))),
                     )
                     .child(
-                        text_button(
+                        scaled_text_button(
                             "scheme-confirm",
                             tr(if picker.saving {
                                 "settings.colorSchemeSaving"
@@ -244,6 +274,7 @@ impl Settings {
                             }),
                             c,
                             !picker.saving,
+                            scale,
                         )
                         .on_click(cx.listener(|s, _, win, cx| s.confirm_scheme(win, cx))),
                     ),

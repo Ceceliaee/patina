@@ -1,4 +1,4 @@
-use crate::windows::main::scale;
+use crate::windows::main::{MainLayout, scale};
 use crate::{
     client::Client,
     features::page_controls::{label, save_status, scrollable_rows},
@@ -11,17 +11,38 @@ use gpui_kit::{
 };
 use patina_activity_model::{AppPreferences, CloseBehavior, Locale, Theme, text};
 use patina_desktop_protocol::LoginStatus;
-use quietpro::{ButtonSizeExt, ControlSize, Icon, IconControl, text_button};
-use quietpro::{CARD_TITLE_GAP, content_card, heading, page, page_actions, page_title_row};
+use quietpro::{ButtonSizeExt, ControlSize, Icon, IconControl};
+use quietpro::{CARD_TITLE_GAP, heading, page_actions};
 use std::rc::Rc;
 mod schemes;
 mod services;
 mod storage;
 use quietpro::{
-    SECTION_GROUP_GAP, SETTINGS_ROW_HEIGHT, SUBHEADING_GAP, choice_card, divider_color, line_above,
-    settings_row, settings_row_label, settings_rows_card, settings_title, vertical_divider,
+    SECTION_GROUP_GAP, SETTINGS_ROW_HEIGHT, SUBHEADING_GAP, divider_color, line_above,
+    scaled_content_card, scaled_settings_row, scaled_settings_row_label, scaled_settings_rows_card,
+    scaled_settings_title, scaled_text_button, vertical_divider,
 };
 use services::ServiceFields;
+
+fn use_paired_rows(layout: &MainLayout) -> bool {
+    layout.page_width >= px(680. * layout.scale)
+}
+
+fn settings_group_heading(name: String, scale: f32) -> Stateful<Div> {
+    quietpro::group_heading(name)
+        .text_size(px(14. * scale))
+        .line_height(px(20. * scale))
+}
+
+fn settings_group_title(name: String, c: quietpro::Palette, scale: f32) -> Stateful<Div> {
+    settings_group_heading(name, scale).text_color(c.secondary)
+}
+
+fn dialog_max_width(win: &Window, width: f32, scale: f32) -> Pixels {
+    (win.viewport_size().width - px(2. * quietpro::DIALOG_WINDOW_MARGIN * scale))
+        .max(px(0.))
+        .min(px(width * scale))
+}
 
 pub(crate) type PreferencesRead = futures::future::LocalBoxFuture<
     'static,
@@ -97,6 +118,7 @@ impl Settings {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.client.palette(win);
+        let scale = MainLayout::for_window(win).scale;
         let name = text(self.client.locale.get(), key);
         let value = state.read(cx).value().end();
         let is_scale = state == &self.scale_slider;
@@ -112,6 +134,7 @@ impl Settings {
                 format!("{symbol} {name}"),
                 icon,
             )
+            .scaled(scale)
             .disabled(!enabled || at_limit)
             .action(
                 c,
@@ -130,7 +153,7 @@ impl Settings {
                 }),
             )
         };
-        let slider = quietpro::value_slider(state, name.clone(), enabled, c, cx)
+        let slider = quietpro::scaled_value_slider(state, name.clone(), enabled, c, scale, cx)
             .when(is_scale && enabled, |s| {
                 s.track_focus(&self.scale_focus.clone().tab_stop(true))
             });
@@ -179,23 +202,28 @@ impl Settings {
                         div()
                             .absolute()
                             .inset_0()
-                            .rounded(px(4.))
+                            .rounded(px(4. * scale))
                             .border_1()
                             .border_color(c.secondary),
                     )
                 },
             );
-        settings_row()
+        scaled_settings_row(scale)
             .id(key)
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(
-                settings_row_label(name.clone())
+                scaled_settings_row_label(name.clone(), scale)
                     .font_weight(FontWeight::BOLD)
                     .flex_1(),
             )
             .child(step(-1))
             .child(track)
-            .child(label(formatted).w(px(48.)).text_right())
+            .child(
+                label(formatted)
+                    .text_size(px(14. * scale))
+                    .w(px(48. * scale))
+                    .text_right(),
+            )
             .child(step(1))
     }
     pub(crate) fn new(
@@ -519,23 +547,28 @@ impl Settings {
 }
 impl Render for Settings {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = MainLayout::for_window(win);
+        let scale = layout.scale;
+        let scaled = |value: f32| px(value * scale);
         let c = self.client.palette(win);
         let tr = |k| text(self.client.locale.get(), k);
         let busy = self.busy();
         let changed = self.dirty() && !busy;
         let can_apply = self.can_save();
         let actions = page_actions()
+            .gap(scaled(8.))
             .when(self.write.is_some(), |row| {
-                row.child(save_status(tr("common.saving"), c))
+                row.child(save_status(tr("common.saving"), c).text_size(scaled(12.)))
             })
             .child(
-                text_button(
+                scaled_text_button(
                     "cancel",
                     tr("common.cancel"),
                     c,
                     changed || (!busy && self.failure == Some(Failure::Conflict)),
+                    scale,
                 )
-                .control_size(ControlSize::Large)
+                .control_size(ControlSize::Large.scaled(scale))
                 .on_click(cx.listener(|t, _, win, cx| {
                     if matches!(t.failure, Some(Failure::Conflict | Failure::Load)) {
                         t.load_preferences(Box::pin(t.client.preferences()), win, cx);
@@ -545,25 +578,28 @@ impl Render for Settings {
                 })),
             )
             .child(
-                text_button("save", tr("common.save"), c, can_apply)
-                    .control_size(ControlSize::Large)
+                scaled_text_button("save", tr("common.save"), c, can_apply, scale)
+                    .control_size(ControlSize::Large.scaled(scale))
                     .on_click(cx.listener(|t, _, _, cx| t.save(cx))),
             );
-        let mut shell =
-            page(c).child(page_title_row(tr("settings.title"), Icon::Settings2, c).child(actions));
+        let mut shell = quietpro::scaled_page(c, scale).child(
+            quietpro::scaled_page_title_row(tr("settings.title"), Icon::Settings2, c, scale)
+                .child(actions),
+        );
+        let retry = |enabled| scaled_text_button("retry", tr("common.retry"), c, enabled, scale);
+        let message_label = |key| label(tr(key)).text_size(scaled(14.));
         match self.failure {
             Some(failure @ (Failure::Load | Failure::Login(_))) => {
-                shell = shell.child(label(tr("settings.loadFailed"))).child(
-                    text_button("retry", tr("common.retry"), c, !busy).on_click(cx.listener(
-                        move |t, _, win, cx| {
+                shell =
+                    shell
+                        .child(message_label("settings.loadFailed"))
+                        .child(retry(!busy).on_click(cx.listener(move |t, _, win, cx| {
                             if let Failure::Login(intent) = failure {
                                 t.check_login(intent, cx);
                             } else {
                                 t.load_preferences(Box::pin(t.client.preferences()), win, cx);
                             }
-                        },
-                    )),
-                );
+                        })));
             }
             Some(Failure::Save) => {
                 let cli_changed = self
@@ -576,16 +612,15 @@ impl Render for Settings {
                 } else {
                     "settings.saveFailed"
                 };
-                shell = shell.child(label(tr(message))).child(
-                    text_button("retry", tr("common.retry"), c, can_apply)
-                        .on_click(cx.listener(|t, _, _, cx| t.save(cx))),
-                );
+                shell = shell
+                    .child(message_label(message))
+                    .child(retry(can_apply).on_click(cx.listener(|t, _, _, cx| t.save(cx))));
             }
             Some(Failure::Conflict) => {
-                shell = shell.child(label(tr("settings.saveConflict")));
+                shell = shell.child(message_label("settings.saveConflict"));
             }
             Some(Failure::Token { field, reveal }) => {
-                shell = shell.child(text_button("retry", tr("common.retry"), c, !busy).on_click(
+                shell = shell.child(retry(!busy).on_click(
                     cx.listener(move |t, _, win, cx| t.generate_token(field, reveal, win, cx)),
                 ));
             }
@@ -595,7 +630,7 @@ impl Render for Settings {
             return shell;
         };
         let divider = divider_color(c);
-        let mut time_group = settings_rows_card(c);
+        let mut time_group = scaled_settings_rows_card(c, scale);
         for (i, k, value) in [
             (
                 0,
@@ -620,17 +655,17 @@ impl Render for Settings {
             }
         };
         let pair = |left: Div, right: Div| {
-            settings_rows_card(c)
+            scaled_settings_rows_card(c, scale)
                 .flex_row()
                 .items_center()
-                .gap(px(12.))
-                .h(px(SETTINGS_ROW_HEIGHT))
+                .gap(scaled(12.))
+                .h(scaled(SETTINGS_ROW_HEIGHT))
                 .child(left)
-                .child(vertical_divider(c))
+                .child(vertical_divider(c).h(scaled(28.)))
                 .child(right)
         };
         let toggle_row = |k: &'static str, on, set| {
-            quietpro::slide_switch(k, tr(k), on, !busy, c, update_toggle(set))
+            quietpro::scaled_slide_switch(k, tr(k), on, !busy, c, scale, update_toggle(set))
                 .font_weight(FontWeight::BOLD)
                 .flex_1()
         };
@@ -668,12 +703,13 @@ impl Render for Settings {
             && (login_changed || self.login_status == Some(LoginStatus::Registered));
         let settings = cx.weak_entity();
         let change_login = update_toggle(|p, v| p.desktop.launch_at_login = v);
-        let launch_at_login = quietpro::slide_switch(
+        let launch_at_login = quietpro::scaled_slide_switch(
             "settings.launchAtLoginLabel",
             tr("settings.launchAtLoginLabel"),
             checked,
             !busy && self.login_read.is_none(),
             c,
+            scale,
             move |next, event, win, cx| {
                 if next && saved_login && !login_changed {
                     let _ = settings.update(cx, |s, cx| s.check_login(LoginCheck::Repair, cx));
@@ -697,32 +733,29 @@ impl Render for Settings {
                 .id(key)
                 .flex()
                 .flex_col()
-                .gap(px(SUBHEADING_GAP))
-                .child(
-                    quietpro::group_heading(tr(key))
-                        .id("group-title")
-                        .text_color(c.secondary),
-                )
+                .gap(scaled(SUBHEADING_GAP))
+                .child(settings_group_title(tr(key), c, scale).id("group-title"))
                 .child(controls)
         };
         let section = |title_row: Div, groups: [Stateful<Div>; 2]| {
-            content_card(c.border, c.panel)
+            scaled_content_card(c.border, c.panel, scale)
                 .flex_none()
-                .gap(px(CARD_TITLE_GAP))
+                .gap(scaled(CARD_TITLE_GAP))
                 .child(title_row)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(SECTION_GROUP_GAP))
+                        .gap(scaled(SECTION_GROUP_GAP))
                         .children(groups),
                 )
         };
         let track = section(
-            settings_title(
+            scaled_settings_title(
                 c,
                 Icon::MousePointerClick,
                 tr("settings.trackingPanelTitle"),
+                scale,
             ),
             [
                 settings_group("settings.timeRulesTitle", time_group),
@@ -730,11 +763,14 @@ impl Render for Settings {
             ],
         );
         let choice_row = |name| {
-            settings_row().gap(px(8.)).items_center().child(
-                settings_row_label(name)
-                    .font_weight(FontWeight::BOLD)
-                    .flex_1(),
-            )
+            scaled_settings_row(scale)
+                .gap(scaled(8.))
+                .items_center()
+                .child(
+                    scaled_settings_row_label(name, scale)
+                        .font_weight(FontWeight::BOLD)
+                        .flex_1(),
+                )
         };
         let theme_options = [
             (Theme::Light, "settings.themeModeOptions.light"),
@@ -743,10 +779,10 @@ impl Render for Settings {
         ];
         let theme_name = tr("settings.themeModeLabel");
         let view = cx.weak_entity();
-        let theme_row = settings_row()
-            .gap(px(8.))
+        let theme_row = scaled_settings_row(scale)
+            .gap(scaled(8.))
             .child(
-                settings_row_label(theme_name.clone())
+                scaled_settings_row_label(theme_name.clone(), scale)
                     .font_weight(FontWeight::BOLD)
                     .flex_1(),
             )
@@ -759,7 +795,7 @@ impl Render for Settings {
                 p.theme,
                 !busy,
                 c,
-                ControlSize::Medium,
+                ControlSize::Medium.scaled(scale),
                 move |theme, _, cx| {
                     let _ = view.update(cx, |t, cx| {
                         if let Some(p) = &mut t.draft {
@@ -770,11 +806,9 @@ impl Render for Settings {
                     });
                 },
             ));
-        let themes = settings_rows_card(c).child(theme_row).child(line_above(
-            self.scheme_row(c, win, cx),
-            c,
-            0.,
-        ));
+        let themes = scaled_settings_rows_card(c, scale)
+            .child(theme_row)
+            .child(line_above(self.scheme_row(c, scale, win, cx), c, 0.));
         let language_label =
             patina_i18n::messages::settings_language_label(self.client.locale.get());
         let view = cx.weak_entity();
@@ -796,8 +830,8 @@ impl Render for Settings {
                     });
                 },
             )
-            .trigger_size(ControlSize::Medium)
-            .value_typography(px(12.), FontWeight::MEDIUM)
+            .trigger_size(ControlSize::Medium.scaled(scale))
+            .value_typography(scaled(12.), FontWeight::MEDIUM)
             .selected_option_color(c.text)
             .fit_trigger_to_value()
             .disabled(busy),
@@ -820,11 +854,11 @@ impl Render for Settings {
             win,
             cx,
         );
-        let interface = settings_rows_card(c)
+        let interface = scaled_settings_rows_card(c, scale)
             .child(langs.border_b_1().border_color(divider))
             .child(scale_row);
         let appearance = section(
-            settings_title(c, Icon::Palette, tr("settings.appearanceTitle")),
+            scaled_settings_title(c, Icon::Palette, tr("settings.appearanceTitle"), scale),
             [
                 settings_group("settings.themeGroupTitle", themes),
                 settings_group("settings.interfaceGroupTitle", interface),
@@ -832,7 +866,7 @@ impl Render for Settings {
         );
         let launch_group = settings_group("settings.runtimeBehaviorTitle", startup);
         let resident = section(
-            settings_title(c, Icon::Monitor, tr("settings.residentTitle")),
+            scaled_settings_title(c, Icon::Monitor, tr("settings.residentTitle"), scale),
             [
                 settings_group("settings.windowBehaviorTitle", windows),
                 launch_group,
@@ -850,21 +884,17 @@ impl Render for Settings {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(quietpro::CARD_GAP))
+                .gap(scaled(quietpro::CARD_GAP))
                 .child(track)
                 .child(appearance)
                 .child(resident)
-                .child(self.service_panel(
-                    c,
-                    crate::windows::main::page_width(win.viewport_size().width),
-                    cx,
-                ))
+                .child(self.service_panel(c, &layout, cx))
                 .child(self.storage.clone()),
-            &self.scroll,
-            px(SETTINGS_ROW_HEIGHT),
+            (&self.scroll, scaled(SETTINGS_ROW_HEIGHT)),
             tr("settings.title"),
             self.client.locale.get(),
             c,
+            scale,
         ));
         if let Some(picker) = &self.picker {
             shell = shell.child(self.scheme_dialog(picker, c, win, cx));

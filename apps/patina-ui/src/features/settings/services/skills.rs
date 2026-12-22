@@ -61,18 +61,20 @@ fn skill_button(
     icon: Icon,
     c: quietpro::Palette,
     enabled: bool,
+    scale: f32,
 ) -> Button {
-    quietpro::text_button_with_icon(
+    quietpro::scaled_text_button_with_icon(
         id,
         name,
         c,
         enabled,
         quietpro::glyph(icon, c.secondary),
         None,
+        scale,
     )
-    .control_size(ControlSize::Medium)
+    .control_size(ControlSize::Medium.scaled(scale))
     .flex_none()
-    .text_size(px(12.))
+    .text_size(px(12. * scale))
     .font_weight(FontWeight::MEDIUM)
 }
 
@@ -115,6 +117,7 @@ impl Settings {
         &self,
         id: &'static str,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Button {
         let locale = self.client.locale.get();
@@ -127,15 +130,15 @@ impl Settings {
             Some(_) => (messages::settings_cli_copy_failed(locale), Icon::X),
             None => (messages::settings_cli_copy_assistant(locale), Icon::Copy),
         };
-        // Keep the button's laid-out width across feedback and repeated clicks.
+        // Keep the feedback width in unscaled units across window mode changes.
         let width = Rc::new(std::cell::Cell::new(feedback.and_then(|f| f.width)));
         let measured = width.clone();
-        skill_button(id, caption, icon, c, !self.busy())
-            .when_some(width.get(), |button, width| button.w(width))
+        skill_button(id, caption, icon, c, !self.busy(), scale)
+            .when_some(width.get(), |button, width| button.w(width * scale))
             .when(width.get().is_none(), |button| {
                 button.child(
                     canvas(
-                        move |bounds, _, _| measured.set(Some(bounds.size.width)),
+                        move |bounds, _, _| measured.set(Some(bounds.size.width / scale)),
                         |_, _, _, _| {},
                     )
                     .absolute()
@@ -148,7 +151,12 @@ impl Settings {
             }))
     }
 
-    pub(super) fn cli_skills_row(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn cli_skills_row(
+        &self,
+        c: quietpro::Palette,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let locale = self.client.locale.get();
         let view = skill_button(
             "cli-view-skill",
@@ -156,26 +164,30 @@ impl Settings {
             Icon::SquareArrowOutUpRight,
             c,
             !self.busy(),
+            scale,
         )
         .on_click(cx.listener(|s, _, _, cx| s.open_web_link(SKILL_URL, cx)));
-        settings_rows_card(c).child(
+        scaled_settings_rows_card(c, scale).child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .min_h(px(SETTINGS_ROW_HEIGHT))
-                .py(px(8.))
-                .gap(px(8.))
-                .child(settings_row_label(messages::settings_cli_skills(locale)).flex_none())
+                .min_h(px(SETTINGS_ROW_HEIGHT * scale))
+                .py(px(8. * scale))
+                .gap(px(8. * scale))
+                .child(
+                    scaled_settings_row_label(messages::settings_cli_skills(locale), scale)
+                        .flex_none(),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(8. * scale))
                         .child(view)
-                        .child(self.assistant_button("cli-copy-assistant", c, cx)),
+                        .child(self.assistant_button("cli-copy-assistant", c, scale, cx)),
                 ),
         )
     }
@@ -186,6 +198,7 @@ impl Settings {
         action: String,
         value: String,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let icon = match self.copy_feedback(id) {
@@ -196,18 +209,19 @@ impl Settings {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(
                 label(value.clone())
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.))
+                    .text_size(px(12. * scale))
                     .test_support(),
             )
             .child(GuideButton {
                 id,
                 scroll: self.services.cli_scroll.clone(),
                 button: IconControl::new(id, action, icon)
+                    .scaled(scale)
                     .disabled(self.busy())
                     .action(
                         c,
@@ -216,14 +230,25 @@ impl Settings {
             })
     }
 
-    pub(super) fn cli_guide_steps(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn cli_guide_steps(
+        &self,
+        c: quietpro::Palette,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let locale = self.client.locale.get();
-        let step =
-            |index, title, description| guide_step("cli-guide-step", index, title, description, c);
+        let step = |index, title, description| {
+            guide_step("cli-guide-step", index, title, description, c, scale)
+        };
         let detail = |value| {
             guide_detail(
-                div().child(label(value).text_size(px(12.)).text_color(c.secondary)),
+                div().child(
+                    label(value)
+                        .text_size(px(12. * scale))
+                        .text_color(c.secondary),
+                ),
                 c,
+                scale,
             )
         };
         let enable = step(
@@ -241,7 +266,7 @@ impl Settings {
         .child(div().flex().justify_center().child(GuideButton {
             id: assistant_id,
             scroll: self.services.cli_scroll.clone(),
-            button: self.assistant_button(assistant_id, c, cx),
+            button: self.assistant_button(assistant_id, c, scale, cx),
         }))
         .child(detail(messages::settings_cli_assistant_check(locale)));
         let mut chat = step(
@@ -262,9 +287,10 @@ impl Settings {
             ),
         ] {
             chat = chat.child(guide_detail(
-                self.cli_copy_row(id, action, example, c, cx)
+                self.cli_copy_row(id, action, example, c, scale, cx)
                     .text_color(c.secondary),
                 c,
+                scale,
             ));
         }
 
@@ -273,19 +299,19 @@ impl Settings {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .px(px(4.))
+                .px(px(4. * scale))
                 .text_color(c.secondary)
-                .child(settings_row_label(title))
+                .child(scaled_settings_row_label(title, scale))
         };
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(12.))
+            .gap(px(12. * scale))
             .child(enable)
             .child(assistant)
             .child(chat)
-            .child(self.cli_commands(c, cx))
+            .child(self.cli_commands(c, scale, cx))
             .child(
                 note(messages::settings_cli_manual_title(locale))
                     .child(detail(messages::settings_cli_manual_download(locale)))
@@ -299,14 +325,15 @@ impl Settings {
             )
     }
 
-    fn cli_commands(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    fn cli_commands(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
         let locale = self.client.locale.get();
-        let mut card = content_card(c.border, c.canvas)
+        let mut card = scaled_content_card(c.border, c.canvas, scale)
             .flex_none()
-            .py(px(12.))
-            .gap(px(8.))
+            .py(px(12. * scale))
+            .gap(px(8. * scale))
             .child(
-                quietpro::group_heading(messages::settings_cli_commands_title(locale)).mb(px(4.)),
+                settings_group_heading(messages::settings_cli_commands_title(locale), scale)
+                    .mb(px(4. * scale)),
             );
         for (index, (id, guide, action, command)) in [
             (
@@ -341,10 +368,14 @@ impl Settings {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(8.))
-                .child(label(guide).text_size(px(12.)).text_color(c.secondary))
-                .child(self.cli_copy_row(id, action, command.into(), c, cx));
-            card = card.child(row.when(index > 0, |row| line_above(row.pt(px(8.)), c, 0.)));
+                .gap(px(8. * scale))
+                .child(
+                    label(guide)
+                        .text_size(px(12. * scale))
+                        .text_color(c.secondary),
+                )
+                .child(self.cli_copy_row(id, action, command.into(), c, scale, cx));
+            card = card.child(row.when(index > 0, |row| line_above(row.pt(px(8. * scale)), c, 0.)));
         }
         card
     }
