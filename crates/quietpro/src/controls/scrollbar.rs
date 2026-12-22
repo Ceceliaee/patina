@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use std::time::{Duration, Instant};
 
-const GUTTER: f32 = 16.;
+const GUTTER: f32 = crate::CONTENT_INSET;
 const THUMB_END_INSET: f32 = 6.;
 const HIDE_DELAY: Duration = Duration::from_millis(700);
 const FADE_DURATION: Duration = Duration::from_millis(300);
@@ -19,6 +19,8 @@ const FADE_DURATION: Duration = Duration::from_millis(300);
 pub struct VerticalScrollbar {
     pub id: &'static str,
     pub scroll: ScrollHandle,
+    /// UI scale for the gutter and thumb. The caller supplies the actual row step.
+    pub scale: f32,
     pub step: Pixels,
     pub label: SharedString,
     pub up_label: SharedString,
@@ -32,37 +34,43 @@ pub struct VerticalScrollbar {
 struct Geometry {
     top: Pixels,
     height: Pixels,
+    scale: f32,
     max: Pixels,
     position: Pixels,
 }
 
 impl Geometry {
-    fn read(scroll: &ScrollHandle, top: Pixels, height: Pixels) -> Self {
+    fn read(scroll: &ScrollHandle, top: Pixels, height: Pixels, scale: f32) -> Self {
         Self {
             top,
             height,
+            scale,
             max: scroll.max_offset().y,
             position: scroll_position(scroll),
         }
     }
 
+    fn inset(self) -> Pixels {
+        px(THUMB_END_INSET * self.scale)
+    }
+
     fn thumb(self) -> (Pixels, Pixels) {
-        let rail = (self.height - px(THUMB_END_INSET * 2.)).max(px(0.));
+        let rail = (self.height - self.inset() * 2.).max(px(0.));
         let length = (rail * (self.height / (self.height + self.max)))
-            .max(px(28.))
+            .max(px(28. * self.scale))
             .min(rail);
         (length, rail - length)
     }
 
     fn thumb_top(self) -> Pixels {
         let (_, travel) = self.thumb();
-        self.top + px(THUMB_END_INSET) + travel * (self.position / self.max)
+        self.top + self.inset() + travel * (self.position / self.max)
     }
 
     fn drag_to(self, y: Pixels, grab: Pixels, scroll: &ScrollHandle, win: &mut Window) {
         let (_, travel) = self.thumb();
         if travel > px(0.) {
-            let top = y - self.top - px(THUMB_END_INSET) - grab;
+            let top = y - self.top - self.inset() - grab;
             set_position(scroll, self.max * (top / travel), win);
         }
     }
@@ -206,17 +214,17 @@ fn step_by(scroll: &ScrollHandle, amount: Pixels, win: &mut Window) {
     set_position(scroll, scroll_position(scroll) + amount, win);
 }
 
-fn arrow_path(canvas: Bounds<Pixels>, up: bool, scale: f32) -> Option<Path<Pixels>> {
+fn arrow_path(canvas: Bounds<Pixels>, up: bool, scale: f32, dpi: f32) -> Option<Path<Pixels>> {
     let inward = if up { 1. } else { -1. };
     // Move the centered chevron by whole device pixels to preserve its antialiasing.
-    let tip_inset = canvas.size.height * 0.5 - px(1.25 + std::f32::consts::FRAC_1_SQRT_2);
-    let shift = (tip_inset * scale).floor() / scale;
+    let tip_inset = canvas.size.height * 0.5 - px((1.25 + std::f32::consts::FRAC_1_SQRT_2) * scale);
+    let shift = (tip_inset * dpi).floor() / dpi;
     let center = canvas.center() - point(px(0.), shift * inward);
-    let arm_y = px(1.25 * inward);
-    let mut path = PathBuilder::stroke(px(1.));
-    path.move_to(center + point(px(-2.5), arm_y));
+    let arm_y = px(1.25 * inward * scale);
+    let mut path = PathBuilder::stroke(px(scale));
+    path.move_to(center + point(px(-2.5 * scale), arm_y));
     path.line_to(center - point(px(0.), arm_y));
-    path.line_to(center + point(px(2.5), arm_y));
+    path.line_to(center + point(px(2.5 * scale), arm_y));
     path.build().ok()
 }
 
@@ -227,11 +235,12 @@ impl VerticalScrollbar {
         let step = if up { -self.step } else { self.step };
         let scroll = self.scroll.clone();
         let c = self.colors;
+        let scale = self.scale;
         Button::new(id)
             .accessibility_label(label.clone())
             .tab_stop(false)
             .disabled(disabled)
-            .size(px(GUTTER))
+            .size(px(GUTTER * scale))
             .flex_none()
             .when_else(up, |b| b.items_start(), |b| b.items_end())
             .text_color(if disabled {
@@ -247,12 +256,12 @@ impl VerticalScrollbar {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), win, _| {
-                        if let Some(path) = arrow_path(bounds, up, win.scale_factor()) {
+                        if let Some(path) = arrow_path(bounds, up, scale, win.scale_factor()) {
                             win.paint_path(path, win.text_style().color);
                         }
                     },
                 )
-                .size(px(6.)),
+                .size(px(6. * scale)),
             )
     }
 
@@ -260,9 +269,10 @@ impl VerticalScrollbar {
         let scroll = self.scroll.clone();
         let drag_scroll = self.scroll.clone();
         let measure = state.clone();
+        let scale = self.scale;
         canvas(
             move |bounds, _, cx| {
-                let next = Geometry::read(&scroll, bounds.top(), bounds.size.height);
+                let next = Geometry::read(&scroll, bounds.top(), bounds.size.height, scale);
                 // Layout can change the range or clamp the offset after render.
                 if measure.read(cx).geometry != next {
                     cx.defer(move |cx| measure.update(cx, |s, cx| s.measured(next, auto_hide, cx)));
@@ -314,16 +324,17 @@ impl RenderOnce for VerticalScrollbar {
         let state = win.use_keyed_state(self.id, cx, State::new);
         let s = state.read(cx);
         let auto_hide = self.auto_hide.unwrap_or(s.system_auto_hide);
-        let g = Geometry::read(&self.scroll, s.geometry.top, s.geometry.height);
+        let g = Geometry::read(&self.scroll, s.geometry.top, s.geometry.height, self.scale);
+        let side = px(GUTTER * self.scale);
         let mut gutter = div()
             .id(self.id)
             .test_support()
             .relative()
-            .w(px(GUTTER))
+            .w(side)
             .h_full()
             .flex_none()
             .child(self.observer(state.clone(), auto_hide));
-        if g.max <= px(0.) || g.height <= px(GUTTER * 2.) {
+        if g.max <= px(0.) || g.height <= side * 2. {
             return gutter;
         }
         let focus = s.focus.clone();
@@ -410,7 +421,7 @@ impl RenderOnce for VerticalScrollbar {
                 div()
                     .id("scrollbar-thumb")
                     .test_support()
-                    .w(px(4.))
+                    .w(px(4. * self.scale))
                     .h_full()
                     .rounded_full()
                     .bg(thumb_color)
@@ -445,8 +456,29 @@ impl RenderOnce for VerticalScrollbar {
 
 #[cfg(test)]
 mod tests {
-    use super::arrow_path;
+    use super::{Geometry, arrow_path};
     use gpui_kit::{Bounds, PathBuilder, point, px, size};
+
+    #[test]
+    fn minimum_thumb_keeps_equal_insets_at_both_scroll_limits() {
+        for scale in [1., 1.125, 1.25] {
+            let mut geometry = Geometry {
+                top: px(40.),
+                height: px(200.),
+                scale,
+                max: px(5000.),
+                position: px(0.),
+            };
+            let (length, _) = geometry.thumb();
+            assert_eq!(length, px(28. * scale));
+            assert_eq!(geometry.thumb_top(), geometry.top + px(6. * scale));
+            geometry.position = geometry.max;
+            assert_eq!(
+                geometry.thumb_top() + length,
+                geometry.top + geometry.height - px(6. * scale)
+            );
+        }
+    }
 
     #[test]
     fn edge_arrows_keep_the_centered_chevrons_pixel_alignment() {
@@ -461,7 +493,7 @@ mod tests {
                 reference.line_to(center - point(px(0.), y));
                 reference.line_to(center + point(px(2.5), y));
                 let original = reference.build().unwrap();
-                let arrow = arrow_path(canvas, up, scale).unwrap();
+                let arrow = arrow_path(canvas, up, 1., scale).unwrap();
                 let margin = if up {
                     arrow.bounds.top() - canvas.top()
                 } else {

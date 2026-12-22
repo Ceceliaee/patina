@@ -13,13 +13,18 @@ fn surface(radius: f32, inset: f32, color: Rgba) -> Div {
 }
 
 pub fn menu_width(win: &Window, name: &str, arrow: bool) -> Pixels {
+    scaled_menu_width(win, name, arrow, 1.)
+}
+
+pub fn scaled_menu_width(win: &Window, name: &str, arrow: bool, scale: f32) -> Pixels {
     let mut run = win.text_style().to_run(name.len());
     run.font.weight = FontWeight::MEDIUM;
     let width = win
         .text_system()
-        .shape_line(name.to_owned().into(), px(12.), &[run], None)
+        .shape_line(name.to_owned().into(), px(12. * scale), &[run], None)
         .width;
-    let total = f32::from(width) + 2. * MENU_FRAME_INSET + 16. + if arrow { 20. } else { 0. };
+    let total =
+        f32::from(width) + (2. * MENU_FRAME_INSET + 16. + if arrow { 20. } else { 0. }) * scale;
     px((total / 4.).ceil() * 4.)
 }
 pub fn menu_item(
@@ -29,13 +34,24 @@ pub fn menu_item(
     selected: bool,
     colors: Palette,
 ) -> Stateful<Div> {
-    menu_item_frame(id, active, selected, colors)
+    scaled_menu_item(id, name, active, selected, colors, 1.)
+}
+
+pub fn scaled_menu_item(
+    id: impl Into<ElementId>,
+    name: String,
+    active: bool,
+    selected: bool,
+    colors: Palette,
+    scale: f32,
+) -> Stateful<Div> {
+    scaled_menu_item_frame(id, active, selected, colors, scale)
         .role(Role::MenuItem)
         .aria_label(name.clone())
         .child(
             div()
                 .text_color(colors.text)
-                .text_size(px(12.))
+                .text_size(px(12. * scale))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .child(name),
@@ -47,6 +63,16 @@ pub fn menu_item_frame(
     active: bool,
     selected: bool,
     colors: Palette,
+) -> Stateful<Div> {
+    scaled_menu_item_frame(id, active, selected, colors, 1.)
+}
+
+pub fn scaled_menu_item_frame(
+    id: impl Into<ElementId>,
+    active: bool,
+    selected: bool,
+    colors: Palette,
+    scale: f32,
 ) -> Stateful<Div> {
     let hover_fill = colors.panel.blend(colors.secondary.opacity(0.03));
     let selected_fill = colors.panel.blend(colors.secondary.opacity(0.055));
@@ -62,12 +88,12 @@ pub fn menu_item_frame(
         } else {
             colors.panel
         })
-        .h(px(28.))
+        .h(px(28. * scale))
         .flex_none()
-        .px(px(8.))
+        .px(px(8. * scale))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(8. * scale))
         .cursor_pointer()
         .when(!selected, |s| s.hover(move |s| s.text_color(hover_fill)))
         .child(crate::continuous_corner_layer(px(ITEM_RADIUS), px(0.)))
@@ -78,6 +104,16 @@ pub fn menu_surface(
     width: Pixels,
     colors: Palette,
 ) -> Stateful<Div> {
+    scaled_menu_surface(id, name, width, colors, 1.)
+}
+
+pub fn scaled_menu_surface(
+    id: impl Into<ElementId>,
+    name: String,
+    width: Pixels,
+    colors: Palette,
+    scale: f32,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Menu)
@@ -85,9 +121,9 @@ pub fn menu_surface(
         .relative()
         .flex()
         .flex_col()
-        .p(px(MENU_FRAME_INSET))
+        .p(px(MENU_FRAME_INSET * scale))
         .w(width)
-        .text_size(px(12.))
+        .text_size(px(12. * scale))
         .gap_0()
         .occlude()
         .child(

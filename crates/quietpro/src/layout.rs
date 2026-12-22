@@ -25,22 +25,65 @@ pub const HOURLY_AXIS_FONT_SIZE: f32 = 12.;
 pub(crate) const CHART_TOOLTIP_WIDTH: Pixels = px(144.);
 const AXIS_LABEL_WEIGHT: FontWeight = FontWeight::MEDIUM;
 
+/// Shared by the main window and overlays rendered outside its styled root.
+pub struct MainLayout {
+    pub maximized: bool,
+    pub scale: f32,
+    pub page_width: Pixels,
+}
+
+impl MainLayout {
+    const DEFAULT_MAXIMIZED_SCALE: f32 = 1.25;
+
+    pub fn for_window(window: &Window) -> Self {
+        Self::new(
+            window.viewport_size(),
+            window.is_maximized() || window.is_fullscreen(),
+        )
+    }
+
+    pub fn new(viewport: Size<Pixels>, maximized: bool) -> Self {
+        // GPUI already applies monitor DPI and the windowed 3:2 scale.
+        let scale = if maximized {
+            // Keep the default unless the 1280 x 720 layout would exceed the work area.
+            let fit = (f32::from(viewport.width) / 1280.).min(f32::from(viewport.height) / 720.);
+            fit.clamp(1., Self::DEFAULT_MAXIMIZED_SCALE)
+        } else {
+            1.
+        };
+        let chrome = 2. * SHELL_PADDING + SIDEBAR_WIDTH + CARD_GAP;
+        Self {
+            maximized,
+            scale,
+            page_width: viewport.width - px(chrome * scale),
+        }
+    }
+}
+
 pub(crate) fn chart_axis_labels(c: crate::Palette) -> Div {
+    scaled_chart_axis_labels(c, 1.)
+}
+
+pub(crate) fn scaled_chart_axis_labels(c: crate::Palette, scale: f32) -> Div {
     div()
         .flex()
-        .text_size(px(HOURLY_AXIS_FONT_SIZE))
+        .text_size(px(HOURLY_AXIS_FONT_SIZE * scale))
         .font_weight(AXIS_LABEL_WEIGHT)
         .text_color(c.secondary)
 }
 
 pub(crate) fn axis_label_width(label: &str, win: &Window) -> f32 {
+    scaled_axis_label_width(label, 1., win)
+}
+
+pub(crate) fn scaled_axis_label_width(label: &str, scale: f32, win: &Window) -> f32 {
     let mut run = win.text_style().to_run(label.len());
     run.font.weight = AXIS_LABEL_WEIGHT;
     f32::from(
         win.text_system()
             .shape_line(
                 label.to_owned().into(),
-                px(HOURLY_AXIS_FONT_SIZE),
+                px(HOURLY_AXIS_FONT_SIZE * scale),
                 &[run],
                 None,
             )
@@ -52,36 +95,40 @@ pub fn outer_frame(colors: crate::Palette) -> Div {
     continuous_frame(px(16.), colors.border, colors.canvas).flex_col()
 }
 
-pub fn navigation_rail() -> Div {
+pub fn navigation_rail(scale: f32) -> Div {
     div()
         .flex_1()
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.))
-        .px(px(8.))
-        .py(px(24.))
+        .gap(px(8. * scale))
+        .px(px(8. * scale))
+        .py(px(24. * scale))
 }
 
-pub fn shell_content() -> Div {
+pub fn shell_content(scale: f32) -> Div {
     div()
         .flex_1()
         .min_h_0()
         .flex()
-        .gap(px(CARD_GAP))
-        .p(px(SHELL_PADDING))
-        .pt(px(16.))
+        .gap(px(CARD_GAP * scale))
+        .p(px(SHELL_PADDING * scale))
+        .pt(px(16. * scale))
 }
 
 pub fn page(c: crate::Palette) -> Div {
+    scaled_page(c, 1.)
+}
+
+pub fn scaled_page(c: crate::Palette, scale: f32) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .p(px(CONTENT_INSET))
-        .gap(px(CARD_GAP))
+        .p(px(CONTENT_INSET * scale))
+        .gap(px(CARD_GAP * scale))
         .text_color(c.text)
 }
 pub fn heading(name: String) -> Stateful<Div> {
@@ -114,9 +161,13 @@ pub fn continuous_frame(radius: Pixels, border: Rgba, fill: Rgba) -> Div {
 }
 
 pub fn content_card(border: Rgba, fill: Rgba) -> Div {
+    scaled_content_card(border, fill, 1.)
+}
+
+pub fn scaled_content_card(border: Rgba, fill: Rgba, scale: f32) -> Div {
     continuous_frame(px(16.), border, fill)
         .flex_col()
-        .p(px(CONTENT_INSET) + px(1.))
+        .p(px(CONTENT_INSET * scale) + px(1.))
 }
 
 pub fn popover_scroll_body(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -130,14 +181,23 @@ pub fn popover_scroll_body(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 pub fn page_title_row(name: String, icon: crate::Icon, c: crate::Palette) -> Div {
+    scaled_page_title_row(name, icon, c, 1.)
+}
+
+pub fn scaled_page_title_row(
+    name: String,
+    icon: crate::Icon,
+    c: crate::Palette,
+    scale: f32,
+) -> Div {
     continuous_frame(px(16.), c.border, c.panel)
         .flex_row()
         .flex_none()
-        .h(px(64.))
-        .px(px(CONTENT_INSET + 1.))
+        .h(px(64. * scale))
+        .px(px(CONTENT_INSET * scale + 1.))
         .items_center()
-        .gap(px(8.))
-        .child(crate::glyph(icon, c.secondary).size(px(20.)))
+        .gap(px(8. * scale))
+        .child(crate::glyph(icon, c.secondary).size(px(20. * scale)))
         .child(
             heading(name)
                 .accessibility_id("page-title")
@@ -145,8 +205,8 @@ pub fn page_title_row(name: String, icon: crate::Icon, c: crate::Palette) -> Div
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(18.))
-                .line_height(px(24.)),
+                .text_size(px(18. * scale))
+                .line_height(px(24. * scale)),
         )
 }
 pub fn page_actions() -> Div {

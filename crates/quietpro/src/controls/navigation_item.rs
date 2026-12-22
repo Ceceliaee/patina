@@ -18,7 +18,9 @@ pub fn navigation_item(
     show_label: bool,
     state: NavigationItemState,
     colors: Palette,
+    scale: f32,
 ) -> Button {
+    let scaled = |value: f32| px(value * scale);
     let selected = state == NavigationItemState::Selected;
     let fill = match state {
         NavigationItemState::Idle => colors.canvas,
@@ -39,7 +41,7 @@ pub fn navigation_item(
             s.group_hover(GROUP, move |s| s.text_color(colors.chrome))
                 .group_active(GROUP, move |s| s.text_color(colors.track))
         })
-        .child(continuous_corner_layer(px(RADIUS), px(1.)));
+        .child(continuous_corner_layer(scaled(RADIUS), px(1.)));
     Button::new(id)
         .accessibility_label(label.clone())
         .selected(selected)
@@ -51,23 +53,23 @@ pub fn navigation_item(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .px(px(4.))
+        .gap(scaled(4.))
+        .px(scaled(4.))
         .w_full()
-        .h(px(40.))
+        .h(scaled(40.))
         .cursor_pointer()
         .text_color(fill)
         .focus_visible(move |s| s.text_color(colors.secondary))
-        .child(continuous_corner_layer(px(RADIUS), px(0.)))
+        .child(continuous_corner_layer(scaled(RADIUS), px(0.)))
         .child(face)
-        .child(glyph(icon, ink).size(px(if show_label { 16. } else { 20. })))
+        .child(glyph(icon, ink).size(scaled(if show_label { 16. } else { 20. })))
         .when(show_label, |s| {
             s.child(
                 div()
                     .max_w_full()
                     .truncate()
-                    .text_size(px(12.))
-                    .line_height(px(16.))
+                    .text_size(scaled(12.))
+                    .line_height(scaled(16.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(ink)
                     .child(label),

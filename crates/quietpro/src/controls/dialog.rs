@@ -16,7 +16,11 @@ const MIN_WIDTH: f32 = 280.;
 
 /// Content-sized dialog surface. The caller owns body scrolling and task actions.
 pub fn dialog_surface(colors: Palette, viewport: Size<Pixels>) -> Div {
-    let available_width = (viewport.width - px(DIALOG_WINDOW_MARGIN * 2.)).max(px(0.));
+    scaled_dialog_surface(colors, viewport, 1.)
+}
+
+pub fn scaled_dialog_surface(colors: Palette, viewport: Size<Pixels>, scale: f32) -> Div {
+    let available_width = (viewport.width - px(DIALOG_WINDOW_MARGIN * 2. * scale)).max(px(0.));
     let layer = |inset, color| {
         div()
             .absolute()
@@ -28,12 +32,13 @@ pub fn dialog_surface(colors: Palette, viewport: Size<Pixels>) -> Div {
         .relative()
         .flex()
         .flex_col()
-        .min_w(px(MIN_WIDTH).min(available_width))
+        .min_w(px(MIN_WIDTH * scale).min(available_width))
         .max_w(available_width)
         .min_h_0()
-        .max_h((viewport.height - px(DIALOG_WINDOW_MARGIN * 2.)).max(px(0.)))
-        .p(px(DIALOG_FRAME_INSET))
-        .gap(px(CARD_TITLE_GAP))
+        .max_h((viewport.height - px(DIALOG_WINDOW_MARGIN * 2. * scale)).max(px(0.)))
+        .p(px(1. + CONTENT_INSET * scale))
+        .when(scale != 1., |s| s.text_size(px(14. * scale)))
+        .gap(px(CARD_TITLE_GAP * scale))
         .child(layer(0., colors.border))
         .child(layer(1., colors.panel))
 }
@@ -129,11 +134,15 @@ pub fn modal_dialog(
 }
 
 pub fn dialog_actions() -> Div {
+    scaled_dialog_actions(1.)
+}
+
+pub fn scaled_dialog_actions(scale: f32) -> Div {
     div()
         .flex()
         .flex_none()
         .flex_wrap()
         .justify_end()
         .items_center()
-        .gap(px(8.))
+        .gap(px(8. * scale))
 }

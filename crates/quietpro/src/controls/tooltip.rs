@@ -1,18 +1,18 @@
-use crate::{Palette, continuous_frame};
+use crate::{MainLayout, Palette, continuous_frame};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
 
-pub fn tooltip_surface(colors: Palette) -> Div {
+pub fn tooltip_surface(colors: Palette, scale: f32) -> Div {
     // GPUI paints tooltips outside the window's styled root.
     let mut surface = continuous_frame(px(12.), colors.border, colors.panel);
     crate::typography::apply_ui_fonts(&mut surface);
     surface
         .flex_col()
-        .px(px(12.))
-        .py(px(8.))
-        .max_w(px(320.))
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .px(px(12. * scale))
+        .py(px(8. * scale))
+        .max_w(px(320. * scale))
+        .text_size(px(12. * scale))
+        .line_height(px(16. * scale))
         .font_weight(FontWeight::NORMAL)
         .text_color(colors.text)
 }
@@ -39,13 +39,14 @@ where
 }
 
 impl Render for TextTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, win: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let scale = MainLayout::for_window(win).scale;
         gpui_kit::base::Positioner::side(self.2)
             .placement(gpui_kit::base::Placement::Top)
-            .offset(px(8.))
-            .margin(px(4.))
+            .offset(px(8. * scale))
+            .margin(px(4. * scale))
             .child(
-                tooltip_surface(self.1)
+                tooltip_surface(self.1, scale)
                     .id("quietpro-text-tooltip")
                     .test_support()
                     .role(Role::Tooltip)

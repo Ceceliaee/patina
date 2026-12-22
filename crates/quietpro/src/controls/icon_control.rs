@@ -61,6 +61,7 @@ fn control<C: Styled + StatefulInteractiveElement + ParentElement + FluentBuilde
     colors: Palette,
     icon: Icon,
     icon_size: Pixels,
+    scale: f32,
     disabled: bool,
     highlighted: bool,
 ) -> C {
@@ -69,12 +70,14 @@ fn control<C: Styled + StatefulInteractiveElement + ParentElement + FluentBuilde
     } else {
         colors.secondary
     };
-    control_surface(control, colors, disabled, highlighted).child(
-        glyph(icon, icon_color)
-            .size(icon_size)
-            .id("glyph")
-            .test_support(),
-    )
+    control_surface(control, colors, disabled, highlighted)
+        .size(px(ICON_CONTROL_SIZE * scale))
+        .child(
+            glyph(icon, icon_color)
+                .size(icon_size * scale)
+                .id("glyph")
+                .test_support(),
+        )
 }
 
 /// An icon-only control always has an identity and an accessible name.
@@ -83,6 +86,7 @@ pub struct IconControl {
     label: SharedString,
     icon: Icon,
     icon_size: Pixels,
+    scale: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
     selected_background: bool,
@@ -96,6 +100,7 @@ impl IconControl {
             label: label.into(),
             icon,
             icon_size: px(16.),
+            scale: 1.,
             disabled: false,
             focus: None,
             selected_background: false,
@@ -105,6 +110,12 @@ impl IconControl {
 
     pub fn icon_size(mut self, size: Pixels) -> Self {
         self.icon_size = size;
+        self
+    }
+
+    /// Scale the glyph and its hit target together.
+    pub fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
         self
     }
 
@@ -145,6 +156,7 @@ impl IconControl {
             colors,
             self.icon,
             self.icon_size,
+            self.scale,
             self.disabled,
             false,
         )
@@ -178,6 +190,7 @@ impl IconControl {
             colors,
             self.icon,
             self.icon_size,
+            self.scale,
             self.disabled,
             self.selected_background && pressed,
         )
@@ -204,6 +217,7 @@ impl IconControl {
             colors,
             self.icon,
             self.icon_size,
+            self.scale,
             self.disabled,
             false,
         )

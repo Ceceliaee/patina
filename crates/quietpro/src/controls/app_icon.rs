@@ -17,12 +17,12 @@ pub fn unframed_app_icon(
 ) -> Stateful<Div> {
     let content = if let Some(image) = image {
         img(image)
-            .size(px(UNFRAMED_APP_ICON_SIZE))
+            .size_full()
             .object_fit(gpui_kit::ObjectFit::Contain)
             .into_any_element()
     } else {
         crate::glyph(fallback, colors.secondary)
-            .size(px(UNFRAMED_APP_ICON_SIZE))
+            .size_full()
             .into_any_element()
     };
     div()

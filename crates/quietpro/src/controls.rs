@@ -37,7 +37,23 @@ pub enum ControlSize {
     Large,
 }
 
+#[derive(Clone, Copy)]
+pub struct ScaledControlSize {
+    base: ControlSize,
+    scale: f32,
+}
+
+impl From<ControlSize> for ScaledControlSize {
+    fn from(base: ControlSize) -> Self {
+        base.scaled(1.)
+    }
+}
+
 impl ControlSize {
+    pub fn scaled(self, scale: f32) -> ScaledControlSize {
+        ScaledControlSize { base: self, scale }
+    }
+
     pub fn height(self) -> gpui_kit::Pixels {
         gpui_kit::px(match self {
             Self::Small => 24.,
