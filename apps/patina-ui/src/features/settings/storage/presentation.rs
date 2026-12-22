@@ -90,12 +90,13 @@ impl StorageCard {
         } else {
             "dialog.confirmDanger"
         };
-        let content = quietpro::dialog_surface(c, win.viewport_size())
+        let scale = MainLayout::for_window(win).scale;
+        let content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
             .w(px(if confirm.detail.is_empty() {
                 280.
             } else {
                 600.
-            }))
+            }) * scale)
             .track_focus(&self.dialog_content_focus)
             .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.key == "escape" {
@@ -103,7 +104,7 @@ impl StorageCard {
                     cx.stop_propagation();
                 }
             }))
-            .child(heading(title.clone()))
+            .child(heading(title.clone()).text_size(px(16. * scale)))
             .when(!confirm.detail.is_empty(), |dialog| {
                 dialog.child(
                     div()
@@ -114,14 +115,20 @@ impl StorageCard {
                 )
             })
             .child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        text_button("cancel-storage-confirm", self.tr("common.cancel"), c, true)
-                            .track_focus(&self.cancel_confirmation)
-                            .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
+                        scaled_text_button(
+                            "cancel-storage-confirm",
+                            self.tr("common.cancel"),
+                            c,
+                            true,
+                            scale,
+                        )
+                        .track_focus(&self.cancel_confirmation)
+                        .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
                     )
                     .child(
-                        text_button(
+                        scaled_text_button(
                             "accept-storage-confirm",
                             self.tr(key),
                             if matches!(confirm.request, Request::Cleanup(_)) {
@@ -134,6 +141,7 @@ impl StorageCard {
                                 c
                             },
                             true,
+                            scale,
                         )
                         .on_click(cx.listener(|s, _, w, cx| {
                             if let Some(confirm) = s.confirmation.take() {
@@ -158,6 +166,7 @@ impl StorageCard {
         &self,
         p: &patina_activity_model::views::imports::ImportPreviewDto,
         c: quietpro::Palette,
+        scale: f32,
     ) -> Div {
         let available = p.valid_records.saturating_sub(p.duplicate_records);
         let candidates = &p.category_candidates;
@@ -166,7 +175,7 @@ impl StorageCard {
             .filter(|v| v.categories.len() == 1)
             .count();
         let conflicts = candidates.iter().filter(|v| v.categories.len() > 1).count();
-        let mut body = div().flex().flex_col().gap(px(8.));
+        let mut body = div().flex().flex_col().gap(px(8. * scale));
         for (key, count) in [
             ("settings.dataImport.availableLabel", available),
             ("settings.dataImport.categorizedAppsLabel", categorized),

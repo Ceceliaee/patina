@@ -2,9 +2,9 @@ use super::*;
 use chrono::Months;
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
 
-fn export_card(c: quietpro::Palette) -> Div {
-    content_card(c.border, c.panel)
-        .min_h(px(64.))
+fn export_card(c: quietpro::Palette, scale: f32) -> Div {
+    scaled_content_card(c.border, c.panel, scale)
+        .min_h(px(64. * scale))
         .justify_center()
         .flex_none()
 }
@@ -90,19 +90,23 @@ impl RenderOnce for ExportForm {
     fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
         self.0
             .update(cx, |storage, cx| {
-                storage.export_form(storage.client.palette(win), cx)
+                storage.export_form(
+                    storage.client.palette(win),
+                    MainLayout::for_window(win).scale,
+                    cx,
+                )
             })
             .unwrap_or_else(|_| div())
     }
 }
 
 impl StorageCard {
-    fn export_form(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    fn export_form(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(self.export_range(c, cx));
+            .gap(px(12. * scale))
+            .child(self.export_range(c, scale, cx));
         let options = [
             ("csv", "CSV"),
             ("markdown", "Markdown"),
@@ -123,7 +127,7 @@ impl StorageCard {
             self.format,
             !self.busy,
             c,
-            ControlSize::Medium,
+            ControlSize::Medium.scaled(scale),
             move |format, _, cx| {
                 let _ = weak.update(cx, |s, cx| {
                     s.change_format(format, cx);
@@ -132,32 +136,33 @@ impl StorageCard {
             },
         );
         body.child(
-            export_card(c).child(
+            export_card(c, scale).child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
-                    .child(quietpro::group_heading(self.tr("export.formatLabel")).flex_1())
+                    .gap(px(12. * scale))
+                    .child(settings_group_heading(self.tr("export.formatLabel"), scale).flex_1())
                     .child(formats),
             ),
         )
         .child(
-            export_card(c).child(
+            export_card(c, scale).child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .justify_between()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(8. * scale))
                             .whitespace_nowrap()
-                            .child(quietpro::group_heading(
+                            .child(settings_group_heading(
                                 self.tr("export.fieldsSectionTitle"),
+                                scale,
                             ))
                             .child(
                                 label(format!(
@@ -165,18 +170,18 @@ impl StorageCard {
                                     self.columns.len(),
                                     ALL_EXPORT_FIELDS.len()
                                 ))
-                                .text_size(px(12.))
+                                .text_size(px(12. * scale))
                                 .text_color(c.secondary),
                             ),
                     )
                     .child(
-                        self.btn("export.configFields", c, cx, |s, w, cx| {
+                        self.btn("export.configFields", c, scale, cx, |s, w, cx| {
                             s.expanded_field_groups = [false; 6];
                             s.field_draft = Some((s.columns.clone(), w.focused(cx)));
                             s.set_view(View::Fields, w, cx);
                             cx.notify();
                         })
-                        .control_size(ControlSize::Medium)
+                        .control_size(ControlSize::Medium.scaled(scale))
                         .track_focus(&self.fields_trigger),
                     ),
             ),
@@ -279,7 +284,7 @@ impl StorageCard {
         }
         cx.notify();
     }
-    pub(super) fn export_range(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn export_range(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
         let (a, b) = self.dates(cx);
         let open = self.view == View::Range;
         let mode = if open {
@@ -290,7 +295,7 @@ impl StorageCard {
         let modes = if open { PICKER_MODES } else { PRESETS };
         let mode_index = modes.iter().position(|(v, _)| *v == mode).unwrap_or(0);
         let group_bounds = self.range_group_bounds.clone();
-        let mut controls = quietpro::calendar_controls().relative().child(
+        let mut controls = quietpro::scaled_calendar_controls(scale).relative().child(
             canvas(move |b, _, _| group_bounds.set(b), |_, _, _, _| {})
                 .absolute()
                 .inset_0(),
@@ -299,7 +304,7 @@ impl StorageCard {
             if next {
                 let bounds = self.range_bounds.clone();
                 controls = controls.child(
-                    quietpro::calendar_trigger(
+                    quietpro::scaled_calendar_trigger(
                         "export-range",
                         if !open && self.range_from_calendar {
                             match mode {
@@ -323,9 +328,10 @@ impl StorageCard {
                             self.tr(modes[mode_index].1)
                         },
                         c,
+                        scale,
                     )
-                    .control_size(ControlSize::Medium)
-                    .min_w(px(80.))
+                    .control_size(ControlSize::Medium.scaled(scale))
+                    .min_w(px(80. * scale))
                     .font_weight(FontWeight::MEDIUM)
                     .disabled(self.busy)
                     .accessibility_label(self.tr("export.openRangePicker"))
@@ -362,7 +368,7 @@ impl StorageCard {
                 mode_index.checked_sub(1).and_then(|i| modes.get(i))
             }
             .copied();
-            controls = controls.child(quietpro::calendar_arrow_frame(
+            controls = controls.child(quietpro::scaled_calendar_arrow_frame(
                 IconControl::new(
                     key,
                     self.tr(key),
@@ -372,6 +378,7 @@ impl StorageCard {
                         Icon::ChevronLeft
                     },
                 )
+                .scaled(scale)
                 .disabled(
                     self.busy
                         || if !open && self.range_from_calendar {
@@ -406,26 +413,30 @@ impl StorageCard {
                 ),
                 ControlSize::Medium,
                 c,
+                scale,
             ));
         }
-        export_card(c).child(
+        export_card(c, scale).child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(8. * scale))
                 .justify_between()
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .whitespace_nowrap()
-                        .gap(px(8.))
-                        .child(quietpro::group_heading(self.tr("export.timeRangeLabel")))
+                        .gap(px(8. * scale))
+                        .child(settings_group_heading(
+                            self.tr("export.timeRangeLabel"),
+                            scale,
+                        ))
                         .child(
                             label(format!("{a} – {b}"))
                                 .accessibility_id("export-range-dates")
-                                .text_size(px(12.))
+                                .text_size(px(12. * scale))
                                 .text_color(c.secondary),
                         ),
                 )
@@ -466,6 +477,7 @@ impl StorageCard {
         win: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let scale = MainLayout::for_window(win).scale;
         let summary = match (self.calendar_start, self.calendar_end) {
             (Some(a), Some(b)) => format!("{a} – {b}"),
             (Some(_), None) => self.tr("data.pickEndDate"),
@@ -490,6 +502,7 @@ impl StorageCard {
                     Icon::ChevronLeft
                 },
             )
+            .scaled(scale)
             .disabled(next && self.calendar_month >= Local::now().date_naive().with_day(1).unwrap())
             .action(
                 c,
@@ -503,23 +516,24 @@ impl StorageCard {
                 }),
             )
         };
-        let cal = quietpro::calendar_surface(c)
+        let cal = quietpro::scaled_calendar_surface(c, scale)
             .id("export-range-panel")
             .role(Role::Group)
             .aria_label(self.tr("data.rangePickerTitle"))
-            .max_h(win.viewport_size().height - px(16.))
+            .max_h(win.viewport_size().height - px(16. * scale))
             .on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, w, cx| {
                 if s.view == View::Range && !s.range_group_bounds.get().contains(&e.position) {
                     s.close(w, cx);
                 }
             }));
         let mut body = quietpro::popover_scroll_body("export-range-scroll")
+            .gap(px(8. * scale))
             .child(
                 label(summary)
-                    .text_size(px(12.))
+                    .text_size(px(12. * scale))
                     .font_weight(FontWeight::BOLD),
             )
-            .child(quietpro::calendar_month_header(
+            .child(quietpro::scaled_calendar_month_header(
                 arrow(false),
                 patina_activity_model::format_text(
                     self.client.locale.get(),
@@ -530,12 +544,14 @@ impl StorageCard {
                     ],
                 ),
                 arrow(true),
+                scale,
             ));
         let days =
             patina_i18n::localized_data(self.client.locale.get(), "date.weekdaysShort").unwrap();
-        let weekdays = quietpro::calendar_weekdays(
+        let weekdays = quietpro::scaled_calendar_weekdays(
             std::array::from_fn(|i| days[i].as_str().unwrap_or("").to_owned()),
             c,
+            scale,
         );
         let first = self.calendar_month
             - Duration::days(self.calendar_month.weekday().num_days_from_monday().into());
@@ -569,10 +585,10 @@ impl StorageCard {
                 }
             }));
         for week in 0..6 {
-            let mut row = quietpro::calendar_week(week);
+            let mut row = quietpro::scaled_calendar_week(week, scale);
             for n in 0..7 {
                 let day = first + Duration::days(week as i64 * 7 + n);
-                let item = quietpro::calendar_day(
+                let item = quietpro::scaled_calendar_day(
                     SharedString::from(day.to_string()),
                     day.to_string(),
                     day.day(),
@@ -590,15 +606,17 @@ impl StorageCard {
                         today: day == Local::now().date_naive(),
                     },
                     c,
+                    scale,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.select_day(day, cx)));
                 let range = self.calendar_start.zip(self.calendar_end);
-                row = row.child(quietpro::calendar_range_cell(
+                row = row.child(quietpro::scaled_calendar_range_cell(
                     item,
                     range.is_some_and(|(a, b)| day >= a && day <= b),
                     self.calendar_start.is_some_and(|a| day > a),
                     self.calendar_end.is_some_and(|b| day < b),
                     c,
+                    scale,
                 ));
             }
             grid = grid.child(row);
@@ -613,19 +631,21 @@ impl StorageCard {
                     .child(grid),
             )
             .child(
-                quietpro::dialog_actions()
-                    .child(self.btn("common.cancel", c, cx, |s, w, cx| s.close(w, cx)))
+                quietpro::scaled_dialog_actions(scale)
+                    .child(self.btn("common.cancel", c, scale, cx, |s, w, cx| s.close(w, cx)))
                     .child(
-                        self.btn("data.applyRange", c, cx, |s, w, cx| s.apply_range(w, cx))
-                            .disabled(self.calendar_end.is_none()),
+                        self.btn("data.applyRange", c, scale, cx, |s, w, cx| {
+                            s.apply_range(w, cx)
+                        })
+                        .disabled(self.calendar_end.is_none()),
                     ),
             );
         deferred(
             Positioner::side(self.range_bounds.get())
                 .placement(Placement::Bottom)
                 .align(Align::Center)
-                .offset(px(4.))
-                .margin(px(8.))
+                .offset(px(4. * scale))
+                .margin(px(8. * scale))
                 .occlude()
                 .child(cal.child(body.test_support()).test_support()),
         )

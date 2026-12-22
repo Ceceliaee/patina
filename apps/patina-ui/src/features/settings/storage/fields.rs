@@ -56,7 +56,11 @@ impl RenderOnce for FieldGroups {
     fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
         self.0
             .update(cx, |storage, cx| {
-                storage.field_groups(storage.client.palette(win), cx)
+                storage.field_groups(
+                    storage.client.palette(win),
+                    MainLayout::for_window(win).scale,
+                    cx,
+                )
             })
             .unwrap_or_else(|_| div())
     }
@@ -82,8 +86,8 @@ impl StorageCard {
             cx.notify();
         }
     }
-    fn field_groups(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
-        let mut body = div().flex().flex_col().gap(px(12.));
+    fn field_groups(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
+        let mut body = div().flex().flex_col().gap(px(12. * scale));
         if self.columns.is_empty() {
             body = body.child(
                 label(self.tr("export.configFieldsEmpty"))
@@ -103,19 +107,19 @@ impl StorageCard {
             let header = div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(8. * scale))
                 .child(
-                    quietpro::group_heading(title.clone())
+                    settings_group_heading(title.clone(), scale)
                         .id("field-group-title")
                         .flex_1(),
                 )
                 .child(
                     label(format!("{count}/{}", fields.len()))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .text_color(c.secondary),
                 )
                 .child(
-                    quietpro::checkbox(
+                    quietpro::scaled_checkbox(
                         "select-group",
                         format!(
                             "{} ･ {title}",
@@ -129,6 +133,7 @@ impl StorageCard {
                         count > 0 && !all,
                         !self.busy,
                         c,
+                        scale,
                     )
                     .on_change(move |_, _, _, cx| {
                         let _ = group_view.update(cx, |s, cx| {
@@ -157,6 +162,7 @@ impl StorageCard {
                             Icon::ChevronDown
                         },
                     )
+                    .scaled(scale)
                     .disabled(self.busy)
                     .button(c)
                     .aria_expanded(expanded)
@@ -165,11 +171,13 @@ impl StorageCard {
                         cx.notify();
                     })),
                 );
-            let mut group = content_card(c.border, c.panel)
+            let mut group = scaled_content_card(c.border, c.panel, scale)
                 .id(title_key)
-                .p(px(12. + 1.))
-                .when(!expanded, |card| card.h(px(48.)).py_0().justify_center())
-                .gap(px(12.))
+                .p(px(12. * scale + 1.))
+                .when(!expanded, |card| {
+                    card.h(px(48. * scale)).py_0().justify_center()
+                })
+                .gap(px(12. * scale))
                 .flex_none()
                 .child(header);
             if expanded {
@@ -179,35 +187,39 @@ impl StorageCard {
                     let name = self.tr(&format!("export.fields.{key}.label"));
                     let field_view = cx.weak_entity();
                     rows = rows.child(
-                        quietpro::field_row(field_index, fields.len(), c)
+                        quietpro::scaled_field_row(field_index, fields.len(), c, scale)
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap_x(px(8.))
+                                    .gap_x(px(8. * scale))
                                     .text_color(if self.busy { c.disabled_text } else { c.text })
-                                    .child(label(name.clone()).text_size(px(14.)).flex_none())
+                                    .child(
+                                        label(name.clone()).text_size(px(14. * scale)).flex_none(),
+                                    )
                                     .child(
                                         label(self.tr(&format!("export.fields.{key}.desc")))
-                                            .text_size(px(12.))
+                                            .text_size(px(12. * scale))
                                             .min_w_0()
                                             .truncate()
                                             .text_color(c.secondary),
                                     ),
                             )
                             .child(
-                                quietpro::checkbox(key, name, checked, false, !self.busy, c)
-                                    .on_change(move |_, _, _, cx| {
-                                        let _ = field_view.update(cx, |s, cx| {
-                                            s.columns.retain(|selected| selected != key);
-                                            if !checked {
-                                                s.columns.push(key.to_owned());
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
+                                quietpro::scaled_checkbox(
+                                    key, name, checked, false, !self.busy, c, scale,
+                                )
+                                .on_change(move |_, _, _, cx| {
+                                    let _ = field_view.update(cx, |s, cx| {
+                                        s.columns.retain(|selected| selected != key);
+                                        if !checked {
+                                            s.columns.push(key.to_owned());
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
                             ),
                     );
                 }

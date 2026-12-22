@@ -653,34 +653,43 @@ impl StorageCard {
         &self,
         key: &'static str,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
         f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
-        text_button(key, self.tr(key), c, !self.busy)
+        scaled_text_button(key, self.tr(key), c, !self.busy, scale)
             .on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
     }
-    fn input(&self, field: &Entity<InputState>, key: &'static str, c: quietpro::Palette) -> Div {
+    fn input(
+        &self,
+        field: &Entity<InputState>,
+        key: &'static str,
+        c: quietpro::Palette,
+        scale: f32,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .min_w_0()
             .flex_none()
             .child(
                 label(self.tr(key))
-                    .text_size(px(14.))
+                    .text_size(px(14. * scale))
                     .when(matches!(self.view, View::Dav | View::Schedule(_)), |l| {
                         l.font_weight(FontWeight::BOLD)
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .h(px(32.))
-                    .child(quietpro::TextInput::new(key, field, c).disabled(
-                        self.busy
-                            || (matches!(self.view, View::Schedule(_)) && !self.schedule.enabled),
-                    )),
+                div().flex().h(px(32. * scale)).child(
+                    quietpro::TextInput::new(key, field, c)
+                        .scaled(scale)
+                        .disabled(
+                            self.busy
+                                || (matches!(self.view, View::Schedule(_))
+                                    && !self.schedule.enabled),
+                        ),
+                ),
             )
     }
 }
@@ -689,37 +698,47 @@ impl StorageCard {
     fn content(&self, view: View, win: &mut Window, cx: &mut Context<Self>) -> Div {
         use self::View::*;
         let c = self.client.palette(win);
+        let layout = MainLayout::for_window(win);
+        let scale = layout.scale;
+        let scaled = |v: f32| px(v * scale);
         let row = || {
             div()
                 .flex()
                 .flex_wrap()
-                .min_h(px(SETTINGS_ROW_HEIGHT))
+                .min_h(scaled(SETTINGS_ROW_HEIGHT))
                 .items_center()
-                .gap(px(8.))
+                .gap(scaled(8.))
         };
-        let view_button = |key, next| self.btn(key, c, cx, move |s, w, c| s.open_view(next, w, c));
-        let picker = |key, pick| self.btn(key, c, cx, move |s, w, c| s.choose(pick, w, c));
+        let view_button =
+            |key, next| self.btn(key, c, scale, cx, move |s, w, c| s.open_view(next, w, c));
+        let picker = |key, pick| self.btn(key, c, scale, cx, move |s, w, c| s.choose(pick, w, c));
         let button = |key, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            self.btn(key, c, cx, f)
+            self.btn(key, c, scale, cx, f)
                 .when(matches!(view, Dav | Cleanup), |b| {
-                    b.control_size(ControlSize::Large)
+                    b.control_size(ControlSize::Large.scaled(scale))
                 })
         };
         let dav_configured = self.paths.as_ref().is_some_and(|info| info.dav.is_some());
         let choice = |key: &'static str,
                       enabled: bool,
                       f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            quietpro::choice_entry(key, self.tr(key), enabled && !self.busy, c)
+            quietpro::scaled_choice_entry(key, self.tr(key), enabled && !self.busy, c, scale)
                 .on_click(cx.listener(move |s, _, w, cx| f(s, w, cx)))
         };
         let mut head = if view == Home {
-            settings_title(c, Icon::Database, self.tr("settings.dataSafetyTitle"))
+            scaled_settings_title(
+                c,
+                Icon::Database,
+                self.tr("settings.dataSafetyTitle"),
+                scale,
+            )
         } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(heading(self.tr(view.title())).id("dialog-title").flex_1())
+            div().flex().items_center().gap(scaled(12.)).child(
+                heading(self.tr(view.title()))
+                    .text_size(scaled(16.))
+                    .id("dialog-title")
+                    .flex_1(),
+            )
         };
         let mut header_icons = Vec::new();
         if matches!(view, Export | Import | Backup) {
@@ -737,6 +756,7 @@ impl StorageCard {
                 ),
             };
             let control = IconControl::new("storage-header-action", self.tr(key), icon)
+                .scaled(scale)
                 .disabled(self.busy)
                 .track_focus(&self.header_action_focus);
             let button = if view == Import {
@@ -754,7 +774,7 @@ impl StorageCard {
             );
         }
         if let Schedule(backup) = view {
-            head = self.schedule_header(head, backup, c, cx);
+            head = self.schedule_header(head, backup, c, scale, cx);
         }
         if view == Fields {
             header_icons.push(
@@ -763,6 +783,7 @@ impl StorageCard {
                     self.tr("export.restoreFormatDefaults"),
                     Icon::RotateCcw,
                 )
+                .scaled(scale)
                 .disabled(self.busy)
                 .action(
                     c,
@@ -775,32 +796,32 @@ impl StorageCard {
             );
         }
         let mut panel = (if view == Home {
-            content_card(c.border, c.panel)
+            scaled_content_card(c.border, c.panel, scale)
         } else {
-            quietpro::dialog_surface(c, win.viewport_size())
+            quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
         })
         .flex_none()
-        .gap(px(CARD_TITLE_GAP));
-        let mut body = div().flex().flex_col().gap(px(12.)).min_w_0();
+        .gap(scaled(CARD_TITLE_GAP));
+        let mut body = div().flex().flex_col().gap(scaled(12.)).min_w_0();
         let mut actions = Vec::<AnyElement>::new();
         match view {
             Home => {
-                let wide = crate::windows::main::page_width(win.viewport_size().width) >= px(680.);
-                let subhead = |key| quietpro::group_heading(self.tr(key)).text_color(c.secondary);
+                let wide = use_paired_rows(&layout);
+                let subhead = |key| settings_group_title(self.tr(key), c, scale);
                 let section = |title: Div, card: Div| {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(SUBHEADING_GAP))
+                        .gap(scaled(SUBHEADING_GAP))
                         .child(title)
                         .child(card)
                 };
                 let pair = |left: Div, right: Div| {
                     if wide {
-                        settings_row()
-                            .gap(px(12.))
+                        scaled_settings_row(scale)
+                            .gap(scaled(12.))
                             .child(left.flex_1())
-                            .child(vertical_divider(c))
+                            .child(vertical_divider(c).h(scaled(28.)))
                             .child(right.flex_1())
                     } else {
                         div()
@@ -810,33 +831,35 @@ impl StorageCard {
                             .child(line_above(right, c, 0.))
                     }
                 };
-                let row_name =
-                    |name: String| settings_row_label(name).font_weight(FontWeight::BOLD);
+                let row_name = |name: String| {
+                    scaled_settings_row_label(name, scale).font_weight(FontWeight::BOLD)
+                };
                 let row_action = |button: Button| {
                     button
-                        .control_size(ControlSize::Medium)
-                        .text_size(px(12.))
+                        .control_size(ControlSize::Medium.scaled(scale))
+                        .text_size(scaled(12.))
                         .font_weight(FontWeight::MEDIUM)
                 };
                 let entry = |key, view| {
-                    settings_row()
+                    scaled_settings_row(scale)
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(scaled(8.))
                         .child(row_name(self.tr(key)))
                         .child(row_action(view_button(key, view)))
                 };
-                let portable = settings_rows_card(c).child(pair(
+                let portable = scaled_settings_rows_card(c, scale).child(pair(
                     entry("settings.dataExportAction", Export),
                     entry("settings.dataImportAction", Import),
                 ));
                 let dav = row()
                     .child(row_name(self.tr("settings.webDavConfigTitle")).flex_1())
                     .child(
-                        row_action(text_button(
+                        row_action(scaled_text_button(
                             "dav-test",
                             self.tr("settings.webDavTestConnection"),
                             c,
                             !self.busy && dav_configured,
+                            scale,
                         ))
                         .on_click(cx.listener(|s, _, w, cx| {
                             let Some(config) = s.paths.as_ref().and_then(|info| info.dav.as_ref())
@@ -858,11 +881,12 @@ impl StorageCard {
                     )
                     .child(row_action(view_button("settings.webDavEdit", Dav)))
                     .child(
-                        row_action(text_button(
+                        row_action(scaled_text_button(
                             "dav-delete",
                             self.tr("settings.webDavDeleteAction"),
                             c,
                             !self.busy && dav_configured,
+                            scale,
                         ))
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.confirm(
@@ -875,7 +899,7 @@ impl StorageCard {
                             )
                         })),
                     );
-                let backups = settings_rows_card(c)
+                let backups = scaled_settings_rows_card(c, scale)
                     .child(pair(
                         entry("settings.backupExportAction", Backup),
                         entry("settings.backupRestoreAction", Restore),
@@ -892,6 +916,7 @@ impl StorageCard {
                             self.tr("settings.storage.storageSnapshotRefreshAction"),
                             Icon::RefreshCw,
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .disabled(self.busy)
                         .action(
@@ -910,9 +935,9 @@ impl StorageCard {
                             Some(info.install.clone())
                         }
                     });
-                    let mut dir = settings_row()
+                    let mut dir = scaled_settings_row(scale)
                         .min_w_0()
-                        .gap(px(4.))
+                        .gap(scaled(4.))
                         .child(row_name(name.clone()));
                     if let Some(bytes) = self.paths.as_ref().map(|info| {
                         if id == "data" {
@@ -921,14 +946,15 @@ impl StorageCard {
                             info.install_bytes
                         }
                     }) {
-                        dir = dir.child(quietpro::caption(
-                            format!("{:.1} MiB", bytes as f64 / 1048576.),
-                            c,
-                        ));
+                        dir = dir.child(
+                            quietpro::caption(format!("{:.1} MiB", bytes as f64 / 1048576.), c)
+                                .text_size(scaled(12.)),
+                        );
                     }
                     dir = dir.child(div().flex_1());
                     let open = self.tr("settings.storage.openDirectoryAction");
                     let button = IconControl::new(id, format!("{open} ･ {name}"), Icon::FolderOpen)
+                        .scaled(scale)
                         .with_tooltip_text(open)
                         .disabled(self.busy || path.is_none())
                         .action(c, move |_, _, cx| {
@@ -944,6 +970,7 @@ impl StorageCard {
                                 self.tr("settings.storage.changePathAction"),
                                 Icon::FolderPen,
                             )
+                            .scaled(scale)
                             .with_tooltip()
                             .disabled(self.busy)
                             .action(c, cx.listener(|s, _, w, cx| s.choose(Pick::Move, w, cx))),
@@ -954,6 +981,7 @@ impl StorageCard {
                                 self.tr("settings.cleanupTitle"),
                                 Icon::Trash,
                             )
+                            .scaled(scale)
                             .disabled(self.busy)
                             .action(
                                 quietpro::Palette {
@@ -974,6 +1002,7 @@ impl StorageCard {
                                     self.tr("settings.storage.restoreDefaultPathAction"),
                                     Icon::RotateCcw,
                                 )
+                                .scaled(scale)
                                 .with_tooltip()
                                 .disabled(self.busy)
                                 .action(c, cx.listener(|s, _, w, cx| s.prepare_move(None, w, cx))),
@@ -982,12 +1011,12 @@ impl StorageCard {
                     }
                     dir.child(actions)
                 };
-                let directories = settings_rows_card(c).child(pair(
+                let directories = scaled_settings_rows_card(c, scale).child(pair(
                     directory("settings.storage.installDirectoryLabel", "install"),
                     directory("settings.storage.dataDirectoryLabel", "data"),
                 ));
                 body = body
-                    .gap(px(SECTION_GROUP_GAP))
+                    .gap(scaled(SECTION_GROUP_GAP))
                     .child(section(
                         div().child(subhead("settings.dataExportTitle")),
                         portable,
@@ -1009,7 +1038,10 @@ impl StorageCard {
                         ),
                     ] {
                         if let Some(detail) = detail {
-                            body = body.child(label(format!("{} ･ {detail}", self.tr(key))));
+                            body = body.child(
+                                label(format!("{} ･ {detail}", self.tr(key)))
+                                    .text_size(scaled(14.)),
+                            );
                         }
                     }
                 }
@@ -1022,13 +1054,14 @@ impl StorageCard {
             Fields => {
                 body = body.child(fields::FieldGroups(cx.weak_entity()));
                 actions.push(
-                    text_button(
+                    scaled_text_button(
                         "confirm-fields",
                         self.tr("common.confirm"),
                         c,
                         !self.busy && !self.columns.is_empty(),
+                        scale,
                     )
-                    .control_size(ControlSize::Large)
+                    .control_size(ControlSize::Large.scaled(scale))
                     .on_click(cx.listener(|s, _, w, cx| s.finish_fields(true, w, cx)))
                     .into_any_element(),
                 );
@@ -1049,7 +1082,7 @@ impl StorageCard {
                     return body;
                 };
                 body = body
-                    .child(self.preview_details(p, c))
+                    .child(self.preview_details(p, c, scale))
                     .child(label(p.file_name.clone()));
                 for (key, count) in [
                     (
@@ -1138,21 +1171,24 @@ impl StorageCard {
                                     .flex_1()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.))
+                                    .gap(scaled(4.))
                                     .child(
                                         label(name.clone())
                                             .id(SharedString::from(format!("label-{id}"))),
                                     )
                                     .child(
-                                        label(summary).text_size(px(12.)).text_color(c.secondary),
+                                        label(summary)
+                                            .text_size(scaled(12.))
+                                            .text_color(c.secondary),
                                     ),
                             )
                             .child(
-                                text_button(
+                                scaled_text_button(
                                     SharedString::from(id.clone()),
                                     self.tr(key),
                                     c,
                                     !self.busy,
+                                    scale,
                                 )
                                 .on_click(cx.listener(
                                     move |s, _, w, c| {
@@ -1214,7 +1250,12 @@ impl StorageCard {
                             "/",
                             dir.trim_start_matches('/')
                         )))
-                        .child(self.input(&self.dav.upload_name, "settings.webDavFileName", c));
+                        .child(self.input(
+                            &self.dav.upload_name,
+                            "settings.webDavFileName",
+                            c,
+                            scale,
+                        ));
                     actions.push(
                         button("settings.webDavUploadAction", |s, w, c| {
                             let StorageReply::DavConfig(snapshot) = &s.result else {
@@ -1258,7 +1299,7 @@ impl StorageCard {
                     ));
             }
             PreviewBackup => {
-                body = self.restore_preview(body, &mut actions, c, cx);
+                body = self.restore_preview(body, &mut actions, c, scale, cx);
             }
             Dav => {
                 body = body
@@ -1267,46 +1308,48 @@ impl StorageCard {
                             .flex()
                             .flex_col()
                             .flex_none()
-                            .gap(px(8.))
+                            .gap(scaled(8.))
                             .child(
                                 label(self.tr("settings.webDavServerUrl"))
-                                    .text_size(px(14.))
+                                    .text_size(scaled(14.))
                                     .font_weight(FontWeight::BOLD),
                             )
                             .child(
-                                div().flex().h(px(32.)).child(
+                                div().flex().h(scaled(32.)).child(
                                     quietpro::TextInput::new("dav-server", &self.dav.server, c)
+                                        .scaled(scale)
                                         .disabled(self.busy)
                                         .suffix(
                                             label(self.val(&self.dav.directory, cx))
                                                 .id("dav-directory-suffix")
                                                 .accessibility_id("dav-directory-suffix")
                                                 .flex_none()
-                                                .max_w(px(160.))
+                                                .max_w(scaled(160.))
                                                 .truncate()
                                                 .border_l_1()
                                                 .border_color(c.border)
-                                                .px(px(8.))
-                                                .text_size(px(12.))
+                                                .px(scaled(8.))
+                                                .text_size(scaled(12.))
                                                 .text_color(c.secondary),
                                         ),
                                 ),
                             ),
                     )
-                    .child(self.input(&self.dav.username, "settings.webDavUsername", c));
+                    .child(self.input(&self.dav.username, "settings.webDavUsername", c, scale));
                 body = body.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.))
+                        .gap(scaled(8.))
                         .child(
                             label(self.tr("settings.webDavPassword"))
-                                .text_size(px(14.))
+                                .text_size(scaled(14.))
                                 .font_weight(FontWeight::BOLD),
                         )
                         .child(
-                            div().flex().h(px(32.)).child(
+                            div().flex().h(scaled(32.)).child(
                                 quietpro::TextInput::new("dav-password", &self.dav.password, c)
+                                    .scaled(scale)
                                     .disabled(self.busy)
                                     .suffix(
                                         IconControl::new(
@@ -1322,6 +1365,7 @@ impl StorageCard {
                                                 Icon::Eye
                                             },
                                         )
+                                        .scaled(scale)
                                         .with_tooltip()
                                         .disabled(self.busy)
                                         .action(
@@ -1370,15 +1414,16 @@ impl StorageCard {
                 );
             }
             Cleanup => {
-                body = self.cleanup_form(body, &mut actions, c, cx);
+                body = self.cleanup_form(body, &mut actions, c, scale, cx);
             }
             Schedule(backup) => {
-                body = self.schedule_form(body, backup, &mut actions, c, cx);
+                body = self.schedule_form(body, backup, &mut actions, c, scale, cx);
             }
         }
         if view != Home && actions.is_empty() {
             header_icons.push(
                 IconControl::new("close-storage", self.tr("common.close"), Icon::X)
+                    .scaled(scale)
                     .disabled(self.busy)
                     .action(c, cx.listener(|s, _, w, cx| s.close(w, cx)))
                     .into_any_element(),
@@ -1401,11 +1446,11 @@ impl StorageCard {
         };
         if !actions.is_empty() {
             panel = panel.child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .id("storage-dialog-actions")
                     .child(button("common.cancel", |s, w, cx| s.close(w, cx)).when(
                         matches!(view, Fields | PreviewBackup | Schedule(_)),
-                        |button| button.control_size(ControlSize::Large),
+                        |button| button.control_size(ControlSize::Large.scaled(scale)),
                     ))
                     .children(actions),
             );
@@ -1452,14 +1497,19 @@ impl Render for StorageCard {
             self.view
         };
         let title = self.tr(dialog_view.title());
-        let form_width = (win.viewport_size().width - px(48.)).min(px(match dialog_view {
-            View::Export | View::Fields => 680.,
-            View::Batches => match &self.result {
-                StorageReply::Batches(rows) if !rows.is_empty() => 480.,
-                _ => 280.,
+        let scale = MainLayout::for_window(win).scale;
+        let form_width = dialog_max_width(
+            win,
+            match dialog_view {
+                View::Export | View::Fields => 680.,
+                View::Batches => match &self.result {
+                    StorageReply::Batches(rows) if !rows.is_empty() => 480.,
+                    _ => 280.,
+                },
+                _ => 600.,
             },
-            _ => 600.,
-        }));
+            scale,
+        );
         let content = self
             .content(dialog_view, win, cx)
             .id("storage-dialog")

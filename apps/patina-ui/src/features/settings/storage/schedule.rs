@@ -187,7 +187,7 @@ impl StorageCard {
             }
         }));
     }
-    fn schedule_status(&self, backup: bool, c: quietpro::Palette) -> Option<Div> {
+    fn schedule_status(&self, backup: bool, c: quietpro::Palette, scale: f32) -> Option<Div> {
         let mut lines = Vec::new();
         let p = form::schedule(&self.result)?;
         for (key, value) in [
@@ -228,12 +228,12 @@ impl StorageCard {
                 lines.push(label(self.task_error(code, backup)));
             }
         }
-        (!lines.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(lines))
+        (!lines.is_empty()).then(|| div().flex().flex_col().gap(px(8. * scale)).children(lines))
     }
-    fn schedule_time(&self, c: quietpro::Palette, cx: &Context<Self>) -> Div {
+    fn schedule_time(&self, c: quietpro::Palette, scale: f32, cx: &Context<Self>) -> Div {
         let value = self.val(&self.schedule.time, cx);
         let parts: Vec<u8> = value.split(':').filter_map(|v| v.parse().ok()).collect();
-        let mut row = div().flex().gap(px(4.));
+        let mut row = div().flex().gap(px(4. * scale));
         for part in 0..2 {
             let selected = parts.get(part).copied().unwrap_or(0);
             let weak = cx.weak_entity();
@@ -270,7 +270,8 @@ impl StorageCard {
                         });
                     },
                 )
-                .value_typography(px(12.), FontWeight::MEDIUM)
+                .trigger_size(ControlSize::Large.scaled(scale))
+                .value_typography(px(12. * scale), FontWeight::MEDIUM)
                 .disabled(self.busy || !self.schedule.enabled),
             );
             if part == 0 {
@@ -280,7 +281,7 @@ impl StorageCard {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(label(self.tr("settings.storageTime")).font_weight(FontWeight::BOLD))
             .child(row)
     }
@@ -290,6 +291,7 @@ impl StorageCard {
         mut head: Div,
         backup: bool,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let key = if backup {
@@ -298,12 +300,13 @@ impl StorageCard {
             "export.scheduledTitle"
         };
         let weak = cx.weak_entity();
-        head = head.child(quietpro::switch_control(
+        head = head.child(quietpro::scaled_switch_control(
             "schedule-enabled",
             self.tr(key),
             self.schedule.enabled,
             !self.busy && form::schedule(&self.result).is_some(),
             c,
+            scale,
             move |enabled, _, _, cx| {
                 let _ = weak.update(cx, |s, cx| {
                     s.schedule.enabled = enabled;
@@ -319,16 +322,17 @@ impl StorageCard {
         backup: bool,
         actions: &mut Vec<AnyElement>,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let v = cx.weak_entity();
         let cadence = div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(
                 label(self.tr("settings.storageFrequency"))
-                    .text_size(px(14.))
+                    .text_size(px(14. * scale))
                     .font_weight(FontWeight::BOLD),
             )
             .child(
@@ -348,13 +352,14 @@ impl StorageCard {
                         });
                     },
                 )
-                .value_typography(px(12.), FontWeight::MEDIUM)
+                .trigger_size(ControlSize::Large.scaled(scale))
+                .value_typography(px(12. * scale), FontWeight::MEDIUM)
                 .disabled(self.busy || !self.schedule.enabled),
             );
         let mut controls = div()
             .grid()
             .grid_cols(if self.schedule.weekly { 3 } else { 2 })
-            .gap(px(12.))
+            .gap(px(12. * scale))
             .child(cadence);
         if self.schedule.weekly {
             let weak = cx.weak_entity();
@@ -364,7 +369,7 @@ impl StorageCard {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(
                         label(self.tr("export.fields.weekday.label")).font_weight(FontWeight::BOLD),
                     )
@@ -390,20 +395,22 @@ impl StorageCard {
                                 });
                             },
                         )
-                        .value_typography(px(12.), FontWeight::MEDIUM)
+                        .trigger_size(ControlSize::Large.scaled(scale))
+                        .value_typography(px(12. * scale), FontWeight::MEDIUM)
                         .disabled(self.busy || !self.schedule.enabled),
                     ),
             );
         }
-        body = body.child(controls.child(self.schedule_time(c, cx)));
+        body = body.child(controls.child(self.schedule_time(c, scale, cx)));
         if backup {
             let v = cx.weak_entity();
-            body = body.child(quietpro::slide_switch(
+            body = body.child(quietpro::scaled_slide_switch(
                 "schedule-remote",
                 self.tr("settings.backupTargetRemoteTitle"),
                 self.schedule.remote,
                 !self.busy && self.schedule.enabled,
                 c,
+                scale,
                 move |remote, _, _, cx| {
                     let _ = v.update(cx, |s, cx| {
                         s.schedule.remote = remote;
@@ -417,31 +424,36 @@ impl StorageCard {
                 div()
                     .flex()
                     .items_end()
-                    .gap(px(12.))
+                    .gap(px(12. * scale))
                     .child(
                         self.input(
                             &self.schedule.directory,
                             "settings.storage.dataDirectoryLabel",
                             c,
+                            scale,
                         )
                         .flex_1(),
                     )
                     .child(
-                        self.btn("settings.storage.changePathAction", c, cx, |s, w, cx| {
-                            s.choose(Pick::ScheduleDirectory, w, cx)
-                        })
-                        .control_size(ControlSize::Large)
+                        self.btn(
+                            "settings.storage.changePathAction",
+                            c,
+                            scale,
+                            cx,
+                            |s, w, cx| s.choose(Pick::ScheduleDirectory, w, cx),
+                        )
+                        .control_size(ControlSize::Large.scaled(scale))
                         .disabled(self.busy || !self.schedule.enabled),
                     ),
             );
         }
-        body = body.children(self.schedule_status(backup, c));
+        body = body.children(self.schedule_status(backup, c, scale));
         let can_save = !self.busy
             && form::schedule(&self.result)
                 .is_some_and(|saved| saved.enabled || self.schedule.enabled);
         actions.push(
-            text_button("common.save", self.tr("common.save"), c, can_save)
-                .control_size(ControlSize::Large)
+            scaled_text_button("common.save", self.tr("common.save"), c, can_save, scale)
+                .control_size(ControlSize::Large.scaled(scale))
                 .on_click(cx.listener(move |s, _, w, cx| s.schedule_save(backup, w, cx)))
                 .into_any_element(),
         );

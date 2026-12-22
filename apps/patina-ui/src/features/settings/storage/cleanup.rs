@@ -7,6 +7,7 @@ impl StorageCard {
         mut body: Div,
         actions: &mut Vec<AnyElement>,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let choices = RETENTION_DAYS;
@@ -14,19 +15,20 @@ impl StorageCard {
             .iter()
             .position(|day| *day == self.days)
             .unwrap_or(4) as i32;
-        let mut retention = settings_row().gap(px(8.)).child(
-            settings_row_label(self.tr("settings.cleanupRangeLabel"))
+        let mut retention = scaled_settings_row(scale).gap(px(8. * scale)).child(
+            scaled_settings_row_label(self.tr("settings.cleanupRangeLabel"), scale)
                 .font_weight(FontWeight::BOLD)
                 .flex_1(),
         );
         for delta in [-1, 1] {
             if delta == 1 {
                 retention = retention
-                    .child(quietpro::value_slider(
+                    .child(quietpro::scaled_value_slider(
                         &self.retention,
                         self.tr("settings.cleanupRangeLabel"),
                         !self.busy,
                         c,
+                        scale,
                         cx,
                     ))
                     .child(
@@ -34,7 +36,7 @@ impl StorageCard {
                             self.client.locale.get(),
                             f64::from(self.days),
                         ))
-                        .min_w(px(48.))
+                        .min_w(px(48. * scale))
                         .whitespace_nowrap()
                         .text_right(),
                     );
@@ -49,6 +51,7 @@ impl StorageCard {
                     }),
                     if delta < 0 { Icon::Minus } else { Icon::Plus },
                 )
+                .scaled(scale)
                 .disabled(self.busy || !(0..=5).contains(&(index + delta)))
                 .action(
                     c,
@@ -66,7 +69,7 @@ impl StorageCard {
             .child(label(self.tr("settings.cleanupHint")).text_color(c.secondary))
             .child(retention);
         actions.push(
-            self.btn("settings.cleanupNow", c, cx, |s, w, c| {
+            self.btn("settings.cleanupNow", c, scale, cx, |s, w, c| {
                 s.confirm(
                     Request::Cleanup(s.days),
                     View::Home,
@@ -84,7 +87,7 @@ impl StorageCard {
                     c,
                 )
             })
-            .control_size(ControlSize::Large)
+            .control_size(ControlSize::Large.scaled(scale))
             .into_any_element(),
         );
         body

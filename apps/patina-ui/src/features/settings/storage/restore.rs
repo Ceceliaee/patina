@@ -6,6 +6,7 @@ impl StorageCard {
         mut body: Div,
         actions: &mut Vec<AnyElement>,
         c: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let StorageReply::Restore(restore) = &self.result else {
@@ -18,7 +19,7 @@ impl StorageCard {
                 ("settings.restoreStrategyOptions.merge", false),
                 ("settings.restoreStrategyOptions.replace", true),
             ] {
-                let strategy = self.btn(key, c, cx, move |s, w, c| {
+                let strategy = self.btn(key, c, scale, cx, move |s, w, c| {
                     let StorageReply::Restore(restore) = &s.result else {
                         return;
                     };
@@ -43,7 +44,11 @@ impl StorageCard {
                         c,
                     )
                 });
-                actions.push(strategy.control_size(ControlSize::Large).into_any_element());
+                actions.push(
+                    strategy
+                        .control_size(ControlSize::Large.scaled(scale))
+                        .into_any_element(),
+                );
             }
         } else {
             body = body.child(label(preview.restore_message.clone()));
