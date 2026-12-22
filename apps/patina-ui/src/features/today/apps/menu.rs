@@ -181,29 +181,29 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let menu = popup.menu.as_ref()?;
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let rename_label = self.label("mapping.quickRename");
         let category_label = self.label(if app.category == "other" {
             "mapping.quickSetCategory"
         } else {
             "mapping.quickChangeCategory"
         });
-        let root_width = quietpro::menu_width(win, &rename_label, false).max(quietpro::menu_width(
-            win,
-            &category_label,
-            true,
-        ));
+        let root_width = quietpro::scaled_menu_width(win, &rename_label, false, scale).max(
+            quietpro::scaled_menu_width(win, &category_label, true, scale),
+        );
         let submenu_width = data
             .category_choices
             .iter()
-            .map(|(_, name)| quietpro::menu_width(win, name, false))
+            .map(|(_, name)| quietpro::scaled_menu_width(win, name, false, scale))
             .max()
-            .unwrap_or_else(|| quietpro::menu_width(win, "", false));
-        let rename = quietpro::menu_item(
+            .unwrap_or_else(|| quietpro::scaled_menu_width(win, "", false, scale));
+        let rename = quietpro::scaled_menu_item(
             "rename",
             rename_label,
             menu.highlighted == Some((false, 0)),
             false,
             colors,
+            scale,
         )
         .on_hover(cx.listener(|this, hovered, _, cx| {
             if let Some(menu) = this.popup.as_mut().and_then(|p| p.menu.as_mut()) {
@@ -225,17 +225,18 @@ impl Today {
             }
         });
         let category_bounds = menu.category_bounds.clone();
-        let categories = quietpro::menu_item(
+        let categories = quietpro::scaled_menu_item(
             "category-menu",
             category_label,
             menu.category.is_some() || menu.highlighted == Some((false, 1)),
             false,
             colors,
+            scale,
         )
         .test_support()
         .aria_expanded(menu.category.is_some())
         .child(div().flex_1())
-        .child(glyph(Icon::ChevronRight, colors.text).size(px(12.)))
+        .child(glyph(Icon::ChevronRight, colors.text).size(px(12. * scale)))
         .relative()
         .child(
             canvas(
@@ -281,7 +282,7 @@ impl Today {
         });
         let submenu_bounds = menu.submenu_bounds.clone();
         let submenu_open = menu.category.is_some();
-        let root = quietpro::menu_surface(
+        let root = quietpro::scaled_menu_surface(
             "app-context-menu",
             format_text(
                 self.client.locale.get(),
@@ -290,6 +291,7 @@ impl Today {
             ),
             root_width,
             colors,
+            scale,
         )
         .track_focus(&popup.focus)
         .on_key_down(cx.listener(Self::menu_key))
@@ -300,7 +302,7 @@ impl Today {
         }))
         .child(rename)
         .child(categories);
-        let margin = px(8.);
+        let margin = px(8. * scale);
         let mut overlay = div().absolute().child(
             deferred(
                 Positioner::corner(Anchor::TopLeft, menu.position)
@@ -311,24 +313,26 @@ impl Today {
             .with_priority(POPUP_PRIORITY),
         );
         if menu.category.is_some() {
-            let submenu = quietpro::menu_surface(
+            let submenu = quietpro::scaled_menu_surface(
                 "app-category-menu",
                 self.label("mapping.quickCategoryMenuLabel"),
                 submenu_width,
                 colors,
+                scale,
             )
             .test_support()
-            .max_h((win.viewport_size().height - margin * 2.).clamp(px(0.), px(400.)));
+            .max_h((win.viewport_size().height - margin * 2.).clamp(px(0.), px(400. * scale)));
             let mut options = quietpro::popover_scroll_body("app-category-options").gap_0();
             for (i, (id, name)) in data.category_choices.iter().enumerate() {
                 let selected = app.category == *id;
                 options = options.child(
-                    quietpro::menu_item(
+                    quietpro::scaled_menu_item(
                         ("category", i),
                         name.clone(),
                         menu.highlighted == Some((true, i)),
                         selected,
                         colors,
+                        scale,
                     )
                     .test_support()
                     .role(Role::MenuItemRadio)
@@ -359,14 +363,14 @@ impl Today {
             }
             let bounds = menu.submenu_bounds.clone();
             let mut anchor = menu.category_bounds.get();
-            anchor.origin.x -= px(quietpro::MENU_FRAME_INSET);
-            anchor.size.width += px(2. * quietpro::MENU_FRAME_INSET);
+            anchor.origin.x -= px(quietpro::MENU_FRAME_INSET * scale);
+            anchor.size.width += px(2. * quietpro::MENU_FRAME_INSET * scale);
             overlay = overlay.child(
                 deferred(
                     Positioner::side(anchor)
                         .placement(Placement::Right)
                         .align(Align::Start)
-                        .offset(px(4.))
+                        .offset(px(4. * scale))
                         .margin(margin)
                         .occlude()
                         .on_position(move |position| bounds.set(position.bounds))

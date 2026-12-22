@@ -144,6 +144,7 @@ impl Today {
         app: &AppUsage,
         total: i64,
         colors: Palette,
+        layout: TodayLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -175,16 +176,20 @@ impl Today {
         let keyboard_bounds = bounds.clone();
         let share = (100. * app.duration_ms as f64 / total as f64).round();
         let elapsed = duration(app.duration_ms);
-        let face = quietpro::app_icon_frame(rgb(source_color), colors).child(if app.anonymous {
-            super::anonymous::icon(rgb(source_color), app.name.clone(), 24.).into_any_element()
-        } else {
-            match app_icon {
-                Some((pixels, _)) => img(pixels).size(px(24.)).into_any_element(),
-                None => glyph(Icon::AppWindow, rgb(source_color))
-                    .size(px(24.))
-                    .into_any_element(),
-            }
-        });
+        let icon_size = layout.scaled(24.);
+        let face = quietpro::app_icon_frame(rgb(source_color), colors)
+            .size(layout.scaled(40.))
+            .child(if app.anonymous {
+                super::anonymous::icon(rgb(source_color), app.name.clone(), f32::from(icon_size))
+                    .into_any_element()
+            } else {
+                match app_icon {
+                    Some((pixels, _)) => img(pixels).size(icon_size).into_any_element(),
+                    None => glyph(Icon::AppWindow, rgb(source_color))
+                        .size(icon_size)
+                        .into_any_element(),
+                }
+            });
         let icon = if app.anonymous {
             face.into_any_element()
         } else {
@@ -223,68 +228,82 @@ impl Today {
                 }));
             detail_button(button, &key, cx).into_any_element()
         };
-        content_card(colors.border, colors.canvas)
+        let stacked = layout.stacked_ranking();
+        let row = content_card(colors.border, colors.canvas)
             .id(SharedString::from(format!("row-{}", app.key)))
             .flex_row()
             .flex_none()
             .items_center()
-            .gap(px(16.))
-            .h(px(RANKING_ROW_HEIGHT))
-            .py(px(8.))
-            .child(icon)
+            .gap(layout.scaled(if stacked { 8. } else { 16. }))
+            .h(layout.row_height())
+            .px(layout.inset())
+            .when(stacked, |s| s.px(px(9.)))
+            .py(layout.scaled(8.))
+            .child(icon);
+        let name = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(layout.scaled(4.))
+            .when_else(
+                app.anonymous,
+                |s| s.child(super::anonymous::scaled_name(colors.text, layout.scale)),
+                |s| {
+                    s.child(
+                        label(app.name.clone())
+                            .text_size(layout.scaled(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate(),
+                    )
+                },
+            )
+            .when(!app.anonymous && app.category == "other", |s| {
+                s.child(
+                    regular_caption(self.label("mapping.quickUnclassified"), colors)
+                        .text_size(layout.scaled(12.)),
+                )
+            });
+        let usage = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(layout.scaled(if stacked { 4. } else { 8. }))
+            .child(quietpro::duration_share(&elapsed, share, colors).text_size(layout.scaled(14.)))
             .child(
+                div()
+                    .w(layout.track_width())
+                    .when(stacked, |s| s.max_w_full())
+                    .h(layout.scaled(4.))
+                    .bg(colors.track)
+                    .rounded_full()
+                    .child(
+                        div()
+                            .relative()
+                            .overflow_hidden()
+                            .h_full()
+                            .w(relative(share as f32 / 100.))
+                            .rounded_full()
+                            .bg(bar_color)
+                            .when(app.anonymous, |s| {
+                                s.child(quietpro::dot_pattern(colors.secondary))
+                            }),
+                    ),
+            );
+        if stacked {
+            row.child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .when_else(
-                        app.anonymous,
-                        |s| s.child(super::anonymous::name(colors.text)),
-                        |s| {
-                            s.child(
-                                label(app.name.clone())
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate(),
-                            )
-                        },
-                    )
-                    .when(!app.anonymous && app.category == "other", |s| {
-                        s.child(regular_caption(
-                            self.label("mapping.quickUnclassified"),
-                            colors,
-                        ))
-                    }),
-            )
-            .child(
-                div()
+                    .h_full()
                     .flex()
                     .flex_col()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(quietpro::duration_share(&elapsed, share, colors).text_size(px(14.)))
-                    .child(
-                        div()
-                            .w(px(100.))
-                            .h(px(4.))
-                            .bg(colors.track)
-                            .rounded_full()
-                            .child(
-                                div()
-                                    .relative()
-                                    .overflow_hidden()
-                                    .h_full()
-                                    .w(relative(share as f32 / 100.))
-                                    .rounded_full()
-                                    .bg(bar_color)
-                                    .when(app.anonymous, |s| {
-                                        s.child(quietpro::dot_pattern(colors.secondary))
-                                    }),
-                            ),
-                    ),
+                    .child(name)
+                    .child(usage),
             )
+        } else {
+            row.child(name).child(usage)
+        }
     }
 
     pub(super) fn dialog(
@@ -314,13 +333,14 @@ impl Today {
         if let Some(menu) = self.context_menu(popup, app, data, colors, window, cx) {
             return menu.into_any_element();
         }
+        let scale = crate::windows::main::MainLayout::for_window(window).scale;
         let measure = |label: &str, size: f32, weight| {
             let mut run = window.text_style().to_run(label.len());
             run.font.weight = weight;
             f32::from(
                 window
                     .text_system()
-                    .shape_line(label.to_owned().into(), px(size), &[run], None)
+                    .shape_line(label.to_owned().into(), px(size * scale), &[run], None)
                     .width,
             )
         };
@@ -331,15 +351,15 @@ impl Today {
                 14.,
                 FontWeight::BOLD,
             ))
-            + 2. * (24. + 2.)
-            + 8.;
+            + 2. * (24. * scale + 2.)
+            + 8. * scale;
         // Size from the original value, not the live draft, so typing cannot resize the dialog.
-        let width = measure(&app.name, 14., FontWeight::NORMAL).ceil() + 24. + 2.;
+        let width = measure(&app.name, 14., FontWeight::NORMAL).ceil() + 24. * scale + 2.;
         let width = width
             .max(measure(&title, 16., FontWeight::BOLD))
             .max(action_width)
-            + 2. * quietpro::DIALOG_FRAME_INSET;
-        let mut content = quietpro::dialog_surface(colors, window.viewport_size())
+            + 2. * (1. + quietpro::CONTENT_INSET * scale);
+        let mut content = quietpro::scaled_dialog_surface(colors, window.viewport_size(), scale)
             .id("quick-rename-dialog")
             .role(Role::Group)
             .accessibility_id("quick-rename-dialog")
@@ -351,10 +371,15 @@ impl Today {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .child(heading(title.clone()).line_height(px(24.)))
+                    .child(
+                        heading(title.clone())
+                            .text_size(px(16. * scale))
+                            .line_height(px(24. * scale)),
+                    )
                     .when(popup.name.is_none(), |header| {
                         header.child(
                             IconControl::new("dismiss", self.label("common.close"), Icon::X)
+                                .scaled(scale)
                                 .disabled(self.writing)
                                 .action(
                                     colors,
@@ -369,11 +394,12 @@ impl Today {
                 .flex()
                 .flex_col()
                 .min_h_0()
-                .gap(px(8.))
+                .gap(px(8. * scale))
                 .overflow_y_scroll()
                 .child(
-                    div().flex().flex_none().h(px(32.)).child(
+                    div().flex().flex_none().h(px(32. * scale)).child(
                         quietpro::TextInput::new("quick-rename-input", input, colors)
+                            .scaled(scale)
                             .disabled(self.writing),
                     ),
                 )
@@ -383,24 +409,25 @@ impl Today {
                             .id("rename-error")
                             .role(Role::Alert)
                             .aria_label(self.label("mapping.quickSaveFailed"))
-                            .text_size(px(12.))
+                            .text_size(px(12. * scale))
                             .text_color(colors.danger)
                             .child(self.label("mapping.quickSaveFailed")),
                     )
                 });
             content = content.child(body).child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "cancel-name",
                             self.label("common.cancel"),
                             colors,
                             !self.writing,
+                            scale,
                         )
                         .on_click(cx.listener(|this, _, win, cx| this.dismiss(win, cx))),
                     )
                     .child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "save-name",
                             self.label(if self.writing {
                                 "common.saving"
@@ -409,6 +436,7 @@ impl Today {
                             }),
                             colors,
                             !self.writing && input.read(cx).value().trim() != app.name,
+                            scale,
                         )
                         .on_click(cx.listener(|this, _, win, cx| this.save_name(win, cx))),
                     ),

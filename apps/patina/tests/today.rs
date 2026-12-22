@@ -774,6 +774,106 @@ fn main_window_lifecycle() -> Result<(), Error> {
     Ok(())
 }
 
+fn check_today_shell(
+    elements: &[IUIAutomationElement],
+    client: RECT,
+    dpi: f32,
+    maximized: bool,
+) -> Result<(), String> {
+    let width = (client.right - client.left) as f32;
+    let height = (client.bottom - client.top) as f32;
+    let (caption, scale) = if maximized {
+        let fit = (width / dpi / 1280.).min(height / dpi / 720.);
+        let ui_scale = fit.clamp(1., 1.25);
+        ("Restore window", dpi * ui_scale)
+    } else {
+        ("Maximize window", width / 1080.)
+    };
+    for (name, logical_height) in [(caption, 36.), ("Today", 40.)] {
+        let bounds = unsafe {
+            elements
+                .iter()
+                .find(|el| {
+                    el.CurrentControlType().ok() == Some(UIA_ButtonControlTypeId)
+                        && el.CurrentName().is_ok_and(|label| label == name)
+                })
+                .ok_or_else(|| format!("missing {name} button"))?
+                .CurrentBoundingRectangle()
+                .map_err(|e| e.to_string())?
+        };
+        let expected = logical_height * scale;
+        if ((bounds.bottom - bounds.top) as f32 - expected).abs() > 1.5 {
+            return Err(format!(
+                "{name} expected height {expected}, got {bounds:?}, client={client:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn today_panel_layout(hwnd: HWND, maximized: bool, windowed: RECT) -> Result<(), Error> {
+    desktop::wait_observed("Today panel layout 45:55", || unsafe {
+        if IsZoomed(hwnd).as_bool() != maximized {
+            return Err("window state has not changed".into());
+        }
+        let elements = controls(hwnd).map_err(|e| e.to_string())?;
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client).map_err(|e| e.to_string())?;
+        if !maximized
+            && ((client.right - windowed.right).abs() > 1
+                || (client.bottom - windowed.bottom).abs() > 1)
+        {
+            return Err(format!(
+                "expected restored client {windowed:?}, got {client:?}"
+            ));
+        }
+        let dpi = GetDpiForWindow(hwnd) as f32 / 96.;
+        check_today_shell(&elements, client, dpi, maximized)?;
+        let bounds = |id: &str| {
+            elements
+                .iter()
+                .find(|element| element.CurrentAutomationId().is_ok_and(|value| value == id))
+                .ok_or_else(|| format!("missing {id}"))?
+                .CurrentBoundingRectangle()
+                .map_err(|e| e.to_string())
+        };
+        let focus = bounds("today-focus-panel")?;
+        let activity = bounds("today-activity-panel")?;
+        let ranking = bounds("today-ranking-panel")?;
+        let overview_width = focus.right - focus.left;
+        let ranking_width = ranking.right - ranking.left;
+        let widths_match = (45 * ranking_width - 55 * overview_width).abs() <= 100;
+        let focus_height = focus.bottom - focus.top;
+        let activity_height = activity.bottom - activity.top;
+        // On short screens the maximized overview scrolls to preserve both cards and their gap.
+        let min_height = ((2. * 250. + 16.) * dpi).round() as i32;
+        let bottom_aligned = if maximized && ranking.bottom - ranking.top < min_height {
+            (activity.bottom - focus.top - min_height).abs() <= 1
+        } else {
+            activity.bottom == ranking.bottom
+        };
+        if overview_width > 0
+            && ranking_width > 0
+            && widths_match
+            && focus.right < ranking.left
+            && focus_height > 0
+            && (focus_height - activity_height).abs() <= 1
+            && focus.bottom < activity.top
+            && focus.left == activity.left
+            && focus.right == activity.right
+            && focus.top == ranking.top
+            && bottom_aligned
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "focus={focus:?}, activity={activity:?}, ranking={ranking:?}"
+            ))
+        }
+    })?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "isolated Win32 desktop"]
 fn ranked_app_actions() -> Result<(), Error> {
@@ -798,34 +898,14 @@ fn ranked_app_actions() -> Result<(), Error> {
         children::find(child.0.id(), |p| window(p, w!("Patina")))
     })?;
     presentation::check(hwnd, &profile.join("patina.db"))?;
+    let mut windowed = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut windowed)? };
+    today_panel_layout(hwnd, false, windowed)?;
+    unsafe { ShowWindowAsync(hwnd, SW_MAXIMIZE).ok()? };
+    today_panel_layout(hwnd, true, windowed)?;
+    unsafe { ShowWindowAsync(hwnd, SW_RESTORE).ok()? };
+    today_panel_layout(hwnd, false, windowed)?;
     let toggle = wait("chart toggle", || named(hwnd, "Show by category"))?;
-    let panels = [
-        "today-focus-panel",
-        "today-activity-panel",
-        "today-ranking-panel",
-    ]
-    .map(|id| -> Result<RECT, Error> {
-        let panel = wait(id, || {
-            controls(hwnd).ok()?.into_iter().find(|element| unsafe {
-                element.CurrentAutomationId().is_ok_and(|value| value == id)
-            })
-        })?;
-        Ok(unsafe { panel.CurrentBoundingRectangle()? })
-    });
-    let [focus, activity, ranking] = panels;
-    let (focus, activity, ranking) = (focus?, activity?, ranking?);
-    assert!(
-        ((focus.bottom - focus.top) - (activity.bottom - activity.top)).abs() <= 1,
-        "overview cards must have equal heights: {focus:?}, {activity:?}"
-    );
-    assert_eq!(focus.left, activity.left);
-    assert_eq!(focus.right, activity.right);
-    assert_eq!(focus.top, ranking.top);
-    assert_eq!(activity.bottom, ranking.bottom);
-    assert!(
-        (9 * (ranking.right - ranking.left) - 11 * (focus.right - focus.left)).abs() <= 20,
-        "overview and ranking columns must use a 45:55 ratio: {focus:?}, {ranking:?}"
-    );
     hourly_keyboard(hwnd, &toggle, false)?;
     let toggle: IUIAutomationTogglePattern =
         unsafe { toggle.GetCurrentPatternAs(UIA_TogglePatternId)? };

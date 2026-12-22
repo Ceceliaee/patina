@@ -6,14 +6,16 @@ use crate::features::{
 use quietpro::{CARD_TITLE_GAP, CONTENT_INSET, content_card};
 mod apps;
 mod charts;
+mod layout;
 #[cfg(all(test, feature = "test-support"))]
 mod tests;
 use apps::Popup;
+use layout::TodayLayout;
 
 use crate::features::format::duration;
 
 use gpui_kit::{
-    base::{Button, ElementExt, TestSupportExt},
+    base::{Button, TestSupportExt},
     prelude::*,
     *,
 };
@@ -64,7 +66,6 @@ pub(crate) struct Today {
     pub(crate) snapshot: Option<TodaySnapshot>,
     read: Option<Task<()>>,
     writing: bool,
-    overview_gap: Pixels,
     ranking_scroll: ScrollHandle,
     error: Option<&'static str>,
     failed_category: Option<CategoryChange>,
@@ -141,7 +142,6 @@ impl Today {
             client,
             read: None,
             writing: false,
-            overview_gap: px(quietpro::CARD_GAP),
             ranking_scroll: ScrollHandle::new(),
             error: None,
             failed_category: None,
@@ -417,11 +417,17 @@ impl Render for Today {
         let colors = self.client.palette(window);
         let dark = self.client.dark(window);
         let locale = self.client.locale.get();
-        let mut page = quietpro::page(colors).child(quietpro::page_title_row(
-            self.label("dashboard.title"),
-            Icon::Monitor,
-            colors,
-        ));
+        let layout = TodayLayout::for_window(window);
+        let gap = layout.scaled(quietpro::CARD_GAP);
+        let mut page = quietpro::page(colors)
+            .p(layout.scaled(CONTENT_INSET))
+            .gap(gap)
+            .child(quietpro::scaled_page_title_row(
+                self.label("dashboard.title"),
+                Icon::Monitor,
+                colors,
+                layout.scale,
+            ));
         if self.failed_category.is_some() {
             let message = self.label(if self.category_conflict {
                 "settings.saveConflict"
@@ -432,21 +438,23 @@ impl Render for Today {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(layout.scaled(12.))
                     .child(
                         label(message.clone())
                             .role(Role::Status)
                             .aria_label(message)
+                            .text_size(layout.scaled(14.))
                             .flex_1()
                             .min_w_0(),
                     )
                     .when(!self.category_conflict, |row| {
                         row.child(
-                            quietpro::text_button(
+                            quietpro::scaled_text_button(
                                 "retry",
                                 self.label("common.retry"),
                                 colors,
                                 !self.writing,
+                                layout.scale,
                             )
                             .on_click(cx.listener(
                                 |this, _, win, cx| {
@@ -458,11 +466,12 @@ impl Render for Today {
                         )
                     })
                     .child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "cancel-category-retry",
                             self.label("common.cancel"),
                             colors,
                             !self.writing,
+                            layout.scale,
                         )
                         .on_click(cx.listener(|this, _, win, cx| {
                             this.failed_category = None;
@@ -472,18 +481,25 @@ impl Render for Today {
                     ),
             );
         } else if let Some(error) = self.error {
-            page = page.child(div().flex().gap(px(12.)).child(self.label(error)).child(
-                quietpro::text_button("retry", self.label("common.retry"), colors, true).on_click(
-                    cx.listener(|this, _, win, cx| this.refresh(win.is_window_active(), cx)),
-                ),
-            ));
+            let retry = quietpro::scaled_text_button(
+                "retry",
+                self.label("common.retry"),
+                colors,
+                true,
+                layout.scale,
+            )
+            .on_click(cx.listener(|this, _, win, cx| this.refresh(win.is_window_active(), cx)));
+            page = page.child(
+                div()
+                    .flex()
+                    .gap(layout.scaled(12.))
+                    .text_size(layout.scaled(14.))
+                    .child(self.label(error))
+                    .child(retry),
+            );
         }
         let data = self.summary();
-        let page_width = crate::windows::main::page_width(window.viewport_size().width);
-        let horizontal_insets = 2. * (CONTENT_INSET + 1.);
-        let width = ((f32::from(page_width) - horizontal_insets - quietpro::CARD_GAP) * 0.45)
-            .max(OVERVIEW_MIN_WIDTH)
-            - horizontal_insets;
+        let width = layout.chart_width();
         let toggle = data.map(|_| {
             let mode = self.client.navigation.get().hourly_by_category;
             IconControl::new(
@@ -495,6 +511,7 @@ impl Render for Today {
                 }),
                 Icon::Layers,
             )
+            .scaled(layout.scale)
             .with_tooltip()
             .toggle(colors, mode, {
                 let view = cx.weak_entity();
@@ -510,42 +527,57 @@ impl Render for Today {
             .id("today-activity-panel")
             .role(Role::Group)
             .accessibility_id("today-activity-panel")
-            .gap(px(CARD_TITLE_GAP))
+            .p(layout.inset())
+            .gap(layout.scaled(CARD_TITLE_GAP))
             .child(
                 div()
                     .flex()
-                    .min_h(px(quietpro::ICON_CONTROL_SIZE))
+                    .min_h(layout.scaled(quietpro::ICON_CONTROL_SIZE))
                     .items_center()
                     .justify_between()
-                    .child(heading(self.label("dashboard.hourlyActivity")))
+                    .child(
+                        heading(self.label("dashboard.hourlyActivity"))
+                            .text_size(layout.scaled(16.)),
+                    )
                     .children(toggle),
             )
             .when_some(data, |panel, data| {
-                panel.child(self.hourly(data, width >= 400., colors, dark))
-            });
-        let overview_cards = div()
-            .h_full()
-            .min_h(px(2. * SUMMARY_MIN_HEIGHT + quietpro::CARD_GAP))
-            .grid()
-            .grid_rows(2)
-            .gap_y(self.overview_gap)
-            .on_prepaint(cx.processor(|this, bounds: Bounds<Pixels>, win, _| {
-                let scale = win.scale_factor();
-                let height = (f32::from(bounds.size.height) * scale).round() as i32;
-                let base_gap = (quietpro::CARD_GAP * scale).round() as i32;
-                // Round both cards up together when an odd device pixel remains.
-                let gap = px((base_gap - (height - base_gap).rem_euclid(2)) as f32 / scale);
-                if this.overview_gap != gap {
-                    this.overview_gap = gap;
-                    win.request_animation_frame();
+                let chart = self.hourly(data, width >= 400., colors, dark);
+                if layout.maximized {
+                    panel.child(chart.with_layout(
+                        (width / 48.).clamp(quietpro::HOURLY_BAR_WIDTH, 24. * layout.scale),
+                        quietpro::HOURLY_AXIS_FONT_SIZE * layout.scale,
+                        width >= 448. * layout.scale,
+                    ))
+                } else {
+                    panel.child(chart)
                 }
-            }))
-            .child(charts::focus(data, locale, width, colors, dark).test_support())
-            .child(activity.test_support());
+            });
+        // Resolve both rows before painting the donut, including on a cached page's first frame.
+        let today = cx.entity();
+        let overview_cards = container_query(move |size, win, cx| {
+            let scale = win.scale_factor();
+            let height = (f32::from(size.height) * scale).round() as i32;
+            let base_gap = (f32::from(gap) * scale).round() as i32;
+            // Round both cards up together when an odd device pixel remains.
+            let gap = px((base_gap - (height - base_gap).rem_euclid(2)) as f32 / scale);
+            let card_height = f32::from(size.height - gap) / 2.;
+            let data = today.read(cx).summary();
+            div()
+                .size_full()
+                .grid()
+                .grid_rows(2)
+                .gap_y(gap)
+                .child(
+                    charts::focus(data, locale, layout, card_height, colors, dark).test_support(),
+                )
+                .child(activity.test_support())
+        })
+        .min_h(px(2. * SUMMARY_MIN_HEIGHT) + gap);
         let left = div()
             .id("overview")
             .flex_none()
-            .w(px(width + horizontal_insets))
+            .w(px(layout.overview_width))
             .min_h_0()
             .overflow_y_scroll()
             .child(overview_cards);
@@ -556,6 +588,7 @@ impl Render for Today {
                 &[("count", data.apps.len().to_string())],
             );
             quietpro::caption(count.clone(), colors)
+                .text_size(layout.scaled(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .id("ranking-count")
                 .role(Role::Label)
@@ -563,34 +596,34 @@ impl Render for Today {
                 .aria_value(count)
         });
         let rows = data.map(|data| {
-            let list = div()
-                .id("apps")
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.ranking_scroll)
-                .flex()
-                .flex_col()
-                .gap(px(quietpro::APP_CARD_GAP))
-                .children(
-                    data.apps
-                        .iter()
-                        .map(|app| self.row(app, data.total_duration_ms, colors, window, cx)),
-                )
-                .when(data.apps.is_empty(), |s| {
-                    s.items_center()
-                        .justify_center()
-                        .child(regular_caption(self.label("dashboard.emptyState"), colors))
-                });
+            let list =
+                div()
+                    .id("apps")
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.ranking_scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(layout.scaled(quietpro::APP_CARD_GAP))
+                    .children(data.apps.iter().map(|app| {
+                        self.row(app, data.total_duration_ms, colors, layout, window, cx)
+                    }))
+                    .when(data.apps.is_empty(), |s| {
+                        s.items_center().justify_center().child(
+                            regular_caption(self.label("dashboard.emptyState"), colors)
+                                .text_size(layout.scaled(12.)),
+                        )
+                    });
             scrollable_rows(
                 "today-ranking-scrollbar",
                 list.test_support(),
-                &self.ranking_scroll,
-                px(RANKING_ROW_HEIGHT + quietpro::APP_CARD_GAP),
+                (&self.ranking_scroll, layout.row_step()),
                 self.label("dashboard.topApps"),
                 locale,
                 colors,
+                layout.scale,
             )
         });
         let ranking = content_card(colors.border, colors.panel)
@@ -599,13 +632,14 @@ impl Render for Today {
             .accessibility_id("today-ranking-panel")
             .flex_1()
             .min_w_0()
-            .gap(px(CARD_TITLE_GAP))
+            .p(layout.inset())
+            .gap(layout.scaled(CARD_TITLE_GAP))
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(heading(self.label("dashboard.topApps")))
+                    .child(heading(self.label("dashboard.topApps")).text_size(layout.scaled(16.)))
                     .children(count),
             )
             .children(rows);
@@ -614,7 +648,7 @@ impl Render for Today {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .gap(px(quietpro::CARD_GAP))
+                .gap(gap)
                 .child(left)
                 .child(ranking.test_support()),
         );

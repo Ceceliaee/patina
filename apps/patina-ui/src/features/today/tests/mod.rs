@@ -15,6 +15,36 @@ use std::{collections::HashMap, rc::Rc, sync::mpsc::Receiver, time::Duration};
 mod category_menu;
 
 #[gpui_kit::test]
+fn cached_fullscreen_donut_has_its_final_bounds_on_the_first_frame(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
+    click_and_settle(cx, handle, "about.title");
+    let status = next_request(&requests, |r| matches!(r, WindowRequest::Update(_)));
+    client.test_answer(
+        status,
+        Reply::Update(patina_updater::Snapshot::idle("1.0.0")),
+    );
+    cx.run_until_parked();
+    cx.simulate_window_resize(handle, gpui_kit::size(px(2048.), px(1104.)));
+    cx.update_window(handle, |_, win, cx| {
+        win.toggle_fullscreen();
+        // Switch without settling so the first paint is observable.
+        main.update(cx, |main, cx| {
+            main.select(crate::windows::main::Section::Today, win, cx)
+        })
+        .unwrap();
+        win.render_frame(cx);
+        let first = win.find("today-focus-donut").bounds();
+        assert!(first.size.width > px(quietpro::DONUT_SIZE));
+        win.render_frame(cx);
+        assert_eq!(first, win.find("today-focus-donut").bounds());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn ranking_scrollbar_uses_the_panel_inset_and_scrolls_only_app_rows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let mut short_bounds = None;
@@ -66,6 +96,36 @@ fn ranking_scrollbar_uses_the_panel_inset_and_scrolls_only_app_rows(cx: &mut Tes
             }
         })
         .unwrap();
+        cx.simulate_window_resize(handle, gpui_kit::size(px(2048.), px(1104.)));
+        for scale in [1.25, 1.] {
+            cx.update_window(handle, |_, win, _| win.toggle_fullscreen())
+                .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle, |_, win, cx| {
+                win.render_frame(cx);
+                let panel = win.find("today-ranking-panel").bounds();
+                let list = win.find("apps").bounds();
+                let gutter = win.find("today-ranking-scrollbar").bounds();
+                assert_eq!(gutter.left(), list.right());
+                assert_eq!(gutter.size.width, px(16. * scale));
+                assert_eq!(panel.right() - list.right(), list.left() - panel.left());
+                assert_eq!(win.find("chart-mode").bounds().size.width, px(28. * scale));
+                if count > 1 {
+                    let arrow = win.find("scrollbar-up").bounds();
+                    assert_eq!(
+                        arrow.size,
+                        gpui_kit::size(gutter.size.width, gutter.size.width)
+                    );
+                    assert_eq!(
+                        win.find("scrollbar-thumb").bounds().size.width,
+                        px(4. * scale)
+                    );
+                } else {
+                    assert!(win.try_find("scrollbar-thumb").is_none());
+                }
+            })
+            .unwrap();
+        }
         if count > 1 {
             for scale in [1., 1.25, 1.5] {
                 cx.simulate_window_scale_factor_change(handle, scale);
