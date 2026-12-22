@@ -1,6 +1,7 @@
 mod account;
 mod clock;
 mod composition;
+mod consent;
 mod fields;
 mod panel;
 mod schedule;
@@ -19,7 +20,6 @@ use patina_desktop_protocol::FromReply;
 use patina_desktop_protocol::tools::{Control, Installed, Manifest, Preview};
 use patina_desktop_protocol::tools::{ToolCall, call};
 use patina_i18n::text;
-use quietpro::{content_card, page, page_title_row};
 use std::{path::PathBuf, rc::Rc};
 
 #[derive(Clone)]
@@ -47,7 +47,12 @@ fn status_label(message: String) -> Stateful<Div> {
         .aria_label(message)
 }
 
-fn task_list_frame(id: &'static str, title: String, c: quietpro::Palette) -> Stateful<Div> {
+fn task_list_frame(
+    id: &'static str,
+    title: String,
+    c: quietpro::Palette,
+    scale: f32,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
@@ -55,12 +60,12 @@ fn task_list_frame(id: &'static str, title: String, c: quietpro::Palette) -> Sta
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(px(quietpro::SETTINGS_ROW_HEIGHT))
-        .rounded(px(16.))
+        .min_h(px(quietpro::SETTINGS_ROW_HEIGHT * scale))
+        .rounded(px(16. * scale))
         .border_1()
         .border_dashed()
         .border_color(c.border)
-        .p(px(quietpro::SUBHEADING_GAP))
+        .p(px(quietpro::SUBHEADING_GAP * scale))
 }
 
 fn tool_name(tool: &Installed, locale: patina_activity_model::Locale) -> String {
@@ -97,6 +102,7 @@ pub(crate) struct Tools {
     settings_focus: FocusHandle,
     target: Option<patina_activity_model::ToolTarget>,
     pending: Option<Confirm>,
+    update_notes_scroll: ScrollHandle,
     modal_focus: Option<FocusHandle>,
     manager_focus: FocusHandle,
     confirm_focus: FocusHandle,
@@ -152,6 +158,7 @@ impl Tools {
             settings_focus: cx.focus_handle(),
             target,
             pending: None,
+            update_notes_scroll: ScrollHandle::new(),
             modal_focus: None,
             manager_focus: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
@@ -417,6 +424,7 @@ impl Tools {
         &self,
         ready: bool,
         colors: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Option<quietpro::Dropdown<usize>> {
         let selected = self.selected.as_ref()?;
@@ -461,8 +469,8 @@ impl Tools {
             },
         )
         .with_selection_mark()
-        .trigger_size(quietpro::ControlSize::Large)
-        .medium_labels(px(14.))
+        .trigger_size(quietpro::ControlSize::Large.scaled(scale))
+        .medium_labels(px(14. * scale))
         .disabled(!ready);
         Some(selector)
     }
@@ -752,6 +760,8 @@ impl Tools {
 impl Render for Tools {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
+        let scaled = |value: f32| px(value * scale);
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
         let locked = self.locked_selection();
@@ -763,25 +773,27 @@ impl Render for Tools {
         let empty = self.selected.is_none()
             && (dialog_open || self.error.is_none())
             && !self.display_failed;
-        let mut content = content_card(colors.border, colors.panel)
+        let mut content = quietpro::scaled_content_card(colors.border, colors.panel, scale)
+            .text_size(scaled(14.))
             .when(empty, |card| {
                 card.h_full().items_center().justify_center().text_center()
             })
-            .gap(px(quietpro::SECTION_GROUP_GAP));
+            .gap(scaled(quietpro::SECTION_GROUP_GAP));
         let field_group = || {
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(quietpro::SUBHEADING_GAP))
+                .gap(scaled(quietpro::SUBHEADING_GAP))
         };
         let header_button = |id: &'static str, key, icon, focus: &FocusHandle| {
             quietpro::IconControl::new(id, tr(key), icon)
+                .scaled(scale)
                 .track_focus(focus)
                 .with_tooltip()
                 .disabled(!ready)
                 .button(colors)
-                .size(quietpro::ControlSize::Large.height())
+                .size(quietpro::ControlSize::Large.height() * scale)
                 .text_color(colors.border)
         };
         let manager = header_button(
@@ -798,10 +810,17 @@ impl Render for Tools {
             &self.settings_focus,
         )
         .on_click(cx.listener(|t, _, _, cx| t.open_settings(cx)));
-        let top = page_title_row(tr("tools.title"), quietpro::Icon::ToolCase, colors).child(
+        let top = quietpro::scaled_page_title_row(
+            tr("tools.title"),
+            quietpro::Icon::ToolCase,
+            colors,
+            scale,
+        )
+        .child(
             quietpro::page_actions()
+                .gap(scaled(8.))
                 .max_w(relative(0.7))
-                .children(self.plugin_selector(ready, colors, cx))
+                .children(self.plugin_selector(ready, colors, scale, cx))
                 .child(manager)
                 .child(preferences),
         );
@@ -820,31 +839,36 @@ impl Render for Tools {
                         store::Origin::AllDisabled,
                     )
                 };
-                content =
-                    content.child(
-                        div()
-                            .id("tool-empty")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(quietpro::SECTION_GROUP_GAP))
-                            .text_color(colors.secondary)
-                            .child(
-                                quietpro::glyph(quietpro::Icon::ToolCase, colors.secondary)
-                                    .size(px(24.))
-                                    .id("empty-plugin-icon")
-                                    .test_support(),
+                content = content.child(
+                    div()
+                        .id("tool-empty")
+                        .test_support()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(scaled(quietpro::SECTION_GROUP_GAP))
+                        .text_color(colors.secondary)
+                        .child(
+                            quietpro::glyph(quietpro::Icon::ToolCase, colors.secondary)
+                                .size(scaled(24.))
+                                .id("empty-plugin-icon")
+                                .test_support(),
+                        )
+                        .child(status_label(tr(message)).test_support())
+                        .child(
+                            quietpro::scaled_text_button(
+                                "empty-market",
+                                tr(action),
+                                colors,
+                                ready,
+                                scale,
                             )
-                            .child(status_label(tr(message)).test_support())
-                            .child(
-                                quietpro::text_button("empty-market", tr(action), colors, ready)
-                                    .track_focus(&self.empty_focus)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_manager(origin, cx)
-                                    })),
+                            .track_focus(&self.empty_focus)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_manager(origin, cx)),
                             ),
-                    );
+                        ),
+                );
             }
         } else if let Some(tool) = self.selected.as_ref().filter(|_| locked) {
             let name = tool_name(tool, locale);
@@ -856,10 +880,11 @@ impl Render for Tools {
             };
             content = content
                 .h_full()
-                .child(quietpro::settings_title(
+                .child(quietpro::scaled_settings_title(
                     colors,
                     store::plugin_icon(&tool.manifest.id),
                     name,
+                    scale,
                 ))
                 .child(
                     div()
@@ -871,9 +896,10 @@ impl Render for Tools {
                         .items_center()
                         .justify_center()
                         .text_center()
-                        .gap(px(quietpro::SECTION_GROUP_GAP))
+                        .gap(scaled(quietpro::SECTION_GROUP_GAP))
                         .child(
-                            quietpro::glyph(quietpro::Icon::Lock, colors.secondary).size(px(24.)),
+                            quietpro::glyph(quietpro::Icon::Lock, colors.secondary)
+                                .size(scaled(24.)),
                         )
                         .child(label(message))
                         .when(self.account.status.configured, |area| {
@@ -883,8 +909,14 @@ impl Render for Tools {
                                 "tools.accountManage"
                             };
                             area.child(
-                                quietpro::text_button("plugin-login", tr(title), colors, ready)
-                                    .on_click(cx.listener(|t, _, _, cx| t.open_plugin_login(cx))),
+                                quietpro::scaled_text_button(
+                                    "plugin-login",
+                                    tr(title),
+                                    colors,
+                                    ready,
+                                    scale,
+                                )
+                                .on_click(cx.listener(|t, _, _, cx| t.open_plugin_login(cx))),
                             )
                         }),
                 );
@@ -894,6 +926,7 @@ impl Render for Tools {
                 spec,
                 fields::PanelView {
                     in_popover: false,
+                    scale,
                     controls,
                     colors,
                     ready,
@@ -903,7 +936,8 @@ impl Render for Tools {
             );
         } else {
             if let Some(tool) = &self.selected {
-                content = content.child(quietpro::heading(tool_name(tool, locale)));
+                content = content
+                    .child(quietpro::heading(tool_name(tool, locale)).text_size(scaled(16.)));
             }
             let controls = self.controls.clone();
             for (index, control) in controls.as_deref().unwrap_or_default().iter().enumerate() {
@@ -917,20 +951,23 @@ impl Render for Tools {
                         id,
                         clock,
                     } => {
-                        let mut row = quietpro::settings_row()
+                        let mut row = quietpro::scaled_settings_row(scale)
                             .child(label(title.clone()))
                             .when_some(clock.as_ref(), |row, clock| {
                                 row.child(clock::row_clock(id, clock, win, cx))
                             })
-                            .child(quietpro::caption(detail.clone(), colors));
+                            .child(
+                                quietpro::caption(detail.clone(), colors).text_size(scaled(12.)),
+                            );
                         for (id, name) in actions {
                             let id = id.clone();
                             row = row.child(
-                                quietpro::text_button(
+                                quietpro::scaled_text_button(
                                     SharedString::from(id.clone()),
                                     name.clone(),
                                     colors,
                                     ready,
+                                    scale,
                                 )
                                 .on_click(cx.listener(
                                     move |t, _, _, cx| t.load(PanelRequest::Action(id.clone()), cx),
@@ -968,17 +1005,18 @@ impl Render for Tools {
                             .entry(id.clone())
                             .or_insert_with(|| value.clone())
                             .clone();
-                        let mut row = div().flex().flex_wrap().gap(px(4.));
+                        let mut row = div().flex().flex_wrap().gap(scaled(4.));
                         for (val, display) in choices {
                             let field = id.clone();
                             let val = val.clone();
                             row = row.child({
                                 let accessible_name = display.clone();
-                                quietpro::text_button(
+                                quietpro::scaled_text_button(
                                     SharedString::from(format!("choice-{id}-{val}")),
                                     display.clone(),
                                     colors,
                                     ready && val != selected,
+                                    scale,
                                 )
                                 .accessibility_label(accessible_name)
                                 .on_click(cx.listener(
@@ -1011,6 +1049,7 @@ impl Render for Tools {
                                             &input,
                                             colors,
                                         )
+                                        .scaled(scale)
                                         .disabled(!ready),
                                     ),
                                 ),
@@ -1020,11 +1059,12 @@ impl Render for Tools {
                         let button = id.clone();
                         content.child({
                             let accessible_name = name.clone();
-                            quietpro::text_button(
+                            quietpro::scaled_text_button(
                                 SharedString::from(format!("submit-{id}")),
                                 name.clone(),
                                 colors,
                                 ready,
+                                scale,
                             )
                             .accessibility_label(accessible_name)
                             .on_click(cx.listener(
@@ -1038,11 +1078,12 @@ impl Render for Tools {
                         let id = id.clone();
                         content.child({
                             let accessible_name = name.clone();
-                            quietpro::text_button(
+                            quietpro::scaled_text_button(
                                 SharedString::from(format!("plugin-action-{id}")),
                                 name.clone(),
                                 colors,
                                 ready,
+                                scale,
                             )
                             .accessibility_label(accessible_name)
                             .on_click(cx.listener(
@@ -1061,11 +1102,17 @@ impl Render for Tools {
                 .child(label(tr("tools.notificationDisplayFailed")))
                 .child({
                     let accessible_name = tr("common.retry");
-                    quietpro::text_button("retry-notice", tr("common.retry"), colors, ready)
-                        .accessibility_label(accessible_name)
-                        .on_click(cx.listener(|t, _, _, cx| {
-                            t.run(call::retry_display(), |t, (): (), cx| t.list(None, cx), cx)
-                        }))
+                    quietpro::scaled_text_button(
+                        "retry-notice",
+                        tr("common.retry"),
+                        colors,
+                        ready,
+                        scale,
+                    )
+                    .accessibility_label(accessible_name)
+                    .on_click(cx.listener(|t, _, _, cx| {
+                        t.run(call::retry_display(), |t, (): (), cx| t.list(None, cx), cx)
+                    }))
                 });
         }
         let panel = div()
@@ -1076,7 +1123,7 @@ impl Render for Tools {
             .overflow_y_scroll()
             .child(content)
             .test_support();
-        let mut shell = page(colors).child(top);
+        let mut shell = quietpro::scaled_page(colors, scale).child(top);
         if let Some(error) = &self.error
             && !dialog_open
         {
@@ -1085,19 +1132,24 @@ impl Render for Tools {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(scaled(8.))
                     .child(
                         label(error.clone())
+                            .text_size(scaled(14.))
                             .role(Role::Alert)
                             .min_w_0()
                             .flex_1()
                             .text_color(colors.danger),
                     )
                     .child(
-                        quietpro::text_button("retry-tools", tr("common.retry"), colors, ready)
-                            .on_click(
-                                cx.listener(|t, _, _, cx| t.list(t.retry_plugin.clone(), cx)),
-                            ),
+                        quietpro::scaled_text_button(
+                            "retry-tools",
+                            tr("common.retry"),
+                            colors,
+                            ready,
+                            scale,
+                        )
+                        .on_click(cx.listener(|t, _, _, cx| t.list(t.retry_plugin.clone(), cx))),
                     ),
             );
         }
@@ -1141,151 +1193,7 @@ impl Render for Tools {
             shell = shell.child(self.store_dialog(win, cx));
         }
         if let Some(confirm) = &self.pending {
-            let (manifest, title, action) = match confirm {
-                Confirm::Remove(tool, ..) => {
-                    (&tool.manifest, "tools.uninstallTitle", "tools.uninstall")
-                }
-                Confirm::Install(source, preview, _) => {
-                    let update = matches!(source, InstallSource::Official)
-                        && self
-                            .tools
-                            .iter()
-                            .any(|tool| tool.manifest.id == preview.manifest.id);
-                    (
-                        &preview.manifest,
-                        if update {
-                            "tools.updateTitle"
-                        } else {
-                            "tools.installTitle"
-                        },
-                        store::offer_action(update),
-                    )
-                }
-            };
-            let removing = matches!(confirm, Confirm::Remove(..));
-            let locked = self.manifest_locked(manifest);
-            let can_confirm = removing || !locked;
-            let version = self
-                .tools
-                .iter()
-                .find(|t| {
-                    !removing
-                        && t.manifest.id == manifest.id
-                        && t.manifest.version != manifest.version
-                })
-                .map_or_else(
-                    || manifest.version.clone(),
-                    |t| format!("{} → {}", t.manifest.version, manifest.version),
-                );
-            let header =
-                quietpro::settings_title(colors, store::plugin_icon(&manifest.id), tr(title))
-                    .flex_none()
-                    .child(
-                        quietpro::IconControl::new(
-                            "close-consent",
-                            tr("common.close"),
-                            quietpro::Icon::X,
-                        )
-                        .action(
-                            colors,
-                            cx.listener(|t, _, win, cx| t.cancel_store_confirmation(win, cx)),
-                        ),
-                    );
-            let mut content = div()
-                .id("tool-consent-body")
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .gap(px(12.))
-                .overflow_y_scroll()
-                .child(
-                    quietpro::settings_rows_card(colors).flex_none().child(
-                        quietpro::settings_row()
-                            .gap(px(8.))
-                            .child(
-                                quietpro::settings_row_label(manifest_name(manifest, locale))
-                                    .min_w_0()
-                                    .truncate(),
-                            )
-                            .child(quietpro::caption(version, colors).min_w_0().truncate()),
-                    ),
-                );
-            match confirm {
-                Confirm::Install(source, preview, _) => {
-                    content = content
-                        .child(label(preview.manifest.id.clone()))
-                        .child(label(format!("Ed25519 ･ {}", preview.publisher)))
-                        .child(label(match source {
-                            InstallSource::Local(path) => path.display().to_string(),
-                            InstallSource::Official => tr("tools.officialPlugins"),
-                        }))
-                        .child(label(tr("tools.panelAccess")));
-                    if preview
-                        .manifest
-                        .capabilities
-                        .contains(&patina_desktop_protocol::tools::Capability::Timer)
-                    {
-                        content = content.child(label(tr("tools.timerAccess")));
-                    }
-                    for (cap, key) in [
-                        (
-                            patina_desktop_protocol::tools::Capability::Focus,
-                            "tools.focusAccess",
-                        ),
-                        (
-                            patina_desktop_protocol::tools::Capability::Reminders,
-                            "tools.remindersAccess",
-                        ),
-                    ] {
-                        if preview.manifest.capabilities.contains(&cap) {
-                            content = content.child(label(tr(key)));
-                        }
-                    }
-                }
-                Confirm::Remove(_, stopping, _) => {
-                    content = content
-                        .child(label(tr("tools.uninstallDeletesData")).text_color(colors.danger));
-                    if !locked {
-                        for (i, name) in stopping.iter().enumerate() {
-                            content = content.child(label(name.clone()).id(("stopping", i)));
-                        }
-                    }
-                }
-            }
-            if !removing
-                && let Some(state) = self.purchase_label(&manifest.id, manifest.requires_service)
-            {
-                content = content.child(status_label(state));
-            }
-            let actions = quietpro::dialog_actions()
-                .child(
-                    quietpro::text_button("cancel-tool", tr("common.cancel"), colors, true)
-                        .on_click(cx.listener(|t, _, win, cx| {
-                            t.cancel_store_confirmation(win, cx);
-                        }))
-                        .track_focus(&self.cancel_focus),
-                )
-                .child(
-                    quietpro::text_button(
-                        "confirm-tool",
-                        tr(action),
-                        if removing {
-                            store::danger_colors(colors)
-                        } else {
-                            store::primary_colors(colors, can_confirm)
-                        },
-                        can_confirm,
-                    )
-                    .on_click(cx.listener(|t, _, win, cx| {
-                        t.confirm(win, cx);
-                    }))
-                    .track_focus(&self.confirm_focus),
-                );
-            let content = quietpro::dialog_surface(colors, win.viewport_size())
-                .w(px(if removing { 420. } else { 560. }))
-                .child(header)
-                .child(content)
-                .child(actions);
+            let (title, content) = self.confirmation_surface(confirm, colors, win, cx);
             let focus = self
                 .modal_focus
                 .get_or_insert_with(|| {
@@ -1298,7 +1206,7 @@ impl Render for Tools {
             let keyboard = weak.clone();
             return shell.child(
                 quietpro::modal_dialog(
-                    tr(title),
+                    title,
                     focus,
                     content.id("tool-consent").test_support(),
                     move |win, cx| {

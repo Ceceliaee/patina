@@ -794,6 +794,9 @@ fn assert_market_card_layout(win: &mut gpui_kit::Window, card_id: &'static str) 
 
 #[gpui_kit::test]
 fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, point, px, size};
+    use patina_desktop_protocol::tools::Capability;
+
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (handle, page) = cx.update(|cx| {
@@ -813,16 +816,18 @@ fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppCo
         presentation: None,
         id: "patina.focus".into(),
         name: "Focus".into(),
-        version: "2.0.0".into(),
-        api: 1,
+        version: "0.5.1".into(),
+        api: 7,
         requires_service: false,
-        entry: "panel.wasm".into(),
-        capabilities: vec![],
+        entry: "panel".into(),
+        capabilities: vec![Capability::Panel, Capability::Timer, Capability::Focus],
     };
     let installed = Installed {
         disabled: false,
         manifest: Manifest {
-            version: "1.0.0".into(),
+            version: "0.5.0".into(),
+            // Reordering the same permissions should not prompt for new access.
+            capabilities: vec![Capability::Panel, Capability::Focus, Capability::Timer],
             ..manifest.clone()
         },
         generation: "first".into(),
@@ -915,7 +920,7 @@ fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppCo
         win.find("market-detail-patina.focus");
         assert_eq!(
             win.find("market-metadata").value(),
-            Some("Patina · v1.0.0 · Free → v2.0.0")
+            Some("Patina · v0.5.0 · Free → v0.5.1")
         );
         for action in [
             "market-back",
@@ -1023,35 +1028,129 @@ fn official_offers_require_a_current_preview_and_confirmation(cx: &mut TestAppCo
     client.test_answer(check, Reply::OfficialStatus(offers));
     cx.run_until_parked();
     assert!(requests.try_recv().is_err());
-    for generation in ["stale", "first"] {
+    let preview = Preview {
+        manifest: manifest.clone(),
+        release_notes: Default::default(),
+        digest: "verified".into(),
+        replaces: Some(installed.generation.clone()),
+        publisher: "official".into(),
+    };
+    let inspect = |cx: &mut TestAppContext, candidate: Preview| {
         click(cx, "offer-patina.focus");
         let (read, ToolRequest::InspectOfficial(id)) = next_tool_request(&requests) else {
             panic!("expected preview before install")
         };
         assert_eq!(id, manifest.id);
-        client.test_answer(
-            read,
-            Reply::Preview(Preview {
-                manifest: manifest.clone(),
-                digest: "verified".into(),
-                replaces: Some(generation.into()),
-                publisher: "official".into(),
-            }),
-        );
+        client.test_answer(read, Reply::Preview(candidate));
         cx.run_until_parked();
-        cx.update_window(handle, |_, win, cx| {
-            win.render_frame(cx);
-            assert_eq!(page.read(cx).pending.is_some(), generation == "first");
-        })
-        .unwrap();
         assert!(requests.try_recv().is_err());
-    }
-    click(cx, "confirm-tool");
+    };
+    inspect(
+        cx,
+        Preview {
+            replaces: Some("stale".into()),
+            ..preview.clone()
+        },
+    );
+    cx.update(|cx| assert!(page.read(cx).pending.is_none()));
+
+    // The number of permissions can stay the same while the requested access changes.
+    let mut changed = preview.clone();
+    changed.digest = "different".into();
+    let notes = "Release note from the package.\n".repeat(120);
+    changed.release_notes.insert("en-US".into(), notes.clone());
+    changed.manifest.capabilities =
+        vec![Capability::Panel, Capability::Timer, Capability::Reminders];
+    inspect(cx, changed);
+    cx.simulate_window_resize(handle, size(px(800.), px(520.)));
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("tool-access-added").label(),
+            Some("New permissions")
+        );
+        assert_eq!(
+            win.find("tool-access-removed").label(),
+            Some("Permissions no longer needed")
+        );
+        assert!(win.try_find("tool-service-change").is_none());
+        let viewport = win.find("update-release-notes").bounds();
+        let version = win.find("tool-update-version").bounds();
+        let footer = win.find("confirm-tool").bounds();
+        let text = win
+            .within("update-release-notes")
+            .find(notes.trim().to_string())
+            .bounds();
+        assert!(text.bottom() > viewport.bottom());
+        assert!(viewport.top() >= win.find("tool-access-removed").bounds().bottom());
+        assert!(viewport.bottom() <= footer.top() && footer.bottom() <= win.viewport_size().height);
+        win.scroll(
+            "update-release-notes",
+            ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+            cx,
+        );
+        let end = win
+            .within("update-release-notes")
+            .find(notes.trim().to_string())
+            .bounds();
+        assert!((end.bottom() - viewport.bottom()).abs() <= px(1.));
+        assert_eq!(win.find("tool-update-version").bounds(), version);
+        assert_eq!(win.find("confirm-tool").bounds(), footer);
+        win.click("cancel-tool", cx);
+    })
+    .unwrap();
+
+    inspect(cx, preview.clone());
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("tool-consent").bounds().size.width,
+            gpui_kit::px(500.)
+        );
+        assert_eq!(
+            win.find("tool-update-title").label(),
+            Some("New version available")
+        );
+        assert_eq!(win.find("tool-update-name").value(), Some("Focus"));
+        assert_eq!(
+            win.find("tool-update-version").value(),
+            Some("v0.5.0 → v0.5.1")
+        );
+        win.within("update-release-notes").find(patina_i18n::text(
+            client.locale.get(),
+            "tools.focusReleaseNotes051",
+        ));
+        assert_eq!(win.find("cancel-tool").label(), Some("Later"));
+        assert_eq!(win.find("confirm-tool").label(), Some("Update now"));
+        assert!(win.try_find("release-link").is_none());
+        assert!(win.try_find("close-consent").is_none());
+        assert!(win.try_find("tool-access-added").is_none());
+        assert!(win.try_find("tool-access-removed").is_none());
+        assert!(win.try_find("tool-service-change").is_none());
+        win.click("cancel-tool", cx);
+    })
+    .unwrap();
+    assert!(requests.try_recv().is_err());
+    // An update can drop a purchase requirement without changing any capabilities.
+    cx.update(|cx| page.update(cx, |t, _| t.tools[0].manifest.requires_service = true));
+    inspect(cx, preview.clone());
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("tool-service-change").value(),
+            Some("After the update, this plugin will no longer require a purchase.")
+        );
+        win.click("confirm-tool", cx);
+    })
+    .unwrap();
     let (_, ToolRequest::InstallOfficial(proof)) = next_tool_request(&requests) else {
         panic!("expected official install with the approved preview")
     };
-    assert_eq!(proof.digest, "verified");
-    assert_eq!(proof.replaces.as_deref(), Some("first"));
+    assert_eq!(proof.manifest, preview.manifest);
+    assert_eq!(proof.release_notes, preview.release_notes);
+    assert_eq!(proof.publisher, preview.publisher);
+    assert_eq!(proof.digest, preview.digest);
+    assert_eq!(proof.replaces, preview.replaces);
 }
 
 #[gpui_kit::test]
