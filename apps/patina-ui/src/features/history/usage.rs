@@ -66,7 +66,7 @@ impl DailyUsage {
         parts
     }
 
-    pub(super) fn render(&self, locale: Locale, colors: Palette) -> Div {
+    pub(super) fn render(&self, locale: Locale, colors: Palette, scale: f32) -> Div {
         let count = self.count.map_or_else(|| "—".into(), |n| n.to_string());
         let unit = messages::destination_detail_usage_unit(locale, self.count.unwrap_or_default());
         let hint = if self.count.is_some() {
@@ -84,16 +84,16 @@ impl DailyUsage {
             div()
                 .flex()
                 .items_baseline()
-                .gap(px(4.))
+                .gap(px(4. * scale))
                 .child(
                     div()
-                        .text_size(px(16.))
+                        .text_size(px(16. * scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(number),
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(13. * scale))
                         .text_color(colors.secondary)
                         .child(unit),
                 )
@@ -109,10 +109,15 @@ impl DailyUsage {
             .flex()
             .flex_none()
             .items_center()
-            .line_height(px(20.))
-            .gap(px(8.))
+            .line_height(px(20. * scale))
+            .gap(px(8. * scale))
             .child(value(count, unit))
-            .child(div().size(px(3.)).rounded_full().bg(colors.secondary))
+            .child(
+                div()
+                    .size(px(3. * scale))
+                    .rounded_full()
+                    .bg(colors.secondary),
+            )
             .children(
                 duration
                     .into_iter()
@@ -122,9 +127,9 @@ impl DailyUsage {
             .flex()
             .flex_none()
             .items_center()
-            .ml(px(quietpro::CARD_GAP))
-            .gap(px(quietpro::CARD_GAP))
-            .child(quietpro::vertical_divider(colors).h(px(16.)))
+            .ml(px(quietpro::CARD_GAP * scale))
+            .gap(px(quietpro::CARD_GAP * scale))
+            .child(quietpro::vertical_divider(colors).h(px(16. * scale)))
             .child(quietpro::with_text_tooltip(summary, hint, colors))
     }
 }

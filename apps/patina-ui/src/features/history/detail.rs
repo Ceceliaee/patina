@@ -75,24 +75,34 @@ impl History {
         let title = content.read(cx).title();
         let close = std::rc::Rc::new(close);
         let button = close.clone();
-        let popup = quietpro::dialog_surface(colors, window.viewport_size())
+        let layout = crate::windows::main::MainLayout::for_window(window);
+        let scale = layout.scale;
+        let inset = px(quietpro::CONTENT_INSET * scale + 1.);
+        let content = if layout.maximized && window.viewport_size().height < px(420. * scale) {
+            div()
+                .id("app-detail-scroll")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content)
+                .into_any_element()
+        } else {
+            content.into_any_element()
+        };
+        let popup = quietpro::scaled_dialog_surface(colors, window.viewport_size(), scale)
             .id("app-detail-popup")
             .relative()
             .w(
-                (window.viewport_size().width - px(quietpro::DIALOG_WINDOW_MARGIN * 2.))
-                    .min(px(800.)),
+                (window.viewport_size().width - px(quietpro::DIALOG_WINDOW_MARGIN * 2. * scale))
+                    .min(px(800. * scale)),
             )
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .child(content)
             .child(
-                div()
-                    .absolute()
-                    .top(px(quietpro::DIALOG_FRAME_INSET))
-                    .right(px(quietpro::DIALOG_FRAME_INSET))
-                    .child(
-                        quietpro::IconControl::new("close-detail", close_label, quietpro::Icon::X)
-                            .action(colors, move |_, win, cx| button(win, cx)),
-                    ),
+                div().absolute().top(inset).right(inset).child(
+                    quietpro::IconControl::new("close-detail", close_label, quietpro::Icon::X)
+                        .scaled(scale)
+                        .action(colors, move |_, win, cx| button(win, cx)),
+                ),
             );
         quietpro::modal_dialog(
             title,
@@ -113,9 +123,10 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = self.layout_scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
-        let icon_size = px(if self.web { 20. } else { 22. });
+        let icon_size = px(if self.web { 20. } else { 22. }) * scale;
         let icon = self.icons.get(key).map_or_else(
             || {
                 quietpro::glyph(
@@ -135,40 +146,50 @@ impl History {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(CARD_TITLE_GAP))
+            .gap(px(CARD_TITLE_GAP * scale))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .flex_none()
-                    .h(px(32.))
-                    .mr(px(44.))
+                    .h(px(32. * scale))
+                    .mr(px(44. * scale))
                     .min_w_0()
                     .child(div().size(icon_size).flex_none().child(icon))
                     .child(
                         heading(name.to_owned())
+                            .text_size(px(16. * scale))
                             .test_support()
-                            .ml(px(if self.web { 12. } else { 8. }))
+                            .ml(px(if self.web { 12. } else { 8. }) * scale)
                             .min_w_0()
                             .truncate()
                             .when(!self.web, |title| {
-                                title.text_size(px(18.)).line_height(px(24.))
+                                title
+                                    .text_size(px(18. * scale))
+                                    .line_height(px(24. * scale))
                             }),
                     )
-                    .children(self.app_usage().map(|usage| usage.render(locale, colors))),
+                    .children(
+                        self.app_usage()
+                            .map(|usage| usage.render(locale, colors, scale)),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
+                    .when(
+                        crate::windows::main::MainLayout::for_window(win).maximized,
+                        |row| row.flex_wrap().gap_y(px(8. * scale)),
+                    )
                     .children(
                         self.data
                             .as_ref()
                             .map(|day| self.zoom_controls(day, colors, win, cx)),
                     )
                     .child(div().flex_1())
-                    .child(self.date_controls(&self.date_trigger, colors, win, cx)),
+                    .child(self.scaled_date_controls(&self.date_trigger, colors, scale, win, cx)),
             );
         if self.calendar.is_some() {
             timeline_section = timeline_section.child(self.calendar_popup(colors, win, cx));
@@ -179,7 +200,7 @@ impl History {
             .role(Role::Group)
             .aria_label(tr("history.horizontalTimeline.ariaLabel"))
             .relative()
-            .h(px(48.))
+            .h(px(48. * scale))
             .w_full()
             .flex_none()
             .rounded(px(12.))
@@ -222,8 +243,8 @@ impl History {
                         .role(Role::Label)
                         .aria_label(description.clone())
                         .absolute()
-                        .top(px(8.))
-                        .bottom(px(8.))
+                        .top(px(8. * scale))
+                        .bottom(px(8. * scale))
                         .left(relative((start - left) as f32 / (right - left) as f32))
                         .w(relative((end - start) as f32 / (right - left) as f32))
                         .min_w(px(1.))
@@ -235,7 +256,7 @@ impl History {
             }
             track = self.interactive_timeline(track, left, right, cx);
             ticks = Some(
-                timeline::ticks(day, left, right, colors)
+                timeline::ticks(day, left, right, colors, scale)
                     .id("detail-timeline-axis")
                     .role(Role::Group)
                     .aria_label(timeline::time_range_label(day, left, right)),
@@ -246,19 +267,19 @@ impl History {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(8.))
-                .py(px(12.))
+                .gap(px(8. * scale))
+                .py(px(12. * scale))
                 .border_y_1()
                 .border_color(colors.border)
                 .child(track.test_support())
                 .child(
                     div()
                         .flex_none()
-                        .h(px(timeline::TICK_HEIGHT))
+                        .h(px(timeline::TICK_HEIGHT * scale))
                         .children(ticks),
                 ),
         );
-        shell(colors)
+        quietpro::scaled_page(colors, scale)
             .p_0()
             .min_h_0()
             .flex_initial()
@@ -268,10 +289,10 @@ impl History {
                     .flex()
                     .items_center()
                     .flex_none()
-                    .min_h(px(quietpro::ICON_CONTROL_SIZE))
+                    .min_h(px(quietpro::ICON_CONTROL_SIZE * scale))
                     .justify_between()
-                    .gap(px(12.))
-                    .child(heading(tr("destinationDetail.records")))
+                    .gap(px(12. * scale))
+                    .child(heading(tr("destinationDetail.records")).text_size(px(16. * scale)))
                     .children(
                         self.minimum
                             .map(|minimum| self.detail_minimum(minimum, colors, cx)),
@@ -286,6 +307,7 @@ impl History {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scale = self.layout_scale;
         let tr = |key| text(self.client.locale.get(), key);
         let mut filter = div()
             .id("detail-minimum-duration")
@@ -293,7 +315,7 @@ impl History {
             .aria_label(tr("destinationDetail.minimumDuration"))
             .flex()
             .items_center()
-            .gap(px(4.));
+            .gap(px(4. * scale));
         for (direction, id, label_key, icon) in [
             (
                 -1,
@@ -310,6 +332,7 @@ impl History {
         ] {
             filter = filter.child(
                 IconControl::new(id, tr(label_key), icon)
+                    .scaled(scale)
                     .disabled(
                         self.writing_minimum || !(0..=600).contains(&(minimum + direction * 60)),
                     )
@@ -323,7 +346,7 @@ impl History {
             if direction < 0 {
                 filter = filter.child(
                     label(format!("{} min", minimum / 60))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .font_weight(FontWeight::MEDIUM),
                 );
             }

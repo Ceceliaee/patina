@@ -4,7 +4,7 @@ use chrono::Local;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
 use patina_activity_model::{HistoryDay, HistoryRecord, Locale, format_text, text};
-use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, page_title_row};
+use quietpro::{CARD_TITLE_GAP, heading, page as shell};
 use quietpro::{HourlyBar, HourlyChart, HourlySegment, Palette};
 use std::{
     collections::{HashMap, HashSet},
@@ -19,6 +19,7 @@ pub(crate) use cache::HistoryCache;
 mod detail;
 mod icons;
 mod opening;
+mod overview;
 pub(crate) use opening::{DetailHost, DetailLoad, DetailSource, detail_button};
 mod records;
 #[cfg(all(test, feature = "test-support"))]
@@ -70,6 +71,7 @@ struct HistoryIcon {
     source: Option<String>,
 }
 pub(crate) struct History {
+    layout_scale: f32,
     overlay: Option<(Overlay, FocusHandle, Option<FocusHandle>)>,
     web: bool,
     by_web: bool,
@@ -223,13 +225,15 @@ impl History {
         day: Option<&HistoryDay>,
         colors: Palette,
         dark: bool,
+        layout: overview::OverviewLayout,
         cx: &mut Context<Self>,
     ) -> Div {
         use quietpro::{Icon, IconControl};
         let tr = |key| text(self.client.locale.get(), key);
         let grouped = self.client.navigation.get().hourly_by_category;
         let view = cx.weak_entity();
-        content_card(colors.border, colors.panel)
+        layout
+            .card(colors)
             .min_h_0()
             .flex_1()
             .child(
@@ -237,7 +241,11 @@ impl History {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .child(heading(tr("history.dailyHourlyActivity")).flex_1())
+                    .child(
+                        heading(tr("history.dailyHourlyActivity"))
+                            .text_size(layout.scaled(16.))
+                            .flex_1(),
+                    )
                     .child(
                         IconControl::new(
                             "history-hour-mode",
@@ -248,6 +256,7 @@ impl History {
                             }),
                             Icon::Layers,
                         )
+                        .scaled(layout.scale)
                         .with_tooltip()
                         .toggle(
                             colors,
@@ -269,15 +278,24 @@ impl History {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .mt(px(CARD_TITLE_GAP))
                     .children(day.map(|day| {
-                        div()
+                        let chart = self.hourly_chart(day, colors, dark);
+                        let panel = div()
                             .id(SharedString::from(format!("history-hours-{}", day.start)))
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .min_h_0()
-                            .child(self.hourly_chart(day, colors, dark))
+                            .min_h_0();
+                        if layout.maximized {
+                            let width = layout.chart_width();
+                            panel.child(chart.with_layout(
+                                (width / 48.).clamp(quietpro::HOURLY_BAR_WIDTH, 24. * layout.scale),
+                                quietpro::HOURLY_AXIS_FONT_SIZE * layout.scale,
+                                width >= 448. * layout.scale,
+                            ))
+                        } else {
+                            panel.child(chart)
+                        }
                     })),
             )
     }
@@ -335,6 +353,7 @@ impl History {
         let hours = if detail { 24. } else { 4. };
         let zoom_view = timeline::ZoomState::new(hours, cx);
         Self {
+            layout_scale: 1.,
             quick_edit: None,
             overlay: None,
             web,
@@ -736,6 +755,7 @@ impl History {
         day: Option<&timeline::DisplayDay>,
         colors: Palette,
         dark: bool,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> quietpro::TimelineOverview {
         use quietpro::{Icon, IconControl};
@@ -796,6 +816,7 @@ impl History {
         let mode_label = self.timeline_mode_label();
         let mut actions = quietpro::icon_actions().child(
             IconControl::new("timeline-mode", mode_label, Icon::Tags)
+                .scaled(scale)
                 .disabled(!self.modes_ready)
                 .with_tooltip()
                 .action(
@@ -820,6 +841,7 @@ impl History {
             ),
         ] {
             let button = IconControl::new(id, tr(key), icon)
+                .scaled(scale)
                 .disabled(kind == Overlay::Zoom && day.is_none())
                 .with_tooltip()
                 .action(
@@ -843,6 +865,8 @@ impl History {
 
 impl Render for History {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let main = crate::windows::main::MainLayout::for_window(win);
+        self.layout_scale = main.scale;
         let colors = self.client.palette(win);
         if let Some((key, name)) = &self.target {
             return self.render_detail(key, name, colors, win, cx);
@@ -852,137 +876,82 @@ impl Render for History {
         let tr = |key| text(locale, key);
 
         use quietpro::Icon;
-        let mut page = shell(colors);
+        let layout = overview::OverviewLayout::new(main);
+        let scale = layout.scale;
+        let gap = layout.scaled(quietpro::CARD_GAP);
+        let mut page = shell(colors)
+            .p(layout.scaled(quietpro::CONTENT_INSET))
+            .gap(gap);
         let retry = (self.error || self.web_error).then(|| {
             let accessible_name = tr("common.retry");
-            quietpro::text_button("retry-history", tr("common.retry"), colors, true)
+            quietpro::scaled_text_button("retry-history", tr("common.retry"), colors, true, scale)
                 .accessibility_label(accessible_name)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
         });
-        let header = page_title_row(self.title(), Icon::Clock, colors)
-            .children(self.requested_date_error().map(label))
+        let header = quietpro::scaled_page_title_row(self.title(), Icon::Clock, colors, scale)
+            .children(
+                self.requested_date_error()
+                    .map(|message| label(message).text_size(layout.scaled(14.))),
+            )
             .children(retry)
-            .child(self.date_controls(&self.date_trigger, colors, win, cx));
+            .child(self.scaled_date_controls(&self.date_trigger, colors, scale, win, cx));
         if self.calendar.is_some() && self.overlay.is_none() {
             page = page.child(self.calendar_popup(colors, win, cx));
         }
         let day = self.data.as_ref();
         page = page.child(header);
         {
-            let timeline = self.day_timeline(self.timeline_data(), colors, dark, cx);
-            let (total, active, peak) = day
-                .map(|day| {
-                    let peak = day
-                        .hours
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(h, ms)| (**ms, std::cmp::Reverse(*h)))
-                        .unwrap();
-                    let active =
-                        day.records
-                            .iter()
-                            .filter(|r| r.end > r.start)
-                            .fold(None::<(i64, i64)>, |bounds, r| {
-                                Some(bounds.map_or((r.start, r.end), |(a, b)| {
-                                    (a.min(r.start), b.max(r.end))
-                                }))
-                            })
-                            .map(|(a, b)| format!("{} - {}", stamp(a, "%H:%M"), stamp(b, "%H:%M")))
-                            .unwrap_or_else(|| "—".into());
-                    let peak = if *peak.1 == 0 {
-                        "—".to_owned()
-                    } else {
-                        format!("{:02}:00 ･ {}", peak.0, duration(*peak.1))
-                    };
-                    (duration(day.apps.iter().map(|a| a.2).sum()), active, peak)
-                })
-                .unwrap_or_default();
-            let summary_row = |name: &'static str, value: String| {
-                div()
-                    .id(name)
-                    .test_support()
-                    .w_full()
-                    .flex()
-                    .justify_between()
-                    .items_baseline()
-                    .gap(px(12.))
-                    .child(
-                        label(tr(name))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.secondary),
-                    )
-                    .child(
-                        label(value)
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM),
-                    )
+            let timeline = self.day_timeline(self.timeline_data(), colors, dark, scale, cx);
+            let timeline_min = if timeline.notice.is_some() {
+                160.
+            } else {
+                128.
             };
-            let summary = content_card(colors.border, colors.panel)
-                .flex_1()
-                .gap(px(CARD_TITLE_GAP))
-                .child(heading(tr("history.daySummary")).flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .child(
-                            div()
-                                .w(relative(0.355))
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.))
-                                .child(
-                                    label(tr("history.summaryDuration"))
-                                        .text_size(px(14.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.secondary),
-                                )
-                                .child(
-                                    label(total)
-                                        .min_h(px(28.))
-                                        .text_size(px(20.))
-                                        .font_weight(FontWeight::BOLD),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.))
-                                .child(summary_row("history.activeSpan", active))
-                                .child(summary_row("history.peakHour", peak)),
-                        ),
-                );
-            let hourly = self.hourly(self.data.as_deref(), colors, dark, cx);
+            let timeline = if layout.maximized {
+                timeline.with_scale(scale).into_any_element()
+            } else {
+                timeline.into_any_element()
+            };
+            let summary = layout.summary(self.data.as_deref(), locale, colors);
+            let hourly = self.hourly(self.data.as_deref(), colors, dark, layout, cx);
             let left_col = div()
                 .flex_none()
-                .w(px(((f32::from(crate::windows::main::page_width(
-                    win.viewport_size().width,
-                )) - 2. * (quietpro::CONTENT_INSET + 1.)
-                    - quietpro::CARD_GAP)
-                    * 0.45)
-                    .max(260.)))
+                .w(px(layout.left_width))
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap(px(quietpro::CARD_GAP))
-                .child(div().flex_1().flex_grow(2.).min_h_0().flex().child(summary))
-                .child(div().flex_1().flex_grow(3.).min_h_0().flex().child(hourly));
-            let mut right_col = content_card(colors.border, colors.panel)
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .gap(px(CARD_TITLE_GAP))
+                .gap(gap)
                 .child(
+                    div()
+                        .id("history-summary-panel")
+                        .test_support()
+                        .flex_1()
+                        .flex_grow(2.)
+                        .min_h_0()
+                        .when(layout.maximized, |card| card.min_h(layout.scaled(120.)))
+                        .flex()
+                        .child(summary),
+                )
+                .child(
+                    div()
+                        .id("history-activity-panel")
+                        .test_support()
+                        .flex_1()
+                        .flex_grow(3.)
+                        .min_h_0()
+                        .flex()
+                        .child(hourly),
+                );
+            let mut right_col =
+                layout.card(colors).flex_1().min_w_0().min_h_0().child(
                     div()
                         .flex()
                         .items_center()
-                        .child(heading(tr("history.dayDistribution")).flex_1())
+                        .child(
+                            heading(tr("history.dayDistribution"))
+                                .text_size(layout.scaled(16.))
+                                .flex_1(),
+                        )
                         .child({
                             let view = cx.weak_entity();
                             quietpro::segmented_with_medium_labels(
@@ -1004,7 +973,7 @@ impl Render for History {
                                 },
                                 self.modes_ready,
                                 colors,
-                                quietpro::ControlSize::Medium,
+                                quietpro::ControlSize::Medium.scaled(scale),
                                 move |mode, _, cx| {
                                     let _ = view.update(cx, |this, cx| {
                                         this.detail_load.cancel();
@@ -1062,12 +1031,12 @@ impl Render for History {
                     crate::features::page_controls::anonymous::icon(
                         distribution_color(key, colors.panel),
                         n.clone(),
-                        quietpro::UNFRAMED_APP_ICON_SIZE,
+                        quietpro::UNFRAMED_APP_ICON_SIZE * scale,
                     )
                     .into_any_element()
                 } else if self.by_category {
                     div()
-                        .size(px(quietpro::LEGEND_DOT_SIZE))
+                        .size(layout.scaled(quietpro::LEGEND_DOT_SIZE))
                         .flex_none()
                         .rounded_full()
                         .bg(distribution_color(key, colors.panel))
@@ -1084,6 +1053,7 @@ impl Render for History {
                         },
                         colors,
                     )
+                    .size(layout.scaled(quietpro::UNFRAMED_APP_ICON_SIZE))
                     .into_any_element()
                 };
                 let trigger = (!self.by_category && key != "activity:anonymous").then(|| {
@@ -1095,6 +1065,7 @@ impl Render for History {
                         open,
                         colors,
                     )
+                    .size(layout.scaled(quietpro::UNFRAMED_APP_ICON_SIZE))
                     .track_focus(&anchor.focus)
                     .relative()
                     .child(anchor.anchor())
@@ -1107,12 +1078,15 @@ impl Render for History {
                 let quick_name = n.clone();
                 let quick_web = self.by_web;
                 rows = rows.child(
-                    quietpro::distribution_row(
+                    quietpro::scaled_distribution_row(
                         SharedString::from(format!("dist-{key}")),
                         n.clone(),
                         if !self.by_category && key == "activity:anonymous" {
-                            crate::features::page_controls::anonymous::name(colors.text)
-                                .into_any_element()
+                            crate::features::page_controls::anonymous::scaled_name(
+                                colors.text,
+                                scale,
+                            )
+                            .into_any_element()
                         } else {
                             label(n.clone()).into_any_element()
                         },
@@ -1126,6 +1100,7 @@ impl Render for History {
                         },
                         mark,
                         colors,
+                        scale,
                     )
                     .when_some(trigger, |row, anchor| {
                         let keyboard_key = quick_key.clone();
@@ -1165,16 +1140,20 @@ impl Render for History {
                 );
             }
             if distribution.is_none() && (self.error || (self.by_web && self.web_error)) {
-                rows = rows.child(label(tr("destinationDetail.dayError")));
+                rows = rows
+                    .child(label(tr("destinationDetail.dayError")).text_size(layout.scaled(14.)));
             }
             right_col = right_col.child(crate::features::page_controls::scrollable_rows(
                 "history-distribution-scrollbar",
                 rows,
-                &self.distribution_scroll,
-                px(quietpro::DISTRIBUTION_ROW_HEIGHT),
+                (
+                    &self.distribution_scroll,
+                    layout.scaled(quietpro::DISTRIBUTION_ROW_HEIGHT),
+                ),
                 tr("history.dayDistribution"),
                 locale,
                 colors,
+                scale,
             ));
             page = page.child(
                 div()
@@ -1185,14 +1164,31 @@ impl Render for History {
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .gap(px(quietpro::CARD_GAP))
-                    .child(div().flex_none().child(timeline))
+                    .gap(gap)
                     .child(
                         div()
+                            .id("history-timeline-panel")
+                            .test_support()
+                            .when_else(
+                                layout.maximized,
+                                |row| {
+                                    row.flex_1()
+                                        .flex_grow(3.)
+                                        .min_h(layout.scaled(timeline_min))
+                                },
+                                |row| row.flex_none(),
+                            )
+                            .child(timeline),
+                    )
+                    .child(
+                        div()
+                            .id("history-lower-panels")
+                            .test_support()
                             .flex_1()
+                            .when(layout.maximized, |row| row.flex_grow(7.))
                             .min_h_0()
                             .flex()
-                            .gap(px(quietpro::CARD_GAP))
+                            .gap(gap)
                             .child(left_col)
                             .child(right_col),
                     ),

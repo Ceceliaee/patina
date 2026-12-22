@@ -40,6 +40,59 @@ fn wait_for_day(
 }
 
 #[gpui_kit::test]
+fn history_splits_available_space_after_gaps_and_dividers(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let date = 86_400_000;
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| History::new(client.clone(), date, None, win, cx))
+        })
+        .unwrap()
+    });
+    let id = wait_for_day(cx, &client, &requests, date);
+    client.test_answer(id, Reply::History(history_day(date)));
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, gpui_kit::size(px(2048.), px(1104.)));
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("history-overview-track").bounds().size.height,
+            px(48.)
+        );
+        let duration = win.find("history.summaryDuration").bounds();
+        let divider = win.find("history-summary-divider").bounds();
+        let span = win.find("history.activeSpan").bounds();
+        let expected = (duration.size.width + span.size.width) * 0.35;
+        assert!((duration.size.width - expected).abs() <= px(1.));
+        assert_eq!(duration.right(), divider.left());
+        assert_eq!(span.left() - divider.right(), px(16.));
+        assert_eq!(divider.size.width, px(1.));
+        win.toggle_fullscreen();
+        win.render_frame(cx);
+        assert!(win.try_find("history-summary-divider").is_none());
+        assert_eq!(
+            win.find("history-overview-track").bounds().size.height,
+            px(60.)
+        );
+        for (top, bottom, share) in [
+            ("history-timeline-panel", "history-lower-panels", 0.30),
+            ("history-summary-panel", "history-activity-panel", 0.40),
+        ] {
+            let a = win.find(top).bounds();
+            let b = win.find(bottom).bounds();
+            let expected = (a.size.height + b.size.height) * share;
+            assert!(a.bottom() < b.top() && a.size.height > px(0.));
+            assert!(
+                (a.size.height - expected).abs() <= px(1.),
+                "{top}: {a:?}, {bottom}: {b:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn history_press_completes_enabled_overviews_once_before_committing(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
@@ -157,7 +210,7 @@ fn switching_timeline_legends_shows_the_selected_names_and_colors(cx: &mut TestA
             let dark = client.dark(win);
             let expected = quietpro::activity_display_color(rgb, colors.canvas, dark);
             let timeline = history.update(cx, |view, cx| {
-                view.day_timeline(view.timeline_data(), colors, dark, cx)
+                view.day_timeline(view.timeline_data(), colors, dark, 1., cx)
             });
             assert_eq!(timeline.legends, [(label.into(), expected)]);
             assert_eq!(timeline.segments.len(), 1);

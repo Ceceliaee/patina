@@ -100,13 +100,14 @@ fn title_rows(
     locale: Locale,
     win: &Window,
 ) -> impl IntoElement + use<> {
+    let scale = crate::windows::main::MainLayout::for_window(win).scale;
     let viewport = win.viewport_size();
-    let width = f32::from(title_details::width(viewport));
+    let width = f32::from(title_details::width(viewport, scale));
     let measure = |value: &str| {
         let run = win.text_style().to_run(value.len());
         f32::from(
             win.text_system()
-                .shape_line(value.to_owned().into(), px(12.), &[run], None)
+                .shape_line(value.to_owned().into(), px(12. * scale), &[run], None)
                 .width,
         )
     };
@@ -116,21 +117,22 @@ fn title_rows(
         .overflow_y_scroll()
         .min_h_0()
         .flex_initial()
-        .max_h(px(title_details::list_height(titles.len())))
+        .max_h(px(title_details::list_height(titles.len()) * scale))
         .flex()
         .flex_col()
-        .gap(px(title_details::ROW_GAP));
+        .gap(px(title_details::ROW_GAP * scale));
     for (index, run) in titles.iter().enumerate() {
         let (title, url) = (&run.title, &run.url);
         let time = title_details::time_range(run.start, run.end);
         let duration = duration(run.duration);
         let time_column_width = measure(&duration).max(measure(&time));
-        let truncated = measure(title) > width - 34. - 24. - 12. - time_column_width;
+        let truncated = measure(title)
+            > width - 2. - (2. * quietpro::CONTENT_INSET + 24. + 12.) * scale - time_column_width;
         let full_title = url
             .as_ref()
             .map_or_else(|| title.clone(), |url| format!("{title}\n{url}"));
         list = list.child(
-            title_details::card(colors)
+            title_details::card(colors, scale)
                 .id(("timeline-title", index))
                 .test_support()
                 .child(
@@ -144,7 +146,7 @@ fn title_rows(
                                 .id(("title-text", index))
                                 .test_support()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(px(12. * scale))
                                 .when(truncated || url.is_some(), |label| {
                                     label.tooltip(move |_, cx| {
                                         cx.new(|_| TitleTip(full_title.clone(), colors)).into()
@@ -154,14 +156,14 @@ fn title_rows(
                         .children(url.as_ref().map(|url| {
                             label(url.clone())
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(px(12. * scale))
                                 .text_color(colors.secondary)
                         })),
                 )
-                .child(title_details::timing(duration, time, colors)),
+                .child(title_details::timing(duration, time, colors, scale)),
         );
     }
-    title_details::surface(colors, viewport, locale, list)
+    title_details::surface(colors, viewport, locale, list, scale)
         .id("record-title-panel")
         .test_support()
 }
@@ -169,8 +171,9 @@ fn title_rows(
 struct TitleTip(String, Palette);
 
 impl Render for TitleTip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        quietpro::tooltip_surface(self.1)
+    fn render(&mut self, win: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let scale = quietpro::MainLayout::for_window(win).scale;
+        quietpro::tooltip_surface(self.1, scale)
             .id("record-title-tooltip")
             .test_support()
             .role(Role::Tooltip)
@@ -186,6 +189,7 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = self.layout_scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
         let data = if self.records_view.web {
@@ -205,10 +209,10 @@ impl History {
             .aria_label(tr("history.timeline"))
             .flex_initial()
             .min_h_0()
-            .h(px(RECORD_LIST_MAX_HEIGHT))
+            .h(px(RECORD_LIST_MAX_HEIGHT * scale))
             .flex()
             .flex_col()
-            .gap(px(RECORD_CARD_GAP));
+            .gap(px(RECORD_CARD_GAP * scale));
         let failed = self.error || (self.records_view.web && self.web_error);
         if groups.is_empty() && (failed || data.is_some()) {
             let key = if failed {
@@ -254,7 +258,7 @@ impl History {
             self.records_view.web,
             true,
             colors,
-            quietpro::ControlSize::Medium,
+            quietpro::ControlSize::Medium.scaled(scale),
             move |web, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.records_view.web = web;
@@ -263,12 +267,12 @@ impl History {
                 });
             },
         );
-        let date = self.date_controls(&self.overlay_date_trigger, colors, win, cx);
+        let date = self.scaled_date_controls(&self.overlay_date_trigger, colors, scale, win, cx);
         let min = minimum.unwrap_or(300);
         let filter = div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(4. * scale))
             .child(
                 IconControl::new(
                     "records-less",
@@ -276,6 +280,7 @@ impl History {
                     Icon::Minus,
                 )
                 .disabled(self.writing_minimum || min == 0)
+                .scaled(scale)
                 .action(
                     colors,
                     cx.listener(move |this, _, _, cx| this.change_minimum(min - 60, cx)),
@@ -283,7 +288,7 @@ impl History {
             )
             .child(
                 label(format!("{} min", min / 60))
-                    .text_size(px(12.))
+                    .text_size(px(12. * scale))
                     .font_weight(FontWeight::MEDIUM),
             )
             .child(
@@ -293,6 +298,7 @@ impl History {
                     Icon::Plus,
                 )
                 .disabled(self.writing_minimum || min == 600)
+                .scaled(scale)
                 .action(
                     colors,
                     cx.listener(move |this, _, _, cx| this.change_minimum(min + 60, cx)),
@@ -304,15 +310,15 @@ impl History {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.))
-            .pb(px(12.))
+            .gap(px(12. * scale))
+            .pb(px(12. * scale))
             .border_b_1()
             .border_color(colors.border)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(12. * scale))
                     .child(tabs)
                     .children(data.map(|_| {
                         label(format_text(
@@ -320,32 +326,35 @@ impl History {
                             "history.sessionCount",
                             &[("count", count.to_string())],
                         ))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .text_color(colors.secondary)
                     })),
             )
             .child(date)
             .children(minimum.map(|_| filter));
         div().child(
-            quietpro::dialog_surface(colors, win.viewport_size())
+            quietpro::scaled_dialog_surface(colors, win.viewport_size(), scale)
                 .id("timeline-records-dialog")
                 .accessibility_id("timeline-records-dialog")
                 .role(Role::Group)
                 .aria_label(tr("history.timeline"))
-                .w(px(800.)
-                    .min(win.viewport_size().width - px(quietpro::DIALOG_WINDOW_MARGIN * 2.)))
+                .w(px(800. * scale).min(
+                    win.viewport_size().width - px(quietpro::DIALOG_WINDOW_MARGIN * 2. * scale),
+                ))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_between()
-                        .child(heading(tr("history.timeline")))
+                        .child(heading(tr("history.timeline")).text_size(px(16. * scale)))
                         .child(
-                            IconControl::new("close-records", tr("common.close"), Icon::X).action(
-                                colors,
-                                cx.listener(|this, _, win, cx| this.close_overlay(win, cx)),
-                            ),
+                            IconControl::new("close-records", tr("common.close"), Icon::X)
+                                .scaled(scale)
+                                .action(
+                                    colors,
+                                    cx.listener(|this, _, win, cx| this.close_overlay(win, cx)),
+                                ),
                         ),
                 )
                 .child(toolbar)
@@ -354,8 +363,14 @@ impl History {
                 })
                 .when(self.error || self.web_error, |panel| {
                     panel.child(
-                        quietpro::text_button("records-retry", tr("common.retry"), colors, true)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                        quietpro::scaled_text_button(
+                            "records-retry",
+                            tr("common.retry"),
+                            colors,
+                            true,
+                            scale,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                 })
                 .child(rows)
@@ -369,6 +384,7 @@ impl History {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scale = self.layout_scale;
         let mut list = div()
             .id("detail-record-list")
             .accessibility_id("detail-record-list")
@@ -376,10 +392,10 @@ impl History {
             .aria_label(text(self.client.locale.get(), "destinationDetail.records"))
             .flex_initial()
             .min_h_0()
-            .h(px(DETAIL_RECORD_LIST_HEIGHT))
+            .h(px(DETAIL_RECORD_LIST_HEIGHT * scale))
             .flex()
             .flex_col()
-            .gap(px(RECORD_CARD_GAP));
+            .gap(px(RECORD_CARD_GAP * scale));
         if self.error {
             let tr = |key| text(self.client.locale.get(), key);
             let message = self
@@ -390,11 +406,17 @@ impl History {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(label(message))
                     .child(
-                        quietpro::text_button("detail-retry", tr("common.retry"), colors, true)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                        quietpro::scaled_text_button(
+                            "detail-retry",
+                            tr("common.retry"),
+                            colors,
+                            true,
+                            scale,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             );
         }
@@ -434,6 +456,7 @@ impl History {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let scale = self.layout_scale;
         let count = groups.len();
         let list = uniform_list(
             id,
@@ -449,8 +472,8 @@ impl History {
                             count,
                             cx,
                         )
-                        .h(px(RECORD_CARD_HEIGHT + RECORD_CARD_GAP))
-                        .pb(px(RECORD_CARD_GAP))
+                        .h(px((RECORD_CARD_HEIGHT + RECORD_CARD_GAP) * scale))
+                        .pb(px(RECORD_CARD_GAP * scale))
                         .child(
                             this.record_card(&groups[index], day, colors, win, cx)
                                 .test_support(),
@@ -462,7 +485,7 @@ impl History {
         .track_scroll(&self.records_view.scroll)
         .flex_1()
         .min_h_0()
-        .mb(-px(RECORD_CARD_GAP));
+        .mb(-px(RECORD_CARD_GAP * scale));
         let viewport = div()
             .flex()
             .flex_col()
@@ -480,11 +503,14 @@ impl History {
         crate::features::page_controls::scrollable_rows(
             bar_id,
             viewport,
-            &self.records_view.scroll.0.borrow().base_handle,
-            px(RECORD_CARD_HEIGHT + RECORD_CARD_GAP),
+            (
+                &self.records_view.scroll.0.borrow().base_handle,
+                px((RECORD_CARD_HEIGHT + RECORD_CARD_GAP) * scale),
+            ),
             text(locale, label),
             locale,
             colors,
+            scale,
         )
     }
 
@@ -496,6 +522,7 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scale = self.layout_scale;
         let locale = self.client.locale.get();
         let record = &day.records[group.first_index];
         let anonymous = record.key == "activity:anonymous";
@@ -506,11 +533,11 @@ impl History {
             _ if anonymous => crate::features::page_controls::anonymous::icon(
                 color,
                 record.name.clone(),
-                quietpro::UNFRAMED_APP_ICON_SIZE,
+                quietpro::UNFRAMED_APP_ICON_SIZE * scale,
             )
             .into_any_element(),
             Some(icon) => img(icon.image.clone())
-                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
                 .into_any_element(),
             None => quietpro::glyph(
                 if self.web || self.records_view.web {
@@ -520,7 +547,7 @@ impl History {
                 },
                 colors.secondary,
             )
-            .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
+            .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
             .into_any_element(),
         };
         let mut identity = div()
@@ -528,13 +555,13 @@ impl History {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(
                 label(record.name.clone())
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
-                    .line_height(px(20.))
+                    .text_size(px(14. * scale))
+                    .line_height(px(20. * scale))
                     .font_weight(FontWeight::MEDIUM),
             );
         if !anonymous && self.data_has_titles && !group.titles.is_empty() {
@@ -546,8 +573,8 @@ impl History {
             identity = identity.child(
                 label(title_count)
                     .test_support()
-                    .text_size(px(12.))
-                    .line_height(px(16.))
+                    .text_size(px(12. * scale))
+                    .line_height(px(16. * scale))
                     .text_color(colors.secondary)
                     .flex_none(),
             );
@@ -555,12 +582,12 @@ impl History {
         if group.current {
             identity = identity.child(
                 label(text(locale, "destinationDetail.current"))
-                    .text_size(px(12.))
+                    .text_size(px(12. * scale))
                     .text_color(colors.accent)
                     .flex_none(),
             );
         }
-        let mut action = div().w(px(28.)).flex_none();
+        let mut action = div().w(px(28. * scale)).flex_none();
         if !group.titles.is_empty() && !anonymous {
             let id = group.id;
             let open = self.records_view.expanded == Some(id);
@@ -572,7 +599,8 @@ impl History {
             });
             let rect = *bounds.read(cx);
             let anchor =
-                if title_details::opens_above(rect, win.viewport_size(), group.titles.len()) {
+                if title_details::opens_above(rect, win.viewport_size(), group.titles.len(), scale)
+                {
                     Anchor::BottomLeft
                 } else {
                     Anchor::TopLeft
@@ -587,13 +615,14 @@ impl History {
                 Popover::new(("record-details", id))
                     .open(open)
                     .anchor(anchor)
-                    .offset(px(8.))
+                    .offset(px(8. * scale))
                     .trigger(
                         IconControl::new(
                             ("record-details-trigger", id),
                             name,
                             title_details::disclosure_icon(open, anchor),
                         )
+                        .scaled(scale)
                         .button(colors)
                         .track_focus(&trigger_focus)
                         .child(
@@ -614,20 +643,20 @@ impl History {
                     .content(move |_, win, _| title_rows(&titles, colors, locale, win)),
             );
         }
-        quietpro::continuous_frame(px(16.), colors.border, colors.panel)
+        quietpro::continuous_frame(px(16. * scale), colors.border, colors.panel)
             .id(("timeline-record", group.id))
             .role(Role::Group)
             .aria_label(format!("{} ･ {}", record.name, duration(group.duration)))
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(8.))
-            .min_h(px(RECORD_CARD_HEIGHT))
+            .gap(px(8. * scale))
+            .px(px(12. * scale))
+            .py(px(8. * scale))
+            .min_h(px(RECORD_CARD_HEIGHT * scale))
             .child(
                 div()
-                    .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
+                    .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
                     .flex_none()
                     .child(icon),
             )
@@ -637,7 +666,7 @@ impl History {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(identity)
                     .child(action),
             )
@@ -646,11 +675,11 @@ impl History {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(
                         label(duration(group.duration))
-                            .text_size(px(14.))
-                            .line_height(px(20.))
+                            .text_size(px(14. * scale))
+                            .line_height(px(20. * scale))
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
@@ -659,8 +688,8 @@ impl History {
                             stamp(group.start, "%H:%M"),
                             stamp(group.end, "%H:%M")
                         ))
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .text_size(px(12. * scale))
+                        .line_height(px(16. * scale))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.secondary),
                     ),

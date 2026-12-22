@@ -2,7 +2,7 @@ use super::*;
 use gpui_kit::base::slider::{SliderEvent, SliderState, SliderValue};
 use patina_activity_model::views::history::merge_lane_fragments;
 use quietpro::heading;
-use quietpro::{Icon, IconControl, activity_display_color, value_slider};
+use quietpro::{Icon, IconControl, activity_display_color, scaled_value_slider};
 use std::collections::BTreeMap;
 
 pub(super) struct DisplayDay {
@@ -162,7 +162,7 @@ pub(super) fn time_range_label(day: &HistoryDay, left: i64, right: i64) -> Strin
 
 pub(super) const TICK_HEIGHT: f32 = 20.;
 
-pub(super) fn ticks(day: &HistoryDay, left: i64, right: i64, colors: Palette) -> Div {
+pub(super) fn ticks(day: &HistoryDay, left: i64, right: i64, colors: Palette, scale: f32) -> Div {
     let span = right - left;
     let step = if span <= 2 * HOUR {
         HOUR / 2
@@ -175,10 +175,10 @@ pub(super) fn ticks(day: &HistoryDay, left: i64, right: i64, colors: Palette) ->
     };
     let mut axis = div()
         .relative()
-        .h(px(TICK_HEIGHT))
+        .h(px(TICK_HEIGHT * scale))
         .w_full()
         .flex_none()
-        .text_size(px(12.))
+        .text_size(px(12. * scale))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.secondary)
         .child(div().absolute().left_0().child(clock_label(left, day.end)))
@@ -196,8 +196,8 @@ pub(super) fn ticks(day: &HistoryDay, left: i64, right: i64, colors: Palette) ->
                 div()
                     .absolute()
                     .left(relative(ratio))
-                    .ml(px(-24.))
-                    .w(px(48.))
+                    .ml(px(-24. * scale))
+                    .w(px(48. * scale))
                     .text_center()
                     .child(clock_label(time, day.end)),
             );
@@ -315,6 +315,7 @@ impl History {
     ) -> Div {
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
+        let scale = self.layout_scale;
         let (left, right) = self.viewport(day);
         if (self.zoom_view.slider.read(cx).value().end() - self.hours).abs() > 0.001 {
             self.zoom_view
@@ -325,13 +326,14 @@ impl History {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .child(
                 IconControl::new(
                     "zoom-less",
                     tr("history.timelineDecreaseHours"),
                     Icon::Minus,
                 )
+                .scaled(scale)
                 .disabled(self.hours <= 1.)
                 .action(
                     colors,
@@ -362,11 +364,12 @@ impl History {
                         cx.stop_propagation();
                     }))
                     .child(
-                        value_slider(
+                        scaled_value_slider(
                             &self.zoom_view.slider,
                             tr("history.timelineWindowHours"),
                             true,
                             colors,
+                            scale,
                             cx,
                         )
                         .track_focus(&self.zoom_view.slider_focus.clone().tab_stop(true)),
@@ -378,38 +381,43 @@ impl History {
                     "history.timelineHoursValue",
                     &[("hours", format!("{:.1}", self.hours))],
                 ))
-                .w(px(48.))
+                .w(px(48. * scale))
                 .whitespace_nowrap()
                 .text_right()
-                .text_size(px(14.))
+                .text_size(px(14. * scale))
                 .font_weight(quietpro::REGULAR_TEXT_WEIGHT),
             )
             .child(
                 IconControl::new("zoom-more", tr("history.timelineIncreaseHours"), Icon::Plus)
+                    .scaled(scale)
                     .disabled(right - left >= day.end - day.start)
                     .action(colors, cx.listener(|this, _, _, cx| this.zoom(1., 0.5, cx))),
             )
     }
 
     fn zoom_header(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let scale = self.layout_scale;
         let tr = |key| text(self.client.locale.get(), key);
         div()
             .flex()
             .flex_none()
             .items_center()
-            .h(px(32.))
-            .gap(px(12.))
+            .h(px(32. * scale))
+            .gap(px(12. * scale))
             .child(
                 heading(tr("history.timelineZoom"))
+                    .text_size(px(16. * scale))
                     .flex_1()
                     .min_w_0()
                     .truncate(),
             )
             .child(
-                IconControl::new("close-zoom", tr("common.close"), Icon::X).action(
-                    colors,
-                    cx.listener(|this, _, win, cx| this.close_overlay(win, cx)),
-                ),
+                IconControl::new("close-zoom", tr("common.close"), Icon::X)
+                    .scaled(scale)
+                    .action(
+                        colors,
+                        cx.listener(|this, _, win, cx| this.close_overlay(win, cx)),
+                    ),
             )
     }
 
@@ -422,15 +430,16 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scale = self.layout_scale;
         let rows = div()
             .id("zoom-lanes")
             .flex_initial()
             .min_h_0()
-            .max_h(px(40. * 5.))
+            .max_h(px(40. * 5. * scale))
             .flex()
             .flex_col();
         let Some(day) = day else {
-            return rows.h(px(40. * 5.)).when(
+            return rows.h(px(40. * 5. * scale)).when(
                 self.error || (self.timeline_web && self.web_error),
                 |rows| {
                     rows.child(label(text(
@@ -455,7 +464,7 @@ impl History {
                     "history.emptyTimelineWindow",
                 ))
                 .text_color(colors.secondary)
-                .text_size(px(12.)),
+                .text_size(px(12. * scale)),
             );
         }
         let count = lanes.len();
@@ -479,15 +488,15 @@ impl History {
             .flex_1()
             .min_w_0()
             .h_full();
-        rows.h(px(40. * count.min(5) as f32)).child(
+        rows.h(px(40. * count.min(5) as f32 * scale)).child(
             crate::features::page_controls::scrollable_rows(
                 "history-lanes-scrollbar",
                 list,
-                &scroll.0.borrow().base_handle,
-                px(40.),
+                (&scroll.0.borrow().base_handle, px(40. * scale)),
                 title,
                 self.client.locale.get(),
                 colors,
+                scale,
             ),
         )
     }
@@ -500,6 +509,7 @@ impl History {
         colors: Palette,
         dark: bool,
     ) -> Stateful<Div> {
+        let scale = self.layout_scale;
         let (left, right) = self.viewport(day);
         let color = activity_display_color(
             self.source_color(day, &lane.key, self.timeline_categories),
@@ -507,15 +517,17 @@ impl History {
             dark,
         );
         let mark = if !self.timeline_categories && lane.key == "activity:anonymous" {
-            crate::features::page_controls::anonymous::icon(color, lane.name.clone(), 16.)
+            crate::features::page_controls::anonymous::icon(color, lane.name.clone(), 16. * scale)
                 .into_any_element()
         } else if !self.timeline_categories
             && let Some(icon) = self.icons.get(&lane.key)
         {
-            img(icon.image.clone()).size(px(16.)).into_any_element()
+            img(icon.image.clone())
+                .size(px(16. * scale))
+                .into_any_element()
         } else {
             div()
-                .size(px(8.))
+                .size(px(8. * scale))
                 .rounded_full()
                 .bg(color)
                 .into_any_element()
@@ -529,9 +541,9 @@ impl History {
             .flex_none()
             .w_full()
             .items_center()
-            .h(px(40.))
-            .gap(px(12.))
-            .text_size(px(12.))
+            .h(px(40. * scale))
+            .gap(px(12. * scale))
+            .text_size(px(12. * scale))
             .font_weight(FontWeight::MEDIUM)
             .text_color(colors.text)
             .border_b_1()
@@ -539,19 +551,20 @@ impl History {
             .child(
                 div()
                     .w(relative(0.16))
-                    .min_w(px(100.))
+                    .min_w(px(100. * scale))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(div().flex_none().child(mark))
                     .child(
                         div()
                             .when_else(
                                 !self.timeline_categories && lane.key == "activity:anonymous",
                                 |s| {
-                                    s.child(crate::features::page_controls::anonymous::name(
+                                    s.child(crate::features::page_controls::anonymous::scaled_name(
                                         colors.text,
+                                        scale,
                                     ))
                                 },
                                 |s| s.child(lane.name.to_owned()),
@@ -568,14 +581,14 @@ impl History {
                     self.timeline_categories,
                     colors,
                     dark,
-                    6.,
+                    6. * scale,
                 )
                 .flex_1()
-                .h(px(32.)),
+                .h(px(32. * scale)),
             )
             .child(
                 label(elapsed)
-                    .w(px(56.))
+                    .w(px(56. * scale))
                     .flex_none()
                     .text_right()
                     .text_color(colors.secondary),
@@ -589,36 +602,42 @@ impl History {
         cx: &mut Context<Self>,
     ) -> Div {
         let locale = self.client.locale.get();
-        let popup = quietpro::dialog_surface(colors, win.viewport_size())
-            .w((win.viewport_size().width - px(48.)).min(px(1000.)))
-            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .child(self.zoom_header(colors, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .children(
-                        self.timeline_data()
-                            .map(|day| self.zoom_controls(day, colors, win, cx)),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        self.date_controls(&self.overlay_date_trigger, colors, win, cx)
-                            .mr(px(quietpro::SECTION_GROUP_GAP)),
-                    )
-                    .child(
-                        IconControl::new("zoom-mode", self.timeline_mode_label(), Icon::Tags)
-                            .with_tooltip()
-                            .action(
-                                colors,
-                                cx.listener(|this, _, _, cx| this.cycle_timeline(cx)),
-                            ),
-                    ),
+        let scale = self.layout_scale;
+        let maximized = crate::windows::main::MainLayout::for_window(win).maximized;
+        let popup = quietpro::scaled_dialog_surface(colors, win.viewport_size(), scale)
+            .w(
+                (win.viewport_size().width - px(2. * quietpro::DIALOG_WINDOW_MARGIN * scale))
+                    .min(px(1000. * scale)),
             )
-            .when(self.calendar.is_some(), |s| {
-                s.child(self.calendar_popup(colors, win, cx))
-            });
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .child(self.zoom_header(colors, cx));
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .when(maximized, |row| row.flex_wrap().gap_y(px(8. * scale)))
+            .children(
+                self.timeline_data()
+                    .map(|day| self.zoom_controls(day, colors, win, cx)),
+            )
+            .child(div().flex_1())
+            .child(
+                self.scaled_date_controls(&self.overlay_date_trigger, colors, scale, win, cx)
+                    .mr(px(quietpro::SECTION_GROUP_GAP * scale)),
+            )
+            .child(
+                IconControl::new("zoom-mode", self.timeline_mode_label(), Icon::Tags)
+                    .scaled(scale)
+                    .with_tooltip()
+                    .action(
+                        colors,
+                        cx.listener(|this, _, _, cx| this.cycle_timeline(cx)),
+                    ),
+            );
+        let calendar = self
+            .calendar
+            .is_some()
+            .then(|| self.calendar_popup(colors, win, cx));
         let dark = self.client.dark(win);
         let day = self.timeline_data();
         let (overview, axis) = day
@@ -632,7 +651,7 @@ impl History {
                     self.timeline_categories,
                     colors,
                     dark,
-                    8.,
+                    8. * scale,
                 )
                 .id("zoom-overview")
                 .role(Role::Group)
@@ -640,7 +659,7 @@ impl History {
                 .aria_label(text(locale, "history.horizontalTimeline.ariaLabel"))
                 .track_focus(&self.zoom_view.focus.clone().tab_stop(true))
                 .focus_visible(|s| s.border_color(colors.secondary))
-                .h(px(48.))
+                .h(px(48. * scale))
                 .w_full()
                 .flex_none()
                 .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
@@ -663,7 +682,7 @@ impl History {
                     cx.stop_propagation();
                 }));
                 let overview = self.interactive_timeline(overview, left, right, cx);
-                let axis = ticks(day, left, right, colors)
+                let axis = ticks(day, left, right, colors, scale)
                     .id("zoom-timeline-axis")
                     .role(Role::Group)
                     .aria_label(time_range_label(day, left, right));
@@ -680,24 +699,41 @@ impl History {
                 "history.timelineAppLanes"
             },
         );
-        popup
-            .child(
+        let lanes = self
+            .zoom_lanes(day, lane_title.clone(), colors, dark, win, cx)
+            .test_support();
+        let body = |surface: Div| {
+            surface
+                .child(controls)
+                .children(calendar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(8. * scale))
+                        .py(px(16. * scale))
+                        .border_y_1()
+                        .border_color(colors.border)
+                        .child(div().h(px(48. * scale)).flex_none().children(overview))
+                        .child(div().h(px(TICK_HEIGHT * scale)).flex_none().children(axis)),
+                )
+                .child(heading(lane_title).text_size(px(14. * scale)))
+                .child(lanes)
+        };
+        if maximized && win.viewport_size().height < px(420. * scale) {
+            popup.child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .gap(px(8.))
-                    .py(px(16.))
-                    .border_y_1()
-                    .border_color(colors.border)
-                    .child(div().h(px(48.)).flex_none().children(overview))
-                    .child(div().h(px(TICK_HEIGHT)).flex_none().children(axis)),
+                    .id("zoom-popup-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body(
+                        div().flex().flex_col().gap(px(CARD_TITLE_GAP * scale)),
+                    )),
             )
-            .child(heading(lane_title.clone()).text_size(px(14.)))
-            .child(
-                self.zoom_lanes(day, lane_title, colors, dark, win, cx)
-                    .test_support(),
-            )
+        } else {
+            body(popup)
+        }
     }
 }
 

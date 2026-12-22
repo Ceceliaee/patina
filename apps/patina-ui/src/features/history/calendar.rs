@@ -2,7 +2,7 @@ use super::*;
 
 use chrono::{Datelike, Days, Months, NaiveDate, TimeZone};
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
-use quietpro::{ButtonSizeExt, ControlSize, Icon, IconControl};
+use quietpro::{ControlSize, Icon, IconControl};
 
 #[derive(Clone)]
 pub(super) struct DateTrigger {
@@ -124,10 +124,11 @@ impl History {
         }
     }
 
-    pub(super) fn date_controls(
+    pub(super) fn scaled_date_controls(
         &self,
         trigger: &DateTrigger,
         colors: Palette,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -140,32 +141,43 @@ impl History {
             .date_naive();
         let today = Local::now().date_naive();
         let today_label = text(locale, "date.today");
+        let caption = date_caption(locale, presented, today);
         let size = trigger.size;
+        let height = size.height() * scale;
+        let font_size = px(14. * scale);
+        let padding = 12. * scale;
         let weight = match size {
             ControlSize::Large => FontWeight::BOLD,
             _ => FontWeight::MEDIUM,
         };
         let width = ["8888-88-88", today_label.as_str()]
             .into_iter()
+            .chain((scale > 1.).then_some(caption.as_str()))
             .map(|s| {
                 let mut run = win.text_style().to_run(s.len());
                 run.font.weight = weight;
                 f32::from(
                     win.text_system()
-                        .shape_line(s.to_owned().into(), px(14.), &[run], None)
+                        .shape_line(s.to_owned().into(), font_size, &[run], None)
                         .width,
                 )
             })
             .fold(0_f32, f32::max);
         let trigger = trigger.clone();
         let bounds = trigger.bounds.clone();
+        let anchored = self
+            .calendar
+            .as_ref()
+            .is_some_and(|cal| Rc::ptr_eq(&cal.trigger.bounds, &bounds));
         quietpro::calendar_controls()
-            .child(quietpro::calendar_arrow_frame(
+            .gap(px(4. * scale))
+            .child(quietpro::scaled_calendar_arrow_frame(
                 IconControl::new(
                     "prev-date",
                     text(locale, "destinationDetail.previousDay"),
                     Icon::ChevronLeft,
                 )
+                .scaled(scale)
                 .action(
                     colors,
                     cx.listener(move |this, _, _, cx| {
@@ -176,47 +188,57 @@ impl History {
                 ),
                 size,
                 colors,
+                scale,
             ))
             .child(
-                quietpro::calendar_trigger(
-                    "date-picker",
-                    date_caption(locale, presented, today),
-                    colors,
-                )
-                .w(px(((width + 24. + 2.) / 4.).ceil() * 4.))
-                .control_size(size)
-                .font_weight(weight)
-                .flex_none()
-                .accessibility_label(presented.to_string())
-                .track_focus(&trigger.focus)
-                .child(
-                    canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                quietpro::calendar_trigger("date-picker", caption, colors)
+                    .w(px(((width + 2. * padding + 2.) / 4.).ceil() * 4.))
+                    .min_h(height)
+                    .h(height)
+                    .px(px(padding))
+                    .text_size(font_size)
+                    .line_height(px(20. * scale))
+                    .font_weight(weight)
+                    .flex_none()
+                    .accessibility_label(presented.to_string())
+                    .track_focus(&trigger.focus)
+                    .child(
+                        canvas(
+                            move |b, win, _| {
+                                // The popup reads the last prepaint bounds before a resize is laid out.
+                                if bounds.replace(b) != b && anchored {
+                                    win.request_animation_frame();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
                         .absolute()
                         .inset_0()
                         .size_full(),
-                )
-                .on_click(cx.listener(move |this, _, win, cx| {
-                    if this.calendar.is_some() {
-                        this.close_calendar(win, cx);
-                        return;
-                    }
-                    let focus = cx.focus_handle();
-                    win.focus(&focus, cx);
-                    this.calendar = Some(Calendar {
-                        month: date.with_day(1).unwrap(),
-                        active: date,
-                        focus,
-                        trigger: trigger.clone(),
-                    });
-                    cx.notify();
-                })),
+                    )
+                    .on_click(cx.listener(move |this, _, win, cx| {
+                        if this.calendar.is_some() {
+                            this.close_calendar(win, cx);
+                            return;
+                        }
+                        let focus = cx.focus_handle();
+                        win.focus(&focus, cx);
+                        this.calendar = Some(Calendar {
+                            month: date.with_day(1).unwrap(),
+                            active: date,
+                            focus,
+                            trigger: trigger.clone(),
+                        });
+                        cx.notify();
+                    })),
             )
-            .child(quietpro::calendar_arrow_frame(
+            .child(quietpro::scaled_calendar_arrow_frame(
                 IconControl::new(
                     "next-date",
                     text(locale, "destinationDetail.nextDay"),
                     Icon::ChevronRight,
                 )
+                .scaled(scale)
                 .disabled(date >= today)
                 .action(
                     colors,
@@ -230,6 +252,7 @@ impl History {
                 ),
                 size,
                 colors,
+                scale,
             ))
     }
 
@@ -239,13 +262,14 @@ impl History {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let cal = self.calendar.as_ref().unwrap();
         let (month, active) = (cal.month, cal.active);
         let locale = self.client.locale.get();
         let today = Local::now().date_naive();
         let selected = self.selected_date();
         let keyboard = cal.focus.is_focused(win) && win.last_input_was_keyboard();
-        let mut popup = quietpro::calendar_surface(c)
+        let mut popup = quietpro::scaled_calendar_surface(c, scale)
             .id("history-calendar")
             .role(Role::Group)
             .aria_label(text(locale, "date.pickDate"))
@@ -304,12 +328,13 @@ impl History {
                 cx.notify();
                 cx.stop_propagation();
             }))
-            .child(quietpro::calendar_month_header(
+            .child(quietpro::scaled_calendar_month_header(
                 IconControl::new(
                     "prev-month",
                     text(locale, "accessibility.history.previousMonth"),
                     Icon::ChevronLeft,
                 )
+                .scaled(scale)
                 .action(
                     c,
                     cx.listener(|this, _, win, cx| {
@@ -333,6 +358,7 @@ impl History {
                     Icon::ChevronRight,
                 )
                 .disabled(month + Months::new(1) > today)
+                .scaled(scale)
                 .action(
                     c,
                     cx.listener(|this, _, win, cx| {
@@ -342,9 +368,13 @@ impl History {
                         }
                     }),
                 ),
+                scale,
             ));
-        let weekdays =
-            quietpro::calendar_weekdays(crate::features::page_controls::weekday_labels(locale), c);
+        let weekdays = quietpro::scaled_calendar_weekdays(
+            crate::features::page_controls::weekday_labels(locale),
+            c,
+            scale,
+        );
         let mut grid = div()
             .id("calendar-grid")
             .role(Role::Grid)
@@ -353,11 +383,11 @@ impl History {
             .flex_col();
         let start = month - Days::new(month.weekday().num_days_from_monday().into());
         for week in 0_usize..6 {
-            let mut row = quietpro::calendar_week(("calendar-week", week));
+            let mut row = quietpro::scaled_calendar_week(("calendar-week", week), scale);
             for day in 0..7 {
                 let date = start + Days::new((week * 7 + day) as u64);
                 let enabled = date <= today && timestamp(date).is_some();
-                let item = quietpro::calendar_day(
+                let item = quietpro::scaled_calendar_day(
                     SharedString::from(format!("calendar-{date}")),
                     date.to_string(),
                     date.day(),
@@ -371,6 +401,7 @@ impl History {
                         today: date == today,
                     },
                     c,
+                    scale,
                 )
                 .when(enabled, |d| {
                     d.on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
@@ -388,8 +419,8 @@ impl History {
             Positioner::side(cal.trigger.bounds.get())
                 .placement(Placement::Bottom)
                 .align(Align::Center)
-                .offset(px(4.))
-                .margin(px(8.))
+                .offset(px(4. * scale))
+                .margin(px(8. * scale))
                 .occlude()
                 .child(popup),
         )
