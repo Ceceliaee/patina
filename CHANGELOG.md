@@ -18,6 +18,27 @@ App note en: TBD.
 
 ### Internal
 
+## [2.2.3] - 2026-12-22
+
+Release: 更新官方插件前，可以查看新版说明和权限变化。窗口最大化或全屏时，页面和弹窗会自动调整布局，文字和图标最高可放大至 125%。「提醒」中的目标搜索框改用较小字号显示提示文字。「历史」「数据」等页面的选中项不再上下贴边。全屏时，过长的分类名不再挤占应用名称的空间。
+App note: 更新官方插件前，可以查看新版说明和权限变化。窗口最大化或全屏时，页面和弹窗会自动调整布局，文字和图标最高可放大至 125%。「提醒」中的目标搜索框改用较小字号显示提示文字。「历史」「数据」等页面的选中项不再上下贴边。全屏时，过长的分类名不再挤占应用名称的空间。
+App note en: You can review release notes and permission changes before updating an official plugin. When you maximize the window or enter full screen, pages and dialogs adapt to the available space. Text and icons scale up to 125%. The target search box in Reminder uses smaller placeholder text. Selected options in History, Data, and other views now have even spacing above and below. In full screen, long category names no longer crowd out app names.
+
+### Added
+
+- 更新官方插件时，可在确认窗口查看新版有哪些变化。没有可用的说明时，窗口会提示「此版本暂无更新说明」。
+
+### Changed
+
+- 最大化窗口或进入全屏后，「今天」「历史」「数据」中的图表会根据可用空间调整大小。标题栏、导航栏、弹窗和悬浮提示随页面一起缩放。还原窗口后仍使用原来的缩放设置。
+- 更新官方插件时，确认窗口只列出新增和不再需要的权限。如果新版要求登录已购买该插件的账户，或取消了购买要求，窗口也会提示。首次安装时仍会列出全部权限。
+- 「提醒 → 使用限制」中的目标搜索框与「定时提醒」中的内容输入框统一用小号字显示提示文字。搜索词和选中的目标仍使用原字号。
+
+### Fixed
+
+- 在「历史 → 当日分布」和「数据 → 活动热力图」等处切换选项时，选中项的高亮背景与外框之间留有均匀的间距。
+- 全屏或最大化时，「分类」页会用省略号显示过长的分类名，给应用名称留出空间。将鼠标悬停在分类名上即可查看全名。
+
 ## [2.2.2] - 2026-12-20
 
 Release: 在「插件市场」安装和更新免费插件无需登录。「工具」更名为「插件」。新安装的 Patina 不再预装「提醒」和「专注」，升级时保留已安装的插件、启用状态和数据。
