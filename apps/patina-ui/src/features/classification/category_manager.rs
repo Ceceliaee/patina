@@ -280,6 +280,7 @@ impl Classification {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
+        let scale = self.grid.scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
         let message = |key, name: String| patina_i18n::format_text(locale, key, &[("label", name)]);
@@ -295,7 +296,7 @@ impl Classification {
                 run.font.weight = FontWeight::MEDIUM;
                 f32::from(
                     win.text_system()
-                        .shape_line(name.clone().into(), px(14.), &[run], None)
+                        .shape_line(name.clone().into(), px(14. * scale), &[run], None)
                         .width,
                 )
             })
@@ -305,22 +306,19 @@ impl Classification {
         title_run.font.weight = FontWeight::BOLD;
         let title_width = f32::from(
             win.text_system()
-                .shape_line(title.clone().into(), px(16.), &[title_run], None)
+                .shape_line(title.clone().into(), px(16. * scale), &[title_run], None)
                 .width,
         );
         const ITEM_GAP: f32 = 4.;
         const HEADING_GAP: f32 = 8.;
-        let frame_width = quietpro::DIALOG_FRAME_INSET * 2.;
-        let card_width = name_width
-            + quietpro::ICON_CONTROL_SIZE * 3.
-            + ITEM_GAP * 2.
-            + (quietpro::CONTENT_INSET + 1.) * 2.;
+        let frame_width = (quietpro::CONTENT_INSET * scale + 1.) * 2.;
+        let card_width =
+            name_width + (quietpro::ICON_CONTROL_SIZE * 3. + ITEM_GAP * 2.) * scale + frame_width;
+        let step = 4. * scale;
         let available_width =
-            ((f32::from(win.viewport_size().width) - quietpro::DIALOG_WINDOW_MARGIN * 2.).max(0.)
-                / 4.)
-                .floor()
-                * 4.;
-        let two_columns = card_width * 2. + quietpro::APP_CARD_GAP + frame_width;
+            (f32::from(layout::available_dialog_width(win.viewport_size(), scale)) / step).floor()
+                * step;
+        let two_columns = card_width * 2. + quietpro::APP_CARD_GAP * scale + frame_width;
         let columns = if two_columns <= available_width { 2 } else { 1 };
         let body_width = if columns == 2 {
             two_columns
@@ -328,8 +326,8 @@ impl Classification {
             card_width + frame_width
         };
         let heading_width =
-            title_width + quietpro::ICON_CONTROL_SIZE * 2. + HEADING_GAP + frame_width;
-        let width = ((body_width.max(heading_width) / 4.).ceil() * 4.).min(available_width);
+            title_width + (quietpro::ICON_CONTROL_SIZE * 2. + HEADING_GAP) * scale + frame_width;
+        let width = ((body_width.max(heading_width) / step).ceil() * step).min(available_width);
         let create_focus = self
             .category_focus
             .entry("create".into())
@@ -337,10 +335,10 @@ impl Classification {
             .clone();
         let create_view = cx.weak_entity();
         let close_view = create_view.clone();
-        let max_height = (win.viewport_size().height - px(230.))
-            .max(px(100.))
-            .min(px(370.));
-        let mut content = quietpro::dialog_surface(c, win.viewport_size())
+        let max_height = (win.viewport_size().height - px(230. * scale))
+            .max(px(100. * scale))
+            .min(px(370. * scale));
+        let mut content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
             .w(px(width))
             .child(
                 div()
@@ -349,8 +347,8 @@ impl Classification {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(HEADING_GAP))
-                    .child(heading(title))
+                    .gap(px(HEADING_GAP * scale))
+                    .child(heading(title).text_size(px(16. * scale)))
                     .child(
                         quietpro::icon_actions()
                             .child(
@@ -359,6 +357,7 @@ impl Classification {
                                     tr("mapping.createCategoryAction"),
                                     Icon::TagPlus,
                                 )
+                                .scaled(scale)
                                 .with_tooltip()
                                 .track_focus(&create_focus)
                                 .disabled(
@@ -375,6 +374,7 @@ impl Classification {
                                     tr("common.close"),
                                     Icon::X,
                                 )
+                                .scaled(scale)
                                 .action(c, move |_, win, cx| {
                                     let _ = close_view.update(cx, |t, cx| {
                                         t.category_manager = false;
@@ -392,7 +392,7 @@ impl Classification {
             .id("category-list")
             .grid()
             .grid_cols(columns)
-            .gap(px(quietpro::APP_CARD_GAP))
+            .gap(px(quietpro::APP_CARD_GAP * scale))
             .max_h(max_height)
             .overflow_y_scroll();
         for (id, name) in categories {
@@ -426,14 +426,15 @@ impl Classification {
             let popover = Popover::new(SharedString::from(format!("category-color-{id}")))
                 .open(picker.is_some())
                 .anchor(color_anchor)
-                .offset(px(4.))
+                .offset(px(4. * scale))
                 .trigger(
-                    quietpro::color_swatch_button(
+                    quietpro::scaled_color_swatch_button(
                         "color",
                         format!("{} ･ {name}", tr("mapping.color")),
                         display,
                         true,
                         c,
+                        scale,
                     )
                     .track_focus(&color_focus)
                     .child(
@@ -490,19 +491,19 @@ impl Classification {
             let mut danger = c;
             danger.secondary = c.danger;
             list = list.child(
-                quietpro::content_card(c.border, c.panel)
+                scaled_content_card(c.border, c.panel, scale)
                     .id(SharedString::from(id.clone()))
                     .min_w_0()
-                    .h(px(quietpro::SETTINGS_ROW_HEIGHT))
+                    .h(px(quietpro::SETTINGS_ROW_HEIGHT * scale))
                     .flex_row()
                     .items_center()
-                    .gap(px(ITEM_GAP))
+                    .gap(px(ITEM_GAP * scale))
                     .py_0()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(ITEM_GAP))
+                            .gap(px(ITEM_GAP * scale))
                             .flex_1()
                             .min_w_0()
                             .child(
@@ -512,7 +513,7 @@ impl Classification {
                                     .aria_value(name.clone())
                                     .min_w_0()
                                     .text_ellipsis()
-                                    .text_size(px(14.))
+                                    .text_size(px(14. * scale))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(name.clone()),
                             )
@@ -522,6 +523,7 @@ impl Classification {
                                     message("mapping.renameCategory", name.clone()),
                                     Icon::PencilLine,
                                 )
+                                .scaled(scale)
                                 .with_tooltip_text(tr("mapping.renameCategoryTitle"))
                                 .track_focus(&self.category_focus[&format!("rename-{id}")])
                                 .action(c, move |_, win, cx| {
@@ -538,6 +540,7 @@ impl Classification {
                                 message("mapping.deleteCategory", name),
                                 Icon::Trash,
                             )
+                            .scaled(scale)
                             .track_focus(&self.category_focus[&format!("delete-{id}")])
                             .action(danger, move |_, win, cx| {
                                 let _ = delete_view.update(cx, |t, cx| {
@@ -576,6 +579,7 @@ impl Classification {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
+        let scale = self.grid.scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
         let merging = target != "other";
@@ -599,26 +603,30 @@ impl Classification {
             },
             &[("label", label)],
         );
-        let content = quietpro::dialog_surface(c, win.viewport_size())
-            .max_w((win.viewport_size().width - px(48.)).min(px(480.)))
-            .child(heading(title.clone()))
+        let content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
+            .max_w(layout::available_dialog_width(win.viewport_size(), scale).min(px(480. * scale)))
+            .child(heading(title.clone()).text_size(px(16. * scale)))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(px(14. * scale))
                     .text_color(c.secondary)
                     .child(detail),
             )
             .child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        text_button("cancel-category-removal", tr("common.cancel"), c, true)
-                            .track_focus(&self.category_cancel_focus)
-                            .on_click(
-                                cx.listener(|t, _, win, cx| t.dismiss_category_layer(win, cx)),
-                            ),
+                        scaled_text_button(
+                            "cancel-category-removal",
+                            tr("common.cancel"),
+                            c,
+                            true,
+                            scale,
+                        )
+                        .track_focus(&self.category_cancel_focus)
+                        .on_click(cx.listener(|t, _, win, cx| t.dismiss_category_layer(win, cx))),
                     )
                     .child(
-                        text_button(
+                        scaled_text_button(
                             "confirm-category-removal",
                             tr(if merging {
                                 "dialog.confirm"
@@ -627,6 +635,7 @@ impl Classification {
                             }),
                             c,
                             true,
+                            scale,
                         )
                         .on_click(cx.listener(move |t, _, win, cx| {
                             t.remove_category(&id, &target, win, cx)
@@ -652,39 +661,41 @@ impl Classification {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
+        let scale = self.grid.scale;
         let tr = |key| text(self.client.locale.get(), key);
         let title = tr(if self.category_id.is_some() {
             "mapping.renameCategoryTitle"
         } else {
             "mapping.createCategoryTitle"
         });
-        let content = quietpro::dialog_surface(c, win.viewport_size())
-            .max_w((win.viewport_size().width - px(48.)).min(px(480.)))
-            .child(heading(title.clone()))
+        let content = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
+            .max_w(layout::available_dialog_width(win.viewport_size(), scale).min(px(480. * scale)))
+            .child(heading(title.clone()).text_size(px(16. * scale)))
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .h(px(32.))
-                    .child(quietpro::TextInput::new(
-                        "category-name-input",
-                        &self.category_name,
-                        c,
-                    )),
+                div().flex().flex_none().h(px(32. * scale)).child(
+                    quietpro::TextInput::new("category-name-input", &self.category_name, c)
+                        .scaled(scale),
+                ),
             )
             .child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        text_button("cancel-category-name", tr("common.cancel"), c, true).on_click(
-                            cx.listener(|t, _, win, cx| t.dismiss_category_layer(win, cx)),
-                        ),
+                        scaled_text_button(
+                            "cancel-category-name",
+                            tr("common.cancel"),
+                            c,
+                            true,
+                            scale,
+                        )
+                        .on_click(cx.listener(|t, _, win, cx| t.dismiss_category_layer(win, cx))),
                     )
                     .child(
-                        text_button(
+                        scaled_text_button(
                             "accept-category",
                             tr("data.applyRange"),
                             c,
                             self.valid_category_name(cx),
+                            scale,
                         )
                         .on_click(cx.listener(|t, _, win, cx| t.accept_category_name(win, cx))),
                     ),

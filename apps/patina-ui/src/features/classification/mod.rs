@@ -1,4 +1,7 @@
-use quietpro::{APP_CARD_GAP, content_card, heading, page, page_actions, page_title_row};
+use quietpro::{
+    APP_CARD_GAP, heading, page_actions, scaled_content_card, scaled_page, scaled_page_title_row,
+    scaled_text_button,
+};
 mod card;
 mod category_manager;
 use card::Card;
@@ -25,7 +28,7 @@ use gpui_kit::{
 };
 use patina_activity_model::{ClassificationRules, text};
 use patina_desktop_protocol::RequestError;
-use quietpro::{ButtonSizeExt, ControlSize, Icon, text_button};
+use quietpro::{ButtonSizeExt, ControlSize, Icon};
 use std::{collections::BTreeMap, rc::Rc};
 pub(crate) struct Classification {
     focus: FocusHandle,
@@ -70,7 +73,7 @@ pub(crate) struct Classification {
     link_layout: layout::LinkLayout,
     list_scroll: ScrollHandle,
     virtual_scroll: UniformListScrollHandle,
-    viewport_height: Pixels,
+    grid: layout::RuleGrid,
     link_search: Entity<InputState>,
     requested_web: Option<bool>,
     search_web: Option<bool>,
@@ -203,7 +206,7 @@ impl Classification {
             link_layout: layout::LinkLayout::default(),
             list_scroll,
             virtual_scroll,
-            viewport_height: win.viewport_size().height,
+            grid: layout::RuleGrid::for_window(win),
             link_search,
             requested_web: None,
             search_web: None,
@@ -454,17 +457,21 @@ impl Classification {
 }
 impl Render for Classification {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.viewport_height = win.viewport_size().height;
+        let layout = layout::RuleGrid::for_window(win);
+        self.grid.reflow(layout, &self.list_scroll);
+        self.grid = layout;
+        let scale = layout.scale;
         let c = self.client.palette(win);
         let locale = self.client.locale.get();
         let tr = |k| text(locale, k);
         let dirty = self.dirty(cx);
         let can_apply = dirty && !self.busy;
         let actions = page_actions()
+            .gap(layout.scaled(8.))
             .when(self.load_failed || self.sorting(self.web).failed, |row| {
                 row.child(
-                    text_button("retry", tr("common.retry"), c, self.read.is_none())
-                        .control_size(ControlSize::Large)
+                    scaled_text_button("retry", tr("common.retry"), c, self.read.is_none(), scale)
+                        .control_size(ControlSize::Large.scaled(scale))
                         .on_click(cx.listener(|t, _, _, cx| {
                             t.sorting_mut(t.web).failed = false;
                             if t.load_failed {
@@ -477,16 +484,16 @@ impl Render for Classification {
                 )
             })
             .when(self.rules.is_some() && self.saving(), |row| {
-                row.child(save_status(tr("common.saving"), c))
+                row.child(save_status(tr("common.saving"), c).text_size(layout.scaled(12.)))
             })
             .child(
-                text_button("cancel", tr("common.cancel"), c, can_apply)
-                    .control_size(ControlSize::Large)
+                scaled_text_button("cancel", tr("common.cancel"), c, can_apply, scale)
+                    .control_size(ControlSize::Large.scaled(scale))
                     .on_click(cx.listener(|t, _, _, cx| t.discard(cx))),
             )
             .child(
-                text_button("save", tr("common.save"), c, can_apply)
-                    .control_size(ControlSize::Large)
+                scaled_text_button("save", tr("common.save"), c, can_apply, scale)
+                    .control_size(ControlSize::Large.scaled(scale))
                     .on_click(cx.listener(|t, _, _, cx| t.save(cx))),
             );
         let view = cx.weak_entity();
@@ -515,7 +522,7 @@ impl Render for Classification {
         )
         .absolute()
         .inset_0();
-        let title = page_title_row(tr("mapping.title"), Icon::Shapes, c)
+        let title = scaled_page_title_row(tr("mapping.title"), Icon::Shapes, c, scale)
             .when_some(
                 self.save_error.as_ref().filter(|_| can_apply),
                 |row, error| {
@@ -524,6 +531,7 @@ impl Render for Classification {
                         _ => "mapping.quickSaveFailed",
                     });
                     let status = save_status(message.clone(), c)
+                        .text_size(layout.scaled(12.))
                         .test_support()
                         .max_w(relative(0.5))
                         .min_w_0()
@@ -532,7 +540,7 @@ impl Render for Classification {
                 },
             )
             .child(actions);
-        let mut body = page(c).child(pointer_events).child(title);
+        let mut body = scaled_page(c, scale).child(pointer_events).child(title);
         if self.search_web != Some(self.web) {
             self.search_web = Some(self.web);
             let hint = tr(if self.web {
@@ -601,7 +609,7 @@ impl Render for Classification {
             self.filter,
             true,
             c,
-            ControlSize::Medium,
+            ControlSize::Medium.scaled(scale),
             move |filter, _, cx| {
                 let _ = view.update(cx, |t, cx| {
                     t.filter = filter;
@@ -615,20 +623,21 @@ impl Render for Classification {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.))
+            .gap(layout.scaled(8.))
             .child(filters);
         tools = tools.child(
-            quietpro::search_input(
+            quietpro::scaled_search_input(
                 "app-search",
                 &self.search,
                 tr("mapping.clearSearch"),
                 c,
+                scale,
                 win,
                 cx,
             )
-            .w(px(224.))
-            .h(ControlSize::Medium.height())
-            .pr(px(4.))
+            .w(layout.scaled(224.))
+            .h(ControlSize::Medium.height() * scale)
+            .pr(layout.scaled(4.))
             .child(search_actions),
         );
         tools = tools.child(div().flex_1());
@@ -656,7 +665,7 @@ impl Render for Classification {
                 },
                 !self.busy,
                 c,
-                ControlSize::Medium,
+                ControlSize::Medium.scaled(scale),
                 move |web, _, cx| {
                     let _ = view.update(cx, |t, cx| {
                         t.finish_name(cx);
@@ -676,14 +685,15 @@ impl Render for Classification {
             ));
         }
         tools = tools.child(
-            text_button(
+            scaled_text_button(
                 "manage-categories",
                 tr("mapping.categoryControl"),
                 c,
                 !self.busy,
+                scale,
             )
-            .control_size(ControlSize::Medium)
-            .text_size(px(12.))
+            .control_size(ControlSize::Medium.scaled(scale))
+            .text_size(layout.scaled(12.))
             .font_weight(FontWeight::MEDIUM)
             .track_focus(&self.category_trigger_focus)
             .on_click(cx.listener(|t, _, win, cx| {
@@ -712,11 +722,14 @@ impl Render for Classification {
             visible.sort_by(|a, b| compare((&a.name, &a.identity), (&b.name, &b.identity)));
         }
         if visible.is_empty() {
-            grid = grid.child(label(tr(if self.web {
-                "mapping.webEmptyState"
-            } else {
-                "mapping.emptyState"
-            })));
+            grid = grid.child(
+                label(tr(if self.web {
+                    "mapping.webEmptyState"
+                } else {
+                    "mapping.emptyState"
+                }))
+                .text_size(layout.scaled(14.)),
+            );
         }
         let (slots, focus) = self.link_layout.arrange(
             visible.iter().map(|a| a.key.clone()).collect(),
@@ -731,6 +744,7 @@ impl Render for Classification {
                 win.viewport_size()
             ),
             &self.list_scroll,
+            layout,
         );
         if let Some(key) = focus {
             let focus = self
@@ -749,8 +763,10 @@ impl Render for Classification {
             .map(|card| (card.key.clone(), Rc::new(card)))
             .collect();
         let rows: Vec<_> = slots.into_iter().map(|key| by_key.remove(&key)).collect();
-        let count = rows.len().div_ceil(2);
+        let columns = layout.columns;
+        let count = rows.len().div_ceil(columns);
         let grid = if count > 0 {
+            let gap = layout.scaled(APP_CARD_GAP);
             let scroll = self.virtual_scroll.clone();
             let render = cx.processor(move |this, range: std::ops::Range<usize>, win, cx| {
                 range
@@ -763,11 +779,11 @@ impl Render for Classification {
                         )
                         .w_full()
                         .grid()
-                        .grid_cols(2)
-                        .gap(px(APP_CARD_GAP))
-                        .h(px(92. + APP_CARD_GAP))
-                        .pb(px(APP_CARD_GAP));
-                        for card in rows[index * 2..].iter().take(2) {
+                        .grid_cols(columns as u16)
+                        .gap(gap)
+                        .h(layout.row_height())
+                        .pb(gap);
+                        for card in rows[index * columns..].iter().take(columns) {
                             row = if let Some(card) = card {
                                 row.child(
                                     this.rule_card(
@@ -781,7 +797,7 @@ impl Render for Classification {
                                     .test_support(),
                                 )
                             } else {
-                                row.child(div().h(px(92.)))
+                                row.child(div().h(layout.card_height()))
                             };
                         }
                         row
@@ -796,24 +812,32 @@ impl Render for Classification {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .mb(-px(APP_CARD_GAP)),
+                    .mb(-gap),
             );
             scrollable_rows(
                 "classification-scrollbar",
                 grid.test_support(),
-                &self.list_scroll,
-                px(92. + APP_CARD_GAP),
+                (&self.list_scroll, layout.row_height()),
                 tr("mapping.title"),
                 locale,
                 c,
+                scale,
             )
             .into_any_element()
         } else {
             grid.test_support().into_any_element()
         };
         body = body
-            .child(content_card(c.border, c.panel).flex_none().child(tools))
-            .child(content_card(c.border, c.panel).flex_1().child(grid));
+            .child(
+                scaled_content_card(c.border, c.panel, scale)
+                    .flex_none()
+                    .child(tools),
+            )
+            .child(
+                scaled_content_card(c.border, c.panel, scale)
+                    .flex_1()
+                    .child(grid),
+            );
         if let Some(target) = &self.deleting {
             let delete_label = if target.is_web() {
                 "mapping.deleteWebRecords"
@@ -822,11 +846,11 @@ impl Render for Classification {
             };
             let mut scope = div()
                 .id("deletion-scope")
-                .max_h(px(220.))
+                .max_h(layout.scaled(220.))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(8.));
+                .gap(layout.scaled(8.));
             if let Some(impact) = &self.delete_impact {
                 for (key, items) in [
                     (
@@ -862,21 +886,23 @@ impl Render for Classification {
                 ] {
                     if !items.is_empty() {
                         scope = scope
-                            .child(heading(tr(key)))
+                            .child(heading(tr(key)).text_size(layout.scaled(16.)))
                             .children(items.into_iter().map(label));
                     }
                 }
             }
-            let dialog = quietpro::dialog_surface(c, win.viewport_size())
+            let dialog = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
                 .on_key_down(cx.listener(|t, e: &KeyDownEvent, win, cx| {
                     if e.keystroke.key == "escape" {
                         t.close_delete(win, cx);
                         cx.stop_propagation();
                     }
                 }))
-                .max_w((win.viewport_size().width - px(48.)).min(px(520.)))
-                .gap(px(12.))
-                .child(heading(tr(delete_label)))
+                .max_w(
+                    layout::available_dialog_width(win.viewport_size(), scale)
+                        .min(layout.scaled(520.)),
+                )
+                .child(heading(tr(delete_label)).text_size(layout.scaled(16.)))
                 .child(label(format!("{} ･ {}", target.name, target.identity)).text_color(c.text))
                 .child(
                     label(patina_i18n::format_text(
@@ -891,19 +917,26 @@ impl Render for Classification {
                     d.child(label(tr("mapping.deleteFailed")).text_color(c.danger))
                 })
                 .child(
-                    quietpro::dialog_actions()
+                    quietpro::scaled_dialog_actions(scale)
                         .child(
-                            text_button("cancel-delete", tr("common.cancel"), c, !self.busy)
-                                .track_focus(&self.delete_cancel)
-                                .on_click(cx.listener(|t, _, win, cx| t.close_delete(win, cx))),
+                            scaled_text_button(
+                                "cancel-delete",
+                                tr("common.cancel"),
+                                c,
+                                !self.busy,
+                                scale,
+                            )
+                            .track_focus(&self.delete_cancel)
+                            .on_click(cx.listener(|t, _, win, cx| t.close_delete(win, cx))),
                         )
                         .when(self.delete_failed, |d| {
                             d.child(
-                                text_button(
+                                scaled_text_button(
                                     "retry-delete-preview",
                                     tr("common.retry"),
                                     c,
                                     !self.busy,
+                                    scale,
                                 )
                                 .on_click(
                                     cx.listener(|t, _, win, cx| {
@@ -913,7 +946,7 @@ impl Render for Classification {
                             )
                         })
                         .child(
-                            text_button(
+                            scaled_text_button(
                                 "confirm-delete",
                                 tr(delete_label),
                                 quietpro::Palette {
@@ -922,6 +955,7 @@ impl Render for Classification {
                                     ..c
                                 },
                                 !self.busy && self.delete_impact.is_some(),
+                                scale,
                             )
                             .on_click(
                                 cx.listener(|t, _, win, cx| t.delete_application(true, win, cx)),
@@ -971,6 +1005,8 @@ impl Classification {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let c = self.client.palette(win);
+        let layout = self.grid;
+        let scale = layout.scale;
         if let card::Source::Web(site) = &a.source
             && let Some(src) = &site.favicon
             && !self.icons.contains_key(src)
@@ -1022,8 +1058,11 @@ impl Classification {
             },
         )
         .disabled(self.busy)
-        .trigger_size(ControlSize::Medium)
-        .value_typography(px(12.), FontWeight::MEDIUM)
+        .trigger_size(ControlSize::Medium.scaled(scale))
+        .when_some(layout.category_width, |select, width| {
+            select.width_limits(width, width * 2.)
+        })
+        .medium_labels(layout.scaled(12.))
         .selected_option_color(c.text);
         let name_action = draft.clone();
         let color_action = draft.clone();
@@ -1047,13 +1086,14 @@ impl Classification {
         } else {
             Icon::AppWindow
         };
-        let icon = quietpro::app_icon_frame(display_color, c).child(
-            match self.card_icon(a).and_then(|i| i.raster()) {
+        let icon = quietpro::app_icon_frame(display_color, c)
+            .size(layout.scaled(layout::CARD_ICON_SIZE))
+            .child(match self.card_icon(a).and_then(|i| i.raster()) {
                 Some(image) => div()
                     .id("app-icon")
                     .role(Role::Image)
                     .aria_label(a.name.clone())
-                    .size(px(24.))
+                    .size(layout.scaled(24.))
                     .child(
                         img(image.pixels.clone())
                             .size_full()
@@ -1061,16 +1101,15 @@ impl Classification {
                     )
                     .into_any_element(),
                 None => quietpro::glyph(fallback_icon, c.secondary)
-                    .size(px(24.))
+                    .size(layout.scaled(24.))
                     .into_any_element(),
-            },
-        );
+            });
         let details = div()
             .min_w_0()
             .flex_1()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(layout.scaled(4.))
             .child(
                 div()
                     .flex()
@@ -1096,13 +1135,14 @@ impl Classification {
                             ))
                             .child(
                                 quietpro::TextInput::new("app-name-input", &self.name, c)
+                                    .scaled(scale)
                                     .disabled(self.busy),
                             )
                             .into_any_element()
                     } else {
                         heading(a.name.clone())
                             .id("app-name")
-                            .text_size(px(14.))
+                            .text_size(layout.scaled(14.))
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
                             .into_any_element()
@@ -1117,6 +1157,7 @@ impl Classification {
                             }),
                             Icon::PencilLine,
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .disabled(self.busy)
                         .track_focus(&self.rename_focus[&a.key])
@@ -1157,13 +1198,13 @@ impl Classification {
                     .flex()
                     .items_center()
                     .min_w_0()
-                    .gap(px(8.))
+                    .gap(layout.scaled(8.))
                     .child(self.identity_control(a, titles_enabled, c, cx))
                     .when(!a.track && !a.tracking_mixed(), |d| {
                         d.child(
                             label(tr("mapping.noStats"))
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(layout.scaled(12.))
                                 .text_color(c.secondary),
                         )
                     }),
@@ -1190,14 +1231,15 @@ impl Classification {
         let color_button = gpui_kit::base::Popover::new("color-popup")
             .open(color_open)
             .anchor(color_anchor)
-            .offset(px(4.))
+            .offset(layout.scaled(4.))
             .trigger(
-                quietpro::color_swatch_button(
+                quietpro::scaled_color_swatch_button(
                     "color",
                     tr("mapping.color"),
                     display_color,
                     self.color_ready(),
                     c,
+                    scale,
                 )
                 .track_focus(&color_focus)
                 .child(
@@ -1269,6 +1311,7 @@ impl Classification {
                         Icon::CaptionsOff
                     },
                 )
+                .scaled(scale)
                 .with_tooltip()
                 .disabled(self.busy || !titles_enabled)
                 .mixed_toggle(c, a.titles, a.titles_mixed(), {
@@ -1297,6 +1340,7 @@ impl Classification {
                         Icon::ListPlus
                     },
                 )
+                .scaled(scale)
                 .with_tooltip()
                 .disabled(self.busy)
                 .mixed_toggle(c, !a.track, a.tracking_mixed(), {
@@ -1326,6 +1370,7 @@ impl Classification {
                     }),
                     Icon::Trash,
                 )
+                .scaled(scale)
                 .track_focus(&self.delete_focus[&a.key])
                 .disabled(dirty)
                 .action(
@@ -1350,13 +1395,13 @@ impl Classification {
                     }),
                 ),
             );
-        content_card(c.border, c.canvas)
+        scaled_content_card(c.border, c.canvas, scale)
             .id(SharedString::from(a.key.clone()))
-            .h(px(92.))
-            .py(px(12.) + px(1.))
+            .h(layout.card_height())
+            .py(layout.scaled(12.) + px(1.))
             .flex_row()
             .items_center()
-            .gap(px(12.))
+            .gap(layout.scaled(layout::CARD_CONTENT_GAP))
             .child(icon)
             .child(details)
             .child(
@@ -1364,7 +1409,7 @@ impl Classification {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .gap(px(4.))
+                    .gap(layout.scaled(4.))
                     .child(category_select)
                     .child(buttons),
             )

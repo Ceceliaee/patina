@@ -48,7 +48,7 @@ impl PressedClassification {
         let page = self.view.read(cx);
         (self.started.elapsed() < FIRST_READ_AGE
             && self.version == version(client)
-            && page.viewport_height == win.viewport_size().height
+            && page.grid == super::layout::RuleGrid::for_window(win)
             && !page.load_failed)
             .then_some(self.view)
     }
@@ -230,10 +230,7 @@ impl Classification {
         let renderer = cx.svg_renderer();
         let executor = cx.background_executor().clone();
         let query = self.search.read(cx).value().to_lowercase();
-        let row_height = 92. + quietpro::APP_CARD_GAP;
-        let row = (-f32::from(self.list_scroll.offset().y) / row_height) as usize;
-        let start = row.saturating_sub(1) * 2;
-        let count = 2 * ((f32::from(self.viewport_height) / row_height).ceil() as usize + 2);
+        let (start, count) = self.grid.preload(self.list_scroll.offset().y);
         if self.cache.web {
             let sources: BTreeSet<_> = rules
                 .websites

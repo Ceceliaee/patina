@@ -1,4 +1,4 @@
-use crate::client::Client;
+use crate::{client::Client, windows::main::MainLayout};
 use gpui_kit::{
     base::TestSupportExt,
     base::input::{InputAccessibility, InputEvent, InputState},
@@ -293,7 +293,7 @@ impl ColorPicker {
         self.publish(win, cx);
     }
 
-    fn surface(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn surface(&self, index: usize, scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let bounds = self.bounds[index].clone();
         let focus = if index == 0 {
             self.area_focus.clone()
@@ -321,8 +321,9 @@ impl ColorPicker {
                 canvas(
                     move |mut b, _, _| {
                         if index == 1 {
-                            b.origin.x += px(6.);
-                            b.size.width -= px(12.);
+                            let inset = px(quietpro::HUE_STRIP_INSET * scale);
+                            b.origin.x += inset;
+                            b.size.width -= inset * 2.;
                         }
                         bounds.set(b);
                     },
@@ -375,15 +376,17 @@ impl Render for ColorPicker {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.client.palette(win);
         let tr = |k| text(self.client.locale.get(), k);
-        let sv = quietpro::color_plane(
-            self.surface(0, cx),
+        let scale = MainLayout::for_window(win).scale;
+        let sv = quietpro::scaled_color_plane(
+            self.surface(0, scale, cx),
             self.hue,
             self.saturation,
             self.brightness,
             self.value,
             c,
+            scale,
         );
-        let hue = quietpro::hue_strip(self.surface(1, cx), self.hue, c);
+        let hue = quietpro::scaled_hue_strip(self.surface(1, scale, cx), self.hue, c, scale);
         let view = cx.weak_entity();
         let formats = quietpro::segmented_with_medium_labels(
             ("color-format", tr("accessibility.color.colorFormat")),
@@ -398,7 +401,7 @@ impl Render for ColorPicker {
             self.format,
             true,
             c,
-            quietpro::ControlSize::Medium,
+            quietpro::ControlSize::Medium.scaled(scale),
             move |format, win, cx| {
                 let _ = view.update(cx, |t, cx| {
                     t.format = format;
@@ -408,17 +411,19 @@ impl Render for ColorPicker {
                 });
             },
         );
-        let mut fields = div().flex().items_center().gap(px(8.)).child(
+        let mut fields = div().flex().items_center().gap(px(8. * scale)).child(
             quietpro::caption(["HEX", "RGB", "HSL"][self.format], c)
+                .text_size(px(12. * scale))
                 .font_weight(FontWeight::MEDIUM),
         );
         for index in if self.format == 0 { 0..1 } else { 1..4 } {
             fields = fields.child(
                 quietpro::TextInput::new(("color-value", index), &self.fields[index], c)
+                    .scaled(scale)
                     .invalid(self.invalid),
             );
         }
-        quietpro::color_picker_surface(c)
+        quietpro::scaled_color_picker_surface(c, scale)
             .id("color-editor")
             .test_support()
             .role(Role::Group)
@@ -428,7 +433,7 @@ impl Render for ColorPicker {
                     .flex()
                     .items_center()
                     .gap(px(0.))
-                    .child(quietpro::heading(tr("mapping.color")))
+                    .child(quietpro::heading(tr("mapping.color")).text_size(px(16. * scale)))
                     .child(div().flex_1())
                     .child(
                         IconControl::new(
@@ -436,6 +441,7 @@ impl Render for ColorPicker {
                             tr("mapping.restoreDefaultColor"),
                             Icon::RotateCcw,
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .action(
                             c,
@@ -454,6 +460,7 @@ impl Render for ColorPicker {
                             tr("accessibility.color.eyedropper"),
                             Icon::Pipette,
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .track_focus(&self.pick_focus)
                         .disabled(self.picking.is_some())
@@ -465,7 +472,7 @@ impl Render for ColorPicker {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(formats)
                     .child(div().flex_1().child(hue)),
             )
@@ -476,7 +483,7 @@ impl Render for ColorPicker {
                         .id("screen-color-error")
                         .role(Role::Alert)
                         .aria_label(tr("accessibility.color.eyedropperUnsupported"))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .text_color(c.danger)
                         .child(tr("accessibility.color.eyedropperUnsupported")),
                 )

@@ -63,12 +63,14 @@ impl Classification {
     ) -> AnyElement {
         let locale = self.client.locale.get();
         let title = text(locale, "mapping.webLinks");
+        let scale = self.grid.scale;
         let view = cx.weak_entity();
-        let mut rows = member_list("web-member-list").child(main_member_row(
+        let mut rows = member_list("web-member-list", scale).child(main_member_row(
             site.domain.clone(),
             "linked-main-website",
             text(locale, "mapping.mainWebDomain"),
             c,
+            scale,
         ));
         for member in &site.member_rules {
             let domain = member.domain.clone();
@@ -81,7 +83,7 @@ impl Classification {
             let track_domain = domain.clone();
             let unlink_domain = domain.clone();
             rows = rows.child(
-                member_row(domain.clone())
+                member_row(domain.clone(), scale)
                     .id(SharedString::from(domain.clone()))
                     .child(
                         quietpro::IconControl::new(
@@ -103,6 +105,7 @@ impl Classification {
                                 Icon::CaptionsOff
                             },
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .disabled(self.busy || !titles_enabled)
                         .toggle(c, member_title, move |_, _, _, cx| {
@@ -124,6 +127,7 @@ impl Classification {
                                 Icon::ListPlus
                             },
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .disabled(self.busy)
                         .toggle(c, !member_track, move |_, _, _, cx| {
@@ -141,6 +145,7 @@ impl Classification {
                             format!("{}: {domain}", text(locale, "mapping.webIndependent")),
                             Icon::X,
                         )
+                        .scaled(scale)
                         .with_tooltip()
                         .disabled(self.busy)
                         .action(c, move |_, win, cx| {
@@ -150,6 +155,7 @@ impl Classification {
                                         &source,
                                         format!("web:{unlink_domain}"),
                                         &t.list_scroll,
+                                        t.grid,
                                     );
                                 }
                                 t.edit_website(|d| d.set_independent(&unlink_domain, true), cx);
@@ -160,8 +166,8 @@ impl Classification {
                     ),
             );
         }
-        member_panel("website-members", title.clone(), c)
-            .child(member_heading(title))
+        member_panel("website-members", title.clone(), c, scale)
+            .child(member_heading(title, scale))
             .child(rows)
             .into_any_element()
     }
@@ -188,6 +194,7 @@ impl Classification {
             ),
             Icon::Plus,
         )
+        .scaled(self.grid.scale)
         .disabled(self.busy)
         .action(
             c,
@@ -202,6 +209,7 @@ impl Classification {
                         &format!("web:{domain}"),
                         Card::from(target).key,
                         &t.list_scroll,
+                        t.grid,
                     );
                 }
                 t.web_group = None;

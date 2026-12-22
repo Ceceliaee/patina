@@ -1,48 +1,58 @@
 use super::*;
 use gpui_kit::base::Button;
 
-pub(super) fn member_panel(id: &'static str, title: String, c: quietpro::Palette) -> Stateful<Div> {
-    content_card(c.border, c.panel)
+pub(super) fn member_panel(
+    id: &'static str,
+    title: String,
+    c: quietpro::Palette,
+    scale: f32,
+) -> Stateful<Div> {
+    scaled_content_card(c.border, c.panel, scale)
         .id(id)
         .role(Role::Group)
         .aria_label(title)
-        .w(px(280.))
-        .p(px(12.) + px(1.))
+        .w(px(280. * scale))
+        .p(px(12. * scale) + px(1.))
         .max_w_full()
-        .gap(px(quietpro::CARD_TITLE_GAP))
+        .gap(px(quietpro::CARD_TITLE_GAP * scale))
 }
 
-pub(super) fn member_heading(title: String) -> Div {
+pub(super) fn member_heading(title: String, scale: f32) -> Div {
     div()
         .flex()
-        .min_h(ControlSize::Medium.height())
+        .min_h(ControlSize::Medium.height() * scale)
         .items_center()
-        .child(quietpro::group_heading(title).flex_1())
+        .child(
+            quietpro::group_heading(title)
+                .text_size(px(14. * scale))
+                .line_height(px(20. * scale))
+                .flex_1(),
+        )
 }
 
-pub(super) fn member_list(id: &'static str) -> Stateful<Div> {
+pub(super) fn member_list(id: &'static str, scale: f32) -> Stateful<Div> {
     div()
         .id(id)
-        .max_h(px(240.))
+        .max_h(px(240. * scale))
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(4. * scale))
 }
 
-pub(super) fn member_row(name: String) -> Div {
+pub(super) fn member_row(name: String, scale: f32) -> Div {
     div()
         .flex()
-        .h(ControlSize::Medium.height())
+        .h(ControlSize::Medium.height() * scale)
         .flex_none()
         .items_center()
         .child(
             label(name)
-                .mr(px(8.))
+                .mr(px(8. * scale))
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .text_size(px(12.)),
+                .text_size(px(12. * scale)),
         )
 }
 
@@ -51,19 +61,20 @@ pub(super) fn main_member_row(
     id: &'static str,
     hint: String,
     c: quietpro::Palette,
+    scale: f32,
 ) -> Div {
-    member_row(name).child(quietpro::with_text_tooltip(
+    member_row(name, scale).child(quietpro::with_text_tooltip(
         div()
             .id(id)
             .relative()
             .role(Role::Image)
             .aria_label(hint.clone())
-            .size(ControlSize::Medium.height())
+            .size(ControlSize::Medium.height() * scale)
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .child(quietpro::glyph(Icon::House, c.secondary).size(px(16.))),
+            .child(quietpro::glyph(Icon::House, c.secondary).size(px(16. * scale))),
         hint,
         c,
     ))
@@ -175,11 +186,12 @@ impl Classification {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.client.locale.get();
+        let layout = self.grid;
         let site = match &card.source {
             card::Source::Web(site) if site.identity == site.domain => {
                 return label(card.identity.clone())
                     .id("app-filename")
-                    .text_size(px(12.))
+                    .text_size(layout.scaled(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c.secondary)
                     .into_any_element();
@@ -200,7 +212,7 @@ impl Classification {
         gpui_kit::base::Popover::new(popup_id)
             .open(self.web_group.as_ref() == Some(&key))
             .anchor(Anchor::TopLeft)
-            .offset(px(4.))
+            .offset(layout.scaled(4.))
             .trigger(
                 Button::new("app-filename")
                     .accessibility_label(format!("{title}: {parent}"))
@@ -210,17 +222,22 @@ impl Classification {
                     .flex()
                     .items_center()
                     .justify_start()
-                    .gap(px(4.))
-                    .text_size(px(12.))
+                    .gap(layout.scaled(4.))
+                    .text_size(layout.scaled(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c.secondary)
-                    .line_height(px(18.))
+                    .line_height(layout.scaled(18.))
                     .cursor_pointer()
                     .focus_visible(move |b| b.bg(c.track))
                     .child(label(parent.clone()).truncate())
                     .when(
                         !is_app || self.app_links().values().any(|p| p == &parent),
-                        |b| b.child(quietpro::glyph(Icon::ChevronDown, c.secondary).size(px(12.))),
+                        |b| {
+                            b.child(
+                                quietpro::glyph(Icon::ChevronDown, c.secondary)
+                                    .size(layout.scaled(12.)),
+                            )
+                        },
                     ),
             )
             .on_open_change(cx.listener(move |t, open: &bool, win, cx| {
@@ -259,6 +276,7 @@ impl Classification {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.client.locale.get();
+        let scale = self.grid.scale;
         let links = self.app_links();
         self.link_search.update(cx, |input, cx| {
             input.set_placeholder(text(locale, "mapping.appSearchPlaceholder"), win, cx);
@@ -266,20 +284,21 @@ impl Classification {
         });
         let query = self.link_search.read(cx).value().trim().to_lowercase();
         let title = text(locale, "mapping.linkedApps");
-        let mut body = member_panel("app-link-members", title.clone(), c);
-        let mut rows = member_list("app-members-list");
+        let mut body = member_panel("app-link-members", title.clone(), c, scale);
+        let mut rows = member_list("app-members-list", scale);
         if self.adding_link {
             body = body.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(8. * scale))
                     .child(
                         quietpro::IconControl::new(
                             "back-link-search",
                             text(locale, "mapping.backToLinkedApps"),
                             Icon::ChevronLeft,
                         )
+                        .scaled(scale)
                         .disabled(self.busy)
                         .action(
                             c,
@@ -293,15 +312,16 @@ impl Classification {
                         ),
                     )
                     .child(
-                        quietpro::search_input(
+                        quietpro::scaled_search_input(
                             "app-link-search",
                             &self.link_search,
                             text(locale, "mapping.clearSearch"),
                             c,
+                            scale,
                             win,
                             cx,
                         )
-                        .h(ControlSize::Medium.height())
+                        .h(ControlSize::Medium.height() * scale)
                         .flex_1()
                         .min_w_0(),
                     ),
@@ -331,16 +351,17 @@ impl Classification {
                         .and_then(|i| Some(i.raster()?.pixels.clone())),
                     Icon::AppWindow,
                     c,
-                );
+                )
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale));
                 rows = rows.child(
                     Button::new(SharedString::from(member.clone()))
                         .accessibility_label(member.clone())
                         .disabled(self.busy || linked)
-                        .line_height(px(18.))
+                        .line_height(px(18. * scale))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .h(ControlSize::Medium.height())
+                        .gap(px(8. * scale))
+                        .h(ControlSize::Medium.height() * scale)
                         .flex_none()
                         .cursor_pointer()
                         .child(icon)
@@ -349,14 +370,14 @@ impl Classification {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.)),
+                                .text_size(px(12. * scale)),
                         )
                         .child(
                             quietpro::glyph(
                                 if linked { Icon::Check } else { Icon::Plus },
                                 c.secondary,
                             )
-                            .size(px(16.)),
+                            .size(px(16. * scale)),
                         )
                         .on_click(cx.listener(move |t, _, win, cx| {
                             t.set_app_link(&member, Some(&target), cx);
@@ -367,19 +388,20 @@ impl Classification {
             if count == 0 {
                 rows = rows.child(
                     label(text(locale, "mapping.searchNoResults"))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .text_color(c.secondary),
                 );
             }
             body.child(rows).into_any_element()
         } else {
             body = body.child(
-                member_heading(title).child(
+                member_heading(title, scale).child(
                     quietpro::IconControl::new(
                         "add-link",
                         text(locale, "mapping.addLinkedApp"),
                         Icon::Plus,
                     )
+                    .scaled(scale)
                     .disabled(self.busy)
                     .action(
                         c,
@@ -396,6 +418,7 @@ impl Classification {
                 "linked-main-app",
                 text(locale, "mapping.mainApp"),
                 c,
+                scale,
             ));
             for (member, _) in links.iter().filter(|(_, p)| *p == parent) {
                 let Some(card) = self.name_rule(&format!("app:{member}")) else {
@@ -408,7 +431,7 @@ impl Classification {
                 let title_view = view.clone();
                 let track_view = view.clone();
                 rows = rows.child(
-                    member_row(member.clone())
+                    member_row(member.clone(), scale)
                         .id(SharedString::from(member.clone()))
                         .child(
                             quietpro::IconControl::new(
@@ -430,6 +453,7 @@ impl Classification {
                                     Icon::CaptionsOff
                                 },
                             )
+                            .scaled(scale)
                             .disabled(self.busy || !titles_enabled)
                             .toggle(
                                 c,
@@ -451,6 +475,7 @@ impl Classification {
                                     Icon::ListPlus
                                 },
                             )
+                            .scaled(scale)
                             .disabled(self.busy)
                             .toggle(
                                 c,
@@ -468,6 +493,7 @@ impl Classification {
                                 format!("{}: {member}", text(locale, "mapping.unlinkApp")),
                                 Icon::X,
                             )
+                            .scaled(scale)
                             .disabled(self.busy)
                             .action(c, move |_, win, cx| {
                                 let _ = view.update(cx, |t, cx| {
@@ -476,6 +502,7 @@ impl Classification {
                                             &source,
                                             format!("app:{unlink_member}"),
                                             &t.list_scroll,
+                                            t.grid,
                                         );
                                     }
                                     t.set_app_link(&unlink_member, None, cx);

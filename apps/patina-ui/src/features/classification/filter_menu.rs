@@ -22,6 +22,7 @@ impl Classification {
             .chain(categories.iter().map(|(_, name)| name.clone()))
             .enumerate();
         let view = cx.weak_entity();
+        let trigger_size = quietpro::ControlSize::Medium.scaled(self.grid.scale);
         let filter = Dropdown::new(
             "category-filter",
             tr("mapping.categoryFilter"),
@@ -38,6 +39,7 @@ impl Classification {
                 });
             },
         )
+        .trigger_size(trigger_size)
         .icon(Icon::Funnel, category != 0);
         let web = self.web;
         let sort = self.client.navigation.get().classification_sort(web);
@@ -56,6 +58,7 @@ impl Classification {
                 let _ = view.update(cx, |t, cx| t.select_sort(web, value, cx));
             },
         )
+        .trigger_size(trigger_size)
         .icon(Icon::ArrowDownWideNarrow, false)
         .with_tooltip();
         div()
