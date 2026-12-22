@@ -296,23 +296,25 @@ impl Tools {
         let state = &self.account;
         let status = &state.status;
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let tr = |key| text(self.client.locale.get(), key);
         let enabled = (status.configured || state.read_failed)
             && !self.busy
             && !state.has_overlay()
             && state.task.is_none();
         let action = |id: &'static str, key, index: usize, request| {
-            store::action_button(id, tr(key), colors, enabled)
+            store::action_button(id, tr(key), colors, enabled, scale)
                 .track_focus(&focus[index])
                 .on_click(cx.listener(move |t, _, _, cx| t.account_request(request, cx)))
         };
-        let mut row = quietpro::settings_row()
-            .gap(px(quietpro::SUBHEADING_GAP))
-            .child(settings::row_label(tr("tools.accountCurrent")).flex_none());
+        let mut row = quietpro::scaled_settings_row(scale)
+            .gap(px(quietpro::SUBHEADING_GAP * scale))
+            .child(settings::row_label(tr("tools.accountCurrent"), scale).flex_none());
         if let Some(error) = state.error.filter(|_| !state.has_overlay()) {
             let message = tr(error_key(error));
             row = row.child(quietpro::with_text_tooltip(
                 quietpro::caption(message.clone(), colors)
+                    .text_size(px(12. * scale))
                     .id("account-error")
                     .test_support()
                     .text_color(colors.danger)
@@ -328,6 +330,7 @@ impl Tools {
             let email = masked_email(email);
             row = row.child(quietpro::with_text_tooltip(
                 quietpro::caption(email.clone(), colors)
+                    .text_size(px(12. * scale))
                     .id("account-status")
                     .test_support()
                     .role(Role::Status)
@@ -340,6 +343,7 @@ impl Tools {
         } else if status.pending {
             row = row.child(
                 quietpro::caption(tr("tools.accountPending"), colors)
+                    .text_size(px(12. * scale))
                     .id("account-pending")
                     .test_support()
                     .role(Role::Status)
@@ -374,9 +378,15 @@ impl Tools {
             ))
         } else {
             row.child(
-                store::action_button("login-account", tr("tools.accountLogin"), colors, enabled)
-                    .track_focus(&focus[0])
-                    .on_click(cx.listener(|t, _, _, cx| t.show_login(cx))),
+                store::action_button(
+                    "login-account",
+                    tr("tools.accountLogin"),
+                    colors,
+                    enabled,
+                    scale,
+                )
+                .track_focus(&focus[0])
+                .on_click(cx.listener(|t, _, _, cx| t.show_login(cx))),
             )
             .child(action(
                 "register-account",
@@ -385,8 +395,8 @@ impl Tools {
                 Request::Register,
             ))
         };
-        settings::group(tr("tools.account"), colors).child(
-            quietpro::settings_rows_card(colors)
+        settings::group(tr("tools.account"), colors, scale).child(
+            quietpro::scaled_settings_rows_card(colors, scale)
                 .id("plugin-account")
                 .test_support()
                 .child(row),
@@ -400,6 +410,7 @@ impl Tools {
     ) -> Option<quietpro::ModalDialog> {
         let login = self.account.login.as_mut()?;
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let locale = self.client.locale.get();
         let tr = |key: &str| text(locale, key);
         let title = tr("tools.accountLoginTitle");
@@ -414,10 +425,11 @@ impl Tools {
                 code.focus(win, cx);
             });
         }
-        let header = quietpro::settings_title(colors, Icon::UserRound, title.clone())
+        let header = quietpro::scaled_settings_title(colors, Icon::UserRound, title.clone(), scale)
             .flex_none()
             .child(
                 IconControl::new("close-account", tr("common.close"), Icon::X)
+                    .scaled(scale)
                     .disabled(!ready)
                     .action(colors, cx.listener(|t, _, _, cx| t.dismiss_login(cx))),
             );
@@ -427,7 +439,7 @@ impl Tools {
             } else {
                 colors
             };
-            store::action_button(id, tr(key), palette, ready)
+            store::action_button(id, tr(key), palette, ready, scale)
                 .on_click(cx.listener(move |t, _, _, cx| t.account_request(request, cx)))
         };
         let field = |key, input, action: Option<gpui_kit::base::Button>| {
@@ -435,13 +447,13 @@ impl Tools {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(quietpro::SUBHEADING_GAP))
-                .child(settings::row_label(tr(key)))
+                .gap(px(quietpro::SUBHEADING_GAP * scale))
+                .child(settings::row_label(tr(key), scale))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(quietpro::SUBHEADING_GAP))
+                        .gap(px(quietpro::SUBHEADING_GAP * scale))
                         .child(input)
                         .children(action),
                 )
@@ -457,10 +469,11 @@ impl Tools {
             .flex_col()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(px(quietpro::SECTION_GROUP_GAP))
+            .gap(px(quietpro::SECTION_GROUP_GAP * scale))
             .child(field(
                 "tools.accountEmail",
                 TextInput::new("login-email", &fields.email, colors)
+                    .scaled(scale)
                     .invalid(matches!(
                         error,
                         Some(AccountError::InvalidEmail | AccountError::NotRegistered)
@@ -471,6 +484,7 @@ impl Tools {
             .child(field(
                 "tools.accountCode",
                 TextInput::new("login-code", &fields.code, colors)
+                    .scaled(scale)
                     .invalid(error == Some(AccountError::InvalidCode))
                     .disabled(!ready),
                 Some(button("send-login-code", send, Request::Send)),
@@ -478,6 +492,7 @@ impl Tools {
         if let Some(error) = error {
             body = body.child(
                 quietpro::caption(tr(error_key(error)), colors)
+                    .text_size(px(12. * scale))
                     .id("account-error")
                     .test_support()
                     .text_color(colors.danger)
@@ -493,12 +508,13 @@ impl Tools {
             };
             body = body.child(
                 quietpro::caption(tr(message), colors)
+                    .text_size(px(12. * scale))
                     .id("login-status")
                     .test_support()
                     .role(Role::Status),
             );
         }
-        let actions = quietpro::dialog_actions()
+        let actions = quietpro::scaled_dialog_actions(scale)
             .child(button(
                 "register-from-login",
                 "tools.accountRegister",
@@ -506,12 +522,12 @@ impl Tools {
             ))
             .child(div().flex_1())
             .child(
-                store::action_button("cancel-login", tr("common.cancel"), colors, ready)
+                store::action_button("cancel-login", tr("common.cancel"), colors, ready, scale)
                     .on_click(cx.listener(|t, _, _, cx| t.dismiss_login(cx))),
             )
             .child(button("submit-login", "tools.accountLogin", Request::Login));
-        let surface = quietpro::dialog_surface(colors, win.viewport_size())
-            .w(px(420.))
+        let surface = quietpro::scaled_dialog_surface(colors, win.viewport_size(), scale)
+            .w(px(420. * scale))
             .id("account-dialog")
             .test_support()
             .child(header)

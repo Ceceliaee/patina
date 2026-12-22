@@ -14,14 +14,17 @@ pub(super) enum Scope<'a> {
     Fields(&'a [Field]),
 }
 
-fn container(layout: &Container, c: quietpro::Palette) -> Div {
+fn container(layout: &Container, view: PanelView<'_>) -> Div {
+    let c = view.colors;
     let mut area = match layout.surface {
         Surface::Plain => div(),
-        Surface::Card => quietpro::content_card(c.border, c.canvas),
-        Surface::Ruled => div().relative().child(quietpro::section_rule(c)),
+        Surface::Card => quietpro::scaled_content_card(c.border, c.canvas, view.scale),
+        Surface::Ruled => div()
+            .relative()
+            .child(quietpro::section_rule(c).bottom(view.scaled(-4.))),
     }
     .min_w_0()
-    .gap(px(f32::from(layout.gap)));
+    .gap(view.scaled(f32::from(layout.gap)));
     area = match layout.flow {
         Flow::Row => area.flex().flex_row(),
         Flow::Column => area.flex().flex_col(),
@@ -57,8 +60,8 @@ impl<'a> Frame<'a> {
             position,
         }
     }
-    fn finish(self, c: quietpro::Palette) -> AnyElement {
-        let group = container(self.layout, c)
+    fn finish(self, view: PanelView<'_>) -> AnyElement {
+        let group = container(self.layout, view)
             .children(self.children)
             .id(("layout-group", self.position));
         if self.layout.grow {
@@ -80,7 +83,7 @@ impl Tools {
         cx: &mut Context<Self>,
     ) -> Div {
         let children = self.compose_children(layout, scope, view, win, cx);
-        container(layout, view.colors).children(children)
+        container(layout, view).children(children)
     }
 
     fn compose_children(
@@ -106,7 +109,7 @@ impl Tools {
                     let Some(parent) = stack.last_mut() else {
                         return frame.children;
                     };
-                    parent.children.push(frame.finish(view.colors));
+                    parent.children.push(frame.finish(view));
                 }
             }
         }
@@ -128,7 +131,7 @@ impl Tools {
                     .into_any_element(),
             ),
             Node::Action(key) => self
-                .panel_button(key, view.controls, view.colors, view.ready, cx)
+                .panel_button(key, view.controls, view.colors, view.ready, view.scale, cx)
                 .map(|e| e.into_any_element()),
             Node::Field(key) => {
                 let fields = match scope {
@@ -165,17 +168,21 @@ impl Tools {
                     .id("layout-title")
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(quietpro::glyph(icon(page.icon), c.accent).size(px(16.)))
+                    .gap(view.scaled(8.))
+                    .child(quietpro::glyph(icon(page.icon), c.accent).size(view.scaled(16.)))
                     .child(
                         quietpro::heading(page.title.clone())
                             .aria_level(2)
-                            .line_height(px(24.)),
+                            .text_size(view.scaled(16.))
+                            .line_height(view.scaled(24.)),
                     )
                     .into_any_element(),
             ),
             Node::Tabs => self.page_tabs(page, index, view, cx),
-            Node::FormHeading => Some(self.form_heading(tab.form.as_ref()?, c).into_any_element()),
+            Node::FormHeading => Some(
+                self.form_heading(tab.form.as_ref()?, view)
+                    .into_any_element(),
+            ),
             Node::Submit => self
                 .submit_button(tab.form.as_ref()?, view, cx)
                 .map(|b| b.into_any_element()),

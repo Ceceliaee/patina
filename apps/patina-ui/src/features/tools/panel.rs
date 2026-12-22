@@ -95,12 +95,7 @@ impl Tools {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let PanelView {
-            controls,
-            colors: c,
-            ready,
-            ..
-        } = view;
+        let c = view.colors;
         let selection = page.selected_tab.as_deref().or(self.panel.tab.as_deref());
         let index = page
             .tabs
@@ -118,25 +113,21 @@ impl Tools {
                 .flex_1();
             return card.h_full().gap_0().child(content.id("page-layout"));
         }
-        let header = quietpro::settings_title(c, icon(page.icon), page.title.clone())
-            .flex_none()
-            .children(self.page_tabs(page, index, view, cx));
+        let header =
+            quietpro::scaled_settings_title(c, icon(page.icon), page.title.clone(), view.scale)
+                .flex_none()
+                .children(self.page_tabs(page, index, view, cx));
         let mut card = card.h_full().child(header.id("page-header"));
         if let Some(form) = &tab.form {
-            card = card.child(
-                self.render_form(form, controls, c, ready, win, cx)
-                    .id("page-form"),
-            );
+            card = card.child(self.render_form(form, view, win, cx).id("page-form"));
         }
         let list = self.task_list(tab, view, win, cx);
         card.child(list).when(!tab.navigation.is_empty(), |card| {
-            card.child(
-                quietpro::page_actions().children(
-                    tab.navigation
-                        .iter()
-                        .filter_map(|k| self.panel_button(k, controls, c, ready, cx)),
-                ),
-            )
+            card.child(quietpro::page_actions().gap(view.scaled(8.)).children(
+                tab.navigation.iter().filter_map(|k| {
+                    self.panel_button(k, view.controls, c, view.ready, view.scale, cx)
+                }),
+            ))
         })
     }
 
@@ -167,7 +158,7 @@ impl Tools {
                 )
             })
             .collect::<Vec<_>>();
-        let view = cx.weak_entity();
+        let weak = cx.weak_entity();
         Some(
             quietpro::segmented_with_medium_labels(
                 ("page-tabs", page.title.clone()),
@@ -175,9 +166,9 @@ impl Tools {
                 index,
                 ready,
                 c,
-                ControlSize::Medium,
+                ControlSize::Medium.scaled(view.scale),
                 move |i, _, cx| {
-                    let _ = view.update(cx, |t, cx| {
+                    let _ = weak.update(cx, |t, cx| {
                         if t.locked_selection() {
                             return;
                         }
@@ -212,47 +203,45 @@ impl Tools {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let PanelView {
-            controls,
-            colors: c,
-            ready,
-            ..
-        } = view;
+        let c = view.colors;
         let mut list = div()
             .id("page-list")
             .min_h_0()
             .flex_1()
             .flex()
             .flex_col()
-            .gap(px(quietpro::SUBHEADING_GAP))
+            .gap(view.scaled(quietpro::SUBHEADING_GAP))
             .overflow_y_scroll();
         for spec in &tab.rows {
-            if let Some(row) = controls
+            if let Some(row) = view
+                .controls
                 .iter()
                 .find(|v| matches!(v,Control::ListRow{id,..} if id==&spec.id))
             {
-                list = list.child(self.render_row(spec, row, c, ready, win, cx));
+                list = list.child(self.render_row(spec, row, view, win, cx));
             }
         }
         if tab.rows.is_empty() {
             list = list.items_center().justify_center().child(
                 quietpro::caption(tab.empty.clone(), c)
+                    .text_size(view.scaled(12.))
                     .id("page-empty")
                     .role(Role::Label)
                     .aria_value(tab.empty.clone()),
             );
         }
-        task_list_frame("page-list-frame", tab.label.clone(), c).child(list)
+        task_list_frame("page-list-frame", tab.label.clone(), c, view.scale).child(list)
     }
     fn render_row(
         &self,
         spec: &Row,
         control: &Control,
-        c: Palette,
-        ready: bool,
+        view: PanelView<'_>,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let c = view.colors;
+        let ready = view.ready;
         let Control::ListRow {
             id,
             title,
@@ -263,8 +252,8 @@ impl Tools {
         else {
             return div().id("empty-row");
         };
-        let mut row = quietpro::settings_row()
-            .gap(px(quietpro::SUBHEADING_GAP))
+        let mut row = quietpro::scaled_settings_row(view.scale)
+            .gap(view.scaled(quietpro::SUBHEADING_GAP))
             .child(
                 label(title.clone())
                     .font_weight(FontWeight::MEDIUM)
@@ -290,14 +279,14 @@ impl Tools {
                 .disabled(!ready)
                 .flex()
                 .items_center()
-                .h(px(28.))
-                .gap(px(4.))
+                .h(view.scaled(28.))
+                .gap(view.scaled(4.))
                 .cursor_pointer()
                 .text_color(c.secondary)
                 .hover(move |s| s.text_color(c.text))
                 .focus_visible(move |s| s.bg(c.hover))
                 .child(detail.clone())
-                .child(quietpro::glyph(Icon::ChevronRight, c.secondary).size(px(12.)))
+                .child(quietpro::glyph(Icon::ChevronRight, c.secondary).size(view.scaled(12.)))
                 .on_click(cx.listener(move |t, _, _, cx| {
                     t.panel.opener = Some(opener.clone());
                     t.load(PanelRequest::Action(key.clone()), cx);
@@ -306,6 +295,7 @@ impl Tools {
         } else {
             row = row.child(
                 quietpro::caption(detail.clone(), c)
+                    .text_size(view.scaled(12.))
                     .flex_1()
                     .min_w_0()
                     .truncate(),
@@ -320,6 +310,7 @@ impl Tools {
                     format!("{caption} ･ {title}"),
                     icon(*i),
                 )
+                .scaled(view.scale)
                 .disabled(!ready);
                 let button = match (task_form, i) {
                     (true, layout::Icon::Trash) => control.button(Palette {
@@ -341,7 +332,7 @@ impl Tools {
                     })));
             }
         }
-        quietpro::settings_rows_card(c)
+        quietpro::scaled_settings_rows_card(c, view.scale)
             .id(SharedString::from(id.clone()))
             .flex_none()
             .child(row.child(buttons))
@@ -352,16 +343,18 @@ impl Tools {
         controls: &[Control],
         c: Palette,
         ready: bool,
+        scale: f32,
         cx: &Context<Self>,
     ) -> Option<Button> {
         let key = key.to_owned();
         let caption = action_label(controls, &key)?.to_owned();
         Some(
-            quietpro::text_button(
+            quietpro::scaled_text_button(
                 SharedString::from(format!("action-{key}")),
                 caption,
                 c,
                 ready,
+                scale,
             )
             .on_click(
                 cx.listener(move |t, _, _, cx| t.load(PanelRequest::Action(key.clone()), cx)),
@@ -376,6 +369,7 @@ impl Tools {
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
         let c = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let key = details.close.clone();
         let close = move |t: &mut Self, win: &mut Window, cx: &mut Context<Self>| {
             if t.busy {
@@ -387,27 +381,30 @@ impl Tools {
             t.load(PanelRequest::Action(key.clone()), cx);
         };
         let button_close = close.clone();
-        let header = quietpro::settings_title(c, icon(details.icon), details.title.clone()).child(
-            IconControl::new(
-                "close-page-dialog",
-                action_label(controls, &details.close)
-                    .unwrap_or_default()
-                    .to_owned(),
-                Icon::X,
-            )
-            .track_focus(&self.panel.close)
-            .disabled(self.busy)
-            .action(
-                c,
-                cx.listener(move |t, _, win, cx| button_close(t, win, cx)),
-            ),
-        );
+        let header =
+            quietpro::scaled_settings_title(c, icon(details.icon), details.title.clone(), scale)
+                .child(
+                    IconControl::new(
+                        "close-page-dialog",
+                        action_label(controls, &details.close)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        Icon::X,
+                    )
+                    .scaled(scale)
+                    .track_focus(&self.panel.close)
+                    .disabled(self.busy)
+                    .action(
+                        c,
+                        cx.listener(move |t, _, win, cx| button_close(t, win, cx)),
+                    ),
+                );
         let mut body = div()
             .id("page-dialog-body")
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(quietpro::SUBHEADING_GAP))
+            .gap(px(quietpro::SUBHEADING_GAP * scale))
             .overflow_y_scroll();
         if let Some(e) = &self.error {
             body = body.child(label(e.clone()).role(Role::Alert));
@@ -425,20 +422,18 @@ impl Tools {
                     .map(|(index, line)| label(line.clone()).id(("dialog-line", index))),
             );
         }
-        let surface = quietpro::dialog_surface(c, win.viewport_size())
-            .w(px(480.))
-            .child(header)
-            .child(body)
-            .when(!details.actions.is_empty(), |d| {
-                d.child(
-                    quietpro::dialog_actions().children(
-                        details
-                            .actions
-                            .iter()
-                            .filter_map(|k| self.panel_button(k, controls, c, !self.busy, cx)),
-                    ),
-                )
-            });
+        let surface =
+            quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
+                .w(px(480. * scale))
+                .child(header)
+                .child(body)
+                .when(!details.actions.is_empty(), |d| {
+                    d.child(quietpro::scaled_dialog_actions(scale).children(
+                        details.actions.iter().filter_map(|k| {
+                            self.panel_button(k, controls, c, !self.busy, scale, cx)
+                        }),
+                    ))
+                });
         let view = cx.weak_entity();
         quietpro::modal_dialog(
             details.title.clone(),

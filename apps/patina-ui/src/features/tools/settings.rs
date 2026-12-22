@@ -15,29 +15,31 @@ pub(super) struct SettingsDialog {
     account_focus: [FocusHandle; 2],
 }
 
-pub(super) fn group(title: String, colors: quietpro::Palette) -> Div {
+pub(super) fn group(title: String, colors: quietpro::Palette, scale: f32) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .gap(px(quietpro::SUBHEADING_GAP))
+        .gap(px(quietpro::SUBHEADING_GAP * scale))
         .child(
             quietpro::group_heading(title)
+                .text_size(px(14. * scale))
+                .line_height(px(20. * scale))
                 .text_color(colors.secondary)
                 .test_support(),
         )
 }
 
-pub(super) fn row_label(name: String) -> Stateful<Div> {
-    quietpro::settings_row_label(name)
+pub(super) fn row_label(name: String, scale: f32) -> Stateful<Div> {
+    quietpro::scaled_settings_row_label(name, scale)
         .font_weight(FontWeight::BOLD)
         .min_w_0()
 }
 
-pub(super) fn row(name: String) -> Div {
-    quietpro::settings_row()
-        .gap(px(quietpro::SUBHEADING_GAP))
-        .child(row_label(name).flex_1())
+pub(super) fn row(name: String, scale: f32) -> Div {
+    quietpro::scaled_settings_row(scale)
+        .gap(px(quietpro::SUBHEADING_GAP * scale))
+        .child(row_label(name, scale).flex_1())
 }
 
 impl Tools {
@@ -117,9 +119,10 @@ impl Tools {
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let tr = |key| text(self.client.locale.get(), key);
         let title = tr("tools.settingsTitle");
-        let header = quietpro::settings_title(colors, Icon::Settings, title.clone())
+        let header = quietpro::scaled_settings_title(colors, Icon::Settings, title.clone(), scale)
             .flex_none()
             .track_focus(&dialog.title_focus)
             .when_some(
@@ -127,6 +130,7 @@ impl Tools {
                 |header, error| {
                     header.child(quietpro::with_text_tooltip(
                         quietpro::caption(error.clone(), colors)
+                            .text_size(px(12. * scale))
                             .id("settings-save-error")
                             .test_support()
                             .role(Role::Alert)
@@ -142,13 +146,14 @@ impl Tools {
             )
             .child(
                 IconControl::new("close-tool-settings", tr("common.close"), Icon::X)
+                    .scaled(scale)
                     .disabled(!ready)
                     .action(
                         colors,
                         cx.listener(|t, _, win, cx| t.close_settings(win, cx)),
                     ),
             );
-        let mut notifications = group(tr("tools.notificationGroup"), colors);
+        let mut notifications = group(tr("tools.notificationGroup"), colors, scale);
         if let Some(p) = &dialog.preferences {
             let options = [
                 (NoticeDelivery::Notification, "tools.notificationSoftware"),
@@ -161,7 +166,7 @@ impl Tools {
             let delivery_label = tr("tools.notificationDelivery");
             let view = cx.weak_entity();
             let delivery =
-                row(delivery_label.clone()).child(quietpro::segmented_with_medium_labels(
+                row(delivery_label.clone(), scale).child(quietpro::segmented_with_medium_labels(
                     ("notification-delivery", delivery_label),
                     options
                         .into_iter()
@@ -170,7 +175,7 @@ impl Tools {
                     p.delivery,
                     ready,
                     colors,
-                    ControlSize::Medium,
+                    ControlSize::Medium.scaled(scale),
                     move |value, _, cx| {
                         let _ = view.update(cx, |t, cx| {
                             t.request_preferences(
@@ -185,7 +190,7 @@ impl Tools {
                 ));
             let sound_label = tr("tools.notificationSound");
             let view = cx.weak_entity();
-            let sound = row(sound_label.clone()).child(
+            let sound = row(sound_label.clone(), scale).child(
                 quietpro::Dropdown::new(
                     "notification-sound",
                     sound_label,
@@ -209,13 +214,13 @@ impl Tools {
                         });
                     },
                 )
-                .trigger_size(ControlSize::Medium)
-                .value_typography(px(12.), FontWeight::MEDIUM)
+                .trigger_size(ControlSize::Medium.scaled(scale))
+                .value_typography(px(12. * scale), FontWeight::MEDIUM)
                 .selected_option_color(colors.text)
                 .disabled(!ready),
             );
             notifications = notifications.child(
-                quietpro::settings_rows_card(colors)
+                quietpro::scaled_settings_rows_card(colors, scale)
                     .child(delivery)
                     .child(quietpro::line_above(sound, colors, 0.)),
             );
@@ -233,8 +238,8 @@ impl Tools {
                     .flex()
                     .flex_col()
                     .justify_center()
-                    .min_h(px(2. * quietpro::SETTINGS_ROW_HEIGHT))
-                    .gap(px(quietpro::SUBHEADING_GAP))
+                    .min_h(px(2. * quietpro::SETTINGS_ROW_HEIGHT * scale))
+                    .gap(px(quietpro::SUBHEADING_GAP * scale))
                     .child(status)
                     .child(
                         super::store::action_button(
@@ -242,6 +247,7 @@ impl Tools {
                             tr("common.retry"),
                             colors,
                             ready,
+                            scale,
                         )
                         .on_click(cx.listener(move |t, _, win, cx| {
                             win.focus(&title_focus, cx);
@@ -260,13 +266,13 @@ impl Tools {
             .flex_col()
             .min_h_0()
             .overflow_y_scroll()
-            .gap(px(quietpro::SECTION_GROUP_GAP))
+            .gap(px(quietpro::SECTION_GROUP_GAP * scale))
             .child(self.account_group(&account_focus, win, cx))
             .child(notifications);
-        let surface = quietpro::dialog_surface(colors, win.viewport_size())
+        let surface = quietpro::scaled_dialog_surface(colors, win.viewport_size(), scale)
             .id("tool-settings-dialog")
             .test_support()
-            .w(px(600.))
+            .w(px(600. * scale))
             .child(header)
             .child(body)
             .on_key_down(cx.listener(|t, e: &KeyDownEvent, win, cx| {

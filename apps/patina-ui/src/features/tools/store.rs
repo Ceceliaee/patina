@@ -106,10 +106,11 @@ pub(super) fn action_button(
     label: String,
     colors: quietpro::Palette,
     ready: bool,
+    scale: f32,
 ) -> gpui_kit::base::Button {
-    quietpro::text_button(id, label, colors, ready)
-        .control_size(ControlSize::Medium)
-        .text_size(px(12.))
+    quietpro::scaled_text_button(id, label, colors, ready, scale)
+        .control_size(ControlSize::Medium.scaled(scale))
+        .text_size(px(12. * scale))
         .font_weight(FontWeight::MEDIUM)
 }
 
@@ -294,6 +295,7 @@ impl Tools {
         offer: &OfficialListing,
         replaces: Option<String>,
         ready: bool,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -309,7 +311,7 @@ impl Tools {
             .read(cx)
             .clone();
         let colors = primary_colors(self.client.palette(win), ready && replaces.is_none());
-        action_button(key, action.clone(), colors, ready)
+        action_button(key, action.clone(), colors, ready, scale)
             .accessibility_label(format!("{action} {name} {version}"))
             .track_focus(&opener)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -340,6 +342,7 @@ impl Tools {
                         if this.manifest_locked(&preview.manifest) {
                             return;
                         }
+                        this.update_notes_scroll.set_offset(point(px(0.), px(0.)));
                         this.pending =
                             Some(Confirm::Install(InstallSource::Official, preview, opener));
                     },
@@ -352,6 +355,7 @@ impl Tools {
         &self,
         tool: &Installed,
         ready: bool,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::base::Button {
@@ -364,7 +368,7 @@ impl Tools {
             .clone();
         let selected = tool.clone();
         let colors = danger_colors(self.client.palette(win));
-        action_button(id, action.clone(), colors, ready)
+        action_button(id, action.clone(), colors, ready, scale)
             .accessibility_label(format!("{action} {}", tool_name(tool, locale)))
             .track_focus(&opener)
             .on_click(cx.listener(move |t, _, _, cx| {
@@ -400,8 +404,9 @@ impl Tools {
 
     fn installed_rows(&mut self, ready: bool, win: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let locale = self.client.locale.get();
-        let mut rows = quietpro::settings_rows_card(colors).flex_none();
+        let mut rows = quietpro::scaled_settings_rows_card(colors, scale).flex_none();
         let restore = self.store.detail_opener.take();
         if let Some(id) = &restore
             && !self.tools.iter().any(|tool| tool.manifest.id == *id)
@@ -411,7 +416,7 @@ impl Tools {
         }
         if self.tools.is_empty() {
             return rows
-                .child(quietpro::settings_row().child(
+                .child(quietpro::scaled_settings_row(scale).child(
                     super::label(text(locale, "tools.empty")).text_color(colors.secondary),
                 ));
         }
@@ -423,12 +428,13 @@ impl Tools {
             let paid = tool.manifest.requires_service || update.is_some_and(|o| o.requires_service);
             let selected = tool.clone();
             let view = cx.weak_entity();
-            let toggle = quietpro::switch_control(
+            let toggle = quietpro::scaled_switch_control(
                 SharedString::from(format!("enable-{id}")),
                 format!("{} {name}", text(locale, "tools.enablePlugin")),
                 !tool.disabled && !locked,
                 ready && !locked,
                 colors,
+                scale,
                 move |enabled, _, _, cx| {
                     let _ = view.update(cx, |t, cx| t.set_plugin_enabled(&selected, enabled, cx));
                 },
@@ -438,37 +444,51 @@ impl Tools {
             } else {
                 colors.text
             };
-            let mut row = quietpro::settings_row()
-                .gap(px(quietpro::SUBHEADING_GAP))
-                .child(quietpro::glyph(plugin_icon(id), ink).size(px(16.)))
+            let mut row = quietpro::scaled_settings_row(scale)
+                .gap(px(quietpro::SUBHEADING_GAP * scale))
+                .child(quietpro::glyph(plugin_icon(id), ink).size(px(16. * scale)))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .min_w_0()
                         .flex_1()
-                        .gap(px(quietpro::SUBHEADING_GAP))
-                        .child(settings::row_label(name).text_color(ink).truncate())
+                        .gap(px(quietpro::SUBHEADING_GAP * scale))
+                        .child(settings::row_label(name, scale).text_color(ink).truncate())
                         .child(
                             quietpro::caption(tool.manifest.version.clone(), colors)
+                                .text_size(px(12. * scale))
                                 .min_w_0()
                                 .truncate(),
                         ),
                 );
             if let Some(label) = self.purchase_label(id, paid) {
-                row = row.child(quietpro::caption(label, colors).min_w_0().truncate());
+                row = row.child(
+                    quietpro::caption(label, colors)
+                        .text_size(px(12. * scale))
+                        .min_w_0()
+                        .truncate(),
+                );
             }
             if let Some(offer) = update {
                 row = row.child(self.offer_button(
                     offer,
                     Some(tool.generation.clone()),
                     ready && !self.offer_locked(offer),
+                    scale,
                     win,
                     cx,
                 ));
             }
             let row = row
-                .child(self.actions_button(tool, ready, restore.as_ref() == Some(id), win, cx))
+                .child(self.actions_button(
+                    tool,
+                    ready,
+                    restore.as_ref() == Some(id),
+                    scale,
+                    win,
+                    cx,
+                ))
                 .child(toggle);
             let row = if index == 0 {
                 row
@@ -491,9 +511,10 @@ impl Tools {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
-        let browse = action_button("browse-plugins", tr("tools.browse"), colors, ready)
+        let browse = action_button("browse-plugins", tr("tools.browse"), colors, ready, scale)
             .track_focus(&focus.browse)
             .on_click(cx.listener(|t, _, win, cx| {
                 t.store.open_browser();
@@ -509,6 +530,7 @@ impl Tools {
             tr("update.checkUpdates"),
             colors,
             ready && self.store.status.is_some() && !self.tools.is_empty(),
+            scale,
         )
         .on_click(cx.listener(|t, _, _, cx| t.check_catalog(cx)));
         let state = self.store.update_label(&self.tools);
@@ -520,11 +542,11 @@ impl Tools {
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap_x(px(quietpro::SUBHEADING_GAP))
-            .text_size(px(14.))
-            .line_height(px(20.))
+            .gap_x(px(quietpro::SUBHEADING_GAP * scale))
+            .text_size(px(14. * scale))
+            .line_height(px(20. * scale))
             .whitespace_normal()
-            .child(settings::row_label(tr("update.status")).test_support())
+            .child(settings::row_label(tr("update.status"), scale).test_support())
             .child(
                 super::status_label(tr(state))
                     .test_support()
@@ -533,17 +555,17 @@ impl Tools {
                         v.role(Role::Alert).text_color(colors.danger)
                     }),
             );
-        let status = quietpro::settings_row()
+        let status = quietpro::scaled_settings_row(scale)
             .h_auto()
-            .min_h(px(quietpro::SETTINGS_ROW_HEIGHT))
-            .py(px(4.))
+            .min_h(px(quietpro::SETTINGS_ROW_HEIGHT * scale))
+            .py(px(4. * scale))
             .flex_wrap()
-            .gap_x(px(quietpro::SUBHEADING_GAP))
+            .gap_x(px(quietpro::SUBHEADING_GAP * scale))
             .child(description)
             .child(check.flex_none().ml_auto());
-        let updates = quietpro::settings_rows_card(colors)
+        let updates = quietpro::scaled_settings_rows_card(colors, scale)
             .flex_none()
-            .child(settings::row(tr("tools.market")).child(browse))
+            .child(settings::row(tr("tools.market"), scale).child(browse))
             .child(quietpro::line_above(status, colors, 0.))
             .id("store-updates")
             .test_support();
@@ -559,10 +581,10 @@ impl Tools {
                     t.dismiss_actions(win, cx);
                 }))
             })
-            .gap(px(quietpro::SECTION_GROUP_GAP))
-            .child(settings::group(tr("tools.general"), colors).child(updates));
+            .gap(px(quietpro::SECTION_GROUP_GAP * scale))
+            .child(settings::group(tr("tools.general"), colors, scale).child(updates));
         body.child(
-            settings::group(tr("tools.installed"), colors)
+            settings::group(tr("tools.installed"), colors, scale)
                 .child(self.installed_rows(ready, win, cx)),
         )
     }
@@ -604,6 +626,7 @@ impl Tools {
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let locale = self.client.locale.get();
         let tr = |key| text(locale, key);
         let browsing = !matches!(self.store.route, Route::Manager);
@@ -637,7 +660,7 @@ impl Tools {
             })
             .clone();
         let loading = self.busy || self.store.fetch.is_some();
-        let header = quietpro::settings_title(colors, Icon::Store, title.clone())
+        let header = quietpro::scaled_settings_title(colors, Icon::Store, title.clone(), scale)
             .flex_none()
             .track_focus(&focus.title)
             .child(
@@ -650,6 +673,7 @@ impl Tools {
                     }),
                     Icon::X,
                 )
+                .scaled(scale)
                 .disabled(!can_close)
                 .action(
                     colors,
@@ -657,16 +681,16 @@ impl Tools {
                 ),
             );
         let viewport = win.viewport_size();
-        let mut surface = quietpro::dialog_surface(colors, viewport).child(header);
+        let mut surface = quietpro::scaled_dialog_surface(colors, viewport, scale).child(header);
         if browsing {
-            let size = market::size(viewport);
+            let size = market::size(viewport, scale);
             surface = surface
                 .w(size.width)
                 .h(size.height)
                 .child(self.market_content(size.width, &focus, ready, win, cx));
         } else {
             surface = surface
-                .w(px(600.))
+                .w(px(600. * scale))
                 .child(self.management(&focus, ready, win, cx))
                 .children(self.actions_menu(win, cx));
         }
@@ -683,7 +707,7 @@ impl Tools {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(quietpro::SUBHEADING_GAP))
+                    .gap(px(quietpro::SUBHEADING_GAP * scale))
                     .flex_none()
                     .child(
                         super::label(error.clone())
@@ -693,7 +717,7 @@ impl Tools {
                             .truncate(),
                     )
                     .child(
-                        action_button("retry-store", tr("common.retry"), colors, ready)
+                        action_button("retry-store", tr("common.retry"), colors, ready, scale)
                             .on_click(cx.listener(|t, _, _, cx| t.list(None, cx))),
                     ),
             );

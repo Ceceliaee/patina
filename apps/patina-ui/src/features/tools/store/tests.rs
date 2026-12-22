@@ -330,6 +330,7 @@ fn first_free_install_returns_to_the_new_panel_without_login(cx: &mut TestAppCon
             id,
             Reply::Preview(Preview {
                 manifest: reminder.manifest.clone(),
+                release_notes: Default::default(),
                 digest: "verified".into(),
                 replaces: None,
                 publisher: "official".into(),
@@ -337,7 +338,18 @@ fn first_free_install_returns_to_the_new_panel_without_login(cx: &mut TestAppCon
         );
         cx.run_until_parked();
         assert!(requests.try_recv().is_err());
-        click(cx, "confirm-tool");
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            // A first install still discloses the publisher and install source.
+            assert!(win.try_find("update-release-notes").is_none());
+            assert_eq!(win.find("confirm-tool").label(), Some("Install"));
+            assert!(
+                win.find("tool-consent-body").bounds().size.height
+                    > px(quietpro::SETTINGS_ROW_HEIGHT)
+            );
+            win.click("confirm-tool", cx);
+        })
+        .unwrap();
         let (id, ToolRequest::InstallOfficial(_)) = next_tool_request(&requests) else {
             panic!("expected the approved install")
         };
@@ -579,6 +591,7 @@ fn installed_actions_restore_focus_and_check_access_before_launch(cx: &mut TestA
         id,
         Reply::Preview(Preview {
             manifest: plugin("new", true).manifest,
+            release_notes: Default::default(),
             digest: "verified".into(),
             replaces: None,
             publisher: "official".into(),

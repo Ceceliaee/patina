@@ -35,6 +35,7 @@ impl Tools {
         tool: &Installed,
         ready: bool,
         restore: bool,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Button {
@@ -62,6 +63,7 @@ impl Tools {
             tool_name(tool, locale)
         );
         IconControl::new(key, label, Icon::EllipsisVertical)
+            .scaled(scale)
             .disabled(!ready)
             .track_focus(&focus)
             .action(
@@ -173,6 +175,7 @@ impl Tools {
     pub(super) fn actions_menu(&self, win: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let menu = self.store.menu.as_ref()?;
         let colors = self.client.palette(win);
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let locale = self.client.locale.get();
         let bounds = menu.trigger.read(cx).bounds;
         let entries = COMMANDS.map(|command| {
@@ -183,32 +186,39 @@ impl Tools {
             };
             (command, id, text(locale, name), icon)
         });
-        let margin = px(8.);
+        let margin = px(8. * scale);
         let available = win.viewport_size();
         let width = entries
             .iter()
-            .map(|(_, _, label, _)| quietpro::menu_width(win, label, false) + px(16. + 8.))
+            .map(|(_, _, label, _)| {
+                quietpro::scaled_menu_width(win, label, false, scale) + px(24. * scale)
+            })
             .max()?
             .min((available.width - margin * 2.).max(px(0.)));
-        let mut popup =
-            quietpro::menu_surface("plugin-menu", tool_name(&menu.tool, locale), width, colors)
-                .test_support()
-                .track_focus(&menu.focus)
-                .max_h((available.height - margin * 2.).max(px(0.)))
-                .overflow_y_scroll()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
-                .on_key_down(cx.listener(Self::actions_key))
-                .on_mouse_down_out(cx.listener(move |t, event: &MouseDownEvent, win, cx| {
-                    if !bounds.contains(&event.position) {
-                        t.dismiss_actions(win, cx);
-                    }
-                }));
+        let mut popup = quietpro::scaled_menu_surface(
+            "plugin-menu",
+            tool_name(&menu.tool, locale),
+            width,
+            colors,
+            scale,
+        )
+        .test_support()
+        .track_focus(&menu.focus)
+        .max_h((available.height - margin * 2.).max(px(0.)))
+        .overflow_y_scroll()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .on_key_down(cx.listener(Self::actions_key))
+        .on_mouse_down_out(cx.listener(move |t, event: &MouseDownEvent, win, cx| {
+            if !bounds.contains(&event.position) {
+                t.dismiss_actions(win, cx);
+            }
+        }));
         for (index, (command, id, label, icon)) in entries.into_iter().enumerate() {
             let key = SharedString::from(format!("{id}-{}", menu.tool.manifest.id));
             let danger = matches!(command, Command::Remove);
             let weak = cx.weak_entity();
             popup = popup.child(
-                quietpro::menu_item_frame(key, menu.active == index, false, colors)
+                quietpro::scaled_menu_item_frame(key, menu.active == index, false, colors, scale)
                     .test_support()
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
@@ -221,7 +231,7 @@ impl Tools {
                                 colors.secondary
                             },
                         )
-                        .size(px(16.)),
+                        .size(px(16. * scale)),
                     )
                     .child(
                         div()
@@ -252,7 +262,7 @@ impl Tools {
                     Positioner::side(bounds)
                         .placement(Placement::Bottom)
                         .align(Align::End)
-                        .offset(px(4.))
+                        .offset(px(4. * scale))
                         .margin(margin)
                         .occlude()
                         .child(popup),
