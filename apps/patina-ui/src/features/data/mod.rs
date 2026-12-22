@@ -12,13 +12,15 @@ use gpui_kit::{
 };
 use patina_activity_model::{DayPeriod, SeriesKind, Trends, text};
 use patina_desktop_protocol::MainNavigation;
-use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, page_title_row};
+use quietpro::{CARD_TITLE_GAP, content_card, heading, page as shell, scaled_page_title_row};
 use std::{
     collections::{BTreeSet, HashMap},
     rc::Rc,
 };
 mod heatmap;
 mod icons;
+mod layout;
+use layout::DataLayout;
 mod range_picker;
 mod snapshot;
 pub(crate) use snapshot::DataCache;
@@ -69,6 +71,7 @@ pub(crate) struct DataPage {
     selection_notice: bool,
     rank_scroll: UniformListScrollHandle,
     viewport_height: Pixels,
+    layout_scale: f32,
     trend_heat_year: Option<i32>,
     trend_heat_weekly: bool,
     trend_heat_mode_focus: [FocusHandle; 2],
@@ -97,6 +100,7 @@ impl DataPage {
     fn period_picker(
         &self,
         colors: quietpro::Palette,
+        scale: f32,
         cx: &Context<Self>,
     ) -> quietpro::Dropdown<DayPeriod> {
         use quietpro::Icon;
@@ -148,7 +152,7 @@ impl DataPage {
             DayPeriod::Afternoon => Icon::Sunset,
             DayPeriod::Evening => Icon::Moon,
         })
-        .trigger_size(quietpro::ControlSize::Large)
+        .trigger_size(quietpro::ControlSize::Large.scaled(scale))
     }
 
     fn select_titles(&mut self, cx: &mut Context<Self>) {
@@ -298,6 +302,7 @@ impl DataPage {
             selection_notice: false,
             rank_scroll: UniformListScrollHandle::new(),
             viewport_height: win.viewport_size().height,
+            layout_scale: crate::windows::main::MainLayout::for_window(win).scale,
             trend_heat_year: None,
             trend_heat_weekly: false,
             trend_heat_mode_focus: std::array::from_fn(|_| cx.focus_handle()),
@@ -371,6 +376,7 @@ impl DataPage {
     fn overview_panel(
         &self,
         colors: quietpro::Palette,
+        layout: DataLayout,
         win: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -397,48 +403,42 @@ impl DataPage {
                     },
                 )]))
         };
-        let mut overview = content_card(colors.border, colors.panel)
-            .id("data-overview")
-            .accessibility_id("data-overview")
-            .flex_1()
-            .min_h(px(480.))
-            .gap(px(12.));
-        overview = overview.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(16.))
-                .child(
-                    heading(tr("data.activityTrend"))
-                        .id("overview-trend-heading")
-                        .flex_1()
-                        .whitespace_nowrap()
-                        .test_support(),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(16.))
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.secondary)
-                        .child(metric("data.appTrendTotal", overview_total))
-                        .child(metric(
-                            "data.appTrendAverage",
-                            overview_total / data.days.len().max(1) as i64,
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .justify_end()
-                        .child(self.range_control(DataView::Overview, colors, cx)),
-                ),
-        );
+        let scale = layout.scale;
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(layout.scaled(16.))
+            .child(
+                heading(tr("data.activityTrend"))
+                    .id("overview-trend-heading")
+                    .text_size(layout.scaled(16.))
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(layout.scaled(16.))
+                    .text_size(layout.scaled(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.secondary)
+                    .child(metric("data.appTrendTotal", overview_total))
+                    .child(metric(
+                        "data.appTrendAverage",
+                        overview_total / data.days.len().max(1) as i64,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .justify_end()
+                    .child(self.range_control(DataView::Overview, colors, scale, cx)),
+            );
         let make_chart = |id: &'static str, values: &[i64], height: f32| {
             let mut points = std::collections::BTreeMap::<String, i64>::new();
             for (&day, &v) in data.days.iter().zip(values) {
@@ -478,48 +478,46 @@ impl DataPage {
                 .min_h(px(height))
                 .flex()
                 .flex_col()
-                .child(quietpro::TrendChart {
+                .child(layout.trend(quietpro::TrendChart {
                     id: id.into(),
                     label: tr("data.activityTrend").into(),
                     labels: dates,
                     tooltips,
                     series: vec![quietpro::TrendSeries {
-                        values: entries
-                            .iter()
-                            .map(|(_, ms)| *ms as f32 / 3_600_000.)
-                            .collect(),
-                        color: quietpro::activity_display_color(
-                            u32::from(colors.accent) >> 8,
-                            colors.panel,
-                            self.client.dark(win),
-                        ),
-                    }],
+                            values: entries
+                                .iter()
+                                .map(|(_, ms)| *ms as f32 / 3_600_000.)
+                                .collect(),
+                            color: quietpro::activity_display_color(
+                                u32::from(colors.accent) >> 8,
+                                colors.panel,
+                                self.client.dark(win),
+                            ),
+                        }],
                     colors,
                     unit: "h".into(),
                     activate,
-                })
+                }))
         };
-        overview = overview.child(make_chart("overview-trend", &overall, 200.));
+        let chart = make_chart("overview-trend", &overall, 200.);
         let mut heat = div()
             .id("overview-heatmap")
             .role(Role::Group)
             .accessibility_id("overview-heatmap")
-            .flex_none()
-            .border_t_1()
-            .border_color(colors.border)
-            .pt(px(16.))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(layout.scaled(CARD_TITLE_GAP))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(layout.scaled(8.))
                     .child(
                         heading(tr("data.activityHeatmap"))
                             .id("overview-heat-heading")
+                            .text_size(layout.scaled(16.))
                             .flex_1()
+                            .when(layout.maximized, |h| h.min_w_0().truncate())
                             .test_support(),
                     )
                     .child({
@@ -534,7 +532,7 @@ impl DataPage {
                             self.weekly,
                             true,
                             colors,
-                            quietpro::ControlSize::Medium,
+                            quietpro::ControlSize::Medium.scaled(scale),
                             move |weekly, _, cx| {
                                 let _ = view.update(cx, |this, cx| {
                                     this.weekly = weekly;
@@ -545,7 +543,8 @@ impl DataPage {
                     })
                     .child(
                         quietpro::calendar_controls()
-                            .child(quietpro::calendar_arrow_frame(
+                            .gap(layout.scaled(4.))
+                            .child(quietpro::scaled_calendar_arrow_frame(
                                 {
                                     let accessible_name = tr("accessibility.history.previousMonth");
                                     quietpro::IconControl::new(
@@ -553,6 +552,7 @@ impl DataPage {
                                         accessible_name,
                                         quietpro::Icon::ChevronLeft,
                                     )
+                                    .scaled(scale)
                                     .disabled(self.overview_year.is_some_and(|year| year <= 1970))
                                     .button(colors)
                                     .on_click(cx.listener(
@@ -568,15 +568,17 @@ impl DataPage {
                                 },
                                 quietpro::ControlSize::Medium,
                                 colors,
+                                scale,
                             ))
-                            .child(quietpro::calendar_caption(
+                            .child(quietpro::scaled_calendar_caption(
                                 frame
                                     .request
                                     .year
                                     .map_or_else(|| tr("data.recentYear"), |year| year.to_string()),
                                 colors,
+                                scale,
                             ))
-                            .child(quietpro::calendar_arrow_frame(
+                            .child(quietpro::scaled_calendar_arrow_frame(
                                 {
                                     let accessible_name = tr("accessibility.history.nextMonth");
                                     quietpro::IconControl::new(
@@ -584,6 +586,7 @@ impl DataPage {
                                         accessible_name,
                                         quietpro::Icon::ChevronRight,
                                     )
+                                    .scaled(scale)
                                     .disabled(self.overview_year.is_none())
                                     .button(colors)
                                     .on_click(cx.listener(
@@ -598,6 +601,7 @@ impl DataPage {
                                 },
                                 quietpro::ControlSize::Medium,
                                 colors,
+                                scale,
                             )),
                     ),
             );
@@ -611,26 +615,58 @@ impl DataPage {
                 weekly: self.weekly,
             },
             colors,
+            layout,
             cx,
         ));
-        overview.child(heat)
+        let overview = if layout.maximized {
+            let trend = div()
+                .flex()
+                .flex_col()
+                .gap(layout.scaled(CARD_TITLE_GAP))
+                .child(header.flex_none())
+                .child(chart);
+            layout
+                .joined_panel(colors)
+                .child(layout.charts(trend, heat, colors).flex_1())
+        } else {
+            content_card(colors.border, colors.panel)
+                .min_h(px(480.))
+                .gap(px(CARD_TITLE_GAP))
+                .child(header)
+                .child(chart)
+                .child(
+                    heat.flex_none()
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .pt(px(16.)),
+                )
+        };
+        overview
+            .id("data-overview")
+            .accessibility_id("data-overview")
+            .flex_1()
     }
 }
 
 impl Render for DataPage {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_height = win.viewport_size().height;
+        let layout = DataLayout::new(crate::windows::main::MainLayout::for_window(win));
+        let scale = layout.scale;
+        self.layout_scale = scale;
         let locale = self.client.locale.get();
         let tr = |k| text(locale, k);
         let colors = self.client.palette(win);
 
-        let mut page = shell(colors);
+        let mut page = shell(colors)
+            .p(layout.scaled(quietpro::CONTENT_INSET))
+            .gap(layout.scaled(quietpro::CARD_GAP));
         let requested_view = self.client.navigation.get().data_view;
         let displayed = self.displayed_view();
         let detailed = displayed == DataView::Detail;
 
         let view = cx.weak_entity();
-        let view_switch = quietpro::page_tabs(
+        let view_switch = quietpro::scaled_page_tabs(
             ("data-view", tr("data.title")),
             [
                 (DataView::Overview, "data.overview"),
@@ -645,6 +681,7 @@ impl Render for DataPage {
                 requested: requested_view,
             },
             colors,
+            scale,
             move |tab, win, cx| {
                 let _ = view.update(cx, |this, cx| {
                     let current = this.client.navigation.get();
@@ -660,8 +697,8 @@ impl Render for DataPage {
             },
         );
         page = page.child(
-            page_title_row(tr("data.title"), quietpro::Icon::ChartSpline, colors)
-                .child(self.period_picker(colors, cx))
+            scaled_page_title_row(tr("data.title"), quietpro::Icon::ChartSpline, colors, scale)
+                .child(self.period_picker(colors, scale, cx))
                 .child(view_switch),
         );
         if self.error {
@@ -670,14 +707,20 @@ impl Render for DataPage {
             } else {
                 ("destinationDetail.dayError", "retry")
             };
-            page = page.child(label(tr(message)).test_support()).child(
-                quietpro::text_button(id, tr("common.retry"), colors, true)
-                    .accessibility_label(tr("common.retry"))
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            );
+            page = page
+                .child(
+                    label(tr(message))
+                        .text_size(layout.scaled(14.))
+                        .test_support(),
+                )
+                .child(
+                    quietpro::scaled_text_button(id, tr("common.retry"), colors, true, scale)
+                        .accessibility_label(tr("common.retry"))
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                );
         }
         if displayed == DataView::Titles {
-            page = page.child(self.title_panel(colors, win, cx));
+            page = page.child(self.title_panel(colors, scale, win, cx));
             if let Some((manager, confirmation)) = self.title_rule_dialogs(colors, win, cx) {
                 return page.child(manager).children(confirmation);
             }
@@ -711,7 +754,7 @@ impl Render for DataPage {
                 },
                 true,
                 colors,
-                quietpro::ControlSize::Medium,
+                quietpro::ControlSize::Medium.scaled(scale),
                 move |kind, _, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.select_panel(true, kind, cx);
@@ -719,9 +762,9 @@ impl Render for DataPage {
                 },
             );
 
-            self.trend_panel(modes, colors, win, cx)
+            self.trend_panel(modes, colors, layout, win, cx)
         } else {
-            self.overview_panel(colors, win, cx)
+            self.overview_panel(colors, layout, win, cx)
         };
         let page = page.child(
             div()

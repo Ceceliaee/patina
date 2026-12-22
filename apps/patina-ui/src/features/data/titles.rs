@@ -46,14 +46,14 @@ impl OpenTitle {
         self.app == row.app && self.title == row.title
     }
 
-    fn replace_intervals(&mut self, spans: Vec<TitleInterval>) {
+    fn replace_intervals(&mut self, spans: Vec<TitleInterval>, scale: f32) {
         let scroll = self.scroll.0.borrow();
         let offset = scroll.base_handle.offset();
         if offset.y < px(0.)
             && let Intervals::Ready(old) = &self.intervals
             && !spans.is_empty()
         {
-            let height = px(title_details::ROW_HEIGHT + title_details::ROW_GAP);
+            let height = px((title_details::ROW_HEIGHT + title_details::ROW_GAP) * scale);
             let index = (-offset.y / height).floor() as usize;
             if let Some(anchor) = old.get(index) {
                 let next = spans
@@ -91,10 +91,15 @@ pub(super) struct Titles {
     pub(super) detail: Option<OpenTitle>,
 }
 
-const ROW_HEIGHT: f32 = 40.;
+pub(super) const ROW_HEIGHT: f32 = 40.;
 const COLUMN_PADDING: f32 = 8.;
 
+#[cfg(all(test, feature = "test-support"))]
 pub(super) fn single_line_label(value: SharedString, colors: quietpro::Palette) -> Stateful<Div> {
+    row_label(value, colors, px(ROW_HEIGHT))
+}
+
+fn row_label(value: SharedString, colors: quietpro::Palette, row_height: Pixels) -> Stateful<Div> {
     let text = StyledText::new(value.clone());
     let layout = text.layout().clone();
     div()
@@ -107,10 +112,8 @@ pub(super) fn single_line_label(value: SharedString, colors: quietpro::Palette) 
             InteractiveText::new("cell-text", text).tooltip(move |_, _, cx| {
                 (layout.text() != value.as_ref()).then(|| {
                     let bounds = layout.bounds();
-                    let row = Bounds::centered_at(
-                        bounds.center(),
-                        size(bounds.size.width, px(ROW_HEIGHT)),
-                    );
+                    let row =
+                        Bounds::centered_at(bounds.center(), size(bounds.size.width, row_height));
                     cx.new(|_| quietpro::TextTooltip(value.clone(), colors, row))
                         .into()
                 })
@@ -119,11 +122,12 @@ pub(super) fn single_line_label(value: SharedString, colors: quietpro::Palette) 
 }
 
 fn title_columns(
+    padding: Pixels,
     app: impl IntoElement + Styled,
     title: impl IntoElement,
     time: impl IntoElement,
 ) -> Div {
-    let column = |share| div().w(relative(share)).min_w_0().px(px(COLUMN_PADDING));
+    let column = |share| div().w(relative(share)).min_w_0().px(padding);
     div()
         .flex()
         .items_center()
@@ -267,14 +271,14 @@ impl DataPage {
                 match (current, result) {
                     (Some(row), Ok(spans)) if row.matches_intervals(&spans) => {
                         detail.loaded_hash = row.intervals_hash;
-                        detail.replace_intervals(spans);
+                        detail.replace_intervals(spans, this.layout_scale);
                     }
                     (Some(row), result) if row.intervals_hash != requested.intervals_hash => {
                         if let Ok(spans) = result
                             && requested.matches_intervals(&spans)
                         {
                             detail.loaded_hash = requested.intervals_hash;
-                            detail.replace_intervals(spans);
+                            detail.replace_intervals(spans, this.layout_scale);
                         }
                         this.refresh_open_title(cx);
                     }
@@ -355,6 +359,7 @@ impl DataPage {
         idx: usize,
         row: &TitleUsage,
         c: quietpro::Palette,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Popover {
@@ -379,11 +384,12 @@ impl DataPage {
         let bounds = win.use_keyed_state(("title-toggle-bounds", idx), cx, |_, _| {
             Bounds::<Pixels>::default()
         });
-        let anchor = if title_details::opens_above(*bounds.read(cx), win.viewport_size(), count) {
-            Anchor::BottomRight
-        } else {
-            Anchor::TopRight
-        };
+        let anchor =
+            if title_details::opens_above(*bounds.read(cx), win.viewport_size(), count, scale) {
+                Anchor::BottomRight
+            } else {
+                Anchor::TopRight
+            };
         let render_intervals = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
             let Some(Intervals::Ready(spans)) = this.titles.detail.as_ref().map(|d| &d.intervals)
             else {
@@ -405,22 +411,27 @@ impl DataPage {
                         cx,
                     );
                     Some(
-                        div().pb(px(title_details::ROW_GAP)).child(
-                            title_details::card(c)
+                        div().pb(px(title_details::ROW_GAP * scale)).child(
+                            title_details::card(c, scale)
                                 .id(("usage-interval", index))
                                 .child(source)
                                 .child(
-                                    single_line_label(date.into(), c)
-                                        .test_support()
-                                        .flex_1()
-                                        .min_w_0(),
+                                    row_label(
+                                        date.into(),
+                                        c,
+                                        px(title_details::ROW_HEIGHT * scale),
+                                    )
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0(),
                                 )
                                 .child(title_details::timing(
                                     duration(span.duration),
                                     title_details::time_range(span.start, span.end),
                                     c,
+                                    scale,
                                 ))
-                                .text_size(px(12.)),
+                                .text_size(px(12. * scale)),
                         ),
                     )
                 })
@@ -448,7 +459,7 @@ impl DataPage {
                 });
             })
             .anchor(anchor)
-            .offset(px(8.))
+            .offset(px(8. * scale))
             .trigger_with(move |open, _, _| {
                 let (icon, label) = if loading {
                     (
@@ -463,6 +474,7 @@ impl DataPage {
                     (title_details::disclosure_icon(open, anchor), name)
                 };
                 quietpro::IconControl::new(("usage-title-toggle", idx), label, icon)
+                    .scaled(scale)
                     .button(c)
                     .aria_expanded(open)
                     .child(
@@ -479,7 +491,7 @@ impl DataPage {
                 let list = if let Some((_, scroll)) = &ready {
                     uniform_list("usage-title-intervals", count, render_intervals)
                         .track_scroll(scroll)
-                        .h(px(title_details::list_height(count)))
+                        .h(px(title_details::list_height(count) * scale))
                         .min_h_0()
                         .into_any_element()
                 } else if failed {
@@ -487,11 +499,12 @@ impl DataPage {
                     div()
                         .child(label(text(locale, "data.titleError")))
                         .child(
-                            quietpro::text_button(
+                            quietpro::scaled_text_button(
                                 "retry-title-intervals",
                                 text(locale, "common.retry"),
                                 c,
                                 true,
+                                scale,
                             )
                             .on_click(move |_, _, cx| {
                                 let _ =
@@ -502,7 +515,7 @@ impl DataPage {
                 } else {
                     return div().into_any_element();
                 };
-                title_details::surface(c, win.viewport_size(), locale, list)
+                title_details::surface(c, win.viewport_size(), locale, list, scale)
                     .id("usage-title-details")
                     .test_support()
                     .into_any_element()
@@ -517,6 +530,7 @@ impl DataPage {
         c: quietpro::Palette,
         cx: &Context<Self>,
     ) -> gpui_kit::base::HoverCard {
+        let scale = self.layout_scale;
         let name = SharedString::from(name.to_owned());
         let icon = quietpro::unframed_app_icon(
             "icon",
@@ -531,12 +545,15 @@ impl DataPage {
         let trigger = div()
             .id(id)
             .test_support()
-            .w(px(28.))
-            .h(px(ROW_HEIGHT))
+            .w(px(28. * scale))
+            .h(px(ROW_HEIGHT * scale))
             .flex()
             .items_center()
             .justify_center()
-            .child(icon.test_support());
+            .child(
+                icon.size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
+                    .test_support(),
+            );
         let toggle = self.title_capture_button(key, &name, None, c, cx);
         let popup_id = SharedString::from(format!("usage-source-{key}"));
         gpui_kit::base::HoverCard::new(popup_id)
@@ -547,15 +564,15 @@ impl DataPage {
                     .id("usage-app-card")
                     .role(Role::Group)
                     .aria_label(name.clone())
-                    .pb(px(6.))
+                    .pb(px(6. * scale))
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        quietpro::tooltip_surface(c)
+                        quietpro::tooltip_surface(c, scale)
                             .flex_row()
                             .items_center()
-                            .gap(px(6.))
-                            .py(px(3.))
+                            .gap(px(6. * scale))
+                            .py(px(3. * scale))
                             .child(label(name.to_string()).test_support())
                             .child(toggle),
                     )
@@ -595,6 +612,7 @@ impl DataPage {
                 quietpro::Icon::CaptionsOff
             },
         )
+        .scaled(self.layout_scale)
         .with_tooltip_text(hint.clone())
         .disabled(disabled);
         let control = if let Some(focus) = focus {
@@ -746,10 +764,11 @@ impl DataPage {
         report: &TitleReport,
         cx: &mut Context<Self>,
     ) -> Option<Task<()>> {
+        let row_height = ROW_HEIGHT * self.layout_scale;
         let visible = report
             .rows
             .iter()
-            .take((f32::from(self.viewport_height) / ROW_HEIGHT).ceil() as usize + 2)
+            .take((f32::from(self.viewport_height) / row_height).ceil() as usize + 2)
             .map(|row| row.app.clone())
             .collect();
         self.prepare_app_icons(report.capture.keys().map(String::as_str), visible, cx)
@@ -758,9 +777,13 @@ impl DataPage {
     pub(super) fn title_panel(
         &mut self,
         c: quietpro::Palette,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let scaled = move |value: f32| px(value * scale);
+        let row_height = scaled(ROW_HEIGHT);
+        let padding = scaled(COLUMN_PADDING);
         let locale = self.client.locale.get();
         let tr = move |k| text(locale, k);
         let search = &self.titles.search;
@@ -776,40 +799,52 @@ impl DataPage {
             .id("title-usage")
             .accessibility_id("title-usage")
             .flex_1()
-            .min_h(px(280.))
-            .gap(px(12.))
+            .p(scaled(quietpro::CONTENT_INSET) + px(1.))
+            .min_h(scaled(280.))
+            .gap(scaled(CARD_TITLE_GAP))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .child(heading(tr("data.titleUsage")).flex_none().test_support())
+                    .gap(scaled(12.))
                     .child(
-                        quietpro::search_input(
+                        heading(tr("data.titleUsage"))
+                            .flex_none()
+                            .text_size(scaled(16.))
+                            .test_support(),
+                    )
+                    .child(
+                        quietpro::scaled_search_input(
                             "title-search",
                             search,
                             tr("mapping.clearSearch"),
                             c,
+                            scale,
                             win,
                             cx,
                         )
-                        .w(px(200.))
+                        .w(scaled(200.))
                         .min_w_0()
-                        .h(quietpro::ControlSize::Medium.height())
-                        .pr(px(4.))
+                        .h(quietpro::ControlSize::Medium.height() * scale)
+                        .pr(scaled(4.))
                         .mr_auto()
-                        .child(self.title_manager_button(c, cx))
+                        .child(self.title_manager_button(c, scale, cx))
                         .test_support(),
                     )
-                    .child(self.range_control(DataView::Titles, c, cx)),
+                    .child(self.range_control(DataView::Titles, c, scale, cx)),
             );
         let panel = panel.when(self.titles.policy_error, |s| {
-            s.child(label(tr("mapping.quickSaveFailed")).test_support())
+            s.child(
+                label(tr("mapping.quickSaveFailed"))
+                    .text_size(scaled(14.))
+                    .test_support(),
+            )
         });
         let panel = panel.when(self.titles.rules.block_failed(), |s| {
             s.child(
                 label(tr("data.titleRuleSaveFailed"))
                     .id("title-block-error")
+                    .text_size(scaled(14.))
                     .test_support()
                     .text_color(c.danger),
             )
@@ -830,6 +865,7 @@ impl DataPage {
                     "data.titleNoMatch"
                 }))
                 .test_support()
+                .text_size(scaled(14.))
                 .text_color(c.secondary),
             );
         }
@@ -851,20 +887,20 @@ impl DataPage {
                 .bottom_0()
                 .flex()
                 .items_center()
-                .child(div().w(px(1.)).h(px(16.)).bg(c.border))
+                .child(div().w(px(1.)).h(scaled(16.)).bg(c.border))
         };
         let header = title_columns(
+            padding,
             column_heading("data.destinationApp"),
-            column_heading("data.titles")
-                .child(divider("usage-title-divider").left(px(-COLUMN_PADDING))),
+            column_heading("data.titles").child(divider("usage-title-divider").left(-padding)),
             column_heading("data.foregroundTime")
-                .child(divider("usage-time-divider").left(px(-COLUMN_PADDING))),
+                .child(divider("usage-time-divider").left(-padding)),
         )
         .id("usage-title-headings")
         .test_support()
         .flex_none()
-        .min_h(px(32.))
-        .text_size(px(14.))
+        .min_h(scaled(32.))
+        .text_size(scaled(14.))
         .font_weight(FontWeight::BOLD)
         .text_color(c.secondary)
         .border_b_1()
@@ -883,7 +919,7 @@ impl DataPage {
                             count,
                             cx,
                         )
-                        .h(px(ROW_HEIGHT))
+                        .h(row_height)
                         .border_b_1()
                         .border_color(c.border.opacity(0.55));
                         let Some(row) = this.titles.report().and_then(|r| r.rows.get(idx)) else {
@@ -891,11 +927,12 @@ impl DataPage {
                         };
                         wrap.child(
                             title_columns(
-                                this.title_app_actions(idx, row, c, win, cx),
-                                single_line_label(row.title.clone().into(), c)
+                                padding,
+                                this.title_app_actions(idx, row, c, scale, win, cx),
+                                row_label(row.title.clone().into(), c, row_height)
                                     .id(("usage-title-caption", idx))
                                     .test_support()
-                                    .text_size(px(14.))
+                                    .text_size(scaled(14.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(c.text),
                                 div()
@@ -903,16 +940,16 @@ impl DataPage {
                                     .flex()
                                     .items_center()
                                     .justify_end()
-                                    .gap(px(4.))
+                                    .gap(scaled(4.))
                                     .child(
                                         label(duration(row.duration))
                                             .test_support()
                                             .whitespace_nowrap()
-                                            .text_size(px(12.))
+                                            .text_size(scaled(12.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(c.secondary),
                                     )
-                                    .child(this.title_intervals(idx, row, c, win, cx)),
+                                    .child(this.title_intervals(idx, row, c, scale, win, cx)),
                             )
                             .id(("usage-title", idx))
                             .test_support()
@@ -936,11 +973,11 @@ impl DataPage {
                 .child(crate::features::page_controls::scrollable_rows(
                     "title-rows-scrollbar",
                     list,
-                    &self.titles.scroll.0.borrow().base_handle,
-                    px(ROW_HEIGHT),
+                    (&self.titles.scroll.0.borrow().base_handle, row_height),
                     tr("data.titleUsage"),
                     locale,
                     c,
+                    scale,
                 )),
         )
     }

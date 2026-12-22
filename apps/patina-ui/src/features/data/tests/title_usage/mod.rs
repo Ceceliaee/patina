@@ -1085,6 +1085,59 @@ fn returning_to_titles_presents_cached_rows_and_refreshes_in_place(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn truncated_title_tooltip_follows_the_window_scale(cx: &mut TestAppContext) {
+    use gpui_kit::base::TestSupportExt;
+
+    struct TitleCell;
+    impl Render for TitleCell {
+        fn render(&mut self, win: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    super::super::titles::single_line_label(
+                        LONG_TITLE.into(),
+                        quietpro::Palette::from(win.appearance()),
+                    )
+                    .id("clipped-title")
+                    .test_support()
+                    .w(px(128.)),
+                )
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    for (fullscreen, width) in [(false, 320.), (true, 400.)] {
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| TitleCell)).unwrap()
+        });
+        cx.simulate_window_resize(handle, gpui_kit::size(px(2048.), px(1104.)));
+        cx.update_window(handle, |_, win, cx| {
+            if fullscreen {
+                win.toggle_fullscreen();
+            }
+            win.render_frame(cx);
+            win.hover("clipped-title", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, win, cx| {
+            win.render_frame(cx);
+            let tip = win.find("quietpro-text-tooltip");
+            assert_eq!(tip.label(), Some(LONG_TITLE));
+            assert_eq!(tip.bounds().size.width, px(width));
+            assert!(tip.bounds().bottom() < win.find("clipped-title").bounds().top());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn title_cells_keep_long_names_in_column_and_descenders_visible(cx: &mut TestAppContext) {
     use gpui_kit::{prelude::*, *};
 

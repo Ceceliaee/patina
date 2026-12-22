@@ -10,6 +10,7 @@ impl DataPage {
         win: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = self.layout_scale;
         let locale = self.client.locale.get();
         let tr = move |key| text(locale, key);
         let rules = &self.titles.rules;
@@ -19,8 +20,8 @@ impl DataPage {
             text: c.danger,
             ..c
         };
-        let max_height = (win.viewport_size().height - px(150.)).max(px(64.));
-        let narrow = win.viewport_size().width < px(500.);
+        let max_height = (win.viewport_size().height - px(150. * scale)).max(px(64. * scale));
+        let narrow = win.viewport_size().width < px(500. * scale);
         let mut list = div()
             .id("blocked-title-list")
             .relative()
@@ -57,6 +58,7 @@ impl DataPage {
                     format!("{} · {} · {}", tr("data.unblockTitle"), row.name, row.title),
                     quietpro::Icon::RotateCcw,
                 )
+                .scaled(scale)
                 .with_tooltip_text(tr("data.unblockTitle"))
                 .disabled(busy)
                 .button(c)
@@ -103,6 +105,7 @@ impl DataPage {
                         format!("{} · {} · {}", action, row.name, row.title),
                         icon,
                     )
+                    .scaled(scale)
                     .with_tooltip_text(action)
                     .disabled(busy || !enabled)
                     .button(danger)
@@ -128,8 +131,8 @@ impl DataPage {
                 .w_full()
                 .min_w_0()
                 .flex()
-                .py(px(8.))
-                .gap(px(6.))
+                .py(px(8. * scale))
+                .gap(px(6. * scale))
                 .when(idx > 0, |s| s.border_t_1().border_color(c.border))
                 .when(narrow, |s| s.flex_col())
                 .when(!narrow, |s| s.items_center())
@@ -148,11 +151,11 @@ impl DataPage {
         crate::features::page_controls::scrollable_rows(
             "blocked-titles-scroll",
             list,
-            &rules.scroll,
-            px(48.),
+            (&rules.scroll, px(48. * scale)),
             tr("data.blockedTitles"),
             locale,
             c,
+            scale,
         )
         .flex_initial()
         .max_h(max_height)

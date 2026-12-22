@@ -86,14 +86,15 @@ impl DataPage {
     ) -> Vec<&'a Series> {
         let scroll = &self.rank_scroll.0.borrow().base_handle;
         let height = f32::from(scroll.bounds().size.height);
+        let row_height = TREND_ROW_HEIGHT * self.layout_scale;
         let count = ((if height > 0. {
             height
         } else {
             f32::from(self.viewport_height)
-        }) / TREND_ROW_HEIGHT)
+        }) / row_height)
             .ceil() as usize
             + 2;
-        let start = (-f32::from(scroll.offset().y) / TREND_ROW_HEIGHT) as usize;
+        let start = (-f32::from(scroll.offset().y) / row_height) as usize;
         let search = self.searches[kind as usize]
             .read(cx)
             .value()

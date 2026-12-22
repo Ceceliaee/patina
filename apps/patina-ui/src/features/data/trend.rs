@@ -138,7 +138,7 @@ impl DataPage {
         }
     }
 
-    fn trend_heat_header(&self, c: Palette, cx: &mut Context<Self>) -> Div {
+    fn trend_heat_header(&self, c: Palette, layout: DataLayout, cx: &mut Context<Self>) -> Div {
         let locale = self.client.locale.get();
         let title = text(locale, "data.detailHeatmap");
         let current_year = Local::now().year();
@@ -156,7 +156,7 @@ impl DataPage {
             .year
             .map_or_else(|| text(locale, "data.recentYear"), |year| year.to_string());
         let arrow = |next| {
-            quietpro::calendar_arrow_frame(
+            quietpro::scaled_calendar_arrow_frame(
                 quietpro::IconControl::new(
                     if next {
                         "trend-heat-newer"
@@ -177,6 +177,7 @@ impl DataPage {
                         Icon::ChevronLeft
                     },
                 )
+                .scaled(layout.scale)
                 .disabled(if next {
                     self.trend_heat_year.is_none()
                 } else {
@@ -201,15 +202,17 @@ impl DataPage {
                 ),
                 quietpro::ControlSize::Medium,
                 c,
+                layout.scale,
             )
         };
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(layout.scaled(8.))
             .child(
                 heading(title.clone())
                     .id("destination-heat-heading")
+                    .text_size(layout.scaled(16.))
                     .test_support()
                     .flex_1()
                     .min_w_0()
@@ -232,7 +235,7 @@ impl DataPage {
                     self.trend_heat_weekly,
                     true,
                     c,
-                    quietpro::ControlSize::Medium,
+                    quietpro::ControlSize::Medium.scaled(layout.scale),
                     move |weekly, _, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.trend_heat_weekly = weekly;
@@ -243,13 +246,14 @@ impl DataPage {
             })
             .child(
                 quietpro::calendar_controls()
+                    .gap(layout.scaled(4.))
                     .id("destination-heat-range")
                     .role(Role::Group)
                     .aria_label(text(locale, "accessibility.data.heatmapRange"))
                     .accessibility_id("destination-heat-range")
                     .child(arrow(false))
                     .child(
-                        quietpro::calendar_caption(caption.clone(), c)
+                        quietpro::scaled_calendar_caption(caption.clone(), c, layout.scale)
                             .id("destination-heat-year")
                             .role(Role::Label)
                             .aria_value(caption),
@@ -262,7 +266,7 @@ impl DataPage {
         day_indices: &HashMap<NaiveDate, usize>,
         totals: &[i64],
         c: Palette,
-        _win: &Window,
+        layout: DataLayout,
         cx: &mut Context<Self>,
     ) -> Div {
         self.render_heatmap(
@@ -274,6 +278,7 @@ impl DataPage {
                 weekly: self.trend_heat_weekly,
             },
             c,
+            layout,
             cx,
         )
     }
@@ -306,8 +311,8 @@ impl DataPage {
         quietpro::activity_display_color(s.source_color(icon), c.panel, self.client.dark(win))
     }
 
-    fn series_icon(&self, s: &Series, c: Palette, win: &Window) -> AnyElement {
-        let size = quietpro::UNFRAMED_APP_ICON_SIZE;
+    fn series_icon(&self, s: &Series, c: Palette, layout: DataLayout, win: &Window) -> AnyElement {
+        let size = quietpro::UNFRAMED_APP_ICON_SIZE * layout.scale;
         if self.data_kind != SeriesKind::Category && s.key == "activity:anonymous" {
             crate::features::page_controls::anonymous::icon(
                 self.series_color(s, c, win),
@@ -324,7 +329,7 @@ impl DataPage {
                 .justify_center()
                 .child(
                     div()
-                        .size(px(quietpro::LEGEND_DOT_SIZE))
+                        .size(layout.scaled(quietpro::LEGEND_DOT_SIZE))
                         .rounded_full()
                         .bg(self.series_color(s, c, win)),
                 )
@@ -342,6 +347,7 @@ impl DataPage {
                 },
                 c,
             )
+            .size(px(size))
             .into_any_element()
         }
     }
@@ -350,6 +356,7 @@ impl DataPage {
         &self,
         index: usize,
         c: Palette,
+        layout: DataLayout,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -368,13 +375,14 @@ impl DataPage {
             &[("name", s.name.clone())],
         );
         let openable = !category && s.key != "activity:anonymous";
-        let icon = self.series_icon(s, c, win);
+        let icon = self.series_icon(s, c, layout, win);
         let mark = if openable {
             let button = quietpro::unframed_app_icon_button(
                 SharedString::from(format!("trend-open-{}", s.key)),
                 accessible,
                 c,
             )
+            .size(layout.scaled(quietpro::UNFRAMED_APP_ICON_SIZE))
             .child(icon);
             detail_button(button, &key, cx).into_any_element()
         } else {
@@ -389,6 +397,9 @@ impl DataPage {
             chosen,
             c,
         )
+        .h(layout.scaled(TREND_ROW_HEIGHT - TREND_ROW_GAP))
+        .px(layout.scaled(8.))
+        .gap(layout.scaled(8.))
         .when(openable, |row| {
             let anchor =
                 crate::features::page_controls::quick_edit::Trigger::for_row(&quick_key, win, cx);
@@ -429,12 +440,13 @@ impl DataPage {
         .child(mark)
         .child(div().flex_1().min_w_0().text_color(c.text).child(
             if !category && s.key == "activity:anonymous" {
-                crate::features::page_controls::anonymous::name(c.text).into_any_element()
+                crate::features::page_controls::anonymous::scaled_name(c.text, layout.scale)
+                    .into_any_element()
             } else {
                 label(s.name.clone())
                     .truncate()
-                    .text_size(px(12.))
-                    .line_height(px(20.))
+                    .text_size(layout.scaled(12.))
+                    .line_height(layout.scaled(20.))
                     .into_any_element()
             },
         ))
@@ -446,14 +458,14 @@ impl DataPage {
                 .items_end()
                 .child(
                     label(duration(ms))
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .text_size(layout.scaled(12.))
+                        .line_height(layout.scaled(16.))
                         .text_color(c.text),
                 )
                 .child(
                     label(format!("{:.0}%", ms as f64 / all.max(1) as f64 * 100.))
-                        .text_size(px(12.))
-                        .line_height(px(16.))
+                        .text_size(layout.scaled(12.))
+                        .line_height(layout.scaled(16.))
                         .text_color(c.secondary),
                 ),
         )
@@ -472,6 +484,7 @@ impl DataPage {
         &mut self,
         modes: impl IntoElement,
         c: Palette,
+        layout: DataLayout,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -507,9 +520,9 @@ impl DataPage {
                 totals[i] += value;
             }
         }
-        let mut status = div().flex().gap(px(4.)).items_center();
+        let mut status = div().flex().gap(layout.scaled(4.)).items_center();
         for s in &selected {
-            status = status.child(self.series_icon(s, c, win));
+            status = status.child(self.series_icon(s, c, layout, win));
         }
         let mut list = div()
             .id("trend-objects")
@@ -520,12 +533,13 @@ impl DataPage {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(4.));
+            .gap(layout.scaled(4.));
         if self.selection_notice {
             list = list.child(
                 div()
                     .id("selection-limit-notice")
                     .role(Role::Status)
+                    .when(layout.maximized, |s| s.text_size(layout.scaled(12.)))
                     .child(tr("data.selectionLimitReached")),
             );
         }
@@ -542,6 +556,8 @@ impl DataPage {
             .collect();
         if !matches.is_empty() {
             let count = matches.len();
+            let row_height = layout.scaled(TREND_ROW_HEIGHT);
+            let row_gap = layout.scaled(TREND_ROW_GAP);
             let rows = uniform_list(
                 "trend-visible-rows",
                 count,
@@ -554,11 +570,12 @@ impl DataPage {
                                 count,
                                 cx,
                             )
-                            .h(px(TREND_ROW_HEIGHT))
-                            .pb(px(TREND_ROW_GAP))
+                            .h(row_height)
+                            .pb(row_gap)
                             .child(this.trend_row(
                                 matches[row],
                                 c,
+                                layout,
                                 win,
                                 cx,
                             ))
@@ -569,7 +586,7 @@ impl DataPage {
             .track_scroll(&self.rank_scroll)
             .flex_1()
             .min_h_0()
-            .mb(-px(TREND_ROW_GAP));
+            .mb(-row_gap);
             let scroll = self.rank_scroll.0.borrow().base_handle.clone();
             let wheel_scroll = scroll.clone();
             let viewport = div()
@@ -588,8 +605,7 @@ impl DataPage {
             list = list.child(crate::features::page_controls::scrollable_rows(
                 "trend-rows-scrollbar",
                 viewport,
-                &scroll,
-                px(TREND_ROW_HEIGHT),
+                (&scroll, row_height),
                 tr(match self.data_kind {
                     SeriesKind::App => "data.appTrend",
                     SeriesKind::Category => "data.categoryTrend",
@@ -597,6 +613,7 @@ impl DataPage {
                 }),
                 locale,
                 c,
+                layout.scale,
             ));
         } else {
             let key = match (category, web, query.is_empty()) {
@@ -610,23 +627,23 @@ impl DataPage {
             list = list.child(
                 label(tr(key))
                     .text_color(c.secondary)
-                    .text_size(px(12.))
-                    .py(px(24.)),
+                    .text_size(layout.scaled(12.))
+                    .py(layout.scaled(24.)),
             );
         }
         let sidebar = div()
-            .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(layout.scaled(12.))
             .child(
-                quietpro::search_input(
+                quietpro::scaled_search_input(
                     "trend-search",
                     search,
                     tr("mapping.clearSearch"),
                     c,
+                    layout.scale,
                     win,
                     cx,
                 )
@@ -641,7 +658,7 @@ impl DataPage {
                 }))
                 .w_full()
                 .text_right()
-                .text_size(px(12.))
+                .text_size(layout.scaled(12.))
                 .text_color(c.secondary)
                 .truncate(),
             );
@@ -651,7 +668,12 @@ impl DataPage {
             id: "trend-metrics".into(),
             items: metrics.map(|(key, value)| (tr(key), value)),
             colors: c,
-        };
+        }
+        .with_layout(
+            layout.scale,
+            layout.maximized.then(|| px(layout.detail_chart_width())),
+            win,
+        );
         let lines: Vec<_> = selected
             .iter()
             .map(|s| {
@@ -666,7 +688,7 @@ impl DataPage {
                 )
             })
             .collect();
-        let chart = self.trend_chart(&data.days, lines, c, cx);
+        let chart = layout.trend(self.trend_chart(&data.days, lines, c, cx));
         let heat = {
             let heat = &frame.heat;
             let mut values = vec![0; heat.days.len()];
@@ -677,38 +699,32 @@ impl DataPage {
                     }
                 }
             }
-            self.trend_heatmap(&frame.heat_day_indices, &values, c, win, cx)
+            self.trend_heatmap(&frame.heat_day_indices, &values, c, layout, cx)
         };
         let heat = div()
             .id("destination-heatmap")
             .role(Role::Group)
             .accessibility_id("destination-heatmap")
-            .flex_none()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .pt(px(12.))
-            .border_t_1()
-            .border_color(c.border)
-            .child(self.trend_heat_header(c, cx))
+            .gap(layout.scaled(8.))
+            .child(self.trend_heat_header(c, layout, cx))
             .child(heat);
-        let main_column = div()
-            .flex_1()
-            .flex_grow(4.)
-            .min_w_0()
+        let trend = div()
             .flex()
             .flex_col()
-            .gap(px(CARD_TITLE_GAP))
+            .gap(layout.scaled(quietpro::CARD_TITLE_GAP))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .flex_none()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(layout.scaled(8.))
                     .child(
                         heading(tr("data.detailTrend"))
                             .id("destination-heading")
+                            .text_size(layout.scaled(16.))
                             .test_support(),
                     )
                     .child(modes)
@@ -716,21 +732,14 @@ impl DataPage {
                     .child(div().ml_auto().flex().flex_none().child(self.range_control(
                         DataView::Detail,
                         c,
+                        layout.scale,
                         cx,
                     ))),
             )
             .child(metrics)
-            .child(chart)
-            .child(heat);
-        content_card(c.border, c.panel)
-            .id("data-destination")
-            .accessibility_id("data-destination")
-            .flex_1()
-            .min_h(px(480.))
-            .flex_row()
-            .gap(px(quietpro::CARD_GAP))
-            .child(main_column)
-            .child(sidebar)
+            .child(chart);
+        let main_column = layout.charts(trend, heat, c);
+        layout.columns(main_column, sidebar, c)
     }
 }
 

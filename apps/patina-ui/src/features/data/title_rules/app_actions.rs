@@ -1,3 +1,4 @@
+use super::super::titles::ROW_HEIGHT;
 use super::*;
 use gpui_kit::base::{Button, Popup};
 use patina_activity_model::window_titles::TitleUsage;
@@ -72,6 +73,7 @@ impl DataPage {
         idx: usize,
         row: &TitleUsage,
         c: Palette,
+        scale: f32,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -85,8 +87,8 @@ impl DataPage {
             .accessibility_label(format!("{} · {}", row.name, row.title))
             .track_focus(&focus)
             .aria_expanded(open)
-            .w(px(28.))
-            .h(px(40.))
+            .w(px(28. * scale))
+            .h(px(ROW_HEIGHT * scale))
             .flex()
             .items_center()
             .justify_center()
@@ -103,6 +105,7 @@ impl DataPage {
                     quietpro::Icon::AppWindow,
                     c,
                 )
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
                 .test_support(),
             )
             .on_click(cx.listener({
@@ -163,13 +166,13 @@ impl DataPage {
                     cx.notify();
                 }))
                 .child(
-                    quietpro::tooltip_surface(c)
+                    quietpro::tooltip_surface(c, scale)
                         .id("usage-app-surface")
                         .test_support()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.))
-                        .py(px(3.))
+                        .gap(px(6. * scale))
+                        .py(px(3. * scale))
                         .child(
                             label(row.name.to_owned())
                                 .min_w_0()
@@ -195,6 +198,7 @@ impl DataPage {
                                         quietpro::Icon::CircleSlash,
                                     )
                                     .icon_size(px(13.))
+                                    .scaled(scale)
                                     .with_tooltip_text(block)
                                     .track_focus(&self.titles.rules.block_action)
                                     .disabled(self.titles.rules.saving)

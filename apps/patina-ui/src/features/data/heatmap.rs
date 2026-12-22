@@ -59,6 +59,7 @@ impl DataPage {
         &self,
         view: HeatmapView<'_>,
         c: Palette,
+        layout: DataLayout,
         cx: &mut Context<Self>,
     ) -> Div {
         let today = Local::now().date_naive();
@@ -206,31 +207,32 @@ impl DataPage {
             columns.push(column);
         }
         let weekdays = crate::features::page_controls::weekday_labels(locale);
-        div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .child(heatmap_layout(
-                view.id,
-                months,
-                weekdays,
-                columns,
-                active,
-                Rc::new(move |index, event, win, cx| {
-                    let key = event.keystroke.key.as_str();
-                    if !matches!(key, "left" | "right" | "up" | "down" | "home" | "end") {
-                        return false;
-                    }
-                    if let Some(next) =
-                        navigation_index(index, first, last, key, event.keystroke.modifiers.control)
-                    {
-                        win.focus(&focuses[next], cx);
-                    }
-                    true
-                }),
-                c,
-            ))
+        let grid = heatmap_layout(
+            view.id,
+            months,
+            weekdays,
+            columns,
+            active,
+            Rc::new(move |index, event, win, cx| {
+                let key = event.keystroke.key.as_str();
+                if !matches!(key, "left" | "right" | "up" | "down" | "home" | "end") {
+                    return false;
+                }
+                if let Some(next) =
+                    navigation_index(index, first, last, key, event.keystroke.modifiers.control)
+                {
+                    win.focus(&focuses[next], cx);
+                }
+                true
+            }),
+            c,
+        );
+        let body = div().relative().w_full().min_w_0();
+        if layout.maximized {
+            body.flex_1().min_h_0().child(grid.fit(layout.scale))
+        } else {
+            body.flex_none().child(grid)
+        }
     }
 }
 

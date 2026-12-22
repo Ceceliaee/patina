@@ -307,6 +307,7 @@ impl DataPage {
         &self,
         view: DataView,
         c: Palette,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let control = &self.ranges[view as usize];
@@ -328,7 +329,9 @@ impl DataPage {
         );
         let bounds = control.bounds.clone();
         let control_bounds = control.controls_bounds.clone();
+        let scaled = |v: f32| px(v * scale);
         let mut controls = quietpro::calendar_controls()
+            .gap(scaled(4.))
             .id(("trend-range-control", view as usize))
             .role(Role::Group)
             .aria_label(text(
@@ -363,6 +366,7 @@ impl DataPage {
                     ),
                     Icon::RotateCcw,
                 )
+                .scaled(scale)
                 .action(
                     c,
                     cx.listener(move |this, _, win, cx| this.commit_range(view, None, win, cx)),
@@ -381,12 +385,14 @@ impl DataPage {
                 };
                 controls = controls.child(
                     quietpro::calendar_trigger("open-range", caption.clone(), trigger_colors)
-                        .text_size(px(12.))
+                        .text_size(scaled(12.))
+                        .line_height(scaled(20.))
+                        .px(scaled(12.))
                         .font_weight(FontWeight::MEDIUM)
-                        .h(px(28.))
-                        .min_h(px(28.))
+                        .h(scaled(28.))
+                        .min_h(scaled(28.))
                         .flex_none()
-                        .min_w(px(80.))
+                        .min_w(scaled(80.))
                         .accessibility_label(text(locale, "data.rangePickerTitle"))
                         .aria_value(caption.clone())
                         .aria_expanded(picker.is_some())
@@ -450,7 +456,7 @@ impl DataPage {
             } else {
                 "accessibility.data.shorterTrendRange"
             };
-            controls = controls.child(quietpro::calendar_arrow_frame(
+            controls = controls.child(quietpro::scaled_calendar_arrow_frame(
                 IconControl::new(
                     if next { "range-next" } else { "range-prev" },
                     text(locale, key),
@@ -460,6 +466,7 @@ impl DataPage {
                         Icon::ChevronLeft
                     },
                 )
+                .scaled(scale)
                 .disabled(!enabled)
                 .action(
                     c,
@@ -483,6 +490,7 @@ impl DataPage {
                 ),
                 quietpro::ControlSize::Medium,
                 c,
+                scale,
             ));
         }
         controls
@@ -493,6 +501,7 @@ impl DataPage {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let picker = self.range_picker.as_ref().unwrap();
         let target = picker.target;
         let locale = self.client.locale.get();
@@ -500,11 +509,11 @@ impl DataPage {
         let month = picker.month;
         let preview = picker.preview();
         let keyboard = picker.focus.is_focused(win) && win.last_input_was_keyboard();
-        let popup = quietpro::calendar_surface(c)
+        let popup = quietpro::scaled_calendar_surface(c, scale)
             .id("data-range-picker")
             .role(Role::Group)
             .aria_label(text(locale, "data.rangePickerTitle"))
-            .max_h(win.viewport_size().height - px(16.))
+            .max_h(win.viewport_size().height - px(16. * scale))
             .on_mouse_down_out(cx.listener(move |this, e: &MouseDownEvent, win, cx| {
                 if !this.ranges[target as usize]
                     .controls_bounds
@@ -520,11 +529,13 @@ impl DataPage {
                     cx.stop_propagation();
                 }
             }));
-        let mut body = quietpro::popover_scroll_body("data-range-scroll").child(
-            label(picker.summary(locale))
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM),
-        );
+        let mut body = quietpro::popover_scroll_body("data-range-scroll")
+            .gap(px(8. * scale))
+            .child(
+                label(picker.summary(locale))
+                    .text_size(px(14. * scale))
+                    .font_weight(FontWeight::MEDIUM),
+            );
         let arrow = |next| {
             IconControl::new(
                 if next {
@@ -547,6 +558,7 @@ impl DataPage {
                 },
             )
             .disabled(next && month + Months::new(1) > today)
+            .scaled(scale)
             .action(
                 c,
                 cx.listener(move |this, _, _, cx| {
@@ -563,7 +575,7 @@ impl DataPage {
                 }),
             )
         };
-        let header = quietpro::calendar_month_header(
+        let header = quietpro::scaled_calendar_month_header(
             arrow(false),
             format_text(
                 locale,
@@ -574,9 +586,13 @@ impl DataPage {
                 ],
             ),
             arrow(true),
+            scale,
         );
-        let weekdays =
-            quietpro::calendar_weekdays(crate::features::page_controls::weekday_labels(locale), c);
+        let weekdays = quietpro::scaled_calendar_weekdays(
+            crate::features::page_controls::weekday_labels(locale),
+            c,
+            scale,
+        );
         let mut grid = div()
             .id("range-grid")
             .role(Role::Grid)
@@ -632,13 +648,13 @@ impl DataPage {
             }));
         let start = month - Days::new(month.weekday().num_days_from_monday().into());
         for week in 0_usize..6 {
-            let mut row = quietpro::calendar_week(("range-week", week));
+            let mut row = quietpro::scaled_calendar_week(("range-week", week), scale);
             for day in 0..7 {
                 let date = start + Days::new((week * 7 + day) as u64);
                 let enabled = date <= today && noon(date).is_some();
                 let inside = preview.is_some_and(|(a, b)| date >= a && date <= b);
                 let endpoint = preview.is_some_and(|(a, b)| date == a || date == b);
-                let item = quietpro::calendar_day(
+                let item = quietpro::scaled_calendar_day(
                     SharedString::from(format!("range-{date}")),
                     date.to_string(),
                     date.day(),
@@ -652,6 +668,7 @@ impl DataPage {
                         today: date == today,
                     },
                     c,
+                    scale,
                 )
                 .when(enabled, |d| {
                     d.on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
@@ -660,12 +677,13 @@ impl DataPage {
                             cx.stop_propagation();
                         }))
                 });
-                row = row.child(quietpro::calendar_range_cell(
+                row = row.child(quietpro::scaled_calendar_range_cell(
                     item,
                     inside,
                     preview.is_some_and(|(a, _)| date > a),
                     preview.is_some_and(|(_, b)| date < b),
                     c,
+                    scale,
                 ));
             }
             grid = grid.child(row);
@@ -683,19 +701,26 @@ impl DataPage {
             div()
                 .flex()
                 .justify_end()
-                .gap(px(8.))
+                .gap(px(8. * scale))
                 .flex_none()
                 .child(
-                    quietpro::text_button("cancel-range", text(locale, "common.cancel"), c, true)
-                        .on_click(cx.listener(|this, _, win, cx| this.close_range(true, win, cx))),
+                    quietpro::scaled_text_button(
+                        "cancel-range",
+                        text(locale, "common.cancel"),
+                        c,
+                        true,
+                        scale,
+                    )
+                    .on_click(cx.listener(|this, _, win, cx| this.close_range(true, win, cx))),
                 )
                 .when(picker.mode != PickerMode::Day, |footer| {
                     footer.child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "apply-dates",
                             text(locale, "data.applyRange"),
                             c,
                             picker.draft.is_some(),
+                            scale,
                         )
                         .on_click(cx.listener(|this, _, win, cx| {
                             if let Some((target, s)) = this
@@ -713,8 +738,8 @@ impl DataPage {
             Positioner::side(self.ranges[target as usize].bounds.get())
                 .placement(Placement::Bottom)
                 .align(Align::Center)
-                .offset(px(4.))
-                .margin(px(8.))
+                .offset(px(4. * scale))
+                .margin(px(8. * scale))
                 .occlude()
                 .child(popup.child(body.test_support()).test_support()),
         )

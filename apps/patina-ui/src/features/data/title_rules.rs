@@ -93,12 +93,18 @@ impl RuleControls {
 }
 
 impl DataPage {
-    pub(super) fn title_manager_button(&self, c: Palette, cx: &mut Context<Self>) -> Button {
+    pub(super) fn title_manager_button(
+        &self,
+        c: Palette,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Button {
         quietpro::IconControl::new(
             "blocked-titles",
             text(self.client.locale.get(), "data.blockedTitles"),
             quietpro::Icon::CircleSlash,
         )
+        .scaled(scale)
         .with_tooltip()
         .track_focus(&self.titles.rules.manager)
         .disabled(self.titles.rules.saving)
@@ -318,21 +324,25 @@ impl DataPage {
     }
 
     fn blocked_title_identity(&self, row: &BlockedTitle, c: Palette) -> Div {
+        let scale = self.layout_scale;
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(8. * scale))
             .min_w_0()
-            .child(quietpro::unframed_app_icon(
-                "rule-app",
-                row.name.clone(),
-                self.cache
-                    .icons
-                    .app(&row.app)
-                    .and_then(|icon| Some(icon.raster()?.pixels.clone())),
-                quietpro::Icon::AppWindow,
-                c,
-            ))
+            .child(
+                quietpro::unframed_app_icon(
+                    "rule-app",
+                    row.name.clone(),
+                    self.cache
+                        .icons
+                        .app(&row.app)
+                        .and_then(|icon| Some(icon.raster()?.pixels.clone())),
+                    quietpro::Icon::AppWindow,
+                    c,
+                )
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale)),
+            )
             .child(
                 div()
                     .flex()
@@ -347,7 +357,7 @@ impl DataPage {
                     .child(
                         label(row.name.clone())
                             .test_support()
-                            .text_size(px(12.))
+                            .text_size(px(12. * scale))
                             .text_color(c.secondary),
                     ),
             )
@@ -374,6 +384,7 @@ impl DataPage {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
+        let scale = self.layout_scale;
         let rules = &self.titles.rules;
         let locale = self.client.locale.get();
         let tr = move |key| text(locale, key);
@@ -396,13 +407,19 @@ impl DataPage {
             "title-rule-header",
             matches!(screen, Screen::Manage) as usize,
         ));
-        let mut header = header.flex().flex_none().items_center().gap(px(8.)).child(
-            heading(title.clone())
-                .flex_1()
-                .min_w_0()
-                .whitespace_normal()
-                .test_support(),
-        );
+        let mut header = header
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8. * scale))
+            .child(
+                heading(title.clone())
+                    .text_size(px(16. * scale))
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .test_support(),
+            );
         if matches!(screen, Screen::Manage) {
             #[cfg(feature = "native-tests")]
             if rules.rows.is_some() && rules.reading.is_none() {
@@ -417,6 +434,7 @@ impl DataPage {
                         format!("{} {}", tr("data.titleError"), tr("common.retry")),
                         quietpro::Icon::RefreshCw,
                     )
+                    .scaled(scale)
                     .with_tooltip()
                     .disabled(busy)
                     .button(danger)
@@ -432,6 +450,7 @@ impl DataPage {
                     tr("common.close"),
                     quietpro::Icon::X,
                 )
+                .scaled(scale)
                 .track_focus(&rules.close)
                 .disabled(busy)
                 .button(c)
@@ -442,10 +461,10 @@ impl DataPage {
             Screen::Manage => ("title-rules-surface", 520.),
             Screen::Purge(..) => ("title-rule-confirm-surface", 370.),
         };
-        let mut surface = quietpro::dialog_surface(c, win.viewport_size())
+        let mut surface = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
             .id(surface_id)
             .test_support()
-            .w(px(width))
+            .w(px(width * scale))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, win, cx| {
                 if topmost && event.keystroke.key == "escape" {
                     this.dismiss_title_rule(win, cx);
@@ -474,25 +493,30 @@ impl DataPage {
                     .id("title-rule-object")
                     .test_support()
                     .min_h_0()
-                    .max_h((win.viewport_size().height - px(190.)).max(px(56.)))
+                    .max_h((win.viewport_size().height - px(190. * scale)).max(px(56. * scale)))
                     .overflow_y_scroll()
                     .child(self.blocked_title_identity(row, c)),
             );
             surface = surface.child(
-                quietpro::dialog_actions()
+                quietpro::scaled_dialog_actions(scale)
                     .child(
-                        quietpro::text_button("title-rule-cancel", tr("common.cancel"), c, !busy)
-                            .track_focus(&rules.cancel)
-                            .on_click(
-                                cx.listener(|this, _, win, cx| this.dismiss_title_rule(win, cx)),
-                            ),
+                        quietpro::scaled_text_button(
+                            "title-rule-cancel",
+                            tr("common.cancel"),
+                            c,
+                            !busy,
+                            scale,
+                        )
+                        .track_focus(&rules.cancel)
+                        .on_click(cx.listener(|this, _, win, cx| this.dismiss_title_rule(win, cx))),
                     )
                     .child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "title-rule-confirm",
                             tr("common.confirm"),
                             danger,
                             !busy,
+                            scale,
                         )
                         .on_click(cx.listener(move |this, _, win, cx| {
                             this.write_title_rule(app.clone(), title.clone(), edit, win, cx)
@@ -518,11 +542,12 @@ impl DataPage {
                         .text_color(c.danger),
                 )
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "title-rules-retry",
                         tr("common.retry"),
                         c,
                         !busy && rules.reading.is_none(),
+                        scale,
                     )
                     .on_click(cx.listener(|this, _, win, cx| {
                         win.focus(&this.titles.rules.close, cx);
