@@ -127,7 +127,6 @@ fn release_notes(preview: &Preview, locale: Locale) -> String {
 fn body(scale: f32) -> Stateful<Div> {
     div()
         .id("tool-consent-body")
-        .test_support()
         .flex()
         .flex_col()
         .min_h_0()
@@ -205,7 +204,7 @@ impl Tools {
                     .flex_none()
                     .test_support(),
             )
-            .child(content);
+            .child(content.test_support());
         (title, surface)
     }
 
@@ -331,7 +330,7 @@ impl Tools {
             let surface = quietpro::scaled_dialog_surface(c, win.viewport_size(), scale)
                 .w(px(if removing { 420. } else { 560. }) * scale)
                 .child(header)
-                .child(content);
+                .child(content.test_support());
             let colors = if removing {
                 store::danger_colors(c)
             } else {

@@ -196,7 +196,6 @@ impl About {
         if matches!(kind, DialogKind::Update) {
             let mut body = div()
                 .id("update-dialog-body")
-                .test_support()
                 .flex()
                 .flex_col()
                 .min_h_0()
@@ -264,7 +263,7 @@ impl About {
             {
                 body = body.child(label(error.clone()).text_color(c.danger).test_support());
             }
-            content = content.child(body);
+            content = content.child(body.test_support());
             let busy = matches!(
                 status.phase,
                 Phase::Checking | Phase::Downloading | Phase::Installing
