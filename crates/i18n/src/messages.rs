@@ -728,6 +728,8 @@ pub fn toast_web_dav_upload_failed(locale: Locale) -> String { super::format_tex
 pub fn toast_web_dav_upload_index_warning(locale: Locale, file_name: &str) -> String { super::format_text(locale, "toast.webDavUploadIndexWarning", &[("fileName", file_name.to_owned())]) }
 pub fn toast_web_dav_upload_success(locale: Locale, file_name: &str) -> String { super::format_text(locale, "toast.webDavUploadSuccess", &[("fileName", file_name.to_owned())]) }
 pub fn tools_access(locale: Locale) -> String { super::format_text(locale, "tools.access", &[]) }
+pub fn tools_access_added(locale: Locale) -> String { super::format_text(locale, "tools.accessAdded", &[]) }
+pub fn tools_access_removed(locale: Locale) -> String { super::format_text(locale, "tools.accessRemoved", &[]) }
 pub fn tools_account(locale: Locale) -> String { super::format_text(locale, "tools.account", &[]) }
 pub fn tools_account_code(locale: Locale) -> String { super::format_text(locale, "tools.accountCode", &[]) }
 pub fn tools_account_current(locale: Locale) -> String { super::format_text(locale, "tools.accountCurrent", &[]) }
@@ -777,6 +779,7 @@ pub fn tools_example_weekday(locale: Locale) -> String { super::format_text(loca
 pub fn tools_example_write(locale: Locale) -> String { super::format_text(locale, "tools.exampleWrite", &[]) }
 pub fn tools_focus_access(locale: Locale) -> String { super::format_text(locale, "tools.focusAccess", &[]) }
 pub fn tools_focus_example(locale: Locale) -> String { super::format_text(locale, "tools.focusExample", &[]) }
+pub fn tools_focus_release_notes051(locale: Locale) -> String { super::format_text(locale, "tools.focusReleaseNotes051", &[]) }
 pub fn tools_focus_short(locale: Locale) -> String { super::format_text(locale, "tools.focusShort", &[]) }
 pub fn tools_focus_summary(locale: Locale) -> String { super::format_text(locale, "tools.focusSummary", &[]) }
 pub fn tools_free(locale: Locale) -> String { super::format_text(locale, "tools.free", &[]) }
@@ -795,6 +798,7 @@ pub fn tools_manager(locale: Locale) -> String { super::format_text(locale, "too
 pub fn tools_market(locale: Locale) -> String { super::format_text(locale, "tools.market", &[]) }
 pub fn tools_no_installed(locale: Locale) -> String { super::format_text(locale, "tools.noInstalled", &[]) }
 pub fn tools_no_offers(locale: Locale) -> String { super::format_text(locale, "tools.noOffers", &[]) }
+pub fn tools_no_release_notes(locale: Locale) -> String { super::format_text(locale, "tools.noReleaseNotes", &[]) }
 pub fn tools_no_updates(locale: Locale) -> String { super::format_text(locale, "tools.noUpdates", &[]) }
 pub fn tools_none_enabled(locale: Locale) -> String { super::format_text(locale, "tools.noneEnabled", &[]) }
 pub fn tools_notification_delivery(locale: Locale) -> String { super::format_text(locale, "tools.notificationDelivery", &[]) }
@@ -824,9 +828,12 @@ pub fn tools_reminder_minutes_unit(locale: Locale) -> String { super::format_tex
 pub fn tools_reminder_short(locale: Locale) -> String { super::format_text(locale, "tools.reminderShort", &[]) }
 pub fn tools_reminder_summary(locale: Locale) -> String { super::format_text(locale, "tools.reminderSummary", &[]) }
 pub fn tools_reminders_access(locale: Locale) -> String { super::format_text(locale, "tools.remindersAccess", &[]) }
+pub fn tools_reminders_release_notes052(locale: Locale) -> String { super::format_text(locale, "tools.remindersReleaseNotes052", &[]) }
 pub fn tools_reminders_title(locale: Locale) -> String { super::format_text(locale, "tools.remindersTitle", &[]) }
 pub fn tools_reveal_failed(locale: Locale) -> String { super::format_text(locale, "tools.revealFailed", &[]) }
 pub fn tools_scheduled(locale: Locale) -> String { super::format_text(locale, "tools.scheduled", &[]) }
+pub fn tools_service_removed(locale: Locale) -> String { super::format_text(locale, "tools.serviceRemoved", &[]) }
+pub fn tools_service_required(locale: Locale) -> String { super::format_text(locale, "tools.serviceRequired", &[]) }
 pub fn tools_settings_title(locale: Locale) -> String { super::format_text(locale, "tools.settingsTitle", &[]) }
 pub fn tools_start(locale: Locale) -> String { super::format_text(locale, "tools.start", &[]) }
 pub fn tools_switch_plugin(locale: Locale) -> String { super::format_text(locale, "tools.switchPlugin", &[]) }
@@ -836,6 +843,7 @@ pub fn tools_uninstall(locale: Locale) -> String { super::format_text(locale, "t
 pub fn tools_uninstall_deletes_data(locale: Locale) -> String { super::format_text(locale, "tools.uninstallDeletesData", &[]) }
 pub fn tools_uninstall_title(locale: Locale) -> String { super::format_text(locale, "tools.uninstallTitle", &[]) }
 pub fn tools_update_available(locale: Locale) -> String { super::format_text(locale, "tools.updateAvailable", &[]) }
+pub fn tools_update_now(locale: Locale) -> String { super::format_text(locale, "tools.updateNow", &[]) }
 pub fn tools_update_plugin(locale: Locale) -> String { super::format_text(locale, "tools.updatePlugin", &[]) }
 pub fn tools_update_title(locale: Locale) -> String { super::format_text(locale, "tools.updateTitle", &[]) }
 pub fn tools_view_details(locale: Locale) -> String { super::format_text(locale, "tools.viewDetails", &[]) }
