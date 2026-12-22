@@ -6,14 +6,14 @@ use patina_desktop_protocol::tools::layout::{
 };
 use quietpro::{ControlSize, Icon, Palette};
 
-pub(super) fn field_group(title: &str, c: Palette, bold: bool) -> Div {
+pub(super) fn field_group(title: &str, c: Palette, bold: bool, scale: f32) -> Div {
     div()
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(quietpro::SUBHEADING_GAP))
+        .gap(px(quietpro::SUBHEADING_GAP * scale))
         .child(
-            quietpro::settings_row_label(title.to_owned())
+            quietpro::scaled_settings_row_label(title.to_owned(), scale)
                 .text_color(if bold { c.text } else { c.secondary })
                 .when(bold, |label| label.font_weight(FontWeight::BOLD)),
         )
@@ -31,9 +31,9 @@ pub(super) enum FieldSizing {
     Declared,
 }
 
-fn declared_size<E: Styled + FluentBuilder>(element: E, field: &Field) -> E {
+fn declared_size<E: Styled + FluentBuilder>(element: E, field: &Field, scale: f32) -> E {
     element
-        .when_some(field.width, |e, w| e.w(px(f32::from(w))))
+        .when_some(field.width, |e, w| e.w(px(f32::from(w) * scale)))
         .when(field.grow, |e| e.flex_grow(1.))
         .when_some(field.weight, |e, w| {
             e.flex_basis(px(0.)).flex_grow(f32::from(w))
@@ -46,7 +46,21 @@ pub(super) struct PanelView<'a> {
     pub colors: Palette,
     pub ready: bool,
     pub in_popover: bool,
+    pub scale: f32,
 }
+
+impl PanelView<'_> {
+    pub fn scaled(self, value: f32) -> Pixels {
+        px(value * self.scale)
+    }
+
+    fn group_heading(self, title: String) -> Stateful<Div> {
+        quietpro::group_heading(title)
+            .text_size(self.scaled(14.))
+            .line_height(self.scaled(20.))
+    }
+}
+
 impl Tools {
     pub(super) fn is_task_form(&self) -> bool {
         self.selected.as_ref().is_some_and(|tool| {
@@ -57,10 +71,11 @@ impl Tools {
         })
     }
 
-    pub(super) fn form_heading(&self, form: &Form, c: Palette) -> Stateful<Div> {
-        quietpro::group_heading(form.heading.clone()).when(self.is_task_form(), |heading| {
-            heading.text_color(c.secondary)
-        })
+    pub(super) fn form_heading(&self, form: &Form, view: PanelView<'_>) -> Stateful<Div> {
+        view.group_heading(form.heading.clone())
+            .when(self.is_task_form(), |heading| {
+                heading.text_color(view.colors.secondary)
+            })
     }
 
     pub(super) fn form_button(
@@ -69,11 +84,12 @@ impl Tools {
         label: impl Into<SharedString>,
         c: Palette,
         enabled: bool,
+        scale: f32,
     ) -> gpui_kit::base::Button {
         if self.is_task_form() {
-            quietpro::text_button_with_radius(id, label, c, enabled, px(16.))
+            quietpro::scaled_text_button_with_radius(id, label, c, enabled, px(16.), scale)
         } else {
-            quietpro::text_button(id, label, c, enabled)
+            quietpro::scaled_text_button(id, label, c, enabled, scale)
         }
     }
 
@@ -119,23 +135,16 @@ impl Tools {
     pub(super) fn render_form(
         &mut self,
         form: &Form,
-        controls: &[Control],
-        c: Palette,
-        ready: bool,
+        view: PanelView<'_>,
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let view = PanelView {
-            controls,
-            colors: c,
-            ready,
-            in_popover: false,
-        };
+        let c = view.colors;
         let mut fields = div()
             .flex()
             .flex_wrap()
             .items_end()
-            .gap(px(quietpro::SECTION_GROUP_GAP));
+            .gap(view.scaled(quietpro::SECTION_GROUP_GAP));
         for field in &form.fields {
             if let Some(element) = self.render_field(field, FieldSizing::Inline, view, win, cx) {
                 fields = fields.child(element);
@@ -143,10 +152,10 @@ impl Tools {
         }
         fields = fields.children(self.submit_button(form, view, cx));
         fields = fields.children(self.cancel_button(form, view, cx));
-        quietpro::content_card(c.border, c.canvas)
+        quietpro::scaled_content_card(c.border, c.canvas, view.scale)
             .flex_none()
-            .gap(px(quietpro::SUBHEADING_GAP))
-            .child(self.form_heading(form, c))
+            .gap(view.scaled(quietpro::SUBHEADING_GAP))
+            .child(self.form_heading(form, view))
             .child(fields)
     }
     pub(super) fn submit_button(
@@ -166,10 +175,16 @@ impl Tools {
                         .is_some_and(|value| !value.is_empty())
             });
         Some(
-            self.form_button("page-submit", caption.to_owned(), view.colors, ready)
-                .text_size(self.form_value_size())
-                .font_weight(FontWeight::MEDIUM)
-                .on_click(cx.listener(move |t, _, _, cx| t.submit(&key, cx))),
+            self.form_button(
+                "page-submit",
+                caption.to_owned(),
+                view.colors,
+                ready,
+                view.scale,
+            )
+            .text_size(self.form_value_size() * view.scale)
+            .font_weight(FontWeight::MEDIUM)
+            .on_click(cx.listener(move |t, _, _, cx| t.submit(&key, cx))),
         )
     }
     pub(super) fn cancel_button(
@@ -182,7 +197,7 @@ impl Tools {
         let caption = action_label(view.controls, key)?.to_owned();
         let id = SharedString::from(format!("action-{key}"));
         let button = self
-            .form_button(id, caption, view.colors, view.ready)
+            .form_button(id, caption, view.colors, view.ready, view.scale)
             .when(self.is_task_form(), |button| {
                 button.font_weight(FontWeight::MEDIUM)
             });
@@ -204,6 +219,7 @@ impl Tools {
             colors: c,
             ready,
             in_popover,
+            scale,
         } = view;
         let task_popover = in_popover && self.is_task_form();
         if !self.matches_condition(&field.visible, controls, cx) {
@@ -222,13 +238,13 @@ impl Tools {
                     .id(SharedString::from(format!("group-{key}")))
                     .flex()
                     .flex_col()
-                    .gap(px(quietpro::SUBHEADING_GAP))
+                    .gap(view.scaled(quietpro::SUBHEADING_GAP))
                     .when(!label.is_empty(), |d| {
-                        d.child(quietpro::group_heading(label.clone()))
+                        d.child(view.group_heading(label.clone()))
                     })
                     .child(grid)
                     .when(matches!(sizing, FieldSizing::Declared), |group| {
-                        declared_size(group, field)
+                        declared_size(group, field, scale)
                     })
                     .into_any_element(),
             );
@@ -254,6 +270,7 @@ impl Tools {
                         summary.clone(),
                         c,
                         ready,
+                        scale,
                     )
                     .role(Role::ComboBox)
                     .accessibility_label(title.clone())
@@ -262,7 +279,7 @@ impl Tools {
                     .track_focus(&focus)
                     .w_full()
                     .justify_between()
-                    .text_size(self.form_value_size())
+                    .text_size(self.form_value_size() * view.scale)
                     .font_weight(FontWeight::MEDIUM)
                     .child(
                         quietpro::glyph(
@@ -273,13 +290,13 @@ impl Tools {
                             },
                             c.secondary,
                         )
-                        .size(px(12.)),
+                        .size(view.scaled(12.)),
                     );
                 let id = key.clone();
                 let mut popup = Popover::new(SharedString::from(format!("popup-{key}")))
                     .open(open)
                     .anchor(Anchor::TopLeft)
-                    .offset(px(4.))
+                    .offset(view.scaled(4.))
                     .trigger(trigger)
                     .on_open_change(cx.listener(move |t, open, win, cx| {
                         if *open {
@@ -294,36 +311,52 @@ impl Tools {
                         cx.notify();
                     }));
                 if open {
-                    let mut width = px(f32::from(*width));
+                    let mut width = view.scaled(f32::from(*width));
                     if self.is_task_form() {
                         for field in fields {
                             if matches!(field.editor, Editor::Segments)
                                 && let Some(Control::Select { choices, .. }) =
                                     binding(controls, &field.id)
                             {
-                                let segments = quietpro::medium_segmented_width(
+                                let segments = quietpro::scaled_medium_segmented_width(
                                     choices.iter().map(|(_, label)| label.as_str()),
-                                    self.form_value_size(),
+                                    self.form_value_size() * scale,
                                     win,
+                                    scale,
                                 );
-                                let inset = px(quietpro::CONTENT_INSET);
+                                let inset = view.scaled(quietpro::CONTENT_INSET);
                                 width = width.max(segments + (inset + px(1.)) * 2. + inset);
                             }
                         }
                     }
-                    let body = quietpro::content_card(c.border, c.panel)
+                    let viewport = win.viewport_size();
+                    let margin = view.scaled(16.);
+                    let grid = self.field_grid(
+                        arrangement,
+                        fields,
+                        PanelView {
+                            in_popover: true,
+                            ..view
+                        },
+                        win,
+                        cx,
+                    );
+                    let grid = if crate::windows::main::MainLayout::for_window(win).maximized {
+                        let inset = view.scaled(quietpro::CONTENT_INSET) + px(1.);
+                        div()
+                            .id(SharedString::from(format!("field-grid-{key}")))
+                            .max_h((viewport.height - margin - inset * 2.).max(px(0.)))
+                            .overflow_y_scroll()
+                            .child(grid)
+                            .into_any_element()
+                    } else {
+                        grid.into_any_element()
+                    };
+                    let body = quietpro::scaled_content_card(c.border, c.panel, scale)
+                        .text_size(view.scaled(14.))
                         .w(width)
-                        .max_w(win.viewport_size().width - px(16.))
-                        .child(self.field_grid(
-                            arrangement,
-                            fields,
-                            PanelView {
-                                in_popover: true,
-                                ..view
-                            },
-                            win,
-                            cx,
-                        ))
+                        .max_w((viewport.width - margin).max(px(0.)))
+                        .child(grid)
                         .occlude()
                         .into_any_element();
                     popup = popup.content(move |_, _, _| body);
@@ -353,6 +386,7 @@ impl Tools {
                     &input,
                     c,
                 )
+                .scaled(scale)
                 .when(task_popover, |e| e.value_weight(FontWeight::MEDIUM))
                 .when(!placeholder.is_empty(), |e| {
                     e.placeholder_text_size(px(12.))
@@ -360,10 +394,12 @@ impl Tools {
                 .when(!unit.is_empty(), |e| {
                     e.suffix(
                         quietpro::caption(unit.clone(), c)
+                            .text_size(view.scaled(12.))
                             .when(task_popover, |unit| {
-                                unit.text_size(px(14.)).font_weight(FontWeight::MEDIUM)
+                                unit.text_size(view.scaled(14.))
+                                    .font_weight(FontWeight::MEDIUM)
                             })
-                            .pr(px(8.))
+                            .pr(view.scaled(8.))
                             .whitespace_nowrap(),
                     )
                 })
@@ -375,7 +411,7 @@ impl Tools {
             }
             (Editor::DateTime, Some(Control::Input { label, value, .. })) => (
                 label.clone(),
-                self.schedule_fields(key, label, value, c, ready, cx)
+                self.schedule_fields(key, label, value, view, cx)
                     .into_any_element(),
             ),
             (Editor::ActivityTarget, Some(Control::Input { label, .. })) => (
@@ -444,14 +480,14 @@ impl Tools {
                         index,
                         ready,
                         c,
-                        ControlSize::Medium,
+                        ControlSize::Medium.scaled(scale),
                         choose,
                     )
-                    .text_size(self.form_value_size());
+                    .text_size(self.form_value_size() * view.scale);
                     return Some(
                         segments
                             .when(matches!(sizing, FieldSizing::Declared), |e| {
-                                declared_size(e, field)
+                                declared_size(e, field, scale)
                             })
                             .into_any_element(),
                     );
@@ -468,11 +504,11 @@ impl Tools {
                     c,
                     choose,
                 )
-                .trigger_size(ControlSize::Large)
+                .trigger_size(ControlSize::Large.scaled(scale))
                 .when(field.weight.is_some(), |select| select.fill_width())
                 .selected_option_color(c.text)
                 .when(self.is_task_form() || subdued, |select| {
-                    select.medium_labels(self.form_value_size())
+                    select.medium_labels(self.form_value_size() * scale)
                 })
                 .when(subdued, |select| select.subdued_value())
                 .disabled(!ready);
@@ -480,15 +516,17 @@ impl Tools {
             }
             _ => return None,
         };
-        let group = field_group(&title, c, self.is_task_form() && !in_popover)
+        let group = field_group(&title, c, self.is_task_form() && !in_popover, scale)
             .id(SharedString::from(format!("field-{key}")))
             .child(element);
         let group = match sizing {
             FieldSizing::Full => group.w_full(),
-            FieldSizing::Inline if field.grow => group.w(px(184.)).flex_grow(1.),
-            FieldSizing::Inline if matches!(field.editor, Editor::Text { .. }) => group.w(px(104.)),
+            FieldSizing::Inline if field.grow => group.w(view.scaled(184.)).flex_grow(1.),
+            FieldSizing::Inline if matches!(field.editor, Editor::Text { .. }) => {
+                group.w(view.scaled(104.))
+            }
             FieldSizing::Inline => group.items_start(),
-            FieldSizing::Declared => declared_size(group, field),
+            FieldSizing::Declared => declared_size(group, field, scale),
         };
         Some(group.into_any_element())
     }
@@ -517,12 +555,12 @@ impl Tools {
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap(px(quietpro::SUBHEADING_GAP))
+                .gap(view.scaled(quietpro::SUBHEADING_GAP))
         } else {
             div()
                 .grid()
                 .grid_cols(u16::from(columns))
-                .gap(px(quietpro::SECTION_GROUP_GAP))
+                .gap(view.scaled(quietpro::SECTION_GROUP_GAP))
         };
         for f in fields {
             if let Some(e) = self.render_field(f, FieldSizing::Full, view, win, cx) {

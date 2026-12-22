@@ -21,7 +21,7 @@ use std::{
 };
 
 const OPTION_HEIGHT: f32 = 28.;
-const SEARCH_TEXT_SIZE: f32 = 14.;
+const TARGET_VALUE_SIZE: f32 = 14.;
 
 #[cfg(test)]
 mod tests;
@@ -150,17 +150,25 @@ impl Tools {
         Button::new(SharedString::from(format!("target-{key}")))
             .disabled(!view.ready)
             .child(
-                quietpro::search_input_frame("target-face", c, focus.is_focused(win), false)
-                    .w_full()
-                    .text_size(px(SEARCH_TEXT_SIZE))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_color(label_color)
-                            .child(value.clone().unwrap_or(placeholder)),
-                    ),
+                quietpro::scaled_search_input_frame(
+                    "target-face",
+                    c,
+                    focus.is_focused(win),
+                    false,
+                    view.scale,
+                )
+                .w_full()
+                .when(value.is_some(), |field| {
+                    field.text_size(view.scaled(TARGET_VALUE_SIZE))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_color(label_color)
+                        .child(value.clone().unwrap_or(placeholder)),
+                ),
             )
             .role(Role::ComboBox)
             .accessibility_label(title.clone())
@@ -349,7 +357,13 @@ impl TargetPicker {
         .detach();
     }
 
-    fn option(&self, index: usize, c: Palette, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn option(
+        &self,
+        index: usize,
+        c: Palette,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let option = &self.options[self.filtered[index]];
         let target = &option.target;
         let icon = match target.kind {
@@ -371,64 +385,82 @@ impl TargetPicker {
                 .id("target-icon")
                 .role(Role::Image)
                 .aria_label(target.label.clone())
-                .size(px(16.))
+                .size(px(16. * scale))
                 .flex_none()
                 .child(img(image).size_full().object_fit(ObjectFit::Contain))
                 .into_any_element(),
             None => quietpro::glyph(icon, option.color.unwrap_or(c.secondary))
-                .size(px(16.))
+                .size(px(16. * scale))
                 .flex_none()
                 .into_any_element(),
         };
         let weak = cx.weak_entity();
         let selected = self.selected.as_ref() == Some(target);
-        quietpro::menu_item_frame(("target-option", index), index == self.active, selected, c)
-            .test_support()
-            .role(Role::ListBoxOption)
-            .aria_label(format!("{} · {}", target.label, option.kind_label))
-            .aria_selected(selected)
-            .w_full()
-            .h(px(OPTION_HEIGHT))
-            .child(glyph)
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_color(c.text)
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::NORMAL)
-                    .child(target.label.clone()),
-            )
-            .child(
-                quietpro::caption(option.kind_label.clone(), c)
-                    .flex_none()
-                    .whitespace_nowrap(),
-            )
-            .on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.choose(index, cx);
-                cx.stop_propagation();
-            }))
-            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                let _ = weak.update(cx, |this, cx| this.choose(index, cx));
-            })
+        quietpro::scaled_menu_item_frame(
+            ("target-option", index),
+            index == self.active,
+            selected,
+            c,
+            scale,
+        )
+        .test_support()
+        .role(Role::ListBoxOption)
+        .aria_label(format!("{} · {}", target.label, option.kind_label))
+        .aria_selected(selected)
+        .w_full()
+        .h(px(OPTION_HEIGHT * scale))
+        .child(glyph)
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_color(c.text)
+                .text_size(px(14. * scale))
+                .line_height(px(20. * scale))
+                .font_weight(FontWeight::NORMAL)
+                .child(target.label.clone()),
+        )
+        .child(
+            quietpro::caption(option.kind_label.clone(), c)
+                .text_size(px(12. * scale))
+                .flex_none()
+                .whitespace_nowrap(),
+        )
+        .on_mouse_down(MouseButton::Left, |_, win, _| win.prevent_default())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.choose(index, cx);
+            cx.stop_propagation();
+        }))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.choose(index, cx));
+        })
     }
 }
 
 impl Render for TargetPicker {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.client.palette(win);
+        let layout = crate::windows::main::MainLayout::for_window(win);
+        let scale = layout.scale;
         let locale = self.client.locale.get();
         let count = self.filtered.len();
         let weak = cx.weak_entity();
-        let has_query = !self.search.read(cx).value().trim().is_empty();
-        let list = quietpro::menu_surface(
+        let query = self.search.read(cx).value();
+        let has_text = !query.is_empty();
+        let has_query = !query.trim().is_empty();
+        let margin = px(8. * scale);
+        let offset = px(4. * scale);
+        let viewport = win.viewport_size();
+        let list = quietpro::scaled_menu_surface(
             "activity-targets",
             self.title.clone(),
-            self.bounds.size.width,
+            self.bounds
+                .size
+                .width
+                .min((viewport.width - margin * 2.).max(px(0.))),
             c,
+            scale,
         )
         .role(Role::ListBox)
         .test_support()
@@ -441,25 +473,37 @@ impl Render for TargetPicker {
         }));
         let list = if count == 0 {
             list.child(
-                div().p(px(8.)).child(quietpro::caption(
-                    text(
-                        locale,
-                        self.status
-                            .unwrap_or("tools.activityReminderNoMatchingTargets"),
-                    ),
-                    c,
-                )),
+                div().p(px(8. * scale)).child(
+                    quietpro::caption(
+                        text(
+                            locale,
+                            self.status
+                                .unwrap_or("tools.activityReminderNoMatchingTargets"),
+                        ),
+                        c,
+                    )
+                    .text_size(px(12. * scale)),
+                ),
             )
         } else {
+            let mut height = px(OPTION_HEIGHT * count.min(7) as f32 * scale);
+            if layout.maximized {
+                let available = self
+                    .bounds
+                    .top()
+                    .max(viewport.height - self.bounds.bottom());
+                let inset = px(2. * quietpro::MENU_FRAME_INSET * scale);
+                height = height.min((available - margin - offset - inset).max(px(0.)));
+            }
             let rows = uniform_list(
                 "activity-target-list",
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     this.load_visible_icons(range.clone(), cx);
-                    range.map(|i| this.option(i, c, cx)).collect()
+                    range.map(|i| this.option(i, c, scale, cx)).collect()
                 }),
             )
-            .h(px(OPTION_HEIGHT * count.min(7) as f32))
+            .h(height)
             .w_full()
             .track_scroll(&self.scroll);
             list.child(rows)
@@ -507,15 +551,18 @@ impl Render for TargetPicker {
                 cx.stop_propagation();
             }))
             .child(
-                quietpro::search_input(
+                quietpro::scaled_search_input(
                     "search",
                     &self.search,
                     text(locale, "mapping.clearSearch"),
                     c,
+                    scale,
                     win,
                     cx,
                 )
-                .text_size(px(SEARCH_TEXT_SIZE)),
+                .when(has_text, |field| {
+                    field.text_size(px(TARGET_VALUE_SIZE * scale))
+                }),
             )
             .child(
                 canvas(
@@ -539,8 +586,8 @@ impl Render for TargetPicker {
                         Positioner::side(self.bounds)
                             .placement(Placement::Bottom)
                             .align(Align::Start)
-                            .offset(px(4.))
-                            .margin(px(8.))
+                            .offset(offset)
+                            .margin(margin)
                             .occlude()
                             .child(list),
                     )

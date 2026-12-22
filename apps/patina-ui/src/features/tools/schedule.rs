@@ -1,4 +1,7 @@
-use super::{Tools, fields::field_group};
+use super::{
+    Tools,
+    fields::{PanelView, field_group},
+};
 use chrono::{Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, Timelike};
 use gpui_kit::base::{Popover, TestSupportExt};
 use gpui_kit::{prelude::*, *};
@@ -37,8 +40,7 @@ impl Tools {
         id: &str,
         title: &str,
         initial: &str,
-        c: Palette,
-        ready: bool,
+        view: PanelView<'_>,
         cx: &Context<Self>,
     ) -> Popover {
         let local = self
@@ -53,7 +55,7 @@ impl Tools {
                 *local = next.format("%Y-%m-%d %H:%M").to_string();
                 next
             });
-        self.time_popover(id, title, TimeValue::Scheduled(value), c, ready, cx)
+        self.time_popover(id, title, TimeValue::Scheduled(value), view, cx)
     }
 
     pub(super) fn interval_field(
@@ -62,7 +64,7 @@ impl Tools {
         title: &str,
         initial: &str,
         max_minutes: u32,
-        view: super::fields::PanelView<'_>,
+        view: PanelView<'_>,
         cx: &Context<Self>,
     ) -> Popover {
         let stored = self
@@ -81,8 +83,7 @@ impl Tools {
             id,
             title,
             TimeValue::Interval(minutes, max_minutes),
-            view.colors,
-            view.ready,
+            view,
             cx,
         )
     }
@@ -92,11 +93,12 @@ impl Tools {
         field_id: &str,
         title: &str,
         value: TimeValue,
-        c: Palette,
-        ready: bool,
+        view: PanelView<'_>,
         cx: &Context<Self>,
     ) -> Popover {
         let locale = self.client.locale.get();
+        let c = view.colors;
+        let ready = view.ready;
         let display = match value {
             TimeValue::Scheduled(at) => at.format("%Y-%m-%d %H:%M").to_string(),
             TimeValue::Interval(total, _) => patina_i18n::messages::time_selected_duration(
@@ -113,9 +115,9 @@ impl Tools {
             .open(expanded)
             .overlay_closable(false)
             .anchor(Anchor::TopLeft)
-            .offset(px(4.))
+            .offset(view.scaled(4.))
             .trigger(
-                self.form_button(id, display.clone(), c, ready)
+                self.form_button(id, display.clone(), c, ready, view.scale)
                     .role(Role::ComboBox)
                     .accessibility_label(title.to_owned())
                     .aria_expanded(expanded)
@@ -123,9 +125,9 @@ impl Tools {
                     .track_focus(&focus)
                     .w_full()
                     .justify_between()
-                    .text_size(self.form_value_size())
+                    .text_size(self.form_value_size() * view.scale)
                     .font_weight(FontWeight::MEDIUM)
-                    .gap(px(8.))
+                    .gap(view.scaled(8.))
                     .child(
                         quietpro::glyph(
                             if expanded {
@@ -135,8 +137,8 @@ impl Tools {
                             },
                             if ready { c.text } else { c.disabled_text },
                         )
-                        .size(px(12.))
-                        .mr(px(1.))
+                        .size(view.scaled(12.))
+                        .mr(view.scaled(1.))
                         .id("chevron")
                         .test_support(),
                     ),
@@ -159,7 +161,7 @@ impl Tools {
         if !expanded {
             return popup;
         }
-        let controls = self.schedule_options(field_id, value, c, cx);
+        let controls = self.schedule_options(field_id, value, view, cx);
         popup.content(move |_, win, cx| {
             let viewport = win.viewport_size();
             let backdrop = div()
@@ -182,9 +184,10 @@ impl Tools {
         &self,
         field_id: &str,
         value: NaiveDateTime,
-        c: Palette,
+        view: PanelView<'_>,
         cx: &Context<Self>,
     ) -> Popover {
+        let c = view.colors;
         let locale = self.client.locale.get();
         let date = value.date();
         let key = field_id.to_owned();
@@ -194,9 +197,9 @@ impl Tools {
         Popover::new("time-date-popup")
             .open(open)
             .anchor(Anchor::TopLeft)
-            .offset(px(4.))
+            .offset(view.scaled(4.))
             .trigger(
-                self.form_button("time-date", date.to_string(), c, true)
+                self.form_button("time-date", date.to_string(), c, true, view.scale)
                     .when(self.is_task_form(), |button| {
                         button.font_weight(FontWeight::MEDIUM)
                     })
@@ -205,7 +208,7 @@ impl Tools {
                     .aria_value(date.to_string())
                     .aria_expanded(open)
                     .track_focus(&focus)
-                    .gap(px(4.))
+                    .gap(view.scaled(4.))
                     .child(
                         quietpro::glyph(
                             if open {
@@ -215,7 +218,7 @@ impl Tools {
                             },
                             c.secondary,
                         )
-                        .size(px(12.)),
+                        .size(view.scaled(12.)),
                     ),
             )
             .on_open_change(cx.listener(move |t, open, win, cx| {
@@ -248,9 +251,10 @@ impl Tools {
         &mut self,
         field_id: &str,
         value: TimeValue,
-        c: Palette,
+        view: PanelView<'_>,
         cx: &Context<Self>,
     ) -> Div {
+        let c = view.colors;
         let locale = self.client.locale.get();
         let (hours, minutes, max_hour) = match value {
             TimeValue::Scheduled(at) => (at.hour(), at.minute(), 23),
@@ -270,7 +274,7 @@ impl Tools {
             } else {
                 ("time-minute", "time.minutes", minute_range.clone(), minutes)
             };
-            let view = cx.weak_entity();
+            let tools = cx.weak_entity();
             let interval_hours = hour && max_hour > 59;
             let options = if interval_hours {
                 let cache = &mut self.panel.hour_options;
@@ -289,7 +293,7 @@ impl Tools {
                 selected,
                 c,
                 move |n, _, cx| {
-                    let _ = view.update(cx, |t, cx| match value {
+                    let _ = tools.update(cx, |t, cx| match value {
                         TimeValue::Scheduled(at) => {
                             let changed = if hour {
                                 at.with_hour(n)
@@ -313,17 +317,19 @@ impl Tools {
                     });
                 },
             )
-            .trigger_size(ControlSize::Large)
-            .when(task_form, |dropdown| dropdown.medium_labels(px(14.)))
+            .trigger_size(ControlSize::Large.scaled(view.scale))
+            .when(task_form, |dropdown| {
+                dropdown.medium_labels(view.scaled(14.))
+            })
             .selected_option_color(c.text)
             .when(interval_hours, |dropdown| dropdown.virtualized("8888"))
         };
         let hours = time_select(true);
         let minutes = time_select(false);
-        quietpro::content_card(c.border, c.panel)
+        quietpro::scaled_content_card(c.border, c.panel, view.scale)
             .flex_row()
             .items_end()
-            .gap(px(quietpro::SUBHEADING_GAP))
+            .gap(view.scaled(quietpro::SUBHEADING_GAP))
             .when_some(
                 match value {
                     TimeValue::Scheduled(at) => Some(at),
@@ -331,19 +337,19 @@ impl Tools {
                 },
                 |panel, at| {
                     panel.child(
-                        field_group(&text(locale, "date.pickDate"), c, false)
+                        field_group(&text(locale, "date.pickDate"), c, false, view.scale)
                             .id("field-date")
-                            .child(self.date_select(field_id, at, c, cx)),
+                            .child(self.date_select(field_id, at, view, cx)),
                     )
                 },
             )
             .child(
-                field_group(&text(locale, "time.hours"), c, false)
+                field_group(&text(locale, "time.hours"), c, false, view.scale)
                     .id("field-hour")
                     .child(hours),
             )
             .child(
-                field_group(&text(locale, "time.minutes"), c, false)
+                field_group(&text(locale, "time.minutes"), c, false, view.scale)
                     .id("field-minute")
                     .child(minutes),
             )
@@ -368,7 +374,7 @@ impl Picker {
         cx.emit(DateSelected(date));
     }
 
-    fn month_button(&self, next: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn month_button(&self, next: bool, scale: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let date = if next {
             self.active.checked_add_months(Months::new(1))
         } else {
@@ -389,6 +395,7 @@ impl Picker {
             )
         };
         IconControl::new(id, text(self.locale, key), icon)
+            .scaled(scale)
             .disabled(date.is_none())
             .action(
                 self.colors,
@@ -406,6 +413,7 @@ impl Picker {
 impl Render for Picker {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors;
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
         let first = self.active.with_day(1).unwrap();
         let start = first - Days::new(first.weekday().num_days_from_monday().into());
         let today = Local::now().date_naive();
@@ -440,11 +448,11 @@ impl Render for Picker {
                 cx.stop_propagation();
             }));
         for week in 0_usize..6 {
-            let mut row = quietpro::calendar_week(("time-week", week));
+            let mut row = quietpro::scaled_calendar_week(("time-week", week), scale);
             for n in 0..7 {
                 let date = start + Days::new((7 * week + n) as u64);
                 row = row.child(
-                    quietpro::calendar_day(
+                    quietpro::scaled_calendar_day(
                         SharedString::from(format!("time-day-{date}")),
                         date.to_string(),
                         date.day(),
@@ -459,6 +467,7 @@ impl Render for Picker {
                             ..Default::default()
                         },
                         c,
+                        scale,
                     )
                     .on_click(cx.listener(move |t, _, _, cx| {
                         t.select(date, cx);
@@ -467,9 +476,9 @@ impl Render for Picker {
             }
             grid = grid.child(row);
         }
-        quietpro::calendar_surface(c)
-            .child(quietpro::calendar_month_header(
-                self.month_button(false, cx),
+        quietpro::scaled_calendar_surface(c, scale)
+            .child(quietpro::scaled_calendar_month_header(
+                self.month_button(false, scale, cx),
                 format_text(
                     self.locale,
                     "date.calendarMonth",
@@ -478,11 +487,13 @@ impl Render for Picker {
                         ("month", first.month().to_string()),
                     ],
                 ),
-                self.month_button(true, cx),
+                self.month_button(true, scale, cx),
+                scale,
             ))
-            .child(quietpro::calendar_weekdays(
+            .child(quietpro::scaled_calendar_weekdays(
                 crate::features::page_controls::weekday_labels(self.locale),
                 c,
+                scale,
             ))
             .child(grid)
     }
@@ -495,7 +506,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn time_field_values_and_chevrons_align_to_opposite_edges(cx: &mut TestAppContext) {
-        use super::{TimeValue, Tools};
+        use super::{PanelView, TimeValue, Tools};
         use crate::client::Client;
         use gpui_kit::{Context, Entity, Window, div, prelude::*, px};
 
@@ -503,22 +514,30 @@ mod tests {
         impl Render for TimeFields {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 self.0.update(cx, |tools, cx| {
-                    let c = Palette::for_scheme(false, "default");
+                    let view = PanelView {
+                        controls: &[],
+                        colors: Palette::for_scheme(false, "default"),
+                        ready: true,
+                        in_popover: false,
+                        scale: 1.,
+                    };
                     let date = NaiveDate::from_ymd_opt(2026, 11, 22)
                         .unwrap()
                         .and_hms_opt(16, 34, 0)
                         .unwrap();
                     div().flex().flex_col().items_start().children(
                         [
-                            ("date", TimeValue::Scheduled(date), 216.),
-                            ("limit", TimeValue::Interval(30, 1439), 364.),
+                            ("date", TimeValue::Scheduled(date), 216., 1.),
+                            ("limit", TimeValue::Interval(30, 1439), 364., 1.),
+                            ("date-large", TimeValue::Scheduled(date), 216., 1.25),
                         ]
-                        .map(|(id, value, width)| {
+                        .map(|(id, value, width, scale)| {
+                            let view = PanelView { scale, ..view };
                             div()
-                                .w(px(width))
+                                .w(view.scaled(width))
                                 .flex()
                                 .flex_col()
-                                .child(tools.time_popover(id, id, value, c, true, cx))
+                                .child(tools.time_popover(id, id, value, view, cx))
                         }),
                     )
                 })
@@ -544,6 +563,14 @@ mod tests {
                 assert_eq!(caption.left() - field.left(), px(12.));
                 assert_eq!(field.right() - arrow.right(), px(13.));
             }
+            let field = win.find("time-date-large").bounds();
+            let caption = win.within("time-date-large").find("caption").bounds();
+            let arrow = win.within("time-date-large").find("chevron").bounds();
+            assert_eq!(field.size.width, px(270.));
+            assert_eq!(field.size.height, px(40.));
+            assert_eq!(caption.left() - field.left(), px(15.));
+            assert_eq!(arrow.size.width, px(15.));
+            assert!((f32::from(field.right() - arrow.right()) - 16.25).abs() <= 1.);
         })
         .unwrap();
     }
