@@ -187,7 +187,8 @@ impl OverviewLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{CARD_GAP, MainLayout, OverviewLayout};
+    use gpui_kit::{px, size};
 
     #[test]
     fn full_screen_summary_fits_three_metrics_at_the_default_and_capped_scale() {

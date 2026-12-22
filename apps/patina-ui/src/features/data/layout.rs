@@ -93,7 +93,8 @@ impl DataLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{CARD_GAP, CONTENT_INSET, DataLayout, MainLayout};
+    use gpui_kit::{px, size};
 
     #[test]
     fn detail_shares_remaining_width_after_insets_and_one_gap() {

@@ -338,7 +338,7 @@ impl HeatmapLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::fitted_cell;
 
     #[test]
     fn fitted_years_keep_all_seven_rows_and_cap_the_square_size() {

@@ -170,7 +170,8 @@ impl LinkLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{LinkLayout, MainLayout, RuleGrid};
+    use gpui_kit::{ScrollHandle, point, px, size};
 
     fn grid(width: f32, maximized: bool) -> RuleGrid {
         let viewport = size(px(width), px(1104.));

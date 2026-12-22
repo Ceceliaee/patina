@@ -360,7 +360,7 @@ impl Tools {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Capability, Locale, Manifest, Preview, release_notes, text};
 
     #[test]
     fn update_notes_follow_the_preview_locale_and_target_release() {
