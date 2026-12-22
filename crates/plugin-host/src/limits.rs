@@ -19,6 +19,53 @@ fn fixture(wat_source: &str) -> Package {
 }
 
 #[test]
+fn preview_filters_release_notes_by_version_and_text() -> Result<(), Box<dyn std::error::Error>> {
+    use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
+
+    let dir = tempfile::tempdir()?;
+    let host = Host::open(dir.path().into())?;
+    let zip = dir.path().join("example.zip");
+    let key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(key.as_ref()).unwrap();
+    let mut package = fixture("(module)");
+    package.manifest.version = "0.5.3".into();
+    package.sign(&key)?;
+    package.write_zip(fs::File::create(&zip)?)?;
+    let legacy = serde_json::to_value(host.inspect(&zip)?)?;
+    assert!(legacy.get("release_notes").is_none());
+    let preview: Preview = serde_json::from_value(legacy)?;
+    assert!(preview.release_notes.is_empty());
+
+    let key_name = "plugin.releaseNotes.0.5.3";
+    let chinese = "更新说明".repeat(100);
+    for (locale, name, value) in [
+        ("zh-CN", key_name, chinese.as_str()),
+        ("en-US", key_name, "First line\r\nSecond line\nThird line"),
+        ("es", "plugin.releaseNotes.0.5.2", "Older version"),
+        ("fr", key_name, "Hidden\u{202e}direction"),
+        ("de", key_name, "Unexpected\0control"),
+    ] {
+        package
+            .locales
+            .entry(locale.into())
+            .or_default()
+            .insert(name.into(), value.into());
+    }
+    package.sign(&key)?;
+    package.write_zip(fs::File::create(&zip)?)?;
+    let preview = host.inspect(&zip)?;
+    assert_eq!(preview.manifest, package.manifest);
+    assert_eq!(
+        preview.release_notes,
+        BTreeMap::from([
+            ("zh-CN".into(), chinese),
+            ("en-US".into(), "First line\nSecond line\nThird line".into()),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn disabled_update_checks_the_entry_without_running_the_start_function() {
     let mut p = fixture(
         r#"(module

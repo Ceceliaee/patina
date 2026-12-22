@@ -462,6 +462,7 @@ impl Host {
             .map(|r| r.generation.clone());
         Ok(Preview {
             manifest: p.display_manifest(),
+            release_notes: p.release_notes(),
             digest,
             replaces,
             publisher: p.publisher,

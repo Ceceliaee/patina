@@ -1,5 +1,6 @@
 use super::Manifest;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Installed {
@@ -15,6 +16,9 @@ pub struct Preview {
     pub digest: String,
     pub replaces: Option<String>,
     pub publisher: String,
+    /// Display-only translations from the verified package for this exact version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub release_notes: BTreeMap<String, String>,
 }
 
 pub fn now_ms() -> i64 {

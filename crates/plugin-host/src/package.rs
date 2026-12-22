@@ -3,7 +3,7 @@ use patina_plugin_sdk::{Capability, Manifest};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path};
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 pub(super) const MAX_PACKAGE: usize = 8 * 1024 * 1024;
 
@@ -27,10 +27,28 @@ pub struct Package {
 }
 
 impl Package {
-    pub(super) fn names(&self) -> std::collections::BTreeMap<String, String> {
+    pub(super) fn names(&self) -> BTreeMap<String, String> {
         self.locales
             .iter()
             .filter_map(|(tag, c)| Some((tag.clone(), c.get("plugin.name")?.clone())))
+            .collect()
+    }
+
+    pub(super) fn release_notes(&self) -> BTreeMap<String, String> {
+        let key = format!("plugin.releaseNotes.{}", self.manifest.version);
+        self.locales
+            .iter()
+            .filter_map(|(tag, messages)| {
+                // Locale validation already bounds the size. Skip unsafe display text per language.
+                let note = messages.get(&key)?.replace("\r\n", "\n");
+                if note.chars().any(|c| {
+                    (c.is_control() && c != '\n')
+                        || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                }) {
+                    return None;
+                }
+                Some((tag.clone(), note))
+            })
             .collect()
     }
 

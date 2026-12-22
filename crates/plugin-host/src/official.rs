@@ -341,6 +341,7 @@ mod tests {
         manifest.capabilities.push(Capability::Timer);
         let preview = Preview {
             manifest,
+            release_notes: Default::default(),
             publisher: OFFICIAL_PUBLISHER.into(),
             replaces: Some(installed.generation.clone()),
             digest: String::new(),

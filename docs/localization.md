@@ -16,6 +16,8 @@
 
 [提醒](../plugins/official/reminders/locales)和[专注](../plugins/official/focus/locales)分别维护译文，`plugin.name` 同时用于插件列表和页面标题。[宿主](../crates/plugin-host/src/locales.rs)按当前语言选择词条。安装确认和通用日期选择器使用主程序资源。
 
+要在插件更新弹窗中显示更新说明，请在插件的 `locales/<语言标签>.json` 中用 `plugin.releaseNotes.<目标版本号>` 填写纯文本。例如，发布 0.5.3 时使用 `plugin.releaseNotes.0.5.3`。版本号与 `manifest.json` 一致，不加 `v`。插件包验签后，弹窗只读取目标版本的说明，依次查找当前语言标签、基础语言和 `en-US`。专注 0.5.1 和提醒 0.5.2 的说明由主程序补充，其他版本缺少说明时显示「此版本暂无更新说明」。
+
 即使只改译文，也要递增对应插件的版本，按[官方插件发布流程](release.md#官方插件独立发布)更新锁文件和候选清单。发布时工作流用原发布者密钥自动签名打包。自有插件可按[示例](../plugins/examples/counter/README.md#构建与安装)复用原 Wasm 和自己的签名密钥。
 
 ## 修改或新增文案

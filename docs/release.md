@@ -116,12 +116,12 @@ WebDAV 凭据引用的升级与恢复另遵循[凭据与跨资源保存](archite
 
 **发布一个版本**
 
-1. 在[官方插件工作区](../plugins/official/Cargo.toml)维护 `plugins/official/<slug>/`。每个插件只占一个目录，包名为 `patina-<slug>`，ID 为 `patina.<slug>`，后缀遵循[路径规则](../crates/plugin-host/src/official.rs)。修改源码或译文时，在该插件的 `Cargo.toml` 和 `manifest.json` 同步递增稳定版本号，并更新[锁文件](../plugins/official/Cargo.lock)。
+1. 在[官方插件工作区](../plugins/official/Cargo.toml)维护 `plugins/official/<slug>/`。每个插件只占一个目录，包名为 `patina-<slug>`，ID 为 `patina.<slug>`，后缀遵循[路径规则](../crates/plugin-host/src/official.rs)。修改源码或译文时，在该插件的 `Cargo.toml` 和 `manifest.json` 同步递增稳定版本号，并更新[锁文件](../plugins/official/Cargo.lock)。在[插件译文](localization.md#插件翻译)中填写对应版本的更新说明。
 2. 在仓库根目录用 Node.js 24.24.0 或更高版本执行 `node plugins/catalog.ts --write`，把[候选清单](../plugins/catalog.json)与插件一起合入 `main`，确认同一提交符合[插件发布门槛](#发布前的最低验证门槛)。候选清单仅供发布校验，客户端不读取这份文件。
 3. 推送前确认目标和范围，按[授权规则](../AGENTS.md#github-push-and-issue-rules)分别取得签名、打标签和发布授权。向已验证的 `main` 提交打上 `plugin-<slug>-vX.Y.Z` 标签。推送新标签即触发公开发布。
 4. 工作流核对标签、提交和候选清单，在隔离容器中从标签对应的插件和 SDK 源码编译 Wasm。编译时不提供签名密钥或 R2 凭据。[校验编译产物和插件入口](../.github/scripts/plugin-release/compiled.ts)后，工作流用 `main` 的 `pack-tool --official` 自动签名、打包，再回读 ZIP 验签，逐项比对发布者、清单、语言资源和 Wasm。
 5. 上传前工作流再次核对标签指向的提交、最新主分支清单和 ZIP 摘要。安装包写入 R2 的 `plugins/<slug>/<version>/patina.<slug>.zip`，同一路径禁止覆盖。工作流从公开地址下载 ZIP，核对 SHA-256 后才更新目录。写入时要求目录自上次读取以来未发生变化，以免覆盖其他发布或下架记录。
-6. 检查公开目录的修订号、插件版本和摘要，再从「插件 → 插件管理」检查更新，核对版本和权限。
+6. 检查公开目录的修订号、插件版本和摘要，再从「插件 → 插件管理」检查更新，核对弹窗里的版本、更新说明和权限变化。
 
 **核验、下架和恢复**
 
