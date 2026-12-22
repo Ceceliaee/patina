@@ -1,4 +1,5 @@
 use super::*;
+use crate::features::page_controls::update::{update_dialog_surface, with_release_notes};
 use patina_i18n::Locale;
 use std::sync::LazyLock;
 
@@ -27,18 +28,22 @@ static SUPPORT_MARKS: LazyLock<(Arc<Image>, Arc<Image>)> = LazyLock::new(|| {
     )
 });
 
-fn card_heading(title: String, mark: impl IntoElement) -> Div {
+fn card_heading(title: String, mark: impl IntoElement, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(8. * scale))
         .child(
             div()
                 .flex_none()
-                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE))
+                .size(px(quietpro::UNFRAMED_APP_ICON_SIZE * scale))
                 .child(mark),
         )
-        .child(quietpro::group_heading(title))
+        .child(
+            quietpro::group_heading(title)
+                .text_size(px(14. * scale))
+                .line_height(px(20. * scale)),
+        )
 }
 
 impl About {
@@ -78,7 +83,7 @@ impl About {
         .detach();
         cx.notify();
     }
-    pub(super) fn progress(&self, status: &Snapshot, c: quietpro::Palette) -> Div {
+    pub(super) fn progress(&self, status: &Snapshot, c: quietpro::Palette, scale: f32) -> Div {
         let tr = |key| text(self.client.locale.get(), key);
         let size = status.release.as_ref().map_or(0, |r| r.size);
         let percent = (size > 0 && status.received_bytes > 0)
@@ -86,7 +91,8 @@ impl About {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(4. * scale))
+            .text_size(px(14. * scale))
             .child(
                 label(match percent {
                     None => tr("update.progressPending"),
@@ -106,7 +112,7 @@ impl About {
                     .id("update-progress")
                     .role(Role::ProgressIndicator)
                     .aria_label(tr("update.downloading"))
-                    .h(px(6.))
+                    .h(px(6. * scale))
                     .w_full()
                     .bg(c.track)
                     .rounded_full()
@@ -130,6 +136,7 @@ impl About {
         cx: &mut Context<Self>,
     ) -> quietpro::ModalDialog {
         let c = self.client.palette(win);
+        let scale = MainLayout::for_window(win).scale;
         let tr = |key| text(self.client.locale.get(), key);
         let title = tr(match kind {
             DialogKind::Feedback => "about.feedbackDialog.title",
@@ -149,7 +156,7 @@ impl About {
         let mut content = match kind {
             DialogKind::Update => update_dialog_surface(c, win),
             DialogKind::Feedback | DialogKind::Support => {
-                quietpro::dialog_surface(c, win.viewport_size()).w(px(400.))
+                quietpro::scaled_dialog_surface(c, win.viewport_size(), scale).w(px(400. * scale))
             }
         }
         .child(
@@ -158,16 +165,25 @@ impl About {
                     .flex()
                     .flex_none()
                     .items_start()
-                    .gap(px(8.))
-                    .child(heading(title.clone()).min_w_0().flex_1())
+                    .gap(px(8. * scale))
+                    .child(
+                        heading(title.clone())
+                            .text_size(px(16. * scale))
+                            .min_w_0()
+                            .flex_1(),
+                    )
                     .child(
                         quietpro::IconControl::new("close-about", tr("common.close"), Icon::X)
+                            .scaled(scale)
                             .disabled(self.opening)
                             .action(c, cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
                     )
                     .into_any_element()
             } else {
-                heading(title.clone()).flex_none().into_any_element()
+                heading(title.clone())
+                    .text_size(px(16. * scale))
+                    .flex_none()
+                    .into_any_element()
             },
         )
         .track_focus(&self.content_focus)
@@ -184,7 +200,7 @@ impl About {
                 .flex()
                 .flex_col()
                 .min_h_0()
-                .gap(px(quietpro::CARD_TITLE_GAP));
+                .gap(px(quietpro::CARD_TITLE_GAP * scale));
             if let Some(release) = &status.release {
                 body = body.child(
                     label(format!(
@@ -221,37 +237,24 @@ impl About {
                     "manual-dialog-download",
                     status,
                     c,
+                    scale,
                     cx,
                 )));
             }
             if status.phase == Phase::Downloading {
-                body = body.child(self.progress(status, c).flex_none());
+                body = body.child(self.progress(status, c, scale).flex_none());
             }
             if let Some(release) = &status.release
                 && let Some(notes) = localized_notes(&release.notes, self.client.locale.get())
             {
-                let viewport = div()
-                    .id("update-release-notes")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.notes_scroll)
-                    .child(label(notes.to_owned()).test_support())
-                    .test_support();
-                body = body
-                    .child(heading(tr("update.releaseNotes")).flex_none())
-                    .child(
-                        scrollable_rows(
-                            "update-notes-scrollbar",
-                            viewport,
-                            &self.notes_scroll,
-                            win.line_height(),
-                            tr("update.releaseNotes"),
-                            self.client.locale.get(),
-                            c,
-                        )
-                        .flex_initial(),
-                    );
+                body = with_release_notes(
+                    body,
+                    notes.to_owned(),
+                    &self.notes_scroll,
+                    self.client.locale.get(),
+                    c,
+                    win,
+                );
             }
             if let Some(error) = self.link_error {
                 body = body.child(label(tr(error)).text_color(c.danger));
@@ -270,31 +273,38 @@ impl About {
                 || RELEASES.into(),
                 |r| format!("{RELEASES}/tag/v{}", r.version),
             );
-            let mut actions = quietpro::dialog_actions()
+            let mut actions = quietpro::scaled_dialog_actions(scale)
                 .child(
-                    update_button(
+                    scaled_update_button(
                         "later-update",
                         tr("update.later"),
                         c,
                         status.phase != Phase::Installing,
+                        scale,
                     )
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
                 )
                 .child(
-                    update_button("release-link", tr("update.releaseNotes"), c, !self.opening)
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.external(
-                                release_url.clone(),
-                                "toast.releaseNotesOpenFailed",
-                                false,
-                                w,
-                                cx,
-                            )
-                        })),
+                    scaled_update_button(
+                        "release-link",
+                        tr("update.releaseNotes"),
+                        c,
+                        !self.opening,
+                        scale,
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.external(
+                            release_url.clone(),
+                            "toast.releaseNotesOpenFailed",
+                            false,
+                            w,
+                            cx,
+                        )
+                    })),
                 );
             if status.phase == Phase::Ready {
                 actions = actions.child(
-                    update_button(
+                    scaled_update_button(
                         "install-detail",
                         tr(if self.install_error {
                             "update.installAgain"
@@ -303,21 +313,30 @@ impl About {
                         }),
                         c,
                         true,
+                        scale,
                     )
                     .on_click(cx.listener(|s, _, w, cx| s.request_install(w, cx))),
                 );
             } else if status.release.is_some() && !busy {
                 actions = actions.child(
-                    update_button("download-detail", tr("update.downloadNow"), c, true).on_click(
+                    scaled_update_button(
+                        "download-detail",
+                        tr("update.downloadNow"),
+                        c,
+                        true,
+                        scale,
+                    )
+                    .on_click(
                         cx.listener(|s, _, w, cx| s.update_request(Request::Download, w, cx)),
                     ),
                 );
             }
             if status.phase == Phase::Failed || self.install_error {
                 actions = actions.child(
-                    update_button("retry-update", tr("update.checkAgain"), c, !busy).on_click(
-                        cx.listener(|s, _, w, cx| s.update_request(Request::Recheck, w, cx)),
-                    ),
+                    scaled_update_button("retry-update", tr("update.checkAgain"), c, !busy, scale)
+                        .on_click(
+                            cx.listener(|s, _, w, cx| s.update_request(Request::Recheck, w, cx)),
+                        ),
                 );
             }
             content = content.child(actions);
@@ -325,7 +344,7 @@ impl About {
             if support {
                 content = content.child(
                     label(tr("about.supportDialog.description"))
-                        .text_size(px(12.))
+                        .text_size(px(12. * scale))
                         .font_weight(FontWeight::MEDIUM),
                 );
             }
@@ -340,8 +359,9 @@ impl About {
                     card_heading(
                         tr("about.supportDialog.wechatTitle"),
                         mark(wechat).rounded_full(),
+                        scale,
                     ),
-                    card_heading(tr("about.supportDialog.kofiTitle"), mark(kofi)),
+                    card_heading(tr("about.supportDialog.kofiTitle"), mark(kofi), scale),
                 )
             } else {
                 let mark = |data: &[u8]| svg().data(data).size_full().text_color(c.secondary);
@@ -349,19 +369,21 @@ impl About {
                     card_heading(
                         tr("about.feedbackDialog.qqTitle"),
                         mark(include_bytes!("../../../assets/about/qq-channel.svg")),
+                        scale,
                     ),
                     card_heading(
                         tr("about.feedbackDialog.githubTitle"),
                         mark(include_bytes!("../../../assets/about/github.svg")),
+                        scale,
                     ),
                 )
             };
             let card = || {
-                content_card(c.border, c.canvas)
+                scaled_content_card(c.border, c.canvas, scale)
                     .w_full()
                     .flex_shrink_0()
-                    .py(px(12.) + px(1.))
-                    .gap(px(quietpro::CARD_TITLE_GAP))
+                    .py(px(12. * scale) + px(1.))
+                    .gap(px(quietpro::CARD_TITLE_GAP * scale))
             };
             let qr_card = card()
                 .child(qr_heading)
@@ -369,7 +391,7 @@ impl About {
                     d.child(
                         img(image)
                             .self_center()
-                            .size(px(220.))
+                            .size(px(220. * scale))
                             .object_fit(ObjectFit::Contain),
                     )
                 });
@@ -378,7 +400,7 @@ impl About {
             } else {
                 "about.feedbackDialog.githubAction"
             });
-            let hit_padding = px(8.);
+            let hit_padding = px(8. * scale);
             let link_card = card().child(link_heading).child(
                 gpui_kit::base::Button::new("external")
                     .accessibility_label(name)
@@ -390,7 +412,7 @@ impl About {
                         b.child(
                             img(image)
                                 .w_full()
-                                .h(px(36.))
+                                .h(px(36. * scale))
                                 .object_fit(ObjectFit::Contain),
                         )
                     })
@@ -417,7 +439,7 @@ impl About {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(quietpro::SECTION_GROUP_GAP))
+                            .gap(px(quietpro::SECTION_GROUP_GAP * scale))
                             .child(qr_card)
                             .child(link_card),
                     ),

@@ -1,12 +1,15 @@
 use crate::{
     client::Client,
-    features::page_controls::{label, logo, scrollable_rows},
+    features::page_controls::{label, logo, update::scaled_update_button},
+    windows::main::MainLayout,
 };
 use gpui_kit::{base::TestSupportExt, prelude::*, *};
 use patina_activity_model::{format_text, text};
 use patina_updater::{Phase, Request, Snapshot};
-use quietpro::{ButtonSizeExt, ControlSize, Icon, text_button, text_button_with_icon};
-use quietpro::{content_card, heading, page, page_title_row};
+use quietpro::{
+    ButtonSizeExt, ControlSize, Icon, heading, scaled_content_card, scaled_page,
+    scaled_page_title_row, scaled_text_button_with_icon,
+};
 use std::{rc::Rc, sync::Arc};
 const REPOSITORY: &str = "https://github.com/Ceceliaee/patina";
 const GITHUB_STAR_LABEL: &str = "GitHub Star";
@@ -19,19 +22,6 @@ pub(crate) type StatusRead = futures::future::LocalBoxFuture<
     'static,
     Result<Snapshot, patina_desktop_protocol::RequestError>,
 >;
-
-fn update_button(
-    id: &'static str,
-    caption: String,
-    c: quietpro::Palette,
-    enabled: bool,
-) -> gpui_kit::base::Button {
-    text_button(id, caption, c, enabled).font_weight(FontWeight::MEDIUM)
-}
-
-fn update_dialog_surface(c: quietpro::Palette, win: &Window) -> Div {
-    quietpro::dialog_surface(c, win.viewport_size()).w(px(500.))
-}
 
 #[derive(Clone, Copy)]
 enum DialogKind {
@@ -364,17 +354,19 @@ impl About {
         id: &'static str,
         status: &Snapshot,
         c: quietpro::Palette,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> gpui_kit::base::Button {
         let url = status.release.as_ref().map_or_else(
             || format!("{RELEASES}/latest"),
             |release| release.url.clone(),
         );
-        update_button(
+        scaled_update_button(
             id,
             text(self.client.locale.get(), "update.manualDownload"),
             c,
             !self.opening,
+            scale,
         )
         .on_click(cx.listener(move |s, _, w, cx| {
             s.external(url.clone(), "update.genericErrorDetail", false, w, cx)
@@ -438,26 +430,30 @@ impl Render for About {
                     .map(|snapshot| self.detail_dialog(DialogKind::Update, snapshot, win, cx)),
             );
         }
+        let layout = MainLayout::for_window(win);
+        let scale = layout.scale;
+        let scaled = |value: f32| px(value * scale);
+        let shell = scaled_page(c, scale);
         let Some(snapshot) = &self.status else {
-            return page(c);
+            return shell;
         };
         let tr = |k| text(self.client.locale.get(), k);
+        let title = |name| heading(name).text_size(scaled(16.));
         let link_button = |id: &'static str, caption: String, icon, highlight: Option<_>| {
-            text_button_with_icon(id, caption, c, true, icon, highlight)
-                .control_size(ControlSize::Large)
-                .text_size(px(14.))
+            scaled_text_button_with_icon(id, caption, c, true, icon, highlight, scale)
+                .control_size(ControlSize::Large.scaled(scale))
                 .font_weight(FontWeight::MEDIUM)
         };
         let secondary_label = |value, weight| {
             label(value)
-                .text_size(px(14.))
+                .text_size(scaled(14.))
                 .font_weight(weight)
                 .text_color(c.secondary)
         };
         let links = div()
             .flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(scaled(8.))
             .justify_center()
             .child(
                 link_button(
@@ -550,40 +546,51 @@ impl Render for About {
         };
         let can_check = !self.manual_check_pending && snapshot.phase != Phase::Installing;
         let view = cx.weak_entity();
-        // Each row is 64 screen pixels at 125% scale.
-        let update_row = || div().flex().w_full().h(px(51.2)).flex_none().items_center();
+        let update_row = || {
+            div()
+                .flex()
+                .w_full()
+                .h(scaled(51.2))
+                .flex_none()
+                .items_center()
+        };
         let automatic = update_row()
             .justify_between()
             .border_t_1()
             .border_color(c.border)
-            .child(heading(tr("update.automatic")))
-            .child(quietpro::switch_control(
+            .child(title(tr("update.automatic")))
+            .child(quietpro::scaled_switch_control(
                 "automatic-updates",
                 tr("update.automatic"),
                 snapshot.automatic,
                 !self.saving_automatic && snapshot.phase != Phase::Installing,
                 c,
+                scale,
                 move |enabled, _, win, cx| {
                     let _ = view.update(cx, |about, cx| about.set_automatic(enabled, win, cx));
                 },
             ));
-        let card = content_card(c.border, c.panel)
+        let card = scaled_content_card(c.border, c.panel, scale)
             .flex_1()
             .items_center()
-            .gap(px(quietpro::SECTION_GROUP_GAP))
+            .gap(scaled(if layout.maximized {
+                quietpro::SHELL_PADDING
+            } else {
+                quietpro::SECTION_GROUP_GAP
+            }))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(logo(px(48.), win, cx))
+                    .child(logo(scaled(48.), win, cx))
                     .child(
                         div()
-                            .mt(px(8.))
+                            .mt(scaled(8.))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(heading("Patina".into()))
+                            .gap(scaled(8.))
+                            .child(title("Patina".into()))
                             .child(secondary_label(
                                 format!("v{}", env!("CARGO_PKG_VERSION")),
                                 FontWeight::MEDIUM,
@@ -591,43 +598,51 @@ impl Render for About {
                     )
                     .child(
                         secondary_label(tr("about.description"), quietpro::REGULAR_TEXT_WEIGHT)
-                            .mt(px(4.)),
+                            .mt(scaled(4.)),
                     ),
             )
             .child(links)
             .child(
-                content_card(c.border, c.canvas)
+                scaled_content_card(c.border, c.canvas, scale)
                     .id("about-update-card")
                     .role(Role::Group)
                     .aria_label(tr("update.appUpdate"))
                     .accessibility_id("about-update-card")
                     .w_full()
+                    .when(layout.maximized, |card| card.max_w(scaled(800.)))
                     .flex_none()
                     .py_0()
                     .child(
                         update_row()
-                            .gap(px(12.))
+                            .gap(scaled(12.))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.))
-                                    .child(heading(tr("update.status")).flex_none())
-                                    .child(label(status).min_w_0().truncate().test_support())
+                                    .gap(scaled(8.))
+                                    .child(title(tr("update.status")).flex_none())
+                                    .child(
+                                        label(status)
+                                            .text_size(scaled(14.))
+                                            .min_w_0()
+                                            .truncate()
+                                            .test_support(),
+                                    )
                                     .when(
                                         snapshot.phase == Phase::Downloading
                                             && !matches!(self.dialog, Some(DialogKind::Update)),
-                                        |d| d.child(self.progress(snapshot, c).flex_1()),
+                                        |d| d.child(self.progress(snapshot, c, scale).flex_1()),
                                     ),
                             )
                             .child(
-                                update_button(
+                                scaled_update_button(
                                     "check-updates",
                                     tr("update.checkUpdates"),
                                     c,
                                     can_check,
+                                    scale,
                                 )
                                 .on_click(cx.listener(
                                     |t, _, w, cx| {
@@ -636,18 +651,29 @@ impl Render for About {
                                 )),
                             )
                             .when(snapshot.phase == Phase::Failed || self.install_error, |s| {
-                                s.child(self.manual_download_button("downloads", snapshot, c, cx))
+                                s.child(self.manual_download_button(
+                                    "downloads",
+                                    snapshot,
+                                    c,
+                                    scale,
+                                    cx,
+                                ))
                             }),
                     )
                     .child(automatic)
                     .test_support(),
             );
-        let mut shell = page(c)
-            .child(page_title_row(tr("about.title"), Icon::Info, c))
+        let mut shell = shell
+            .child(scaled_page_title_row(
+                tr("about.title"),
+                Icon::Info,
+                c,
+                scale,
+            ))
             .child(card)
             .when_some(
                 self.link_error.filter(|_| self.dialog.is_none()),
-                |s, key| s.child(label(tr(key)).text_color(c.danger)),
+                |s, key| s.child(label(tr(key)).text_size(scaled(14.)).text_color(c.danger)),
             );
         if let Some(kind) = self.dialog {
             shell = shell.child(self.detail_dialog(kind, snapshot, win, cx));
