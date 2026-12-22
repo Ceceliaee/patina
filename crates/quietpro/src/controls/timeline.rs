@@ -1,8 +1,8 @@
 use crate::{
-    LEGEND_DOT_SIZE, LEGEND_LABEL_GAP, Palette, content_card, continuous_frame, heading,
-    tooltip_surface,
+    CONTENT_INSET, HOURLY_AXIS_FONT_SIZE, ICON_CONTROL_SIZE, LEGEND_DOT_SIZE, LEGEND_LABEL_GAP,
+    Palette, content_card, continuous_frame, heading, tooltip_surface,
 };
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{base::TestSupportExt, prelude::*, *};
 
 pub struct TimelineSegment {
     pub start_fraction: f32,
@@ -23,19 +23,23 @@ pub struct TimelineOverview {
     pub colors: Palette,
 }
 
-struct LegendTip(Vec<(String, Rgba)>, Palette);
+struct LegendTip {
+    entries: Vec<(String, Rgba)>,
+    colors: Palette,
+    scale: f32,
+}
 
-fn legend_entry(name: String, color: Rgba, colors: Palette) -> Div {
+fn legend_entry(name: String, color: Rgba, colors: Palette, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(LEGEND_LABEL_GAP))
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .gap(px(LEGEND_LABEL_GAP * scale))
+        .text_size(px(12. * scale))
+        .line_height(px(16. * scale))
         .text_color(colors.secondary)
         .child(
             div()
-                .size(px(LEGEND_DOT_SIZE))
+                .size(px(LEGEND_DOT_SIZE * scale))
                 .flex_none()
                 .rounded_full()
                 .bg(color),
@@ -51,32 +55,33 @@ fn legend_entry(name: String, color: Rgba, colors: Palette) -> Div {
 
 impl Render for LegendTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tooltip_surface(self.1)
+        tooltip_surface(self.colors, self.scale)
             .id("timeline-hidden-legends")
             .role(Role::Tooltip)
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(8. * self.scale))
             .children(
-                self.0
-                    .iter()
-                    .map(|(name, color)| legend_entry(name.clone(), *color, self.1)),
+                self.entries.iter().map(|(name, color)| {
+                    legend_entry(name.clone(), *color, self.colors, self.scale)
+                }),
             )
     }
 }
 
-fn visible_legend_count(
-    widths: &[f32],
+fn fitting_legend_widths(
+    widths: impl IntoIterator<Item = f32>,
     total: usize,
     available: f32,
     overflow_width: f32,
-) -> usize {
+    gap: f32,
+) -> Vec<f32> {
     let mut used = 0.;
-    let mut visible = 0;
-    for (i, width) in widths.iter().enumerate() {
-        let next = used + if i == 0 { 0. } else { 12. } + width;
+    let mut visible = Vec::new();
+    for (i, width) in widths.into_iter().enumerate() {
+        let next = used + if i == 0 { 0. } else { gap } + width;
         let remaining = if i + 1 < total {
-            12. + overflow_width
+            gap + overflow_width
         } else {
             0.
         };
@@ -84,46 +89,78 @@ fn visible_legend_count(
             break;
         }
         used = next;
-        visible += 1;
+        visible.push(width);
     }
     visible
 }
 
+fn tick_step(available: f32, label_width: f32, gap: f32) -> usize {
+    [2, 3, 4, 6, 12]
+        .into_iter()
+        .find(|step| {
+            let intervals = (24 / *step) as f32;
+            label_width + intervals * (label_width + gap) <= available
+        })
+        .unwrap_or(24)
+}
+
 impl RenderOnce for TimelineOverview {
-    fn render(self, win: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.layout(None)
+    }
+}
+
+impl TimelineOverview {
+    /// Fill the assigned height and adapt legend and time labels to the available width.
+    pub fn with_scale(self, scale: f32) -> impl IntoElement {
+        self.layout(Some(scale))
+    }
+
+    fn layout(self, scale: Option<f32>) -> impl IntoElement {
+        let adaptive = scale.is_some();
+        let scale = scale.unwrap_or(1.);
         let c = self.colors;
-        let measure = |text: &str| {
-            let run = win.text_style().to_run(text.len());
-            f32::from(
-                win.text_system()
-                    .shape_line(text.to_owned().into(), px(12.), &[run], None)
-                    .width,
-            )
-        };
-        let widths: Vec<_> = self
-            .legends
-            .iter()
-            .take(7)
-            .map(|(name, _)| measure(name).min(88.) + LEGEND_DOT_SIZE + LEGEND_LABEL_GAP)
-            .collect();
-        let overflow_width = measure(&format!("+{}", self.legends.len())) + 8.;
-        let legends = container_query(move |size, _, _| {
+        let gap = 12. * scale;
+        let legends = container_query(move |size, win, _| {
+            let measure = |text: &str| {
+                let run = win.text_style().to_run(text.len());
+                f32::from(
+                    win.text_system()
+                        .shape_line(text.to_owned().into(), px(12. * scale), &[run], None)
+                        .width,
+                )
+            };
             let mut entries = self.legends;
-            let visible =
-                visible_legend_count(&widths, entries.len(), size.width.into(), overflow_width);
-            let hidden = entries.split_off(visible);
+            let total = entries.len();
+            let overflow_width = measure(&format!("+{total}")) + 8. * scale;
+            // Shape only the names that might fit after the title and actions take their space.
+            let widths = fitting_legend_widths(
+                entries
+                    .iter()
+                    .take(if adaptive { total } else { 7 })
+                    .map(|(name, _)| {
+                        measure(name).min(88. * scale)
+                            + (LEGEND_DOT_SIZE + LEGEND_LABEL_GAP) * scale
+                    }),
+                total,
+                size.width.into(),
+                overflow_width,
+                gap,
+            );
+            let hidden = entries.split_off(widths.len());
             div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(12.))
+                .gap(px(gap))
+                .when(adaptive, |row| row.overflow_hidden())
                 .children(
                     entries
                         .into_iter()
                         .zip(widths)
                         .map(|((name, color), width)| {
-                            legend_entry(name, color, c).flex_none().w(px(width))
+                            legend_entry(name, color, c, scale).flex_none().w(px(width))
                         }),
                 )
                 .when(!hidden.is_empty(), |row| {
@@ -139,35 +176,44 @@ impl RenderOnce for TimelineOverview {
                                     .join(", "),
                             )
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(px(12. * scale))
                             .text_color(c.secondary)
                             .child(format!("+{}", hidden.len()))
-                            .tooltip(move |_, cx| cx.new(|_| LegendTip(hidden.clone(), c)).into()),
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| LegendTip {
+                                    entries: hidden.clone(),
+                                    colors: c,
+                                    scale,
+                                })
+                                .into()
+                            }),
                     )
                 })
         })
         .flex_1()
         .min_w_0()
-        .h(px(28.));
+        .h(px(ICON_CONTROL_SIZE * scale));
         let header = div()
             .flex()
             .items_center()
-            .gap(px(12.))
-            .child(heading(self.title).flex_none())
+            .gap(px(gap))
+            .child(heading(self.title).text_size(px(16. * scale)).flex_none())
             .child(legends)
             .child(div().flex().flex_none().child(self.actions));
         let mut body = div()
             .flex()
             .flex_col()
-            .gap(px(crate::CARD_TITLE_GAP))
-            .child(header);
+            .when(adaptive, |body| body.flex_1().min_h_0())
+            .gap(px(crate::CARD_TITLE_GAP * scale))
+            .child(header.flex_none());
         let track = continuous_frame(px(8.), c.border, c.canvas)
             .id("history-overview-track")
             .accessibility_id("history-overview-track")
             .role(Role::Group)
-            .h(px(48.))
+            .test_support()
+            .h(px(48. * scale))
+            .when(!adaptive, |track| track.flex_none())
             .w_full()
-            .flex_none()
             .rounded(px(8.))
             .overflow_hidden()
             .child(
@@ -193,8 +239,8 @@ impl RenderOnce for TimelineOverview {
                         .role(Role::Label)
                         .aria_label(description.clone())
                         .absolute()
-                        .top(px(8.))
-                        .h(px(32.))
+                        .top(relative(1. / 6.))
+                        .h(relative(2. / 3.))
                         .left(relative(start))
                         .w(relative(end - start))
                         .rounded(px(2.))
@@ -205,37 +251,105 @@ impl RenderOnce for TimelineOverview {
                     c,
                 ))
             }));
+        let axis_height = px(20. * scale);
         let axis = crate::layout::chart_axis_labels(c)
             .justify_between()
-            .h(px(20.))
+            .h(axis_height)
             .flex_none()
-            .line_height(px(20.))
-            .children(["00:00", "06:00", "12:00", "18:00", "24:00"]);
-        body = body.child(div().flex().flex_col().gap(px(8.)).child(track).child(axis));
+            .line_height(axis_height);
+        let axis = if adaptive {
+            container_query(move |size, win, _| {
+                let label_width = crate::layout::axis_label_width("00:00", win) * scale;
+                let step = tick_step(size.width.into(), label_width, 16. * scale);
+                axis.w_full()
+                    .text_size(px(HOURLY_AXIS_FONT_SIZE * scale))
+                    .children((0..=24).step_by(step).map(|hour| format!("{hour:02}:00")))
+            })
+            .h(axis_height)
+            .flex_none()
+            .into_any_element()
+        } else {
+            axis.children(["00:00", "06:00", "12:00", "18:00", "24:00"])
+                .into_any_element()
+        };
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .when(adaptive, |plot| plot.flex_1().min_h_0().justify_center())
+                .gap(px(8. * scale))
+                .child(track)
+                .child(axis),
+        );
         if let Some(notice) = self.notice {
             body = body.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(12. * scale))
                     .text_color(c.secondary)
                     .child(notice),
             );
         }
-        content_card(c.border, c.panel).flex_none().child(body)
+        content_card(c.border, c.panel)
+            .p(px(CONTENT_INSET * scale + 1.))
+            .when(adaptive, |card| card.h_full())
+            .flex_none()
+            .child(body)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::visible_legend_count;
+    use super::{fitting_legend_widths, tick_step};
 
     #[test]
     fn legend_overflow_reserves_counter_and_handles_resize() {
+        let visible_legend_count = |widths: &[f32], total, available, counter| {
+            fitting_legend_widths(widths.iter().copied(), total, available, counter, 12.).len()
+        };
         let widths = [60., 80., 100.];
         assert_eq!(visible_legend_count(&widths, 3, 264., 24.), 3);
         assert_eq!(visible_legend_count(&widths, 3, 188., 24.), 2);
         assert_eq!(visible_legend_count(&widths, 3, 95., 24.), 0);
         assert_eq!(visible_legend_count(&[], 0, 0., 24.), 0);
         assert_eq!(visible_legend_count(&[20.; 7], 12, 216., 24.), 6);
+    }
+
+    #[test]
+    fn adaptive_legend_uses_the_remaining_width_and_stops_measuring_at_overflow() {
+        for scale in [1., 1.25] {
+            let widths = (0..100).map(|index| {
+                assert!(index <= 8);
+                60. * scale
+            });
+            let shown = fitting_legend_widths(
+                widths,
+                100,
+                (8. * (60. + 12.) + 32.) * scale,
+                32. * scale,
+                12. * scale,
+            );
+            assert_eq!(shown.len(), 8);
+        }
+    }
+
+    #[test]
+    fn timeline_ticks_fit_the_track_and_include_both_day_boundaries() {
+        for scale in [1., 1.25] {
+            for (width, expected) in [
+                (1024., 2),
+                (608., 2),
+                (607., 3),
+                (400., 4),
+                (240., 6),
+                (180., 12),
+                (100., 24),
+            ] {
+                let step = tick_step(width * scale, 32. * scale, 16. * scale);
+                assert_eq!(step, expected);
+                assert_eq!(24 % step, 0);
+                assert!(32. + 48. * (24 / step) as f32 <= width);
+            }
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -328,7 +442,7 @@ mod tests {
                 let colors = Palette::from(window.appearance());
                 div().p(px(16.)).flex().flex_col().children(
                     ["Google Chrome", "Google Chrome with a long profile name"].map(|name| {
-                        legend_entry(name.into(), colors.accent, colors)
+                        legend_entry(name.into(), colors.accent, colors, 1.)
                             .w(px(88. + LEGEND_DOT_SIZE + LEGEND_LABEL_GAP))
                             .underline()
                     }),

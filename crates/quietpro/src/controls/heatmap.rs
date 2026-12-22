@@ -1,6 +1,6 @@
 use crate::{
     Palette,
-    layout::{axis_label_width, chart_axis_labels},
+    layout::{scaled_axis_label_width, scaled_chart_axis_labels},
 };
 use gpui_kit::{
     base::{Align, Button, POPUP_PRIORITY, Placement, Positioner, TestSupportExt},
@@ -50,7 +50,7 @@ type Activate = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 type Navigate = Rc<dyn Fn(usize, &KeyDownEvent, &mut Window, &mut App) -> bool>;
 
 impl HeatmapCell {
-    fn button(self, index: usize, state: &Rc<GridState>, navigate: Navigate) -> Button {
+    fn button(self, index: usize, state: &Rc<GridState>, navigate: Navigate, scale: f32) -> Button {
         let c = self.colors;
         let active = self.enabled
             && (state.hovered.get() == Some(index)
@@ -136,16 +136,14 @@ impl HeatmapCell {
                     Positioner::side(state.bounds[index].get())
                         .placement(Placement::Top)
                         .align(Align::Center)
-                        .offset(px(8.))
-                        .margin(px(8.))
+                        .offset(px(8. * scale))
+                        .margin(px(8. * scale))
                         .child(
-                            crate::tooltip_surface(c)
+                            crate::tooltip_surface(c, scale)
                                 .id("heatmap-tooltip")
                                 .test_support()
                                 .role(Role::Tooltip)
                                 .aria_label(self.description.clone())
-                                .text_size(px(12.))
-                                .text_color(c.text)
                                 .child(self.description),
                         ),
                 )
@@ -165,7 +163,7 @@ pub fn heatmap_layout(
     tab_stop: Rc<Cell<usize>>,
     navigate: Navigate,
     c: Palette,
-) -> impl IntoElement {
+) -> HeatmapLayout {
     HeatmapLayout {
         id: id.into(),
         months,
@@ -178,7 +176,7 @@ pub fn heatmap_layout(
 }
 
 #[derive(IntoElement)]
-struct HeatmapLayout {
+pub struct HeatmapLayout {
     id: ElementId,
     months: Vec<String>,
     weekdays: [String; 7],
@@ -190,6 +188,36 @@ struct HeatmapLayout {
 
 impl RenderOnce for HeatmapLayout {
     fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.grid(1., None, win, cx)
+    }
+}
+
+fn fitted_cell(width: f32, height: f32, weeks: usize, scale: f32) -> (f32, f32) {
+    let pitch = (width / weeks.max(1) as f32).min(height / 7.).max(0.);
+    let gap = (pitch * 0.2).min(HEATMAP_CELL_GAP * scale);
+    ((pitch - gap).min(20. * scale), gap)
+}
+
+impl HeatmapLayout {
+    /// Use the current frame's remaining space after the card header and controls.
+    pub fn fit(self, scale: f32) -> impl IntoElement {
+        container_query(move |size, win, cx| {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.grid(scale, Some(size), win, cx))
+        })
+    }
+
+    fn grid(
+        self,
+        scale: f32,
+        size: Option<Size<Pixels>>,
+        win: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
         let Self {
             id,
             months,
@@ -223,16 +251,23 @@ impl RenderOnce for HeatmapLayout {
         let weekday_width = weekdays
             .iter()
             .step_by(2)
-            .map(|label| axis_label_width(label, win))
+            .map(|label| scaled_axis_label_width(label, scale, win))
             .fold(0_f32, f32::max)
             .ceil();
-        let slot = || {
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .max_w(px(HEATMAP_CELL_SIZE))
-        };
+        let weeks = columns.len();
+        let label_gap = 8. * scale;
+        let month_height = 16. * scale;
+        let end_inset = 4. * scale;
+        let axes = weekday_width + label_gap + end_inset;
+        let (cell_size, gap) = size.map_or((HEATMAP_CELL_SIZE, HEATMAP_CELL_GAP), |size| {
+            fitted_cell(
+                f32::from(size.width) - axes,
+                f32::from(size.height) - month_height - label_gap,
+                weeks,
+                scale,
+            )
+        });
+        let slot = || div().relative().flex_1().min_w_0().max_w(px(cell_size));
         let track = || {
             div()
                 .flex()
@@ -240,53 +275,85 @@ impl RenderOnce for HeatmapLayout {
                 .min_w_0()
                 .justify_between()
                 .items_start()
-                .gap(px(HEATMAP_CELL_GAP))
-                .pr(px(4.))
+                .gap(px(gap))
+                .pr(px(end_inset))
         };
-        let row = || div().flex().w_full().gap(px(8.)).items_center();
+        let row = || div().flex().w_full().gap(px(label_gap)).items_center();
         let weekday = || div().relative().w(px(weekday_width)).flex_none();
-        let month_row = row()
-            .child(weekday())
-            .child(track().children(months.into_iter().map(|month| {
-                slot().h(px(16.)).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .whitespace_nowrap()
-                        .child(month),
-                )
-            })));
+        let month_row =
+            row()
+                .child(weekday())
+                .child(
+                    track().children(months.into_iter().enumerate().map(|(i, month)| {
+                        let last = size.is_some() && i + 1 == weeks;
+                        slot().h(px(month_height)).child(
+                            div()
+                                .absolute()
+                                .when(last, |d| d.right_0())
+                                .when(!last, |d| d.left_0())
+                                .top_0()
+                                .whitespace_nowrap()
+                                .child(month),
+                        )
+                    })),
+                );
         let mut columns: Vec<_> = columns.into_iter().map(Vec::into_iter).collect();
-        let mut grid = div().flex().flex_col().gap(px(HEATMAP_CELL_GAP));
+        let mut grid = div().flex().flex_col().gap(px(gap));
         for (index, label) in weekdays.into_iter().enumerate() {
             let day_label = weekday().when(index % 2 == 0, |axis| {
                 axis.child(
                     div()
                         .absolute()
                         .left_0()
-                        .top(px(-8.))
-                        .line_height(px(16.))
+                        .top(px(-month_height / 2.))
+                        .line_height(px(month_height))
                         .whitespace_nowrap()
                         .child(label),
                 )
             });
             let cells = columns.iter_mut().enumerate().map(|(week_index, week)| {
-                slot().aspect_square().children(
-                    week.next()
-                        .flatten()
-                        .map(|cell| cell.button(week_index * 7 + index, &state, navigate.clone())),
-                )
+                slot()
+                    .aspect_square()
+                    .children(week.next().flatten().map(|cell| {
+                        cell.button(week_index * 7 + index, &state, navigate.clone(), scale)
+                    }))
             });
             grid = grid.child(row().child(day_label).child(track().children(cells)));
         }
-        chart_axis_labels(c)
+        scaled_chart_axis_labels(c, scale)
             .id(id)
             .w_full()
+            .when(size.is_some(), |grid| {
+                grid.w(px(axes
+                    + cell_size * weeks as f32
+                    + gap * weeks.saturating_sub(1) as f32))
+            })
             .min_w_0()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(label_gap))
             .child(month_row)
             .child(grid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_years_keep_all_seven_rows_and_cap_the_square_size() {
+        for (width, height, scale) in [
+            (540., 76., 1.),
+            (1072., 112., 1.),
+            (1710., 225., 1.25),
+            (3200., 700., 1.25),
+        ] {
+            for weeks in [53, 54] {
+                let (cell, gap) = fitted_cell(width, height, weeks, scale);
+                assert!(cell > 0. && cell <= 20. * scale);
+                assert!(cell * 7. + gap * 6. <= height);
+                assert!(cell * weeks as f32 + gap * (weeks - 1) as f32 <= width);
+            }
+        }
     }
 }

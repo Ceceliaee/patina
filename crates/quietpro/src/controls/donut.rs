@@ -1,5 +1,6 @@
 use crate::Palette;
 use gpui_kit::{
+    base::TestSupportExt,
     base::plot::shape::{Arc, ArcData},
     prelude::*,
     *,
@@ -25,10 +26,12 @@ pub struct DonutChart {
     pub colors: Palette,
 }
 
-fn spans(slices: &[DonutSlice]) -> Vec<(f32, f32)> {
+fn spans(slices: &[DonutSlice], diameter: f32) -> Vec<(f32, f32)> {
     let sum: f64 = slices.iter().map(|s| s.value.max(0.)).sum();
     let mut angle = 0.;
     let count = slices.iter().filter(|s| s.value > 0.).count();
+    // Preserve the standard arc gap in pixels as the ring grows.
+    let max_gap = SEGMENT_GAP_DEGREES.to_radians() * (DONUT_SIZE / diameter).min(1.);
     slices
         .iter()
         .map(|s| {
@@ -38,7 +41,7 @@ fn spans(slices: &[DonutSlice]) -> Vec<(f32, f32)> {
                 0.
             };
             let gap = if count > 1 {
-                SEGMENT_GAP_DEGREES.to_radians().min(sweep * 0.25)
+                max_gap.min(sweep * 0.25)
             } else {
                 0.
             };
@@ -56,8 +59,18 @@ impl RenderOnce for DonutChart {
         } else {
             DONUT_SIZE
         };
-        let ring = if self.compact { 16. } else { 20. };
-        let geometry = spans(&self.slices);
+        self.with_diameter(size)
+    }
+}
+
+impl DonutChart {
+    pub fn with_diameter(self, size: f32) -> impl IntoElement {
+        let ring = if self.compact {
+            size * 16. / DONUT_COMPACT_SIZE
+        } else {
+            size * 20. / DONUT_SIZE
+        };
+        let geometry = spans(&self.slices, size);
         let c = self.colors;
         let descriptions: Vec<_> = self.slices.iter().map(|s| s.description.clone()).collect();
         div()
@@ -73,6 +86,7 @@ impl RenderOnce for DonutChart {
             .absolute()
             .inset_0()
             .size(px(size))
+            .test_support()
             .child(
                 canvas(
                     |_, _, _| {},
@@ -108,7 +122,7 @@ impl RenderOnce for DonutChart {
 
 #[cfg(test)]
 mod tests {
-    use super::{DonutSlice, spans};
+    use super::{DONUT_SIZE, DonutSlice, spans};
     use gpui_kit::rgb;
     use std::f32::consts::TAU;
     fn slice(value: f64) -> DonutSlice {
@@ -121,9 +135,20 @@ mod tests {
     }
     #[test]
     fn small_slices_remain_visible_and_empty_is_safe() {
-        let result = spans(&[slice(9999.), slice(1.)]);
-        assert!(result[1].1 > result[1].0);
-        assert_eq!(spans(&[slice(0.)]), vec![(0., 0.)]);
-        assert_eq!(spans(&[slice(1.)]), vec![(0., TAU)]);
+        for size in [DONUT_SIZE, 2. * DONUT_SIZE] {
+            let result = spans(&[slice(9999.), slice(1.)], size);
+            assert!(result[1].1 > result[1].0);
+            assert_eq!(spans(&[slice(0.)], size), vec![(0., 0.)]);
+            assert_eq!(spans(&[slice(1.)], size), vec![(0., TAU)]);
+        }
+    }
+
+    #[test]
+    fn growing_the_ring_keeps_the_gap_width() {
+        let gap = |diameter| {
+            let pair = spans(&[slice(1.), slice(1.)], diameter);
+            (pair[1].0 - pair[0].1) * diameter / 2.
+        };
+        assert!((gap(DONUT_SIZE) - gap(2. * DONUT_SIZE)).abs() < 0.001);
     }
 }

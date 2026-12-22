@@ -36,6 +36,20 @@ pub fn distribution_row(
     mark: impl IntoElement,
     c: Palette,
 ) -> Stateful<Div> {
+    scaled_distribution_row(id, name, name_content, value, mark, c, 1.)
+}
+
+/// The caller scales the supplied mark and the scrollbar step by the same factor.
+pub fn scaled_distribution_row(
+    id: impl Into<ElementId>,
+    name: String,
+    name_content: impl IntoElement,
+    value: DistributionValue,
+    mark: impl IntoElement,
+    c: Palette,
+    scale: f32,
+) -> Stateful<Div> {
+    let scaled = |value: f32| px(value * scale);
     let DistributionValue {
         duration,
         ratio,
@@ -55,13 +69,13 @@ pub fn distribution_row(
         .flex_none()
         .w_full()
         .min_w_0()
-        .h(px(DISTRIBUTION_ROW_HEIGHT))
-        .px(px(8.))
-        .pt(px(8.))
+        .h(scaled(DISTRIBUTION_ROW_HEIGHT))
+        .px(scaled(8.))
+        .pt(scaled(8.))
         .text_color(transparent_black())
-        .child(continuous_corner_layer(px(ROW_RADIUS), px(0.)))
+        .child(continuous_corner_layer(scaled(ROW_RADIUS), px(0.)))
         .child(crate::continuous_corner_fill(
-            px(ROW_RADIUS),
+            scaled(ROW_RADIUS),
             px(1.),
             c.panel,
         ))
@@ -72,20 +86,20 @@ pub fn distribution_row(
                 .flex_col()
                 .w_full()
                 .min_w_0()
-                .gap(px(4.))
+                .gap(scaled(4.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .h(px(20.))
-                        .gap(px(8.))
+                        .h(scaled(20.))
+                        .gap(scaled(8.))
                         .text_color(c.text)
-                        .text_size(px(14.))
-                        .line_height(px(20.))
+                        .text_size(scaled(14.))
+                        .line_height(scaled(20.))
                         .font_weight(FontWeight::NORMAL)
                         .child(
                             div()
-                                .size(px(crate::UNFRAMED_APP_ICON_SIZE))
+                                .size(scaled(crate::UNFRAMED_APP_ICON_SIZE))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -107,7 +121,7 @@ pub fn distribution_row(
                             duration_share(&duration, f64::from(ratio * 100.), c)
                                 .id("value")
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(scaled(12.))
                                 .test_support(),
                         ),
                 )
@@ -115,7 +129,7 @@ pub fn distribution_row(
                     div()
                         .id("track")
                         .w_full()
-                        .h(px(4.))
+                        .h(scaled(4.))
                         .flex_none()
                         .rounded_full()
                         .overflow_hidden()

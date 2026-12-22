@@ -1,13 +1,17 @@
 use crate::{
     Palette,
-    layout::{CHART_TOOLTIP_WIDTH, axis_label_width, chart_axis_labels},
+    layout::{CHART_TOOLTIP_WIDTH, scaled_axis_label_width, scaled_chart_axis_labels},
 };
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
 use std::rc::Rc;
 
 const PLOT_MIN_HEIGHT: f32 = 160.;
+// In a split panel, leave room for a second line of controls and stacked metrics.
+const COMPACT_PLOT_MIN_HEIGHT: f32 = 96.;
 const AXIS_GAP: f32 = 8.;
+const DATE_WIDTH: f32 = 64.;
+const DATE_HEIGHT: f32 = 16.;
 const LINE_WIDTH: f32 = 2.;
 const DOT_SIZE: f32 = 4.;
 const ACTIVE_DOT_SIZE: f32 = 6.;
@@ -58,6 +62,12 @@ pub struct TrendChart {
     pub colors: Palette,
     pub unit: SharedString,
     pub activate: Option<Activate>,
+}
+
+#[derive(IntoElement)]
+struct FittedTrendChart {
+    chart: TrendChart,
+    scale: f32,
 }
 
 #[derive(Default)]
@@ -115,8 +125,47 @@ fn column(i: usize, count: usize) -> (f32, f32) {
     (left, right - left)
 }
 
+fn date_ticks(count: usize, width: f32, fit: Option<f32>) -> impl Iterator<Item = usize> {
+    let intervals = count.saturating_sub(1);
+    let label = DATE_WIDTH * fit.unwrap_or(1.);
+    let ticks = if fit.is_none() {
+        count.min(4)
+    } else if count < 2 || width < 2. * label {
+        count.min(1)
+    } else {
+        // Edge labels face inward and need half a label more than centered ticks.
+        let step = width / intervals as f32;
+        let stride = (1.5 * label / step).ceil().max(1.) as usize;
+        (1 + intervals / stride).min(11)
+    };
+    (0..ticks).map(move |tick| tick * intervals / ticks.saturating_sub(1).max(1))
+}
+
 impl RenderOnce for TrendChart {
     fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.render_chart(None, win, cx)
+    }
+}
+
+impl RenderOnce for FittedTrendChart {
+    fn render(self, win: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.chart.render_chart(Some(self.scale), win, cx)
+    }
+}
+
+impl TrendChart {
+    pub fn fit(self, scale: f32) -> impl IntoElement {
+        FittedTrendChart { chart: self, scale }
+    }
+
+    fn render_chart(self, fit: Option<f32>, win: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scale = fit.unwrap_or(1.);
+        let min_plot = px(if fit.is_some() {
+            COMPACT_PLOT_MIN_HEIGHT
+        } else {
+            PLOT_MIN_HEIGHT
+        });
+        let scaled = |value: f32| px(value * scale);
         let state = win.use_keyed_state(self.id.clone(), cx, |_, _| ChartState::default());
         if state.read(cx).labels != self.labels {
             state.update(cx, |s, cx| {
@@ -164,7 +213,7 @@ impl RenderOnce for TrendChart {
             .collect();
         let gutter = tick_labels
             .iter()
-            .map(|label| axis_label_width(label, win))
+            .map(|label| scaled_axis_label_width(label, scale, win))
             .fold(0., f32::max);
         let gutter = (gutter / 4.).ceil() * 4.;
         let series = self.series;
@@ -184,11 +233,7 @@ impl RenderOnce for TrendChart {
                     }
                 }
                 let step = width / count.saturating_sub(1).max(1) as f32;
-                let stride = (64. / step.max(1.)).ceil().max(1.) as usize;
-                for i in 0..count {
-                    if i % stride != 0 && i != count - 1 {
-                        continue;
-                    }
+                let mut vertical = |i: usize| {
                     let x = if count == 1 {
                         width / 2.
                     } else {
@@ -199,6 +244,16 @@ impl RenderOnce for TrendChart {
                         path.move_to(bounds.origin + point(px(x), px(y)));
                         path.line_to(bounds.origin + point(px(x), px((y + GRID_DASH).min(height))));
                         y += GRID_DASH + GRID_GAP;
+                    }
+                };
+                if fit.is_some() {
+                    date_ticks(count, width, fit).for_each(vertical);
+                } else {
+                    let stride = (DATE_WIDTH / step.max(1.)).ceil().max(1.) as usize;
+                    for i in 0..count {
+                        if i.is_multiple_of(stride) || i == count - 1 {
+                            vertical(i);
+                        }
                     }
                 }
                 if let Ok(path) = path.build() {
@@ -232,7 +287,7 @@ impl RenderOnce for TrendChart {
                             )
                     };
                     let slopes = tangents(values);
-                    let mut line = PathBuilder::stroke(px(LINE_WIDTH));
+                    let mut line = PathBuilder::stroke(px(LINE_WIDTH * scale));
                     let mut area = PathBuilder::fill();
                     let first = pos(0, values[0]);
                     line.move_to(first);
@@ -259,14 +314,14 @@ impl RenderOnce for TrendChart {
                         win.paint_path(path, series_item.color);
                     }
                     for (i, value) in values.iter().enumerate() {
-                        if step < DOT_MIN_SPACING && active != Some(i) {
+                        if step < DOT_MIN_SPACING * scale && active != Some(i) {
                             continue;
                         }
                         let size = if active == Some(i) {
                             ACTIVE_DOT_SIZE
                         } else {
                             DOT_SIZE
-                        };
+                        } * scale;
                         let origin = pos(i, *value) - point(px(size / 2.), px(size / 2.));
                         win.paint_quad(
                             fill(
@@ -300,8 +355,8 @@ impl RenderOnce for TrendChart {
                     .top_0()
                     .bottom_0()
                     .left(relative(x))
-                    .ml(px(-1.))
-                    .w(px(2.))
+                    .ml(scaled(-1.))
+                    .w(scaled(2.))
                     .bg(c.border),
             );
         }
@@ -367,29 +422,35 @@ impl RenderOnce for TrendChart {
                 i as f32 / (count - 1) as f32
             };
             grid = grid.child(
-                crate::tooltip_surface(c)
+                crate::tooltip_surface(c, scale)
                     .id("trend-tooltip")
                     .test_support()
                     .role(Role::Tooltip)
                     .aria_label(tooltip.description())
                     .absolute()
-                    .top(px(8.))
+                    .top(scaled(8.))
                     .when_else(
                         x < 0.5,
-                        |s| s.left(relative(x)).ml(px(8.)),
-                        |s| s.right(relative(1. - x)).mr(px(8.)),
+                        |s| s.left(relative(x)).ml(scaled(8.)),
+                        |s| s.right(relative(1. - x)).mr(scaled(8.)),
                     )
                     .max_w(relative(0.45))
-                    .when(!tooltip.rows.is_empty(), |tip| tip.w(CHART_TOOLTIP_WIDTH))
-                    .text_size(px(12.))
-                    .text_color(c.text)
+                    .when(!tooltip.rows.is_empty(), |tip| {
+                        tip.w(CHART_TOOLTIP_WIDTH * scale)
+                    })
                     .child(tooltip.heading.clone())
                     .children(tooltip.rows.iter().enumerate().map(|(index, row)| {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
-                            .child(div().flex_none().size(px(6.)).rounded_full().bg(row.color))
+                            .gap(scaled(4.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(scaled(6.))
+                                    .rounded_full()
+                                    .bg(row.color),
+                            )
                             .child(
                                 div()
                                     .id(("series-name", index))
@@ -404,7 +465,7 @@ impl RenderOnce for TrendChart {
                                     .id(("series-time", index))
                                     .test_support()
                                     .flex_none()
-                                    .ml(px(4.))
+                                    .ml(scaled(4.))
                                     .whitespace_nowrap()
                                     .text_right()
                                     .child(row.value.clone()),
@@ -412,40 +473,39 @@ impl RenderOnce for TrendChart {
                     })),
             );
         }
-        let tick_count = count.min(4);
-        let ticks = chart_axis_labels(c)
-            .relative()
-            .h(px(16.))
-            .ml(px(gutter + AXIS_GAP))
-            .children((0..tick_count).map(|tick| {
-                let i = if tick_count == 1 {
-                    0
-                } else {
-                    tick * (count - 1) / (tick_count - 1)
-                };
-                let label = self.labels[i]
-                    .get(5..)
-                    .unwrap_or(&self.labels[i])
-                    .to_owned();
-                div()
-                    .absolute()
-                    .w(px(64.))
-                    .when_else(
-                        count == 1,
-                        |s| s.left(relative(0.5)).ml(px(-32.)).text_center(),
-                        |s| {
-                            if i == 0 {
-                                s.left_0()
-                            } else if i == count - 1 {
-                                s.right_0().text_right()
-                            } else {
-                                s.left(relative(i as f32 / (count - 1) as f32))
-                                    .ml(px(-32.))
-                                    .text_center()
-                            }
-                        },
-                    )
-                    .child(label)
+        let ticks = div()
+            .h(scaled(DATE_HEIGHT))
+            .ml(px(gutter) + scaled(AXIS_GAP))
+            .child(container_query(move |size, _, _| {
+                let width = px(DATE_WIDTH * scale).min(size.width);
+                scaled_chart_axis_labels(c, scale)
+                    .relative()
+                    .size_full()
+                    .children(date_ticks(count, size.width.into(), fit).map(|i| {
+                        let label = self.labels[i]
+                            .get(5..)
+                            .unwrap_or(&self.labels[i])
+                            .to_owned();
+                        div()
+                            .absolute()
+                            .w(width)
+                            .when_else(
+                                count == 1,
+                                |s| s.left(relative(0.5)).ml(-width / 2.).text_center(),
+                                |s| {
+                                    if i == 0 {
+                                        s.left_0()
+                                    } else if i == count - 1 {
+                                        s.right_0().text_right()
+                                    } else {
+                                        s.left(relative(i as f32 / (count - 1) as f32))
+                                            .ml(-width / 2.)
+                                            .text_center()
+                                    }
+                                },
+                            )
+                            .child(label)
+                    }))
             }));
         div()
             .id(self.id.clone())
@@ -455,18 +515,18 @@ impl RenderOnce for TrendChart {
             .test_support()
             .w_full()
             .flex_1()
-            .min_h(px(PLOT_MIN_HEIGHT + AXIS_GAP + 16.))
+            .min_h(min_plot + scaled(AXIS_GAP + DATE_HEIGHT))
             .flex()
             .flex_col()
-            .gap(px(AXIS_GAP))
+            .gap(scaled(AXIS_GAP))
             .child(
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(px(PLOT_MIN_HEIGHT))
-                    .gap(px(AXIS_GAP))
+                    .min_h(min_plot)
+                    .gap(scaled(AXIS_GAP))
                     .child(
-                        chart_axis_labels(c)
+                        scaled_chart_axis_labels(c, scale)
                             .w(px(gutter))
                             .flex_none()
                             .flex_col()
@@ -486,7 +546,32 @@ impl RenderOnce for TrendChart {
 
 #[cfg(test)]
 mod tests {
-    use super::{axis_limit, column, tangents};
+    use super::{DATE_WIDTH, axis_limit, column, date_ticks, tangents};
+
+    #[test]
+    fn date_labels_keep_the_windowed_count_and_fit_scaled_plot_widths() {
+        assert_eq!(date_ticks(0, 900., Some(1.25)).count(), 0);
+        assert!(date_ticks(1, 900., Some(1.25)).eq([0]));
+        assert!(date_ticks(30, 1600., None).eq([0, 9, 19, 29]));
+        assert_eq!(date_ticks(7, 900., Some(1.)).count(), 7);
+        assert_eq!(date_ticks(30, 1800., Some(1.25)).count(), 11);
+        for scale in [1., 1.05, 1.25] {
+            let label = DATE_WIDTH * scale;
+            for width in [160., 400., 760., 1200., 1800.] {
+                for count in [2, 7, 12, 30, 365] {
+                    let ticks: Vec<_> = date_ticks(count, width, Some(scale)).collect();
+                    assert_eq!(ticks[0], 0);
+                    assert_eq!(ticks.last(), Some(&(count - 1)));
+                    let step = width / (count - 1) as f32;
+                    for pair in ticks.windows(2) {
+                        let right = (pair[0] as f32 * step + label / 2.).max(label);
+                        let left = (pair[1] as f32 * step - label / 2.).min(width - label);
+                        assert!(right <= left + 0.001);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn curves_stay_between_samples() {

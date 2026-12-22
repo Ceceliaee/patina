@@ -30,6 +30,7 @@ impl Render for ScrollList {
             .child(VerticalScrollbar {
                 id: "ranking-scrollbar",
                 scroll: self.0.clone(),
+                scale: 1.,
                 step: px(76.),
                 label: "Ranking".into(),
                 up_label: "Previous app".into(),

@@ -99,21 +99,42 @@ struct SegmentedOptions;
 
 impl Render for SegmentedOptions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Palette::from(window.appearance());
+        let options = |names: [&str; 3]| {
+            std::array::from_fn::<_, 3, _>(|i| (i, names[i].to_owned(), None, cx.focus_handle()))
+        };
+        let compact = quietpro::segmented_with_medium_labels(
+            ("mode", "Mode".into()),
+            options(["Apps", "Categories", "Web"]),
+            0,
+            true,
+            colors,
+            quietpro::ControlSize::Medium,
+            |_, _, _| {},
+        );
+        let header = quietpro::page_tabs(
+            ("view", "View".into()),
+            options(["Overview", "Details", "Titles"]),
+            0,
+            colors,
+            |_, _, _| {},
+        );
+        let zoomed = quietpro::segmented_with_medium_labels(
+            ("zoomed-mode", "Mode".into()),
+            options(["Apps", "Categories", "Web"]),
+            0,
+            true,
+            colors,
+            quietpro::ControlSize::Medium.scaled(1.25),
+            |_, _, _| {},
+        );
         div()
             .flex()
+            .flex_col()
             .items_start()
-            .child(quietpro::segmented_with_medium_labels(
-                ("mode", "Mode".into()),
-                ["Apps", "Categories"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, name)| (i, name.to_owned(), None, cx.focus_handle())),
-                0,
-                true,
-                Palette::from(window.appearance()),
-                quietpro::ControlSize::Medium,
-                |_, _, _| {},
-            ))
+            .child(div().id("compact").test_support().flex().child(compact))
+            .child(div().id("header").test_support().flex().child(header))
+            .child(div().id("zoomed").test_support().flex().child(zoomed))
     }
 }
 
@@ -127,16 +148,50 @@ fn selected_and_hovered_segment_fills_share_the_same_inset(cx: &mut TestAppConte
         .unwrap()
     });
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.hover(("segment", 1_usize), cx);
-        window.render_frame(cx);
-        for i in 0..2_usize {
-            let option = window.find(("segment", i)).bounds();
-            let fill = window.within(("segment", i)).find("fill").bounds();
-            assert_eq!(option.size.height, px(28.));
-            assert_eq!(fill.size.height, px(22.));
-            assert_eq!(fill.top() - option.top(), px(3.));
-            assert_eq!(option.bottom() - fill.bottom(), px(3.));
+        for scale in [1., 1.25, 1.5] {
+            window.set_scale_factor(scale);
+            window.render_frame(cx);
+            let physical = |value| (f32::from(value) * scale).round();
+            // Application zoom and monitor DPI are independent. Allow device-pixel rounding.
+            let track = window.find("zoomed").bounds();
+            let fill = window
+                .within("zoomed")
+                .within(("segment", 0_usize))
+                .find("fill")
+                .bounds();
+            assert!((physical(track.size.height) - 35. * scale).abs() < 1.);
+            for inset in [
+                fill.left() - track.left(),
+                fill.top() - track.top(),
+                track.bottom() - fill.bottom(),
+            ] {
+                assert!((physical(inset) - 5. * scale).abs() < 1.);
+            }
+            for (id, height, target) in [("compact", 28., 28.), ("header", 32., 24.)] {
+                window.within(id).hover(("segment", 2_usize), cx);
+                window.render_frame(cx);
+                let track = window.find(id).bounds();
+                let mut group = window.within(id);
+                assert_eq!(physical(track.size.height), height * scale);
+                let mut previous_right = None;
+                for i in 0..3_usize {
+                    let option = group.find(("segment", i)).bounds();
+                    let fill = group.within(("segment", i)).find("fill").bounds();
+                    assert_eq!(physical(option.size.height), target * scale);
+                    assert_eq!(physical(fill.top() - track.top()), 4. * scale);
+                    assert_eq!(physical(track.bottom() - fill.bottom()), 4. * scale);
+                    if let Some((hit_right, fill_right)) = previous_right {
+                        assert_eq!(physical(option.left()), physical(hit_right));
+                        assert!(fill.left() > fill_right);
+                    } else {
+                        assert_eq!(physical(fill.left() - track.left()), 4. * scale);
+                    }
+                    previous_right = Some((option.right(), fill.right()));
+                    if i == 2 {
+                        assert_eq!(physical(track.right() - fill.right()), 4. * scale);
+                    }
+                }
+            }
         }
     })
     .unwrap();
