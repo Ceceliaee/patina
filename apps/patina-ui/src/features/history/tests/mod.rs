@@ -46,7 +46,9 @@ fn history_splits_available_space_after_gaps_and_dividers(cx: &mut TestAppContex
     let date = 86_400_000;
     let (window, _) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
-            cx.new(|cx| History::new(client.clone(), date, None, win, cx))
+            // Give the flex panels the full viewport, as the main window does.
+            let page = cx.new(|cx| History::new(client.clone(), date, None, win, cx));
+            cx.new(|_| scrolled_details::HistoryPage(page))
         })
         .unwrap()
     });

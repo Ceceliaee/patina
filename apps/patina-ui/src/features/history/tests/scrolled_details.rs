@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 use patina_activity_model::views::history::HistoryRecord;
 
-struct HistoryPage(Entity<History>);
+pub(super) struct HistoryPage(pub(super) Entity<History>);
 
 impl Render for HistoryPage {
     fn render(&mut self, win: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
