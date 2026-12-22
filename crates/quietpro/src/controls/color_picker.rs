@@ -8,6 +8,17 @@ pub fn color_swatch_button(
     enabled: bool,
     c: Palette,
 ) -> gpui_kit::base::Button {
+    scaled_color_swatch_button(id, name, color, enabled, c, 1.)
+}
+
+pub fn scaled_color_swatch_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    color: Rgba,
+    enabled: bool,
+    c: Palette,
+    scale: f32,
+) -> gpui_kit::base::Button {
     let needs_outline = (color.r - c.panel.r)
         .abs()
         .max((color.g - c.panel.g).abs())
@@ -21,9 +32,10 @@ pub fn color_swatch_button(
         !enabled,
         false,
     )
+    .size(px(crate::ICON_CONTROL_SIZE * scale))
     .child(
         div()
-            .size(px(12.))
+            .size(px(12. * scale))
             .rounded_full()
             .bg(color)
             .when(needs_outline, |dot| {
@@ -31,6 +43,9 @@ pub fn color_swatch_button(
             }),
     )
 }
+
+/// Horizontal inset between the hue control bounds and its selectable track.
+pub const HUE_STRIP_INSET: f32 = 6.;
 
 pub fn color_plane(
     surface: Stateful<Div>,
@@ -40,11 +55,24 @@ pub fn color_plane(
     value: Rgba,
     c: Palette,
 ) -> Stateful<Div> {
+    scaled_color_plane(surface, hue, saturation, brightness, value, c, 1.)
+}
+
+pub fn scaled_color_plane(
+    surface: Stateful<Div>,
+    hue: f32,
+    saturation: f32,
+    brightness: f32,
+    value: Rgba,
+    c: Palette,
+    scale: f32,
+) -> Stateful<Div> {
+    let handle_radius = px(6. * scale);
     surface
         .aspect_ratio(16. / 10.)
         .flex_none()
         .child(crate::continuous_corner_fill(
-            px(12.),
+            px(12. * scale),
             px(0.),
             linear_gradient(
                 90.,
@@ -53,7 +81,7 @@ pub fn color_plane(
             ),
         ))
         .child(crate::continuous_corner_fill(
-            px(12.),
+            px(12. * scale),
             px(0.),
             linear_gradient(
                 180.,
@@ -66,16 +94,16 @@ pub fn color_plane(
                 .absolute()
                 .left(relative(saturation))
                 .top(relative(1. - brightness))
-                .ml(px(-6.))
-                .mt(px(-6.))
-                .size(px(12.))
+                .ml(-handle_radius)
+                .mt(-handle_radius)
+                .size(handle_radius * 2.)
                 .rounded_full()
                 .shadow_sm()
                 .border_2()
                 .border_color(rgb(0xffffff))
                 .bg(value),
         )
-        .rounded(px(12.))
+        .rounded(px(12. * scale))
         .focus_visible(|s| {
             s.shadow(vec![
                 BoxShadow::new(px(0.), px(0.), c.secondary.into()).spread_radius(px(1.)),
@@ -84,16 +112,21 @@ pub fn color_plane(
 }
 
 pub fn hue_strip(surface: Stateful<Div>, hue: f32, c: Palette) -> Stateful<Div> {
+    scaled_hue_strip(surface, hue, c, 1.)
+}
+
+pub fn scaled_hue_strip(surface: Stateful<Div>, hue: f32, c: Palette, scale: f32) -> Stateful<Div> {
+    let handle_radius = px(HUE_STRIP_INSET * scale);
     surface
-        .h(px(28.))
+        .h(px(28. * scale))
         .flex()
         .items_center()
-        .px(px(6.))
+        .px(handle_radius)
         .child(
             div()
                 .relative()
                 .w_full()
-                .h(px(8.))
+                .h(px(8. * scale))
                 .child(
                     canvas(
                         |_, _, _| (),
@@ -135,9 +168,9 @@ pub fn hue_strip(surface: Stateful<Div>, hue: f32, c: Palette) -> Stateful<Div> 
                     div()
                         .absolute()
                         .left(relative(hue))
-                        .ml(px(-6.))
-                        .top(px(-2.))
-                        .size(px(12.))
+                        .ml(-handle_radius)
+                        .top(px(-2. * scale))
+                        .size(handle_radius * 2.)
                         .rounded_full()
                         .shadow_sm()
                         .border_2()
@@ -145,7 +178,7 @@ pub fn hue_strip(surface: Stateful<Div>, hue: f32, c: Palette) -> Stateful<Div> 
                         .bg(hsla(hue, 1., 0.5, 1.)),
                 ),
         )
-        .rounded(px(12.))
+        .rounded(px(12. * scale))
         .focus_visible(|s| {
             s.shadow(vec![
                 BoxShadow::new(px(0.), px(0.), c.secondary.into()).spread_radius(px(1.)),
@@ -154,11 +187,15 @@ pub fn hue_strip(surface: Stateful<Div>, hue: f32, c: Palette) -> Stateful<Div> 
 }
 
 pub fn color_picker_surface(c: Palette) -> Div {
+    scaled_color_picker_surface(c, 1.)
+}
+
+pub fn scaled_color_picker_surface(c: Palette, scale: f32) -> Div {
     crate::continuous_frame(px(16.), c.border, c.panel)
-        .w(px(280.))
-        .p(px(17.))
+        .w(px(280. * scale))
+        .p(px(1. + crate::CONTENT_INSET * scale))
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(12. * scale))
         .text_color(c.text)
 }

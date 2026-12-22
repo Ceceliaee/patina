@@ -1,31 +1,43 @@
-use crate::{Icon, SETTINGS_ROW_HEIGHT, content_card, heading};
+use crate::{Icon, SETTINGS_ROW_HEIGHT, heading, scaled_content_card};
 use gpui_kit::{prelude::*, *};
 
 pub fn settings_row() -> Div {
+    scaled_settings_row(1.)
+}
+
+pub fn scaled_settings_row(scale: f32) -> Div {
     div()
         .flex()
         .items_center()
-        .h(px(SETTINGS_ROW_HEIGHT))
+        .h(px(SETTINGS_ROW_HEIGHT * scale))
         .flex_none()
 }
 
 pub fn settings_row_label(name: impl Into<SharedString>) -> Stateful<Div> {
-    row_label(name).font_weight(FontWeight::MEDIUM)
+    scaled_settings_row_label(name, 1.)
 }
 
-pub(super) fn row_label(name: impl Into<SharedString>) -> Stateful<Div> {
+pub fn scaled_settings_row_label(name: impl Into<SharedString>, scale: f32) -> Stateful<Div> {
+    row_label(name, scale).font_weight(FontWeight::MEDIUM)
+}
+
+pub(super) fn row_label(name: impl Into<SharedString>, scale: f32) -> Stateful<Div> {
     let name = name.into();
     div()
         .id(name.clone())
         .role(Role::Label)
         .aria_value(name.clone())
-        .text_size(px(14.))
+        .text_size(px(14. * scale))
         .child(name)
 }
 
 // The frame is painted inside the card. Its edge belongs to the first and last rows.
 pub fn settings_rows_card(c: crate::Palette) -> Div {
-    content_card(c.border, c.canvas).py_0()
+    scaled_settings_rows_card(c, 1.)
+}
+
+pub fn scaled_settings_rows_card(c: crate::Palette, scale: f32) -> Div {
+    scaled_content_card(c.border, c.canvas, scale).py_0()
 }
 
 pub fn divider_color(c: crate::Palette) -> Rgba {
@@ -49,14 +61,24 @@ pub fn line_above(row: Div, c: crate::Palette, offset: f32) -> Div {
 }
 
 pub fn settings_title(c: crate::Palette, icon: Icon, title: String) -> Div {
+    scaled_settings_title(c, icon, title, 1.)
+}
+
+pub fn scaled_settings_title(c: crate::Palette, icon: Icon, title: String, scale: f32) -> Div {
     div()
         .relative()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .child(crate::glyph(icon, c.accent).size(px(16.)))
-        .child(heading(title).aria_level(2).line_height(px(24.)).flex_1())
-        .child(section_rule(c))
+        .gap(px(8. * scale))
+        .child(crate::glyph(icon, c.accent).size(px(16. * scale)))
+        .child(
+            heading(title)
+                .aria_level(2)
+                .text_size(px(16. * scale))
+                .line_height(px(24. * scale))
+                .flex_1(),
+        )
+        .child(section_rule(c).bottom(px(-4. * scale)))
 }
 
 pub fn section_rule(c: crate::Palette) -> Div {

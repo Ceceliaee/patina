@@ -1,5 +1,6 @@
 use crate::{
-    ControlSize, Icon, Palette, continuous_corner_layer, glyph, superellipse::superellipse_layer,
+    ControlSize, Icon, Palette, ScaledControlSize, continuous_corner_layer, glyph,
+    superellipse::superellipse_layer,
 };
 use gpui_kit::{
     base::{Align, POPUP_PRIORITY, Placement, Positioner, Select, TestSupportExt},
@@ -8,9 +9,10 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum TriggerWidth {
     WidestOption,
+    Limited { trigger: Pixels, menu: Pixels },
     SelectedValue,
     Fill,
 }
@@ -36,7 +38,6 @@ enum OptionScroll {
 
 type Choose<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 const FRAME_RADIUS: f32 = 16.;
-const TRIGGER_INSET: f32 = 1. + super::CONTROL_HORIZONTAL_PADDING;
 const ARROW_SIZE: f32 = 12.;
 const MARK_SIZE: f32 = 16.;
 
@@ -51,10 +52,10 @@ pub struct Dropdown<T: Copy + Eq + 'static> {
     icon: Option<(Icon, bool)>,
     option_style: OptionStyle<T>,
     tooltip: bool,
-    trigger_size: Option<ControlSize>,
-    value_font_size: Pixels,
+    trigger_size: Option<ScaledControlSize>,
+    value_font_size: Option<Pixels>,
     value_font_weight: FontWeight,
-    option_font_size: Pixels,
+    option_font_size: Option<Pixels>,
     subdued_value: bool,
     selected_option_color: Rgba,
     trigger_width: TriggerWidth,
@@ -100,9 +101,9 @@ impl<T: Copy + Eq> Dropdown<T> {
             option_style: OptionStyle::Text,
             tooltip: false,
             trigger_size: None,
-            value_font_size: px(12.),
+            value_font_size: None,
             value_font_weight: FontWeight::BOLD,
-            option_font_size: px(12.),
+            option_font_size: None,
             subdued_value: false,
             selected_option_color: colors.secondary,
             trigger_width: TriggerWidth::WidestOption,
@@ -133,8 +134,8 @@ impl<T: Copy + Eq> Dropdown<T> {
         self
     }
 
-    pub fn trigger_size(mut self, size: ControlSize) -> Self {
-        self.trigger_size = Some(size);
+    pub fn trigger_size(mut self, size: impl Into<ScaledControlSize>) -> Self {
+        self.trigger_size = Some(size.into());
         self
     }
 
@@ -145,6 +146,12 @@ impl<T: Copy + Eq> Dropdown<T> {
 
     pub fn fit_trigger_to_value(mut self) -> Self {
         self.trigger_width = TriggerWidth::SelectedValue;
+        self
+    }
+
+    /// Keep short labels at their natural width, with more room in the open menu.
+    pub fn width_limits(mut self, trigger: Pixels, menu: Pixels) -> Self {
+        self.trigger_width = TriggerWidth::Limited { trigger, menu };
         self
     }
 
@@ -159,7 +166,7 @@ impl<T: Copy + Eq> Dropdown<T> {
     }
 
     pub fn value_typography(mut self, size: Pixels, weight: FontWeight) -> Self {
-        self.value_font_size = size;
+        self.value_font_size = Some(size);
         self.value_font_weight = weight;
         self
     }
@@ -170,7 +177,7 @@ impl<T: Copy + Eq> Dropdown<T> {
     }
 
     pub fn medium_labels(mut self, size: Pixels) -> Self {
-        self.option_font_size = size;
+        self.option_font_size = Some(size);
         self.value_typography(size, FontWeight::MEDIUM)
     }
 
@@ -247,20 +254,38 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
         let icon = self.icon;
         let option_style = self.option_style;
         let icon_only = matches!(option_style, OptionStyle::Icons(_));
+        let size = self.trigger_size.unwrap_or_else(|| {
+            if icon.is_some() {
+                ControlSize::Medium
+            } else {
+                ControlSize::Large
+            }
+            .into()
+        });
+        let scale = size.scale;
+        let value_font_size = self.value_font_size.unwrap_or(px(12. * scale));
+        let option_font_size = self.option_font_size.unwrap_or(px(12. * scale));
+        let trigger_inset = px(1. + super::CONTROL_HORIZONTAL_PADDING * scale);
+        let arrow_gap = px(super::LABEL_ARROW_GAP * scale);
         let checked_text = matches!(option_style, OptionStyle::CheckedText);
         // The trigger and menu share the same insets. Allow any label to be checked.
         let trailing_size = if checked_text { MARK_SIZE } else { ARROW_SIZE };
-        let width_for = |name: &SharedString| {
+        let text_width = |name: &SharedString, size, weight| {
             let mut run = win.text_style().to_run(name.len());
-            run.font.weight = self.value_font_weight;
+            run.font.weight = weight;
             win.text_system()
-                .shape_line(name.clone(), self.value_font_size, &[run], None)
+                .shape_line(name.clone(), size, &[run], None)
                 .width
                 .ceil()
-                + px(2. * TRIGGER_INSET + super::LABEL_ARROW_GAP + trailing_size)
+        };
+        let width_for = |name: &SharedString| {
+            text_width(name, value_font_size, self.value_font_weight)
+                + trigger_inset * 2.
+                + arrow_gap
+                + px(trailing_size * scale)
         };
         let width = if icon_only {
-            px(42.)
+            px(42. * scale)
         } else {
             self.virtual_width_sample
                 .as_ref()
@@ -274,18 +299,16 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 })
         };
         let open = active.is_some();
-        let trigger_height = self
-            .trigger_size
-            .unwrap_or(if icon.is_some() {
-                ControlSize::Medium
-            } else {
-                ControlSize::Large
-            })
-            .height();
+        let trigger_height = size.base.height() * scale;
+        let clipped_value = matches!(
+            self.trigger_width,
+            TriggerWidth::Limited { trigger, .. } if width > trigger && width_for(&value) > trigger
+        );
         let trigger_width: Length = match (icon, self.trigger_width) {
             (Some(_), _) => trigger_height.into(),
             (_, TriggerWidth::SelectedValue) => width_for(&value).into(),
             (_, TriggerWidth::WidestOption) => width.into(),
+            (_, TriggerWidth::Limited { trigger, .. }) => width.min(trigger).into(),
             (_, TriggerWidth::Fill) => relative(1.).into(),
         };
         let toggle = {
@@ -347,14 +370,17 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         })
                         .child(superellipse_layer(true)),
                 )
-                .child(glyph(icon, ink).size(px(16.)))
+                .child(glyph(icon, ink).size(px(16. * scale)))
         } else {
             face.group("dropdown-trigger")
+                .when(clipped_value && !open, |d| {
+                    crate::with_text_tooltip(d, value.clone(), c)
+                })
                 .when(self.trigger_width != TriggerWidth::SelectedValue, |d| {
                     d.justify_between()
                 })
-                .px(px(TRIGGER_INSET))
-                .gap(px(super::LABEL_ARROW_GAP))
+                .px(trigger_inset)
+                .gap(arrow_gap)
                 .text_color(if !disabled && keyboard_focus {
                     c.secondary
                 } else {
@@ -372,9 +398,9 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                                 .group_active("dropdown-trigger", move |s| s.text_color(c.text))
                         })
                         .whitespace_nowrap()
-                        .when(checked_text, |d| d.min_w_0().truncate())
+                        .when(checked_text || clipped_value, |d| d.min_w_0().truncate())
                         .font_weight(self.value_font_weight)
-                        .text_size(self.value_font_size)
+                        .text_size(value_font_size)
                         .child(value.clone()),
                 )
                 .child(
@@ -386,7 +412,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         },
                         ink,
                     )
-                    .size(px(ARROW_SIZE)),
+                    .size(px(ARROW_SIZE * scale)),
                 )
         };
         let face = face.child(
@@ -488,10 +514,10 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                 deferred(
                     Positioner::side(bounds)
                         .placement(Placement::Left)
-                        .offset(px(8.))
-                        .margin(px(4.))
+                        .offset(px(8. * scale))
+                        .margin(px(4. * scale))
                         .child(
-                            crate::tooltip_surface(c)
+                            crate::tooltip_surface(c, scale)
                                 .id("option-hint")
                                 .test_support()
                                 .role(Role::Tooltip)
@@ -503,22 +529,39 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             );
         }
         if let Some(active) = active {
+            let margin = px(8. * scale);
+            let inset = px(1. + 4. * scale);
+            let row_padding = px(8. * scale);
+            let viewport = win.viewport_size();
+            let mut menu_width = match self.trigger_width {
+                _ if checked_text => bounds.size.width,
+                TriggerWidth::Fill => width.max(bounds.size.width),
+                TriggerWidth::Limited { menu, .. } => width.min(menu),
+                _ => width,
+            };
+            if crate::MainLayout::for_window(win).maximized {
+                menu_width = menu_width.min((viewport.width - margin * 2.).max(px(0.)));
+            }
+            let clipped_options = (menu_width < width && matches!(option_style, OptionStyle::Text))
+                .then(|| {
+                    let available = menu_width - (inset + row_padding) * 2.;
+                    options
+                        .iter()
+                        .map(|(_, name)| {
+                            text_width(name, option_font_size, FontWeight::MEDIUM) > available
+                        })
+                        .collect::<Vec<_>>()
+                });
             let menu = div()
                 .id("options")
                 .test_support()
                 .role(Role::ListBox)
                 .aria_label(self.label)
                 .relative()
-                .w(if checked_text {
-                    bounds.size.width
-                } else if self.trigger_width == TriggerWidth::Fill {
-                    width.max(bounds.size.width)
-                } else {
-                    width
-                })
+                .w(menu_width)
                 .flex()
                 .flex_col()
-                .p(px(5.))
+                .p(inset)
                 .occlude()
                 .child(layer(FRAME_RADIUS, 0., c.border))
                 .child(layer(FRAME_RADIUS, 1., c.panel))
@@ -533,8 +576,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
             let selected_fill = c.panel.blend(c.secondary.opacity(0.055));
             let hover_fill = c.panel.blend(c.secondary.opacity(0.03));
             let selected_ink = self.selected_option_color;
-            let option_font_size = self.option_font_size;
-            let row_height = if icon_only || checked_text { 32. } else { 28. };
+            let row_height = if icon_only || checked_text { 32. } else { 28. } * scale;
             let count = options.len();
             let render_row = move |i: usize| {
                 let name = &options[i].1;
@@ -551,7 +593,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     .relative()
                     .flex_none()
                     .h(px(row_height))
-                    .px(px(8.))
+                    .px(row_padding)
                     .flex()
                     .items_center()
                     .cursor_pointer()
@@ -563,10 +605,14 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         c.panel
                     })
                     .when(!is_selected, |d| d.hover(move |d| d.text_color(hover_fill)))
+                    .when(
+                        clipped_options.as_ref().is_some_and(|flags| flags[i]),
+                        |row| crate::with_text_tooltip(row, name.clone(), c),
+                    )
                     .child(continuous_corner_layer(px(12.), px(0.)))
                     .map(|row| match option_style {
                         OptionStyle::CheckedText => row
-                            .gap(px(super::LABEL_ARROW_GAP))
+                            .gap(arrow_gap)
                             .child(
                                 div()
                                     .id("option-label")
@@ -582,7 +628,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                             .when(is_selected, |d| {
                                 d.child(
                                     glyph(Icon::Check, c.secondary)
-                                        .size(px(MARK_SIZE))
+                                        .size(px(MARK_SIZE * scale))
                                         .id("option-check")
                                         .test_support(),
                                 )
@@ -590,7 +636,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         OptionStyle::Icons(icon) => {
                             let row = row
                                 .justify_center()
-                                .child(glyph(icon(options[i].0), c.text).size(px(16.)));
+                                .child(glyph(icon(options[i].0), c.text).size(px(16. * scale)));
                             crate::with_text_tooltip(row, name.clone(), c)
                         }
                         OptionStyle::Text => row.child(
@@ -604,6 +650,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_size(option_font_size)
                                 .whitespace_nowrap()
+                                .when(clipped_options.is_some(), |d| d.min_w_0().truncate())
                                 .child(name.clone()),
                         ),
                     })
@@ -618,7 +665,7 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                     })
             };
             let height = px(row_height * count.min(7) as f32)
-                .min((win.viewport_size().height - px(26.)).max(px(0.)));
+                .min((viewport.height - (margin + inset) * 2.).max(px(0.)));
             let list = match &state.read(cx).scroll {
                 OptionScroll::All(scroll) => div()
                     .id("option-scroll")
@@ -653,8 +700,8 @@ impl<T: Copy + Eq> RenderOnce for Dropdown<T> {
                         } else {
                             Align::Start
                         })
-                        .offset(px(4.))
-                        .margin(px(8.))
+                        .offset(px(4. * scale))
+                        .margin(margin)
                         .occlude()
                         .child(menu.child(list)),
                 )

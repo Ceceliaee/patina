@@ -16,6 +16,7 @@ pub struct TextInput {
     id: ElementId,
     input: Entity<InputState>,
     colors: Palette,
+    scale: f32,
     disabled: bool,
     invalid: bool,
     fixed_mask: bool,
@@ -30,6 +31,7 @@ impl TextInput {
             id: id.into(),
             input: input.clone(),
             colors,
+            scale: 1.,
             disabled: false,
             invalid: false,
             fixed_mask: false,
@@ -41,6 +43,11 @@ impl TextInput {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
         self
     }
 
@@ -86,10 +93,16 @@ impl TextInput {
         let dots = div()
             .flex()
             .items_center()
-            .h(px(16.))
-            .gap(px(4.))
+            .h(px(16. * self.scale))
+            .gap(px(4. * self.scale))
             .when(selected, |s| s.bg(c.secondary.opacity(0.2)))
-            .children((0..6).map(|_| div().flex_none().size(px(4.)).rounded_full().bg(color)));
+            .children((0..6).map(|_| {
+                div()
+                    .flex_none()
+                    .size(px(4. * self.scale))
+                    .rounded_full()
+                    .bg(color)
+            }));
         div()
             .relative()
             .size_full()
@@ -98,7 +111,13 @@ impl TextInput {
             .items_center()
             .child(dots)
             .when(focused && !self.disabled && !selected, |s| {
-                s.child(div().ml(px(1.)).w(px(1.)).h(px(16.)).bg(c.text))
+                s.child(
+                    div()
+                        .ml(px(1.))
+                        .w(px(1.))
+                        .h(px(16. * self.scale))
+                        .bg(c.text),
+                )
             })
             // Keep the native editor on top for pointer, keyboard, IME and accessibility.
             .child(
@@ -140,6 +159,7 @@ impl RenderOnce for TextInput {
             });
         });
         let outside_focus = focus.clone();
+        let scale = self.scale;
         let has_actions = !self.actions.is_empty();
         let empty = self.input.read(cx).text().len() == 0;
         let text_size = self
@@ -154,10 +174,10 @@ impl RenderOnce for TextInput {
             .flex_1()
             .min_w_0()
             .items_center()
-            .h(px(HEIGHT))
-            .pl(px(12.))
-            .pr(px(if has_actions { 4. } else { 12. }))
-            .gap(px(8.))
+            .h(px(HEIGHT * scale))
+            .pl(px(12. * scale))
+            .pr(px(if has_actions { 4. } else { 12. }) * scale)
+            .gap(px(8. * scale))
             .text_color(if self.invalid { c.danger } else { c.border })
             .when(!self.disabled && !self.invalid && !focused, |s| {
                 s.hover(move |s| s.text_color(c.border_strong))
@@ -182,10 +202,10 @@ impl RenderOnce for TextInput {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h(px(20.))
+                    .h(px(20. * scale))
                     .text_color(foreground)
-                    .text_size(text_size)
-                    .line_height(px(20.))
+                    .text_size(text_size * scale)
+                    .line_height(px(20. * scale))
                     .font_weight(if empty {
                         FontWeight::NORMAL
                     } else {

@@ -10,6 +10,16 @@ pub fn object_list_item(
     selected: bool,
     c: crate::Palette,
 ) -> gpui_kit::base::Button {
+    scaled_object_list_item(id, name, selected, c, 1.)
+}
+
+pub fn scaled_object_list_item(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    selected: bool,
+    c: crate::Palette,
+    scale: f32,
+) -> gpui_kit::base::Button {
     const GROUP: &str = "quietpro-object-list-item";
     gpui_kit::base::Button::new(id)
         .accessibility_label(name)
@@ -22,14 +32,18 @@ pub fn object_list_item(
         .w_full()
         .min_w_0()
         .flex_none()
-        .h(px(40.))
-        .px(px(8.))
-        .gap(px(8.))
+        .h(px(40. * scale))
+        .px(px(8. * scale))
+        .gap(px(8. * scale))
         .cursor_pointer()
         .text_color(c.border)
         .focus_visible(move |s| s.text_color(c.secondary))
-        .child(crate::continuous_corner_layer(px(16.), px(0.)))
-        .child(crate::continuous_corner_fill(px(16.), px(1.), c.panel))
+        .child(crate::continuous_corner_layer(px(16. * scale), px(0.)))
+        .child(crate::continuous_corner_fill(
+            px(16. * scale),
+            px(1.),
+            c.panel,
+        ))
         .child(
             div()
                 .id("feedback")
@@ -44,7 +58,7 @@ pub fn object_list_item(
                     })
                 })
                 .group_active(GROUP, move |s| s.text_color(c.secondary.opacity(0.12)))
-                .child(crate::continuous_corner_layer(px(16.), px(1.))),
+                .child(crate::continuous_corner_layer(px(16. * scale), px(1.))),
         )
 }
 
@@ -54,6 +68,17 @@ pub fn choice_card(
     selected: bool,
     enabled: bool,
     c: crate::Palette,
+) -> gpui_kit::base::Button {
+    scaled_choice_card(id, name, selected, enabled, c, 1.)
+}
+
+pub fn scaled_choice_card(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    selected: bool,
+    enabled: bool,
+    c: crate::Palette,
+    scale: f32,
 ) -> gpui_kit::base::Button {
     const RADIUS: f32 = 16.;
     gpui_kit::base::Button::new(id)
@@ -66,8 +91,8 @@ pub fn choice_card(
         .w_full()
         .min_w_0()
         .flex_none()
-        .h(px(SETTINGS_ROW_HEIGHT))
-        .px(px(crate::CONTENT_INSET))
+        .h(px(SETTINGS_ROW_HEIGHT * scale))
+        .px(px(crate::CONTENT_INSET * scale))
         .text_color(c.border)
         .when(enabled, |b| {
             b.cursor_pointer()
@@ -103,7 +128,17 @@ pub fn choice_entry(
     enabled: bool,
     c: crate::Palette,
 ) -> gpui_kit::base::Button {
-    entry_button(id, name, enabled, c, c.text, px(12.))
+    scaled_choice_entry(id, name, enabled, c, 1.)
+}
+
+pub fn scaled_choice_entry(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    enabled: bool,
+    c: crate::Palette,
+    scale: f32,
+) -> gpui_kit::base::Button {
+    entry_button(id, name, enabled, c, c.text, px(12. * scale), scale)
 }
 
 pub fn inline_choice_entry(
@@ -113,16 +148,28 @@ pub fn inline_choice_entry(
     c: crate::Palette,
     label_color: Rgba,
 ) -> gpui_kit::base::Button {
+    scaled_inline_choice_entry(id, name, enabled, c, label_color, 1.)
+}
+
+pub fn scaled_inline_choice_entry(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    enabled: bool,
+    c: crate::Palette,
+    label_color: Rgba,
+    scale: f32,
+) -> gpui_kit::base::Button {
     entry_button(
         id,
         name,
         enabled,
         c,
         label_color,
-        px(super::LABEL_ARROW_GAP),
+        px(super::LABEL_ARROW_GAP * scale),
+        scale,
     )
     .w_auto()
-    .px(px(1. + super::CONTROL_HORIZONTAL_PADDING))
+    .px(px(1. + super::CONTROL_HORIZONTAL_PADDING * scale))
 }
 
 fn entry_button(
@@ -132,10 +179,11 @@ fn entry_button(
     c: crate::Palette,
     label_color: Rgba,
     gap: Pixels,
+    scale: f32,
 ) -> gpui_kit::base::Button {
     let name = name.into();
-    let button = choice_card(id, name.clone(), false, enabled, c)
-        .text_size(px(14.))
+    let button = scaled_choice_card(id, name.clone(), false, enabled, c, scale)
+        .text_size(px(14. * scale))
         .font_weight(FontWeight::MEDIUM);
     button.child(
         div()
@@ -149,7 +197,7 @@ fn entry_button(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .line_height(px(20.))
+                    .line_height(px(20. * scale))
                     .text_color(if enabled {
                         label_color
                     } else {
@@ -169,7 +217,7 @@ fn entry_button(
                         c.disabled_text
                     },
                 )
-                .size(px(16.)),
+                .size(px(16. * scale)),
             ),
     )
 }
@@ -180,22 +228,32 @@ pub fn choice_swatches(
     enabled: bool,
     c: crate::Palette,
 ) -> Div {
+    scaled_choice_swatches(name, colors, enabled, c, 1.)
+}
+
+pub fn scaled_choice_swatches(
+    name: impl Into<SharedString>,
+    colors: impl IntoIterator<Item = Rgba>,
+    enabled: bool,
+    c: crate::Palette,
+    scale: f32,
+) -> Div {
     div()
         .relative()
         .flex()
         .flex_col()
         .min_w_0()
         .w_full()
-        .gap(px(4.))
+        .gap(px(4. * scale))
         .text_color(if enabled { c.text } else { c.disabled_text })
-        .text_size(px(14.))
+        .text_size(px(14. * scale))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
-        .line_height(px(20.))
+        .line_height(px(20. * scale))
         .child(
-            div().flex().gap(px(4.)).children(
+            div().flex().gap(px(4. * scale)).children(
                 colors
                     .into_iter()
-                    .map(|color| div().size(px(12.)).rounded_full().bg(color)),
+                    .map(|color| div().size(px(12. * scale)).rounded_full().bg(color)),
             ),
         )
         .child(div().whitespace_nowrap().text_ellipsis().child(name.into()))

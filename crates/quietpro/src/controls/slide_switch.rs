@@ -25,6 +25,7 @@ impl Slide {
 struct Thumb {
     checked: bool,
     fill: Rgba,
+    scale: f32,
 }
 
 impl RenderOnce for Thumb {
@@ -58,11 +59,11 @@ impl RenderOnce for Thumb {
             win.request_animation_frame();
         }
         div()
-            .size(px(12.))
+            .size(px(12. * self.scale))
             .flex_none()
             .rounded_full()
             .bg(self.fill)
-            .ml(px(pos))
+            .ml(px(pos * self.scale))
     }
 }
 /// A 36 × 20 px sliding switch with an independent 36 × 28 px hit target.
@@ -74,16 +75,28 @@ pub fn slide_switch(
     colors: Palette,
     change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    scaled_slide_switch(id, label, checked, enabled, colors, 1., change)
+}
+
+pub fn scaled_slide_switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    enabled: bool,
+    colors: Palette,
+    scale: f32,
+    change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
     let label = label.into();
-    let face = switch_control(id, label.clone(), checked, enabled, colors, change);
+    let face = scaled_switch_control(id, label.clone(), checked, enabled, colors, scale, change);
     div()
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.))
+        .gap(px(12. * scale))
         .font_weight(FontWeight::MEDIUM)
         .when(!enabled, |s| s.opacity(0.52))
-        .child(super::form::row_label(label).text_color(colors.text))
+        .child(super::form::row_label(label, scale).text_color(colors.text))
         .child(face)
 }
 
@@ -94,6 +107,18 @@ pub fn switch_control(
     checked: bool,
     enabled: bool,
     colors: Palette,
+    change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
+) -> Switch {
+    scaled_switch_control(id, label, checked, enabled, colors, 1., change)
+}
+
+pub fn scaled_switch_control(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    enabled: bool,
+    colors: Palette,
+    scale: f32,
     change: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Switch {
     let dot = if checked {
@@ -108,8 +133,8 @@ pub fn switch_control(
         .disabled(!enabled)
         .on_change(change)
         .relative()
-        .w(px(36.))
-        .h(px(28.))
+        .w(px(36. * scale))
+        .h(px(28. * scale))
         .rounded_full()
         .flex_none()
         .flex()
@@ -121,19 +146,23 @@ pub fn switch_control(
             div()
                 .id("track")
                 .flex_none()
-                .w(px(36.))
-                .h(px(20.))
+                .w(px(36. * scale))
+                .h(px(20. * scale))
                 .rounded_full()
                 .flex()
                 .items_center()
-                .px(px(3.))
+                .px(px(4. * scale - 1.))
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.switch_track)
                 .when(enabled, |s| {
                     s.group_hover(SWITCH_GROUP, move |s| s.bg(colors.switch_track_hover))
                 })
-                .child(Thumb { checked, fill: dot }),
+                .child(Thumb {
+                    checked,
+                    fill: dot,
+                    scale,
+                }),
         )
         .when(enabled, |s| {
             s.cursor_pointer()
