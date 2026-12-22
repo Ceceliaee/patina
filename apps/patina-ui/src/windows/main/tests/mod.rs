@@ -2077,6 +2077,34 @@ fn feedback_link_failure_shows_toast_and_allows_retry(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn visible_save_toast_tracks_fullscreen_and_restore(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    cx.update(gpui_kit::init);
+    let (client, _requests) = crate::client::Client::test_connection();
+    let (window, weak) = cx.update(|cx| MainWindow::open(cx, client).unwrap());
+    cx.simulate_window_resize(window, size(px(2048.), px(1104.)));
+    cx.update_window(window, |_, win, cx| {
+        weak.update(cx, |main, cx| main.show_save_toast(cx))
+            .unwrap();
+        for (toggle, top, inset, height) in [
+            (false, 44., 8., 32.),
+            (true, 55., 10., 40.),
+            (true, 44., 8., 32.),
+        ] {
+            if toggle {
+                win.toggle_fullscreen();
+            }
+            win.render_frame(cx);
+            let toast = win.find("save-toast").bounds();
+            assert_eq!(toast.top(), px(top));
+            assert_eq!(win.viewport_size().width - toast.right(), px(inset));
+            assert_eq!(toast.size.height, px(height));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn repeated_save_feedback_restarts_expiry(cx: &mut TestAppContext) {
     use std::time::Duration;
     cx.update(gpui_kit::init);

@@ -170,7 +170,8 @@ impl Render for QuickEdit {
         let c = self.client.palette(win);
         let locale = self.client.locale.get();
         let tr = |k| text(locale, k);
-        let panel = quietpro::content_card(c.border, c.panel)
+        let scale = crate::windows::main::MainLayout::for_window(win).scale;
+        let panel = quietpro::scaled_content_card(c.border, c.panel, scale)
             .id("quick-edit")
             .track_focus(&self.focus)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -178,9 +179,11 @@ impl Render for QuickEdit {
                     cx.emit(Closed(false));
                 }
             }))
-            .max_h(px((f32::from(win.viewport_size().height) - 32.).max(100.)))
-            .p(px(12.))
-            .w(px(if self.rename { 320. } else { 200. }))
+            .max_h(px(
+                (f32::from(win.viewport_size().height) - 32. * scale).max(100.)
+            ))
+            .p(px(12. * scale))
+            .w(px(if self.rename { 320. } else { 200. }) * scale)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, win, cx| {
                 if !this.rename {
                     match e.keystroke.key.as_str() {
@@ -200,17 +203,18 @@ impl Render for QuickEdit {
                     cx.stop_propagation();
                 }
             }));
-        let mut body = quietpro::popover_scroll_body("quick-edit-scroll");
+        let mut body = quietpro::popover_scroll_body("quick-edit-scroll").gap(px(8. * scale));
         if self.rename {
             body = body
-                .child(quietpro::heading(tr("mapping.quickRenameTitle")))
-                .child(quietpro::TextInput::new("quick-name", &self.input, c))
+                .child(quietpro::heading(tr("mapping.quickRenameTitle")).text_size(px(16. * scale)))
+                .child(quietpro::TextInput::new("quick-name", &self.input, c).scaled(scale))
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "save-quick-name",
                         tr("common.save"),
                         c,
                         !self.busy && self.rules.is_some(),
+                        scale,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.save(None, cx))),
                 );
@@ -219,11 +223,12 @@ impl Render for QuickEdit {
                 for (id, name) in &rules.categories {
                     let id = id.clone();
                     body = body.child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             SharedString::from(format!("quick-category-{id}")),
                             name.clone(),
                             c,
                             !self.busy,
+                            scale,
                         )
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.save(Some(id.clone()), cx)),
@@ -234,11 +239,12 @@ impl Render for QuickEdit {
         } else {
             body = body
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "quick-rename",
                         tr("mapping.quickRenameTitle"),
                         c,
                         self.rules.is_some(),
+                        scale,
                     )
                     .on_click(cx.listener(|this, _, win, cx| {
                         this.rename = true;
@@ -250,11 +256,12 @@ impl Render for QuickEdit {
                     })),
                 )
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "quick-category",
                         tr("mapping.quickSetCategory"),
                         c,
                         self.rules.is_some(),
+                        scale,
                     )
                     .on_click(cx.listener(|this, _, win, cx| {
                         this.categories = true;
@@ -264,17 +271,23 @@ impl Render for QuickEdit {
                 );
         }
         if self.error {
-            body = body.child(super::label(tr("mapping.saveFailed")));
+            body = body.child(super::label(tr("mapping.saveFailed")).text_size(px(14. * scale)));
         }
         body = body.child(
-            quietpro::text_button("close-quick-edit", tr("common.cancel"), c, !self.busy)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed(false)))),
+            quietpro::scaled_text_button(
+                "close-quick-edit",
+                tr("common.cancel"),
+                c,
+                !self.busy,
+                scale,
+            )
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed(false)))),
         );
         deferred(
             div().absolute().inset_0().child(
                 gpui_kit::base::Positioner::side(Bounds::new(self.position, size(px(1.), px(1.))))
                     .placement(gpui_kit::base::Placement::Bottom)
-                    .margin(px(8.))
+                    .margin(px(8. * scale))
                     .occlude()
                     .child(panel.child(body.test_support()).test_support()),
             ),

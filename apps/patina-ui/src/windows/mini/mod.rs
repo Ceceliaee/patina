@@ -383,7 +383,7 @@ impl Mini {
             )
             .child(
                 quietpro::icon_actions()
-                    .children(self.client.shortcut_buttons(colors))
+                    .children(self.client.shortcut_buttons(colors, 1.))
                     .child(self.appearance_button(colors, cx))
                     .child(pin)
                     .child(main)

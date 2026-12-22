@@ -21,12 +21,9 @@ use gpui_kit::{prelude::*, *};
 pub(crate) use patina_activity_model::views::preferences::MainSection as Section;
 use patina_desktop_protocol::MainTarget;
 use patina_i18n::text;
-use quietpro::{Icon, IconControl, NavigationItemState, SHELL_PADDING, SIDEBAR_WIDTH, outer_frame};
+pub(crate) use quietpro::MainLayout;
+use quietpro::{Icon, IconControl, NavigationItemState, SIDEBAR_WIDTH, outer_frame};
 use std::rc::Rc;
-
-pub(crate) fn page_width(viewport_width: Pixels) -> Pixels {
-    viewport_width - px(2. * SHELL_PADDING + SIDEBAR_WIDTH + quietpro::CARD_GAP)
-}
 
 enum Page {
     Opening(Section),
@@ -408,31 +405,35 @@ impl Render for MainWindow {
         let colors = self.client.palette(window);
         let label = |key| text(self.client.locale.get(), key);
         let client = self.client.clone();
+        let scale = MainLayout::for_window(window).scale;
+        let scaled = |value: f32| px(value * scale);
         let zoom = if window.is_maximized() {
             ("accessibility.titleBar.restore", Icon::Minimize2)
         } else {
             ("accessibility.titleBar.maximize", Icon::Maximize2)
         };
-        let caption_button =
-            |id, key, icon| super::caption::Caption::Main.button(id, label(key), icon, colors);
-        let shortcuts = self.client.shortcut_buttons(colors);
+        let caption_button = |id, key, icon| {
+            super::caption::Caption::Main(scale).button(id, label(key), icon, colors)
+        };
+        let shortcuts = self.client.shortcut_buttons(colors, scale);
         let titlebar = div()
             .relative()
-            .h(px(super::caption::MAIN_TITLEBAR_HEIGHT))
+            .h(scaled(super::caption::MAIN_TITLEBAR_HEIGHT))
             .flex_none()
             .flex()
             .items_center()
-            .pl(px(12.))
-            .gap(px(8.))
+            .pl(scaled(12.))
+            .gap(scaled(8.))
+            .text_size(scaled(14.))
             .child(
                 div()
                     .h_full()
                     .flex()
                     .items_center()
                     .window_control_area(WindowControlArea::Drag)
-                    .gap(px(8.))
+                    .gap(scaled(8.))
                     .font_weight(FontWeight::BOLD)
-                    .child(logo(px(18.), window, cx))
+                    .child(logo(scaled(18.), window, cx))
                     .child("Patina"),
             )
             .when(
@@ -449,18 +450,21 @@ impl Render for MainWindow {
                             .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
-                            .h(px(24.))
-                            .px(px(8.))
-                            .rounded(px(5.))
-                            .text_size(px(12.))
+                            .gap(scaled(4.))
+                            .h(scaled(24.))
+                            .px(scaled(8.))
+                            .rounded(scaled(5.))
+                            .text_size(scaled(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.accent)
                             .bg(colors.accent.opacity(0.10))
                             .hover(move |b| b.bg(colors.accent.opacity(0.17)))
                             .active(move |b| b.bg(colors.accent.opacity(0.22)))
                             .focus_visible(move |b| b.border_1().border_color(colors.secondary))
-                            .child(quietpro::glyph(Icon::CircleArrowUp, colors.accent))
+                            .child(
+                                quietpro::glyph(Icon::CircleArrowUp, colors.accent)
+                                    .size(scaled(14.)),
+                            )
                             .child(caption)
                             .on_click(cx.listener(|this, _, win, cx| this.open_update(win, cx))),
                     )
@@ -480,8 +484,8 @@ impl Render for MainWindow {
                                 .id("titlebar-shortcut-divider")
                                 .role(Role::Splitter)
                                 .aria_orientation(Orientation::Vertical)
-                                .h(px(24.))
-                                .mx(px(4.)),
+                                .h(scaled(24.))
+                                .mx(scaled(4.)),
                         )
                     })
                     .child(
@@ -517,7 +521,7 @@ impl Render for MainWindow {
                     .bg(colors.border),
             );
         let labels = self.client.navigation.get().sidebar_labels;
-        let rail = quietpro::navigation_rail()
+        let rail = quietpro::navigation_rail(scale)
             .on_key_down(|event, window, cx| {
                 let key = &event.keystroke;
                 if key.key == "tab"
@@ -535,12 +539,12 @@ impl Render for MainWindow {
             })
             .child(
                 div()
-                    .h(px(56.))
+                    .h(scaled(56.))
                     .flex()
                     .items_start()
                     .justify_center()
-                    .pt(px(8.))
-                    .child(logo(px(28.), window, cx)),
+                    .pt(scaled(8.))
+                    .child(logo(scaled(28.), window, cx)),
             )
             .children(
                 [
@@ -564,7 +568,7 @@ impl Render for MainWindow {
                     } else {
                         NavigationItemState::Idle
                     };
-                    quietpro::navigation_item(k, label(k), icon, labels, state, colors)
+                    quietpro::navigation_item(k, label(k), icon, labels, state, colors, scale)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |main, _, win, cx| {
@@ -597,6 +601,7 @@ impl Render for MainWindow {
                     label("accessibility.sidebar.navigationLabels"),
                     Icon::Menu,
                 )
+                .scaled(scale)
                 .with_tooltip_text(label(if labels {
                     "accessibility.sidebar.hideNavigationLabels"
                 } else {
@@ -626,10 +631,10 @@ impl Render for MainWindow {
             .text_size(px(14.))
             .child(titlebar)
             .child(
-                quietpro::shell_content()
+                quietpro::shell_content(scale)
                     .child(
                         outer_frame(colors)
-                            .w(px(SIDEBAR_WIDTH))
+                            .w(scaled(SIDEBAR_WIDTH))
                             .flex_none()
                             .child(rail),
                     )
@@ -649,22 +654,29 @@ impl Render for MainWindow {
             let weak = cx.weak_entity();
             use quietpro::heading;
             let editable = !self.saving(cx);
-            let actions = quietpro::dialog_actions()
+            let actions = quietpro::scaled_dialog_actions(scale)
                 .child(
-                    quietpro::text_button("keep-editing", label("common.cancel"), colors, true)
-                        .on_click(cx.listener(|t, _, win, cx| t.keep_editing(win, cx))),
+                    quietpro::scaled_text_button(
+                        "keep-editing",
+                        label("common.cancel"),
+                        colors,
+                        true,
+                        scale,
+                    )
+                    .on_click(cx.listener(|t, _, win, cx| t.keep_editing(win, cx))),
                 )
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "discard-edits",
                         label("app.discardChanges"),
                         colors,
                         editable,
+                        scale,
                     )
                     .on_click(cx.listener(|t, _, win, cx| t.discard(win, cx))),
                 )
                 .child(
-                    quietpro::text_button(
+                    quietpro::scaled_text_button(
                         "save-before-switch",
                         label("common.save"),
                         colors,
@@ -672,14 +684,18 @@ impl Render for MainWindow {
                             Page::Settings(view) => view.read(cx).can_save(),
                             _ => editable,
                         },
+                        scale,
                     )
                     .on_click(cx.listener(|t, _, win, cx| t.save_before_leaving(win, cx))),
                 );
-            let content = quietpro::dialog_surface(colors, window.viewport_size())
+            let content = quietpro::scaled_dialog_surface(colors, window.viewport_size(), scale)
                 .id("unsaved-confirmation")
                 .test_support()
-                .max_w((window.viewport_size().width - px(48.)).min(px(480.)))
-                .child(heading(label("app.unsavedConfirmTitle")))
+                .max_w(
+                    (window.viewport_size().width - scaled(2. * quietpro::DIALOG_WINDOW_MARGIN))
+                        .min(scaled(480.)),
+                )
+                .child(heading(label("app.unsavedConfirmTitle")).text_size(scaled(16.)))
                 .child(label("app.unsavedConfirmBody"))
                 .child(actions);
             return shell.child(quietpro::modal_dialog(
@@ -693,7 +709,7 @@ impl Render for MainWindow {
             ));
         }
         shell
-            .children(self.render_save_toast(colors, cx))
+            .children(self.render_save_toast(colors, scale, cx))
             .children(self.update_dialog.clone())
             .children(self.notice.clone())
     }

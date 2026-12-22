@@ -23,7 +23,7 @@ fn caption_palette(window: &Window, cx: &App) {
     .unwrap();
     let source = icon.size(0).width.0 as usize;
     let bgra = icon.as_bytes(0).unwrap();
-    let scale = window.scale_factor();
+    let scale = window.scale_factor() * crate::windows::main::MainLayout::for_window(window).scale;
     let side = (18. * scale).round() as usize;
     let left = (12. * scale).round() as u32;
     let top = ((super::super::MAIN_TITLEBAR_HEIGHT * scale - side as f32) / 2.).round() as u32;
@@ -61,7 +61,7 @@ fn caption_palette(window: &Window, cx: &App) {
     }
     let n = (side * side * 3) as f32;
     eprintln!(
-        "18px caption physical {left},{top} {side}x{side}, ICO {source}, mean RGB error {:.2}, rotated {:.2}, blank {:.2}",
+        "caption physical {left},{top} {side}x{side}, ICO {source}, mean RGB error {:.2}, rotated {:.2}, blank {:.2}",
         error as f32 / n,
         rotated as f32 / n,
         blank as f32 / n

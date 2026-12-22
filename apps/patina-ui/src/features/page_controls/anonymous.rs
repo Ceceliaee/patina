@@ -41,8 +41,9 @@ pub(crate) fn icon(color: Rgba, label: String, icon_size: f32) -> impl IntoEleme
         )
 }
 
-pub(crate) fn name(color: Rgba) -> impl IntoElement {
-    div().w(px(70.)).h(px(14.)).flex_none().child(
+pub(crate) fn scaled_name(color: Rgba, scale: f32) -> impl IntoElement {
+    let unit = move |v: f32| px(v * scale);
+    div().w(unit(70.)).h(unit(14.)).flex_none().child(
         canvas(
             |_, _, _| {},
             move |b, _, win, _| {
@@ -50,17 +51,20 @@ pub(crate) fn name(color: Rgba) -> impl IntoElement {
                     win.paint_quad(
                         fill(
                             Bounds::new(
-                                b.origin + point(px(x - 0.75), px(6.25)),
-                                size(px(1.5), px(1.5)),
+                                b.origin + point(unit(x - 0.75), unit(6.25)),
+                                size(unit(1.5), unit(1.5)),
                             ),
                             color,
                         )
-                        .corner_radii(px(0.75)),
+                        .corner_radii(unit(0.75)),
                     );
                 }
                 for x in [4., 16., 32., 40., 48., 60.] {
                     win.paint_quad(fill(
-                        Bounds::new(b.origin + point(px(x), px(6.25)), size(px(6.), px(1.5))),
+                        Bounds::new(
+                            b.origin + point(unit(x), unit(6.25)),
+                            size(unit(6.), unit(1.5)),
+                        ),
                         color,
                     ));
                 }

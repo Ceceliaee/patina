@@ -8,7 +8,7 @@ const GROUP: &str = "window-caption-button";
 mod tests;
 
 pub(super) enum Caption {
-    Main,
+    Main(f32),
     Mini,
 }
 
@@ -33,9 +33,13 @@ impl Caption {
             .group(GROUP)
             .flex_none()
             .cursor_pointer();
+        let scale = match self {
+            Self::Main(scale) => scale,
+            Self::Mini => 1.,
+        };
         let button = match self {
-            Self::Main => button
-                .size(px(MAIN_TITLEBAR_HEIGHT))
+            Self::Main(_) => button
+                .size(px(MAIN_TITLEBAR_HEIGHT * scale))
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(active))
                 .focus_visible(move |s| s.border_1().border_color(colors.secondary)),
@@ -59,7 +63,7 @@ impl Caption {
         button.child(
             quietpro::glyph(icon, colors.secondary)
                 .id("glyph")
-                .size(px(16.))
+                .size(px(16. * scale))
                 .group_hover(GROUP, move |s| s.text_color(ink))
                 .group_active(GROUP, move |s| s.text_color(ink)),
         )

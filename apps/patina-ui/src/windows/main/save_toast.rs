@@ -1,4 +1,5 @@
 use super::MainWindow;
+use crate::windows::caption::MAIN_TITLEBAR_HEIGHT;
 use gpui_kit::{base::TestSupportExt, prelude::*, *};
 use quietpro::Palette;
 use std::time::{Duration, Instant};
@@ -72,9 +73,11 @@ impl MainWindow {
     pub(super) fn render_save_toast(
         &self,
         colors: Palette,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let toast = self.save_toast.as_ref()?;
+        let inset = px(8. * scale);
         let locale = self.client.locale.get();
         let text = toast
             .text
@@ -84,13 +87,13 @@ impl MainWindow {
             deferred(
                 div()
                     .absolute()
-                    .top(px(44.))
-                    .left(px(8.))
-                    .right(px(8.))
+                    .top(px(MAIN_TITLEBAR_HEIGHT * scale) + inset)
+                    .left(inset)
+                    .right(inset)
                     .flex()
                     .justify_end()
                     .child(
-                        quietpro::toast_surface(colors)
+                        quietpro::toast_surface(colors, scale)
                             .id("save-toast")
                             .test_support()
                             .occlude()

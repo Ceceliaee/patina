@@ -168,6 +168,7 @@ impl Client {
     pub fn shortcut_buttons(
         self: &Rc<Self>,
         colors: quietpro::Palette,
+        scale: f32,
     ) -> Vec<gpui_kit::AnyElement> {
         use gpui_kit::{prelude::*, *};
         use quietpro::{Icon, IconControl};
@@ -216,6 +217,7 @@ impl Client {
                     .map_or_else(|| id.into(), |g| format!("{id}-{g}"));
                 let tip = format!("{name} · {time}");
                 let button = IconControl::new(SharedString::from(id), name, icon)
+                    .scaled(scale)
                     .action(colors, move |_, _, _| {
                         client.open(Target::Main(MainTarget::Tool(target)))
                     });

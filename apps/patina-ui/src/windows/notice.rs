@@ -175,12 +175,18 @@ impl Render for ToolNotice {
             return div().into_any_element();
         }
         let colors = self.client.palette(win);
+        let scale = if self.dialog {
+            super::main::MainLayout::for_window(win).scale
+        } else {
+            1.
+        };
         let mut body = if self.dialog {
-            quietpro::dialog_surface(colors, win.viewport_size()).w(px(NOTICE_WIDTH))
+            quietpro::scaled_dialog_surface(colors, win.viewport_size(), scale)
+                .w(px(NOTICE_WIDTH * scale))
         } else {
             panel(colors.border, colors.panel).w_full().flex_none()
         };
-        body = body.gap(px(12.)).text_color(colors.text);
+        body = body.gap(px(12. * scale)).text_color(colors.text);
         if let Some(item) = self.item.clone()
             && let Some(content) = &item.content
         {
@@ -207,11 +213,14 @@ impl Render for ToolNotice {
                 .clone();
             body = body.child(
                 quietpro::heading(title)
+                    .text_size(px(16. * scale))
                     .aria_level(2)
-                    .line_height(px(24.))
+                    .line_height(px(24. * scale))
                     .text_center(),
             );
-            let mut row = quietpro::dialog_actions().flex_nowrap().gap(px(12.));
+            let mut row = quietpro::scaled_dialog_actions(scale)
+                .flex_nowrap()
+                .gap(px(12. * scale));
             if let Some((group, selected)) = selecting {
                 let mut list = RadioGroup::new("notification-options")
                     .aria_label(group.label.clone())
@@ -227,13 +236,13 @@ impl Render for ToolNotice {
                         .set_position(index + 1, group.options.len())
                         .checked(checked)
                         .disabled(self.busy)
-                        .h(px(36.))
-                        .px(px(12.))
+                        .h(px(36. * scale))
+                        .px(px(12. * scale))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_size(px(14.))
-                        .line_height(px(20.))
+                        .text_size(px(14. * scale))
+                        .line_height(px(20. * scale))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if checked { colors.accent } else { colors.text })
                         .when(index > 0, |s| {
@@ -244,7 +253,10 @@ impl Render for ToolNotice {
                         .focus_visible(move |s| s.bg(colors.track.opacity(0.35)))
                         .child(label.clone())
                         .when(checked, |s| {
-                            s.child(quietpro::glyph(quietpro::Icon::Check, colors.accent))
+                            s.child(
+                                quietpro::glyph(quietpro::Icon::Check, colors.accent)
+                                    .size(px(14. * scale)),
+                            )
                         })
                         .on_change(move |_, _, _, cx| {
                             let _ = view.update(cx, |t, cx| {
@@ -255,24 +267,32 @@ impl Render for ToolNotice {
                     list = list.child(option);
                 }
                 body = body.child(
-                    quietpro::continuous_frame(px(12.), colors.border, colors.canvas).child(list),
+                    quietpro::continuous_frame(px(12. * scale), colors.border, colors.canvas)
+                        .child(list),
                 );
                 row = row.child(
-                    quietpro::text_button("notice-back", tr("common.cancel"), colors, !self.busy)
-                        .flex_1()
-                        .on_click(cx.listener(|t, _, _, cx| {
-                            t.selected = None;
-                            cx.notify();
-                        })),
+                    quietpro::scaled_text_button(
+                        "notice-back",
+                        tr("common.cancel"),
+                        colors,
+                        !self.busy,
+                        scale,
+                    )
+                    .flex_1()
+                    .on_click(cx.listener(|t, _, _, cx| {
+                        t.selected = None;
+                        cx.notify();
+                    })),
                 );
                 if let Some((id, _)) = group.options.get(selected) {
                     let id = id.clone();
                     row = row.child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "notice-confirm",
                             tr("common.confirm"),
                             colors,
                             !self.busy,
+                            scale,
                         )
                         .flex_1()
                         .on_click(cx.listener(move |t, _, _, cx| t.submit(id.clone(), cx))),
@@ -284,18 +304,19 @@ impl Render for ToolNotice {
                         div()
                             .text_center()
                             .text_color(colors.secondary)
-                            .text_size(px(14.))
-                            .line_height(px(20.))
+                            .text_size(px(14. * scale))
+                            .line_height(px(20. * scale))
                             .child(content.detail.clone()),
                     );
                 }
                 if let Some(group) = choices {
                     row = row.child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             "notice-choices",
                             group.label.clone(),
                             colors,
                             !self.busy,
+                            scale,
                         )
                         .flex_1()
                         .on_click(cx.listener(|t, _, _, cx| {
@@ -307,11 +328,12 @@ impl Render for ToolNotice {
                 for (index, (id, name)) in content.actions.iter().enumerate() {
                     let id = id.clone();
                     row = row.child(
-                        quietpro::text_button(
+                        quietpro::scaled_text_button(
                             ("notice-action", index),
                             name.clone(),
                             colors,
                             !self.busy,
+                            scale,
                         )
                         .flex_1()
                         .on_click(cx.listener(move |t, _, _, cx| t.submit(id.clone(), cx))),
@@ -321,14 +343,20 @@ impl Render for ToolNotice {
             body = body.child(row);
         }
         if let Some(error) = &self.error {
-            body = body
-                .child(label(error.clone()))
-                .child(quietpro::dialog_actions().child({
+            body = body.child(label(error.clone())).child(
+                quietpro::scaled_dialog_actions(scale).child({
                     let accessible_name = tr("common.retry");
-                    quietpro::text_button("notice-retry", tr("common.retry"), colors, true)
-                        .accessibility_label(accessible_name)
-                        .on_click(cx.listener(|t, _, _, cx| t.refresh(cx)))
-                }));
+                    quietpro::scaled_text_button(
+                        "notice-retry",
+                        tr("common.retry"),
+                        colors,
+                        true,
+                        scale,
+                    )
+                    .accessibility_label(accessible_name)
+                    .on_click(cx.listener(|t, _, _, cx| t.refresh(cx)))
+                }),
+            );
         }
         if self.dialog {
             quietpro::dialog_backdrop()

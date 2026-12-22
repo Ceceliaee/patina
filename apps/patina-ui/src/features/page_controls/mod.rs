@@ -6,6 +6,7 @@ pub(crate) mod anonymous;
 mod logo_tests;
 pub(crate) mod quick_edit;
 pub(crate) mod title_details;
+pub(crate) mod update;
 
 pub(crate) fn weekday_labels(locale: patina_i18n::Locale) -> [String; 7] {
     std::array::from_fn(|day| {
@@ -32,22 +33,23 @@ pub(crate) fn label(s: String) -> Stateful<Div> {
 pub(crate) fn scrollable_rows(
     id: &'static str,
     content: impl IntoElement,
-    scroll: &ScrollHandle,
-    step: Pixels,
+    (scroll, step): (&ScrollHandle, Pixels),
     label: String,
     locale: patina_i18n::Locale,
     colors: quietpro::Palette,
+    scale: f32,
 ) -> Div {
     div()
         .flex()
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .mr(-px(quietpro::CONTENT_INSET))
+        .mr(-px(quietpro::CONTENT_INSET * scale))
         .child(content)
         .child(quietpro::VerticalScrollbar {
             id,
             scroll: scroll.clone(),
+            scale,
             step,
             label: label.into(),
             up_label: patina_i18n::messages::accessibility_scroll_up_one_item(locale).into(),
