@@ -64,9 +64,11 @@ impl Updates {
     }
     pub(super) fn changed(&mut self, updater: &Service, worker: Option<&WindowProcess>) {
         let snapshot = updater.snapshot();
-        self.awaiting_download = snapshot.automatic && snapshot.phase == Phase::Available;
-        self.awaiting_install =
-            self.installed_exe.is_some() && snapshot.automatic && snapshot.phase == Phase::Ready;
+        self.awaiting_download =
+            snapshot.can_update_automatically() && snapshot.phase == Phase::Available;
+        self.awaiting_install = self.installed_exe.is_some()
+            && snapshot.can_update_automatically()
+            && snapshot.phase == Phase::Ready;
         if let Some(w) = worker {
             let _ = w.tx.send(ToWindow::UpdateChanged(Box::new(snapshot)));
         }

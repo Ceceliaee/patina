@@ -9,6 +9,11 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
+pub enum InstallerFetch {
+    Downloaded,
+    Missing,
+}
+
 pub trait Transport: Send + Sync + 'static {
     fn get(
         &self,
@@ -17,6 +22,17 @@ pub trait Transport: Send + Sync + 'static {
         output: &mut dyn Write,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()>;
+
+    fn get_installer(
+        &self,
+        url: &str,
+        limit: u64,
+        output: &mut dyn Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<InstallerFetch> {
+        self.get(url, limit, output, progress)?;
+        Ok(InstallerFetch::Downloaded)
+    }
 }
 
 pub struct WindowsHttp;
@@ -26,6 +42,10 @@ struct HttpRequest {
 }
 
 impl WindowsHttp {
+    const UPDATE_REQUEST: HttpRequest = HttpRequest {
+        redirect_policy: WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    };
+
     /// Use a pinned origin for resources that must never follow a redirect.
     pub fn without_redirects() -> impl Transport {
         HttpRequest {
@@ -60,10 +80,27 @@ impl Transport for WindowsHttp {
         output: &mut dyn Write,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()> {
-        HttpRequest {
-            redirect_policy: WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+        Self::UPDATE_REQUEST.get(address, limit, output, progress)
+    }
+
+    fn get_installer(
+        &self,
+        address: &str,
+        limit: u64,
+        output: &mut dyn Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<InstallerFetch> {
+        InstallerFetch::from_status(Self::UPDATE_REQUEST.fetch(address, limit, output, progress)?)
+    }
+}
+
+impl InstallerFetch {
+    pub(crate) fn from_status(status: u32) -> Result<Self> {
+        match status {
+            200 => Ok(InstallerFetch::Downloaded),
+            404 | 410 => Ok(InstallerFetch::Missing),
+            status => Err(format!("Update server returned HTTP {status}")),
         }
-        .get(address, limit, output, progress)
     }
 }
 
@@ -75,13 +112,28 @@ impl Transport for HttpRequest {
         output: &mut dyn Write,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()> {
+        match self.fetch(address, limit, output, progress)? {
+            200 => Ok(()),
+            status => Err(format!("Update server returned HTTP {status}")),
+        }
+    }
+}
+
+impl HttpRequest {
+    fn fetch(
+        &self,
+        address: &str,
+        limit: u64,
+        output: &mut dyn Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<u32> {
         let url = https_url(address)?;
         let mut resource = url.path().to_owned();
         if let Some(query) = url.query() {
             resource.push('?');
             resource.push_str(query);
         }
-        let run = || -> windows::core::Result<()> {
+        let run = || -> windows::core::Result<u32> {
             unsafe {
                 let session = Handle::new(WinHttpOpen(
                     w!("Patina Updater/1"),
@@ -124,10 +176,7 @@ impl Transport for HttpRequest {
                     ptr::null_mut(),
                 )?;
                 if status != 200 {
-                    return Err(windows::core::Error::new(
-                        windows::core::HRESULT(0x80004005u32 as i32),
-                        format!("Update server returned HTTP {status}"),
-                    ));
+                    return Ok(status);
                 }
                 let start = Instant::now();
                 let mut received = 0;
@@ -158,7 +207,7 @@ impl Transport for HttpRequest {
                     output.write_all(&bytes[..read as usize])?;
                     progress(received);
                 }
-                Ok(())
+                Ok(status)
             }
         };
         run().map_err(|e| e.to_string())

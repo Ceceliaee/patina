@@ -17,6 +17,6 @@ pub use manifest::{
 #[cfg(all(windows, feature = "native-runtime"))]
 pub use service::Service;
 #[cfg(all(windows, feature = "native-runtime"))]
-pub use transport::{Transport, WindowsHttp};
+pub use transport::{InstallerFetch, Transport, WindowsHttp};
 
 pub type Result<T> = std::result::Result<T, String>;

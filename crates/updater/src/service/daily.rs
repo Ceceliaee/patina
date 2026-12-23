@@ -1,5 +1,6 @@
 use super::*;
 use chrono::{DateTime, Local, NaiveDate};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{io::Read, time::Duration};
 
@@ -10,6 +11,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub(super) struct History {
     successful_day: Option<NaiveDate>,
     manifest: Option<String>,
+    #[serde(default)]
+    confirm_version: Option<String>,
+    #[serde(default)]
+    retired: Option<(NaiveDate, String)>,
     attempt_day: Option<NaiveDate>,
     attempts: u8,
     retry_at: i64,
@@ -30,9 +35,19 @@ impl History {
             }
             serde_json::from_reader::<_, Self>(input.take(limit)).ok()
         })();
-        let Some(history) = cached else {
+        let Some(mut history) = cached else {
             return Self::default();
         };
+        if let Some(held) = history.confirm_version.as_deref()
+            && let (Ok(installed), Ok(held)) = (
+                Version::parse(&snapshot.installed_version),
+                Version::parse(held),
+            )
+            && installed >= held
+        {
+            history.confirm_version = None;
+            history.retired = None;
+        }
         if let Some(bytes) = &history.manifest {
             let Ok(release) = manifest::parse(
                 bytes.as_bytes(),
@@ -47,6 +62,7 @@ impl History {
             } else {
                 Phase::Current
             };
+            snapshot.confirmation_required = release.is_some() && history.confirm_version.is_some();
             snapshot.release = release;
         } else if history.successful_day.is_some() {
             return Self::default();
@@ -66,9 +82,38 @@ impl History {
         }
     }
 
-    pub(super) fn success(&mut self, manifest: String) {
+    pub(super) fn retire_offer(&mut self, url: String) {
+        self.manifest = None;
+        self.successful_day = None;
+        self.confirm_version = None;
+        // An unsuccessful replacement lookup must not restart the daily loop.
+        self.retired = Some((Local::now().date_naive(), url));
+    }
+
+    pub(super) fn retired_url(&self, day: NaiveDate) -> Option<&str> {
+        self.retired
+            .as_ref()
+            .filter(|(retired, _)| *retired == day)
+            .map(|(_, url)| url.as_str())
+    }
+
+    pub(super) fn success(&mut self, manifest: String, offer: Option<&Release>) -> bool {
         self.successful_day = Some(Local::now().date_naive());
         self.manifest = Some(manifest);
+        // A lagging mirror can temporarily report Current or an older release.
+        // Neither supersedes an offer awaiting confirmation.
+        let Some(offer) = offer else { return false };
+        if let Some(held) = self.confirm_version.as_deref() {
+            if let (Ok(new), Ok(held)) = (Version::parse(&offer.version), Version::parse(held))
+                && new > held
+            {
+                self.confirm_version = None;
+                self.retired = None;
+            }
+        } else if self.retired.is_some() {
+            self.confirm_version = Some(offer.version.clone());
+        }
+        self.confirm_version.is_some()
     }
 
     fn wait(&self, now: DateTime<Local>, phase: Phase) -> Duration {
@@ -80,6 +125,7 @@ impl History {
             .and_then(|next| (next - now).to_std().ok())
             .unwrap_or(MINUTE);
         if self.successful_day == Some(day)
+            || self.retired_url(day).is_some()
             || matches!(phase, Phase::Ready | Phase::Installing | Phase::Downloading)
             || (self.attempt_day == Some(day) && self.attempts >= 3)
         {
@@ -126,7 +172,7 @@ impl Service {
             return wait;
         }
         if state.manual_check
-            && state.snapshot.automatic
+            && state.snapshot.can_update_automatically()
             && state.snapshot.phase == Phase::Available
         {
             return MINUTE;
@@ -180,6 +226,35 @@ mod tests {
                 .installer
                 .is_file()
         );
+    }
+
+    #[test]
+    fn a_recovered_version_waits_for_confirmation_until_superseded() {
+        let mut history = History::default();
+        let mut offer = Release {
+            version: "1.0.0".into(),
+            notes: String::new(),
+            target: Target::X64,
+            url: "https://fixture.invalid/a".into(),
+            signature: String::new(),
+            size: 10,
+        };
+        assert!(!history.success("A".into(), Some(&offer)));
+        history.retire_offer(offer.url.clone());
+        let today = Local::now().date_naive();
+        assert_eq!(history.retired_url(today), Some(offer.url.as_str()));
+        assert!(history.retired_url(today.succ_opt().unwrap()).is_none());
+        assert!(!history.success("current".into(), None));
+        offer.version = "1.1.0".into();
+        offer.url = "https://fixture.invalid/b".into();
+        assert!(history.success("B".into(), Some(&offer)));
+        assert!(!history.success("current".into(), None));
+        offer.version = "1.0.0".into();
+        assert!(history.success("old mirror".into(), Some(&offer)));
+        offer.version = "1.1.0".into();
+        assert!(history.success("B".into(), Some(&offer)));
+        offer.version = "1.2.0".into();
+        assert!(!history.success("C".into(), Some(&offer)));
     }
 
     #[test]

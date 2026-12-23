@@ -210,16 +210,17 @@ impl About {
                     .test_support(),
                 );
             }
+            let automatic = status.can_update_automatically();
             let detail = match status.phase {
                 _ if self.install_error => "update.installErrorDetail",
-                Phase::Available if status.automatic && status.background_install_supported => {
+                Phase::Available if automatic && status.background_install_supported => {
                     "update.backgroundAvailableDetail"
                 }
-                Phase::Available if status.automatic => "update.backgroundDownloadOnlyDetail",
-                Phase::Downloading if status.automatic && status.background_install_supported => {
+                Phase::Available if automatic => "update.backgroundDownloadOnlyDetail",
+                Phase::Downloading if automatic && status.background_install_supported => {
                     "update.backgroundDownloadingDetail"
                 }
-                Phase::Ready if status.automatic && status.background_install_supported => {
+                Phase::Ready if automatic && status.background_install_supported => {
                     "update.backgroundReadyDetail"
                 }
                 Phase::Ready => "update.dialogDownloadedDetail",

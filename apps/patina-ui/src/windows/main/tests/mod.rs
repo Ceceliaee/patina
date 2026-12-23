@@ -1464,6 +1464,40 @@ fn about_shows_the_actual_update_actions_on_first_frame_and_reentry(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_recovered_update_offers_manual_download_even_with_automatic_updates(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = crate::client::Client::test_connection();
+    let (handle, main) = cx.update(|cx| MainWindow::open(cx, client.clone()).unwrap());
+    answer_empty_today(cx, &client, &requests);
+    let mut status = available_update();
+    status.automatic = true;
+    status.background_install_supported = true;
+    for hold in [false, true] {
+        status.confirmation_required = hold;
+        cx.update_window(handle, |_, win, cx| {
+            main.update(cx, |m, cx| m.update_changed(status.clone(), win, cx))
+                .unwrap();
+            win.render_frame(cx);
+            assert_eq!(win.try_find("titlebar-update").is_some(), hold);
+        })
+        .unwrap();
+    }
+    click_and_settle(cx, handle, "titlebar-update");
+    client.test_answer(about_status_request(&requests), Reply::Update(status));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, win, cx| {
+        win.render_frame(cx);
+        win.within("update-dialog-body").find(patina_i18n::text(
+            client.locale.get(),
+            "update.dialogAvailableDetail",
+        ));
+        win.find("download-detail");
+        assert!(win.try_find("install-detail").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn manual_update_opens_existing_progress_and_later_stays_dismissed(cx: &mut TestAppContext) {
     use patina_updater::{BackgroundWindows, Phase};
     cx.update(gpui_kit::init);

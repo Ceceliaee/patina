@@ -440,7 +440,8 @@ impl Render for MainWindow {
                 !matches!(self.page, Page::About(_))
                     && self.update_status.as_ref().is_some_and(|s| {
                         s.release.is_some()
-                            && (!s.automatic || s.phase == patina_updater::Phase::Failed)
+                            && (!s.can_update_automatically()
+                                || s.phase == patina_updater::Phase::Failed)
                     }),
                 |bar| {
                     let caption = label("update.sidebarEntry");

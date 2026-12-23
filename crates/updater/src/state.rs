@@ -31,6 +31,8 @@ pub struct Snapshot {
     pub installed_version: String,
     #[serde(default)]
     pub automatic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirmation_required: bool,
     #[serde(default)]
     pub background_install_supported: bool,
     pub phase: Phase,
@@ -41,10 +43,15 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn can_update_automatically(&self) -> bool {
+        self.automatic && !self.confirmation_required
+    }
+
     pub fn idle(installed_version: &str) -> Self {
         Self {
             installed_version: installed_version.to_owned(),
             automatic: false,
+            confirmation_required: false,
             background_install_supported: false,
             phase: Phase::Idle,
             release: None,

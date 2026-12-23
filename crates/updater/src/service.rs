@@ -1,4 +1,6 @@
-use crate::{Config, Result, Target, Transport, WindowsHttp, manifest, verify};
+use crate::{
+    Config, InstallerFetch, Release, Result, Target, Transport, WindowsHttp, manifest, verify,
+};
 use std::{
     fs::{self, File, OpenOptions},
     os::windows::{fs::OpenOptionsExt, process::CommandExt},
@@ -160,7 +162,7 @@ impl Service {
     fn download_if_automatic(&self, background: bool) {
         let mut state = self.inner.lock().unwrap();
         if state.shutting_down
-            || !state.snapshot.automatic
+            || !state.snapshot.can_update_automatically()
             || (state.manual_check && !background)
             || state.snapshot.phase != Phase::Available
         {
@@ -203,6 +205,7 @@ impl Service {
             match request {
                 Request::Check | Request::Recheck => {
                     state.snapshot.release = None;
+                    state.snapshot.confirmation_required = false;
                     state.ready = None;
                     state.snapshot.phase = Phase::Checking;
                 }
@@ -290,8 +293,19 @@ impl Service {
                     if state.shutting_down {
                         return Ok(());
                     }
-                    state.history.success(source);
+                    let retired = state.history.retired_url(chrono::Local::now().date_naive());
+                    if release
+                        .as_ref()
+                        .is_some_and(|r| Some(r.url.as_str()) == retired)
+                    {
+                        last = "Update manifest still lists the missing installer".into();
+                        continue;
+                    }
+                    state.snapshot.confirmation_required =
+                        state.history.success(source, release.as_ref());
                     state.history.save(&self.root);
+                    state.snapshot.error = None;
+                    state.snapshot.received_bytes = 0;
                     state.snapshot.phase = if release.is_some() {
                         Phase::Available
                     } else {
@@ -320,10 +334,33 @@ impl Service {
             .map_err(|e| e.to_string())?;
         let installer = directory.path().join("Patina-setup.exe");
         let mut file = File::create(&installer).map_err(|e| e.to_string())?;
-        self.transport
-            .get(&release.url, release.size, &mut file, &mut |received| {
+        let fetched = self.transport.get_installer(
+            &release.url,
+            release.size,
+            &mut file,
+            &mut |received| {
                 self.inner.lock().unwrap().snapshot.received_bytes = received;
-            })?;
+            },
+        )?;
+        if matches!(fetched, InstallerFetch::Missing) {
+            // A mirror may retire yesterday's installer while its manifest is cached.
+            // Refresh once in this worker. A different offer needs fresh confirmation.
+            drop(file);
+            drop(lock);
+            drop(directory);
+            let mut state = self.inner.lock().unwrap();
+            if state.shutting_down {
+                return Ok(());
+            }
+            state.history.retire_offer(release.url);
+            state.history.save(&self.root);
+            state.snapshot.phase = Phase::Checking;
+            state.snapshot.release = None;
+            state.snapshot.confirmation_required = false;
+            drop(state);
+            self.notify();
+            return self.check();
+        }
         file.sync_all().map_err(|e| e.to_string())?;
         drop(file);
         verify(
@@ -375,7 +412,9 @@ impl Service {
         if state.snapshot.phase != Phase::Ready {
             return Err("A verified installer is required".into());
         }
-        if background.is_some() && (!state.snapshot.automatic || state.shutting_down) {
+        if background.is_some()
+            && (!state.snapshot.can_update_automatically() || state.shutting_down)
+        {
             return Err("Automatic installation is disabled".into());
         }
         let release = state.snapshot.release.as_ref().ok_or("Missing release")?;

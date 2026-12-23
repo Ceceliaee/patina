@@ -290,6 +290,200 @@ fn fallback_deduplicates_and_preserves_verified_download() {
 }
 
 #[test]
+fn only_missing_installer_responses_trigger_recovery() {
+    assert!(matches!(
+        InstallerFetch::from_status(200),
+        Ok(InstallerFetch::Downloaded)
+    ));
+    for status in [404, 410] {
+        assert!(matches!(
+            InstallerFetch::from_status(status),
+            Ok(InstallerFetch::Missing)
+        ));
+    }
+    for status in [206, 403, 429, 503] {
+        assert!(InstallerFetch::from_status(status).is_err());
+    }
+}
+
+#[test]
+fn retired_mirror_offer_refreshes_once_and_preserves_confirmation_on_restart() {
+    struct Mirror {
+        old: Vec<u8>,
+        new: Vec<u8>,
+        current: Vec<u8>,
+        payload: Vec<u8>,
+        checks: AtomicUsize,
+        downloads: AtomicUsize,
+        stays_stale: bool,
+        offline: bool,
+    }
+    impl Transport for Mirror {
+        fn get(
+            &self,
+            url: &str,
+            _: u64,
+            output: &mut dyn Write,
+            _: &mut dyn FnMut(u64),
+        ) -> Result<()> {
+            if url.ends_with("unavailable") {
+                return Err("primary offline".into());
+            }
+            assert!(url.ends_with("manifest"));
+            let check = self.checks.fetch_add(1, Ordering::SeqCst);
+            let manifest = match (self.stays_stale, check) {
+                (_, 0) | (true, 1..=3) => &self.old,
+                (false, 2) => &self.current,
+                _ => &self.new,
+            };
+            output.write_all(manifest).map_err(|e| e.to_string())
+        }
+        fn get_installer(
+            &self,
+            url: &str,
+            _: u64,
+            output: &mut dyn Write,
+            _: &mut dyn FnMut(u64),
+        ) -> Result<InstallerFetch> {
+            self.downloads.fetch_add(1, Ordering::SeqCst);
+            if self.offline {
+                return Err("offline".into());
+            }
+            if url.ends_with("retired.exe") {
+                return Ok(InstallerFetch::Missing);
+            }
+            assert!(url.ends_with("setup.exe"));
+            output.write_all(&self.payload).map_err(|e| e.to_string())?;
+            Ok(InstallerFetch::Downloaded)
+        }
+    }
+    for (stays_stale, offline) in [(false, false), (true, false), (false, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut config, mut manifest, payload) = fixture();
+        config
+            .endpoints
+            .insert(0, "https://fixture.invalid/unavailable".into());
+        // Both addresses use the signed test asset. The retired URL never returns bytes.
+        let new = serde_json::to_vec(&manifest).unwrap();
+        let mut current = manifest.clone();
+        current["version"] = json!("0.1.0");
+        manifest["platforms"]["windows-x86_64"]["url"] =
+            json!("https://fixture.invalid/retired.exe");
+        let mirror = Arc::new(Mirror {
+            old: serde_json::to_vec(&manifest).unwrap(),
+            new,
+            current: serde_json::to_vec(&current).unwrap(),
+            payload,
+            checks: AtomicUsize::new(0),
+            downloads: AtomicUsize::new(0),
+            stays_stale,
+            offline,
+        });
+        let open = || {
+            Service::new(
+                "0.1.0",
+                Target::X64,
+                config.clone(),
+                root.path().into(),
+                mirror.clone(),
+            )
+            .unwrap()
+        };
+        let service = open();
+        service.check_when_due();
+        assert_eq!(settled(&service).phase, Phase::Available);
+        drop(service);
+
+        let service = open();
+        assert!(
+            service
+                .request(Request::Check)
+                .unwrap()
+                .release
+                .unwrap()
+                .url
+                .ends_with("retired.exe")
+        );
+        assert_eq!(mirror.checks.load(Ordering::SeqCst), 1);
+        service.request(Request::Download).unwrap();
+        let result = settled(&service);
+        assert_eq!(mirror.downloads.load(Ordering::SeqCst), 1);
+        if offline {
+            assert_eq!(result.phase, Phase::Failed);
+            assert!(result.release.unwrap().url.ends_with("retired.exe"));
+            assert_eq!(mirror.checks.load(Ordering::SeqCst), 1);
+            service.request(Request::Recheck).unwrap();
+            let manual = settled(&service);
+            assert_eq!(manual.phase, Phase::Available);
+            assert!(manual.release.unwrap().url.ends_with("setup.exe"));
+            assert_eq!(mirror.checks.load(Ordering::SeqCst), 2);
+            continue;
+        }
+        assert_eq!(mirror.checks.load(Ordering::SeqCst), 2);
+        if stays_stale {
+            assert_eq!(result.phase, Phase::Failed);
+            assert!(result.release.is_none());
+            assert!(service.request(Request::Download).is_err());
+            service.request(Request::Recheck).unwrap();
+            assert_eq!(settled(&service).phase, Phase::Failed);
+            assert!(service.request(Request::Download).is_err());
+            drop(service);
+            let restarted = open();
+            restarted.check_when_due();
+            assert_eq!(restarted.snapshot().phase, Phase::Idle);
+            assert!(restarted.snapshot().release.is_none());
+            restarted.request(Request::Recheck).unwrap();
+            assert_eq!(settled(&restarted).phase, Phase::Failed);
+            assert!(restarted.request(Request::Download).is_err());
+            restarted.request(Request::Recheck).unwrap();
+            let manual = settled(&restarted);
+            assert_eq!(manual.phase, Phase::Available);
+            assert!(manual.confirmation_required);
+            assert_eq!(mirror.checks.load(Ordering::SeqCst), 5);
+            assert_eq!(mirror.downloads.load(Ordering::SeqCst), 1);
+            continue;
+        }
+        assert_eq!(result.phase, Phase::Available);
+        assert!(result.confirmation_required);
+        assert!(result.release.unwrap().url.ends_with("setup.exe"));
+        drop(service);
+
+        let service = open();
+        service.set_automatic(true);
+        service.resume_background_download();
+        assert!(service.snapshot().confirmation_required);
+        assert_eq!(service.snapshot().phase, Phase::Available);
+        assert_eq!(mirror.downloads.load(Ordering::SeqCst), 1);
+        // A lagging mirror reporting Current must not release the hold across a restart.
+        service.request(Request::Recheck).unwrap();
+        assert_eq!(settled(&service).phase, Phase::Current);
+        drop(service);
+        let service = open();
+        service.set_automatic(true);
+        service.request(Request::Recheck).unwrap();
+        assert!(settled(&service).confirmation_required);
+        service.resume_background_download();
+        assert_eq!(service.snapshot().phase, Phase::Available);
+        assert_eq!(mirror.downloads.load(Ordering::SeqCst), 1);
+        service.request(Request::Download).unwrap();
+        assert_eq!(settled(&service).phase, Phase::Ready);
+        assert!(
+            service
+                .begin_background_install(
+                    std::path::Path::new("test.exe"),
+                    BackgroundWindows::Tray,
+                    || panic!("must wait for confirmation")
+                )
+                .is_err()
+        );
+        service.check_when_due();
+        assert_eq!(service.snapshot().phase, Phase::Ready);
+        assert_eq!(mirror.checks.load(Ordering::SeqCst), 4);
+        assert_eq!(mirror.downloads.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
 fn invalid_download_never_becomes_installable_and_cleans_staging() {
     let root = tempfile::tempdir().unwrap();
     let (config, manifest, mut payload) = fixture();
@@ -299,12 +493,20 @@ fn invalid_download_never_becomes_installable_and_cleans_staging() {
         payload,
         calls: AtomicUsize::new(0),
     });
-    let service =
-        Service::new("0.1.0", Target::X64, config, root.path().into(), transport).unwrap();
+    let service = Service::new(
+        "0.1.0",
+        Target::X64,
+        config,
+        root.path().into(),
+        transport.clone(),
+    )
+    .unwrap();
     service.request(Request::Check).unwrap();
     settled(&service);
     service.request(Request::Download).unwrap();
     assert_eq!(settled(&service).phase, Phase::Failed);
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 2);
+    assert!(service.snapshot().release.is_some());
     assert!(
         service
             .begin_install(std::path::Path::new("test.exe"))
