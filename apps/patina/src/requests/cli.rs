@@ -40,7 +40,12 @@ impl DesktopRequests {
                         (all || row.from == "other")
                             && kind.is_none_or(|k| row.id.starts_with("app:") == (k == Kind::App))
                     });
-                    paged(json!({"profile":self.cli.profile}), rows, page)
+                    paged(
+                        json!({"profile":self.cli.profile}),
+                        rows,
+                        page,
+                        std::convert::identity,
+                    )
                 } else {
                     let items = rules
                         .categories
@@ -102,7 +107,9 @@ impl DesktopRequests {
                     selected_fields: Some(fields),
                 };
                 match self.storage.export_new(request).await {
-                    Ok(rows) => Reply::ok(json!({"output":output,"format":format,"rows":rows})),
+                    Ok(counts) => Reply::ok(
+                        json!({"output":output,"format":format,"rows":counts.written,"excluded":counts.excluded}),
+                    ),
                     Err(_) => Reply::fail(Error::Failed),
                 }
             }
@@ -148,10 +155,11 @@ impl DesktopRequests {
     }
 }
 
-fn paged<T: serde::Serialize>(
+fn paged<T, U: serde::Serialize>(
     mut data: serde_json::Value,
     rows: impl Iterator<Item = T>,
     page: Page,
+    mut render: impl FnMut(T) -> U,
 ) -> Reply {
     if !(1..=1000).contains(&page.limit) {
         return Reply::fail(Error::InvalidInput);
@@ -160,7 +168,7 @@ fn paged<T: serde::Serialize>(
     let mut items = Vec::new();
     for row in rows {
         if count >= page.offset && items.len() < page.limit {
-            items.push(row);
+            items.push(render(row));
         }
         count += 1;
     }
@@ -169,4 +177,34 @@ fn paged<T: serde::Serialize>(
     data["count"] = json!(count);
     data["next_offset"] = json!((end < count).then_some(end));
     Reply::ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_all_matches_but_render_only_the_requested_page() {
+        for (offset, size, next) in [(0, 3, Some(3)), (999, 1, None), (1001, 0, None)] {
+            let mut rendered = 0;
+            let reply = paged(
+                json!({"total_ms": 5000}),
+                (0..2000).filter(|id| id % 2 == 0),
+                Page { offset, limit: 3 },
+                |id| {
+                    rendered += 1;
+                    json!({"id": id, "daily_ms": vec![0; 366]})
+                },
+            );
+            assert_eq!(rendered, size);
+            assert_eq!(reply.data["count"], 1000);
+            assert_eq!(reply.data["total_ms"], 5000);
+            assert_eq!(reply.data["next_offset"], json!(next));
+            let items = reply.data["items"].as_array().unwrap();
+            assert_eq!(items.len(), size);
+            for (position, row) in items.iter().enumerate() {
+                assert_eq!(row["id"], 2 * (offset + position));
+            }
+        }
+    }
 }

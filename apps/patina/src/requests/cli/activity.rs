@@ -1,8 +1,8 @@
 use super::paged;
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveTime, TimeZone};
 use patina_activity::{ActivityQueries, Locale, SeriesKind};
-use patina_activity_model::views::analysis::{DataRange, DayPeriod};
-use patina_cli_protocol::{Dimension, Error, Range, Reply, Request};
+use patina_activity_model::views::analysis::{DataRange, DayPeriod, Trends};
+use patina_cli_protocol::{Dimension, Error, Page, Range, Reply, Request};
 use serde_json::{Value, json};
 
 pub(super) struct Dates {
@@ -91,6 +91,43 @@ impl Dates {
     }
 }
 
+fn summary(
+    mut meta: Value,
+    trends: Trends,
+    by: Dimension,
+    term: Option<&str>,
+    daily: bool,
+    page: Page,
+) -> Reply {
+    let mut rows = trends
+        .series
+        .into_iter()
+        .filter(|s| {
+            term.is_none_or(|query| {
+                s.key != "activity:anonymous" && s.name.to_lowercase().contains(query)
+            })
+        })
+        .map(|s| (s.daily.values().sum::<i64>(), s))
+        .collect::<Vec<_>>();
+    rows.sort_by(|(av, a), (bv, b)| bv.cmp(av).then_with(|| a.key.cmp(&b.key)));
+    meta["total_ms"] = json!(rows.iter().map(|(ms, _)| *ms).sum::<i64>());
+    meta["by"] = json!(by);
+    if daily {
+        meta["days_ms"] = json!(trends.days)
+    }
+    paged(meta, rows.into_iter(), page, |(ms, s)| {
+        let mut row = json!({"id":s.key,"name":s.name,"duration_ms":ms});
+        if daily {
+            row["daily_ms"] = json!(
+                (0..trends.days.len())
+                    .map(|i| s.daily.get(&i).copied().unwrap_or_default())
+                    .collect::<Vec<_>>()
+            )
+        }
+        row
+    })
+}
+
 pub(super) async fn query(
     q: &ActivityQueries,
     locale: Locale,
@@ -126,37 +163,7 @@ pub(super) async fn query(
                 Dimension::Category => SeriesKind::Category,
             };
             let trends = q.trends(range, kind, locale).await.map_err(failed)?;
-            let mut rows = trends
-                .series
-                .into_iter()
-                .filter(|s| {
-                    term.as_ref().is_none_or(|query| {
-                        s.key != "activity:anonymous" && s.name.to_lowercase().contains(query)
-                    })
-                })
-                .map(|s| (s.daily.values().sum::<i64>(), s))
-                .collect::<Vec<_>>();
-            rows.sort_by(|(av, a), (bv, b)| bv.cmp(av).then_with(|| a.key.cmp(&b.key)));
-            meta["total_ms"] = json!(rows.iter().map(|(ms, _)| *ms).sum::<i64>());
-            meta["by"] = json!(by);
-            if daily {
-                meta["days_ms"] = json!(trends.days)
-            }
-            paged(
-                meta,
-                rows.into_iter().map(|(ms, s)| {
-                    let mut row = json!({"id":s.key,"name":s.name,"duration_ms":ms});
-                    if daily {
-                        row["daily_ms"] = json!(
-                            (0..trends.days.len())
-                                .map(|i| s.daily.get(&i).copied().unwrap_or_default())
-                                .collect::<Vec<_>>()
-                        )
-                    }
-                    row
-                }),
-                page,
-            )
+            summary(meta, trends, by, term.as_deref(), daily, page)
         }
         Request::Timeline {
             app,
@@ -182,25 +189,20 @@ pub(super) async fn query(
                 .map_err(failed)?;
             meta["start_ms"] = json!(lo);
             meta["end_exclusive_ms"] = json!(hi);
-            let mut spans = history
-                .timeline_records(true)
+            let records = history.timeline_records(true);
+            let mut spans = records
                 .iter()
                 .filter_map(|r| {
                     let a = r.start.max(lo);
                     let b = r.end.min(hi);
                     (a < b && app.as_ref().is_none_or(|id| id == &r.key)).then_some((a, b, r))
                 })
-                .map(|(a, b, r)| (a, b, r.clone()))
                 .collect::<Vec<_>>();
             spans.sort_by(|a, b| (a.0, a.1, &a.2.key).cmp(&(b.0, b.1, &b.2.key)));
-            paged(
-                meta,
-                spans.into_iter().map(|(a, b, r)| {
-                    json!({"id":r.key,"name":r.name,"category":r.category,
+            paged(meta, spans.into_iter(), page, |(a, b, r)| {
+                json!({"id":r.key,"name":r.name,"category":r.category,
                 "start_ms":a,"end_ms":b,"duration_ms":b-a,"current":r.current})
-                }),
-                page,
-            )
+            })
         }
         Request::Titles {
             app,
@@ -219,19 +221,95 @@ pub(super) async fn query(
                     .map_err(failed)?;
                 paged(
                     meta,
-                    spans.into_iter().map(
-                        |s| json!({"start_ms":s.start,"end_ms":s.end,"duration_ms":s.duration}),
-                    ),
+                    spans.into_iter(),
                     page,
+                    |s| json!({"start_ms":s.start,"end_ms":s.end,"duration_ms":s.duration}),
                 )
             } else {
                 let report = q.title_usage(range, locale, last).await.map_err(failed)?;
                 let term = query.map(|s| s.to_lowercase());
-                paged(meta,report.rows.into_iter().filter(|r|app.as_ref().is_none_or(|a|a==&r.app)
-                     && term.as_ref().is_none_or(|t|r.title.to_lowercase().contains(t))).map(|r|
-                    json!({"id":r.app,"name":r.name,"title":r.title,"duration_ms":r.duration,"interval_count":r.interval_count})),page)
+                let matches = report.rows.into_iter().filter(|r| {
+                    app.as_ref().is_none_or(|a| a == &r.app)
+                        && term
+                            .as_ref()
+                            .is_none_or(|t| r.title.to_lowercase().contains(t))
+                });
+                paged(
+                    meta,
+                    matches,
+                    page,
+                    |r| json!({"id":r.app,"name":r.name,"title":r.title,"duration_ms":r.duration,"interval_count":r.interval_count}),
+                )
             }
         }
         _ => return Err(Error::InvalidInput),
     })
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use patina_activity_model::views::analysis::Series;
+
+    #[test]
+    fn summary_pages_preserve_matches_ties_daily_values_and_totals() {
+        let read = |offset, limit| {
+            let rows = [
+                ("z", "App Z", 7),
+                ("a", "APP A", 7),
+                ("activity:anonymous", "App", 50),
+                ("w", "Other", 100),
+                ("top", "App T", 8),
+                ("last", "app L", 1),
+            ];
+            let series = rows
+                .into_iter()
+                .map(|(key, name, ms)| Series {
+                    key: key.into(),
+                    name: name.into(),
+                    daily: [(365, ms)].into(),
+                    color: 0,
+                    custom_color: None,
+                    favicon: None,
+                })
+                .collect();
+            summary(
+                json!({}),
+                Trends {
+                    earliest: None,
+                    days: (0..366).collect(),
+                    series,
+                },
+                Dimension::App,
+                Some("app"),
+                true,
+                Page { offset, limit },
+            )
+            .data
+        };
+        let full = read(0, 1000);
+        let pages = [read(0, 3), read(3, 3), read(7, 3)];
+        for page in &pages {
+            assert_eq!(page["count"], 4);
+            assert_eq!(page["total_ms"], 23);
+            assert_eq!(page["days_ms"], full["days_ms"]);
+        }
+        assert_eq!(pages[0]["next_offset"], 3);
+        assert!(pages[1]["next_offset"].is_null());
+        assert_eq!(pages[2]["items"], json!([]));
+        let rows: Vec<_> = pages
+            .iter()
+            .flat_map(|p| p["items"].as_array().unwrap())
+            .collect();
+        assert_eq!(json!(rows), full["items"]);
+        for (row, (id, ms)) in rows
+            .iter()
+            .zip([("top", 8), ("a", 7), ("z", 7), ("last", 1)])
+        {
+            assert_eq!(row["id"], id);
+            assert_eq!(row["duration_ms"], ms);
+            assert_eq!(row["daily_ms"][364], 0);
+            assert_eq!(row["daily_ms"][365], ms);
+        }
+    }
 }

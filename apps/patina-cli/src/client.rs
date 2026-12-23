@@ -2,12 +2,19 @@ use patina_cli_protocol::{self as wire, Error, Message, Reply, Request, pipe::En
 use std::{env, path::PathBuf, time::Duration};
 use tokio::net::windows::named_pipe::ClientOptions;
 
-pub fn execute(request: Request, parent: Option<PathBuf>) -> Result<Reply, Error> {
-    let parent = parent.or_else(|| {
-        env::var_os("PATINA_PROFILE_PARENT")
-            .or_else(|| env::var_os("PATINA_GPUI_PROFILE_PARENT"))
+fn profile_parent(
+    parent: Option<PathBuf>,
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    parent.or_else(|| {
+        lookup("PATINA_PROFILE_PARENT")
+            .or_else(|| lookup("PATINA_GPUI_PROFILE_PARENT"))
             .map(PathBuf::from)
-    });
+    })
+}
+
+pub fn execute(request: Request, parent: Option<PathBuf>) -> Result<Reply, Error> {
+    let parent = profile_parent(parent, |key| env::var_os(key));
     let exe = env::current_exe().map_err(|_| Error::Unavailable)?;
     let root = wire::profile::lookup(parent.as_deref()).map_err(|_| Error::Unavailable)?;
     let endpoint = Endpoint::new(exe.parent().ok_or(Error::Unavailable)?, &root)
@@ -52,4 +59,29 @@ pub fn execute(request: Request, parent: Option<PathBuf>) -> Result<Reply, Error
         }
         Ok(reply)
     })
+}
+
+#[test]
+fn explicit_profile_precedes_current_and_legacy_overrides() {
+    let both = |k: &str| {
+        Some(
+            if k == "PATINA_PROFILE_PARENT" {
+                "current"
+            } else {
+                "legacy"
+            }
+            .into(),
+        )
+    };
+    assert_eq!(
+        profile_parent(Some("custom".into()), both),
+        Some("custom".into())
+    );
+    assert_eq!(profile_parent(None, both), Some("current".into()));
+    assert_eq!(
+        profile_parent(None, |k| (k == "PATINA_GPUI_PROFILE_PARENT")
+            .then(|| "legacy".into())),
+        Some("legacy".into())
+    );
+    assert_eq!(profile_parent(None, |_| None), None);
 }

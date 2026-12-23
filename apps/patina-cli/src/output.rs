@@ -70,6 +70,12 @@ fn write_reply(reply: Reply, json: bool, out: &mut impl Write, err: &mut impl Wr
     } else {
         display(&reply.data, out)
     };
+    if result.is_err() {
+        let _ = writeln!(
+            err,
+            "Incomplete output. Check the result of any write before retrying."
+        );
+    }
     if let Some(error) = reply.error {
         let _ = writeln!(err, "{}", hint(error));
         return ExitCode::from(error.exit_code());
@@ -84,6 +90,28 @@ fn write_reply(reply: Reply, json: bool, out: &mut impl Write, err: &mut impl Wr
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn broken_output_never_masks_conflict_or_a_lost_reply() {
+        for (reply, code) in [
+            (Reply::ok(json!({"paused":true})), 8),
+            (Reply::ok(json!({"rows":2})), 8),
+            (Reply::fail(Error::Conflict), 5),
+            (Reply::fail(Error::UnknownOutcome), 6),
+        ] {
+            let mut err = Vec::new();
+            let mut truncated = [0; 2];
+            assert_eq!(
+                write_reply(reply, true, &mut &mut truncated[..], &mut err),
+                ExitCode::from(code)
+            );
+            assert!(
+                String::from_utf8(err)
+                    .unwrap()
+                    .contains("Incomplete output")
+            );
+        }
+    }
 
     #[test]
     fn json_preserves_partial_writes_and_distinguishes_unknown_outcomes() {

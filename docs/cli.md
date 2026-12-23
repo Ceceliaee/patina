@@ -5,18 +5,24 @@
 ## 开启与关闭
 
 1. 命令行客户端随 Windows 版 Patina 一起安装。在「设置 → 服务」打开第二项「命令行接口」并保存，无需配置端口或 Token。
-2. 让 Patina 在后台运行。要检查连接，可在新开的 PowerShell 窗口中输入以下命令。最后一条会显示追踪是否暂停。
+2. 让 Patina 在后台运行。在新开的 PowerShell 窗口中先检查命令指向的客户端。
 
 ```powershell
 where.exe patina
+Get-Command patina -All
+```
+
+检查路径是否指向同一安装目录的 `patina.com`。有重名或别名时，在安装目录用 `.\patina.com` 调用。打开桌面窗口仍用 `patina.exe`。
+
+连接前核对目标资料。客户端[依次选用](../apps/patina-cli/src/client.rs) `--profile-parent`、`PATINA_PROFILE_PARENT`、旧变量 `PATINA_GPUI_PROFILE_PARENT`，都未指定才[查找默认资料](../crates/cli-protocol/src/profile.rs)。连接成功也可能连到了测试资料。要用默认资料，省略参数并让本次客户端进程不继承这两个变量。自定义资料则每次都传同一个绝对路径，指向 `Patina` 资料文件夹的上一级。连接失败不会启动采集或创建资料。
+
+确认上述路径和默认资料后再运行以下命令。前两条只读取客户端信息，最后一条连接桌面端并显示追踪是否暂停。使用自定义资料时，在最后一条命令中加上 `--profile-parent` 和已确认的父目录。
+
+```powershell
 patina help
 patina version --json
 patina tracking status
 ```
-
-检查路径是否指向同一安装目录的 `patina.com`。有重名或别名时用 `Get-Command patina -All` 核实，在安装目录用 `.\patina.com` 调用。打开桌面窗口仍用 `patina.exe`。
-
-默认连接同一安装的默认资料。桌面使用自定义资料时，每次都带上相同的 `--profile-parent`，所选目录是 `Patina` 资料文件夹的上一级。命令也会读取 `PATINA_PROFILE_PARENT` 和旧版的 `PATINA_GPUI_PROFILE_PARENT`。客户端连接失败时不会启动采集或创建资料。
 
 **访问范围**包括同一 Windows 用户下可以连接本机管道的程序。它们能查询活动和标题、导出文件、调整分类、暂停和恢复追踪。外部助手执行命令时会收到输出。向它提供标题或网址前，先确认这些信息适合共享。关闭开关并保存后，旧终端和直接调用程序都不能再访问这份资料。已经导出的文件和助手收到的内容由各自的保存方管理。
 
@@ -71,6 +77,8 @@ patina export --help
 - 日期范围按本机日历计算，例如 `2025-03-01..2025-03-07` 包含首尾两天。时间线和标题明细的起止时间以毫秒计，结束时刻不计入时长。时段和范围参数见 `patina activity summary --help`。
 - 总量按完整查询范围计算。每日值按 `days_ms` 顺序排列。网站时间与浏览器时间有重叠。普通搜索匹配可见名称，标题须用 `titles` 显式读取。分类清单的 ID 含类型前缀，活动查询用活动结果中的 ID。
 - 导出时在资料目录之外指定本机盘符上的新文件。默认包含应用名和域名，[字段清单](../crates/activity-model/src/views/storage.rs)中的窗口标题、页面标题和完整网址需主动选择。导出保留与所选日期重叠的原始记录，跨日记录的时长可能超出日期范围。文件格式由 `--format` 决定。
+- CSV 与 Markdown 对正在录制的记录只导出已确认的时段。应用截止于最后一次成功采样，网页和匿名活动截止于最后一次有效观察。回执中的 `rows` 为实际导出行数，`excluded` 为缺少有效时段而略过的候选记录数。Markdown 摘要只计算选定范围内的时段，重叠部分计一次。
+- 命令行默认 CSV 用于分析，缺少回导应用记录所需的 `exe_name` 或 `source_key`。跨设备回导可使用桌面端的默认 CSV 字段。分享前核对标题和网址是否适合提供给接收方。
 
 ## 预览和保存分类
 
@@ -106,11 +114,14 @@ patina classify apply --file plan.json --preview DIGEST --json
 
 保存退出码和提交响应。再次预览与提交之间仍可能发生并发修改。用 `patina classify list --scope all --json` 和 `patina classify categories --json` 核对同一资料中的归属与分类名。结束后清理本次创建的临时方案和回执。
 
+每批最多 1,000 项。多批要创建同名分类时，先提交并核实第一批，再准备下一批。若提前预览了两批，第一批创建分类后，第二批的 `new_categories` 会改变，输入摘要相同也通不过旧回执复核。保留已确认的写入，刷新分类和对象版本，用核实过的分类 ID 填 `to`，只对余项重新预览和审阅。选择有变化时重新确认，不能跳过复核或重放前一批。
+
 ## 处理命令结果
 
 使用 `--json` 时，从标准输出解析[协议回执](../crates/cli-protocol/src/lib.rs)，标准错误仅作提示。用 `next_offset` 继续翻页，直到它为 `null`。各页独立查询，期间数据变化应重新获取。
 
-退出码见[协议定义](../crates/cli-protocol/src/lib.rs)，处理建议见[客户端提示](../apps/patina-cli/src/output.rs)。特别注意两种不能整批重试的结果。
+退出码见[协议定义](../crates/cli-protocol/src/lib.rs)，处理建议见[客户端提示](../apps/patina-cli/src/output.rs)。写入后遇到以下情况，先核对结果，不要整批重试。
 
 - 退出 5 可能已有部分写入。按 `applied`、`already` 和各项冲突分别核对。`pending` 只表示预览。
 - 退出 6 表示结果未知。先查实际归属、追踪状态或输出文件，不能据此宣布成功或失败。
+- 退出 8 也可能是桌面端已完成、客户端[写标准输出失败](../apps/patina-cli/src/output.rs)。回执缺失或不完整时，即使收到退出码，也要在同一资料中核对写入。文件存在不能证明导出完整。

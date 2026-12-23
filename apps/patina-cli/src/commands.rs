@@ -20,7 +20,7 @@ pub struct Cli {
     /// Write a single UTF-8 JSON response.
     #[arg(long, global = true)]
     pub json: bool,
-    /// Parent of a custom Patina profile. Defaults to the paired desktop's default profile.
+    /// Profile parent. Overrides PATINA_PROFILE_PARENT, then PATINA_GPUI_PROFILE_PARENT, then default lookup.
     #[arg(long, global = true)]
     pub profile_parent: Option<PathBuf>,
     #[command(subcommand)]
