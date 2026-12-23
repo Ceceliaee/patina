@@ -455,6 +455,105 @@ fn storage_actions_report_each_result_in_one_toast(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn export_keeps_the_picker_path_and_replaces_only_after_confirmation(cx: &mut TestAppContext) {
+    use crate::test_support::click_and_settle;
+    use gpui_kit::test::TestWindowExt;
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+            cx.new(|cx| StorageCard::new(client.clone(), win, cx))
+        })
+        .unwrap()
+    });
+    let next = || {
+        requests.try_iter().find_map(|event| match event {
+            FromWindow::Request(id, request) => match *request {
+                WindowRequest::Storage(request) => Some((id, request)),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    cx.run_until_parked();
+    let Some((info, Request::Info)) = next() else {
+        panic!("expected storage info")
+    };
+    client.test_answer(info, Reply::Storage(StorageReply::Done));
+    cx.run_until_parked();
+    click_and_settle(cx, window, "settings.dataExportAction");
+    let Some((prefs, Request::ExportPreferences(None))) = next() else {
+        panic!("expected export preferences")
+    };
+    client.test_answer(prefs, Reply::Storage(StorageReply::ExportPreferences(None)));
+    cx.run_until_parked();
+    let pick = |cx: &mut TestAppContext, path: Option<&str>| {
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            view.update(cx, |s, cx| {
+                assert!(s.view == View::Export && !s.busy);
+                s.choose(super::Pick::Export, win, cx);
+            });
+        })
+        .unwrap();
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| path.map(std::path::PathBuf::from));
+        cx.run_until_parked();
+    };
+    pick(cx, None);
+    assert!(next().is_none());
+    for (path, action) in [
+        (r"C:\fixture\report.v2", "escape"),
+        (r"C:\fixture\report", "cancel-storage-confirm"),
+        (r"C:\fixture\report.v2", "accept-storage-confirm"),
+    ] {
+        pick(cx, Some(path));
+        let Some((id, Request::Export(original))) = next() else {
+            panic!("initial save must not authorize replacement")
+        };
+        assert_eq!(original.format, "csv");
+        assert_eq!(original.output_path, path);
+        client.test_answer(id, Reply::Storage(StorageReply::ExportExists));
+        cx.run_until_parked();
+        assert!(next().is_none());
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            let card = view.read(cx);
+            assert_eq!(card.confirmation.as_ref().unwrap().detail, path);
+            assert!(card.cancel_confirmation.is_focused(win));
+            if action == "escape" {
+                win.press(action, cx);
+            } else {
+                win.click(action, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|cx| view.read(cx).confirmation.is_none()));
+        if action == "accept-storage-confirm" {
+            let Some((replace, Request::ReplaceExport(confirmed))) = next() else {
+                panic!("expected explicit replacement")
+            };
+            assert_eq!(confirmed.output_path, path);
+            assert_eq!(confirmed.format, original.format);
+            assert_eq!(confirmed.selected_fields, original.selected_fields);
+            assert_eq!(confirmed.start_time, original.start_time);
+            assert_eq!(confirmed.end_time, original.end_time);
+            assert!(next().is_none());
+            client.test_answer(replace, Reply::Storage(StorageReply::ExportCount(1)));
+            cx.run_until_parked();
+            let Some((info, Request::Info)) = next() else {
+                panic!("expected storage refresh after replacement")
+            };
+            client.test_answer(info, Reply::Storage(StorageReply::Done));
+            cx.run_until_parked();
+            assert!(cx.update(|cx| view.read(cx).view == View::Home));
+        }
+        assert!(next().is_none());
+    }
+}
+
+#[gpui_kit::test]
 fn cleanup_only_submits_the_confirmed_range(cx: &mut TestAppContext) {
     use crate::test_support::{click_and_settle, fixtures::next_request};
     use gpui_kit::test::TestWindowExt;

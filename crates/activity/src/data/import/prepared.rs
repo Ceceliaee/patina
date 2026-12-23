@@ -60,7 +60,8 @@ pub async fn commit_in_pool(
         &prepared.fingerprint,
         &prepared.parsed,
         prepared.parsed.errors.len(),
-        &prepared.classification_mutations,
+        (!prepared.classification_mutations.is_empty())
+            .then_some(prepared.classification_mutations.as_slice()),
     )
     .await
 }

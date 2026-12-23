@@ -352,6 +352,7 @@ impl StorageCard {
         let finished = matches!(
             req,
             Request::Export(_)
+                | Request::ReplaceExport(_)
                 | Request::Import { .. }
                 | Request::DeleteBatch(_)
                 | Request::Backup(_)
@@ -397,6 +398,19 @@ impl StorageCard {
                         }
                     }
                     Ok(data) => {
+                        if let (Request::Export(request), StorageReply::ExportExists) =
+                            (&outcome, &data)
+                        {
+                            s.confirm(
+                                Request::ReplaceExport(request.clone()),
+                                next,
+                                "export.replaceFile",
+                                request.output_path.clone(),
+                                win,
+                                cx,
+                            );
+                            return;
+                        }
                         if testing {
                             cx.emit(crate::windows::main::Feedback(
                                 s.tr("toast.webDavTestSuccess"),
@@ -589,11 +603,7 @@ impl StorageCard {
                         return;
                     }
                 };
-                let path = if matches!(pick, Pick::Export) {
-                    path.with_extension(export::extension(s.format))
-                } else {
-                    path
-                };
+                // Keep the exact path shown in the native save dialog, including a custom suffix.
                 let p = path.to_string_lossy().into_owned();
                 match pick {
                     Pick::Move => s.prepare_move(Some(path), win, cx),
@@ -1068,6 +1078,7 @@ impl StorageCard {
             }
             Import => {
                 body = body
+                    .child(label(self.tr("settings.dataImport.csvHint")).text_color(c.secondary))
                     .child(choice("settings.dataImport.csvTitle", true, |s, w, cx| {
                         s.choose(Pick::Csv, w, cx)
                     }))

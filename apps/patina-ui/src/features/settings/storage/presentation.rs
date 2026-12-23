@@ -131,7 +131,10 @@ impl StorageCard {
                         scaled_text_button(
                             "accept-storage-confirm",
                             self.tr(key),
-                            if matches!(confirm.request, Request::Cleanup(_)) {
+                            if matches!(
+                                confirm.request,
+                                Request::Cleanup(_) | Request::ReplaceExport(_)
+                            ) {
                                 quietpro::Palette {
                                     secondary: c.danger,
                                     text: c.danger,
@@ -263,13 +266,32 @@ impl StorageCard {
     }
     pub(super) fn completed(&self, request: &Request, result: &StorageReply) -> String {
         match (request, result) {
-            (Request::Export(r), StorageReply::ExportCount(count)) => self.formatted(
-                "native.export.completed",
-                &[
-                    ("count", count.to_string()),
-                    ("path", r.output_path.clone()),
-                ],
-            ),
+            (Request::Export(r) | Request::ReplaceExport(r), StorageReply::ExportCount(count)) => {
+                self.formatted(
+                    "native.export.completed",
+                    &[
+                        ("count", count.to_string()),
+                        ("path", r.output_path.clone()),
+                    ],
+                )
+            }
+            (
+                Request::Export(r) | Request::ReplaceExport(r),
+                StorageReply::ExportPartial(counts),
+            ) => {
+                let success = self.formatted(
+                    "native.export.completed",
+                    &[
+                        ("count", counts.written.to_string()),
+                        ("path", r.output_path.clone()),
+                    ],
+                );
+                let skipped = self.formatted(
+                    "native.export.excluded",
+                    &[("count", counts.excluded.to_string())],
+                );
+                format!("{success}\n{skipped}")
+            }
             (Request::Import { .. }, StorageReply::Imported(report)) => self.formatted(
                 "settings.dataImport.importSuccess",
                 &[("count", report.imported_records.to_string())],
@@ -351,7 +373,7 @@ impl StorageCard {
             "webdav_invalid_file_name" => "settings.webDavInvalidFileName",
             "webdav_config_changed" => "settings.webDavTargetChanged",
             _ => match request {
-                Request::Export(_) => "export.exportFailed",
+                Request::Export(_) | Request::ReplaceExport(_) => "export.exportFailed",
                 Request::Backup(_) => "toast.backupExportFailed",
                 Request::SaveBackupSchedule(_) | Request::SaveExportSchedule(_) => {
                     "settings.saveFailed"

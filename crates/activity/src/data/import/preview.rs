@@ -20,12 +20,14 @@ pub async fn preview_in_pool(
     let (apps, activity) = import_batches::unique_records(&mut tx, &parsed).await?;
     let duplicate_records =
         parsed.records.len() + parsed.activity.len() - apps.len() - activity.len();
+    let category_candidates = collect_category_candidates(apps);
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(build_preview_dto(
         &path,
         file_fingerprint,
         parsed,
         duplicate_records,
+        category_candidates,
     ))
 }
 
@@ -85,6 +87,7 @@ fn build_preview_dto(
     file_fingerprint: String,
     parsed: ParsedCanonicalCsv,
     duplicate_records: usize,
+    category_candidates: Vec<ImportCategoryCandidateDto>,
 ) -> ImportPreviewDto {
     let exact_sessions = parsed
         .records
@@ -92,7 +95,6 @@ fn build_preview_dto(
         .filter(|record| record.record_type == ImportRecordType::ExactSession)
         .count();
     let hour_buckets = parsed.records.len() - exact_sessions;
-    let category_candidates = collect_category_candidates(&parsed.records);
     ImportPreviewDto {
         file_path: path.to_string_lossy().to_string(),
         file_name: path
@@ -119,8 +121,8 @@ fn build_preview_dto(
     }
 }
 
-pub(crate) fn collect_category_candidates(
-    records: &[CanonicalImportRecord],
+pub(crate) fn collect_category_candidates<'a>(
+    records: impl IntoIterator<Item = &'a CanonicalImportRecord>,
 ) -> Vec<ImportCategoryCandidateDto> {
     let mut candidates = BTreeMap::<String, BTreeMap<String, String>>::new();
     for record in records {

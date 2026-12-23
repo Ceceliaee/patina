@@ -1,5 +1,16 @@
 use super::*;
+use patina_i18n::messages;
 use presentation::stamp;
+
+fn restore_status(locale: Locale, key: &str, args: &[String], fallback: &str) -> String {
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let mut message = messages::backup_restore_message(locale, Some(key), &args, fallback);
+    if message.trim().is_empty() || message == key {
+        message = messages::toast_backup_preview_failed(locale);
+    }
+    messages::backup_restore_safety(locale, &message)
+}
+
 impl StorageCard {
     pub(super) fn restore_preview(
         &self,
@@ -23,6 +34,9 @@ impl StorageCard {
                     let StorageReply::Restore(restore) = &s.result else {
                         return;
                     };
+                    if !restore.preview.restore_supported {
+                        return;
+                    }
                     s.confirm(
                         Request::Restore {
                             hash: restore.preview.hash.clone(),
@@ -50,8 +64,6 @@ impl StorageCard {
                         .into_any_element(),
                 );
             }
-        } else {
-            body = body.child(label(preview.restore_message.clone()));
         }
         body
     }
@@ -64,11 +76,12 @@ impl StorageCard {
                 p.import_time_bucket_count,
             ],
         );
-        let safety = if p.restore_message_key.is_empty() {
-            p.restore_message.clone()
-        } else {
-            self.tr(&p.restore_message_key)
-        };
+        let safety = restore_status(
+            self.client.locale.get(),
+            &p.restore_message_key,
+            &p.restore_message_args,
+            &p.restore_message,
+        );
         format!(
             "{}\n{}\n{}\n{}\n{counts}",
             self.tr("backup.formatLabel"),
@@ -77,7 +90,39 @@ impl StorageCard {
                 "backup.exportedAt",
                 &[("value", stamp(p.exported_at_ms as i64))]
             ),
-            self.formatted("backup.restoreSafety", &[("message", safety)])
+            safety
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Locale, messages, restore_status};
+
+    #[test]
+    fn restore_status_formats_known_and_future_states_once_in_every_language() {
+        for &locale in Locale::ALL {
+            let mut previous = String::new();
+            for key in ["backup.restore.supported", "backup.restore.schemaTooNew"] {
+                let status = restore_status(locale, key, &[], "fallback");
+                let prefix = messages::backup_restore_safety(locale, "");
+                assert!(status.starts_with(&prefix) && status.len() > prefix.len());
+                assert_eq!(status.matches(prefix.as_str()).count(), 1);
+                assert!(!status.contains("backup.restore.") && !status.contains("fallback"));
+                assert_ne!(status, previous);
+                previous = status;
+            }
+            assert_eq!(
+                restore_status(locale, "backup.restore.future", &[], "future status"),
+                messages::backup_restore_safety(locale, "future status")
+            );
+            assert_eq!(
+                restore_status(locale, "", &[], ""),
+                messages::backup_restore_safety(
+                    locale,
+                    &messages::toast_backup_preview_failed(locale)
+                )
+            );
+        }
     }
 }
