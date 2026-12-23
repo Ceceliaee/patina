@@ -79,27 +79,7 @@ pub(super) async fn load(
                 .await?;
         tx.commit().await.map_err(|e| e.to_string())?;
         let mut names = BTreeMap::new();
-        let mut icons: Vec<_> = snapshot
-            .favicons
-            .iter()
-            .filter(|(domain, _)| mapping.is_web_domain_enabled(domain))
-            .collect();
-        icons.sort_by(|(a, _), (b, _)| {
-            snapshot
-                .totals
-                .get(*b)
-                .cmp(&snapshot.totals.get(*a))
-                .then(a.cmp(b))
-        });
-        let mut owner_icons = BTreeMap::new();
-        for (domain, icon) in icons {
-            owner_icons
-                .entry(crate::domain::web_links::resolve_owner(
-                    domain,
-                    &snapshot.rules,
-                ))
-                .or_insert(icon);
-        }
+        let mut owner_icons = snapshot.owner_icons(|domain| mapping.is_web_domain_enabled(domain));
         let mut seen_domains = std::collections::HashSet::new();
         // The last enabled segment supplies a linked site's display metadata.
         for r in snapshot.segments.iter().flatten().rev() {

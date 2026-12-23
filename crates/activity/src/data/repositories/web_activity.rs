@@ -1,9 +1,11 @@
 use crate::domain::backup::{BackupWebActivitySegment, BackupWebFaviconCache};
 use crate::domain::web_activity::{
-    parse_domain_override_capture_title, parse_domain_override_enabled, WebActivityChange,
-    WebActivitySegmentInput, WEB_ACTIVITY_OBSERVATION_TTL_MS,
-    WEB_ACTIVITY_SOURCE_BROWSER_EXTENSION, WEB_DOMAIN_OVERRIDE_KEY_PREFIX,
+    embedded_favicon_data, parse_domain_override_capture_title, parse_domain_override_enabled,
+    WebActivityChange, WebActivitySegmentInput, MAX_FAVICON_URL_UNITS,
+    WEB_ACTIVITY_OBSERVATION_TTL_MS, WEB_ACTIVITY_SOURCE_BROWSER_EXTENSION,
+    WEB_DOMAIN_OVERRIDE_KEY_PREFIX,
 };
+use base64::Engine;
 use sqlx::{Pool, Row, Sqlite, Transaction};
 use std::collections::HashMap;
 
@@ -53,23 +55,29 @@ pub async fn load_domain_title_recording_enabled(
     Ok(parse_domain_override_capture_title(&value))
 }
 
-pub async fn upsert_active_segment(
-    pool: &Pool<Sqlite>,
-    input: &WebActivitySegmentInput,
-    timestamp_ms: i64,
-) -> Result<WebActivityChange, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let mut persisted_input = input.clone();
+struct RecordingPolicy {
+    enabled: bool,
+    capture_title: bool,
+}
+
+async fn recording_policy(
+    db: &mut sqlx::SqliteConnection,
+    exe: &str,
+    domain: &str,
+) -> Result<RecordingPolicy, sqlx::Error> {
+    let mut policy = RecordingPolicy {
+        enabled: true,
+        capture_title: true,
+    };
     let settings: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings WHERE key IN ('tracking_paused', 'web_activity_enabled', 'title_recording_enabled', ?, ?)")
-        .bind(format!("__app_override::{}", input.browser_exe_name.to_ascii_lowercase()))
-        .bind(format!("{WEB_DOMAIN_OVERRIDE_KEY_PREFIX}{}", input.normalized_domain))
-        .fetch_all(&mut *tx).await?;
+        .bind(format!("__app_override::{}", exe.to_ascii_lowercase()))
+        .bind(format!("{WEB_DOMAIN_OVERRIDE_KEY_PREFIX}{domain}"))
+        .fetch_all(db).await?;
     for (key, value) in settings {
         let denied = match key.as_str() {
             "title_recording_enabled" => {
-                if !crate::domain::settings::parse_boolean_setting(&value, true) {
-                    persisted_input.title = None;
-                }
+                policy.capture_title &=
+                    crate::domain::settings::parse_boolean_setting(&value, true);
                 false
             }
             "tracking_paused" => crate::domain::settings::parse_boolean_setting(&value, false),
@@ -77,9 +85,7 @@ pub async fn upsert_active_segment(
                 !crate::domain::settings::parse_boolean_setting(&value, false)
             }
             key if key.starts_with(WEB_DOMAIN_OVERRIDE_KEY_PREFIX) => {
-                if !parse_domain_override_capture_title(&value) {
-                    persisted_input.title = None;
-                }
+                policy.capture_title &= parse_domain_override_capture_title(&value);
                 !parse_domain_override_enabled(&value)
             }
             _ => {
@@ -90,8 +96,27 @@ pub async fn upsert_active_segment(
             }
         };
         if denied {
-            return Ok(WebActivityChange::None);
+            policy.enabled = false;
+            break;
         }
+    }
+    Ok(policy)
+}
+
+pub async fn upsert_active_segment(
+    pool: &Pool<Sqlite>,
+    input: &WebActivitySegmentInput,
+    timestamp_ms: i64,
+) -> Result<WebActivityChange, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let policy =
+        recording_policy(&mut tx, &input.browser_exe_name, &input.normalized_domain).await?;
+    if !policy.enabled {
+        return Ok(WebActivityChange::None);
+    }
+    let mut persisted_input = input.clone();
+    if !policy.capture_title {
+        persisted_input.title = None;
     }
     let input = &persisted_input;
     let matching_session: bool = sqlx::query_scalar(
@@ -568,6 +593,110 @@ async fn finish_segment_tx(
     Ok(())
 }
 
+// Only inspect the local XML envelope here. The desktop renderer decides
+// whether an SVG can be drawn, so it may replace an address but never an image.
+fn small_svg(source: &str, bytes: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    if source.len() > MAX_FAVICON_URL_UNITS || !source.starts_with("data:image/svg+xml;") {
+        return false;
+    }
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    reader.config_mut().trim_text(true);
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => continue,
+            Event::Start(root) if root.local_name().as_ref() == b"svg" => {
+                return reader
+                    .read_to_end(root.name())
+                    .is_ok_and(|body| !body.is_empty());
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn usable_image(source: &str) -> bool {
+    embedded_favicon_data(source)
+        .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+        .is_some_and(|bytes| {
+            crate::domain::color::has_visible_icon_pixels(&bytes) || small_svg(source, &bytes)
+        })
+}
+
+// Both reads and conditional fills run in short transactions. Never hold a
+// database connection over DNS, a download, or a retry delay.
+pub(crate) async fn missing_firefox_icon(
+    pool: &Pool<Sqlite>,
+    domain: &str,
+    observed_at: i64,
+    downloaded: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    use crate::domain::web_activity::{
+        resolve_web_activity_browser_family, WebActivityBrowserFamily,
+    };
+    let mut tx = pool.begin().await?;
+    let Some(active) = load_active_segment_tx(&mut tx).await? else {
+        return Ok(false);
+    };
+    if active.normalized_domain != domain
+        || !(active.start_time..=active.updated_at).contains(&observed_at)
+        || resolve_web_activity_browser_family(&active.browser_exe_name)
+            != Some(WebActivityBrowserFamily::Firefox)
+        || !recording_policy(&mut tx, &active.browser_exe_name, domain)
+            .await?
+            .enabled
+    {
+        return Ok(false);
+    }
+    let Some(session) = active.native_session_id else {
+        return Ok(false);
+    };
+    let current: Option<(Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT f.favicon_url, f.updated_at FROM sessions s
+         LEFT JOIN web_favicon_cache f ON f.normalized_domain = ?1
+         WHERE s.id = ?2 AND s.end_time IS NULL AND LOWER(s.exe_name) = ?3",
+    )
+    .bind(domain)
+    .bind(session)
+    .bind(&active.browser_exe_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((existing, updated_at)) = current else {
+        return Ok(false);
+    };
+    if updated_at.is_some_and(|at| at > observed_at)
+        || existing.as_deref().is_some_and(usable_image)
+    {
+        return Ok(false);
+    }
+    let Some(image) = downloaded else {
+        return Ok(true);
+    };
+    if !image.starts_with("data:image/png;base64,")
+        || image.len() > MAX_FAVICON_URL_UNITS
+        || !usable_image(image)
+    {
+        return Ok(false);
+    }
+    // The same snapshot proved that this entry is missing or undecodable.
+    // An invalid image at the very same timestamp may also be repaired.
+    let result = sqlx::query(
+        "INSERT INTO web_favicon_cache (normalized_domain, favicon_url, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(normalized_domain) DO UPDATE SET
+             favicon_url = excluded.favicon_url, updated_at = excluded.updated_at
+         WHERE web_favicon_cache.updated_at <= excluded.updated_at",
+    )
+    .bind(domain)
+    .bind(image)
+    .bind(observed_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(result.rows_affected() != 0)
+}
+
 pub(super) async fn upsert_favicon_cache_tx(
     db: &mut sqlx::SqliteConnection,
     normalized_domain: &str,
@@ -580,17 +709,55 @@ pub(super) async fn upsert_favicon_cache_tx(
         return Ok(());
     }
 
+    let embedded = favicon.starts_with("data:");
+    let raster = if embedded {
+        let Some(data) = embedded_favicon_data(favicon) else {
+            return Ok(());
+        };
+        // A renewal of the exact same image only advances its observation
+        // time. Avoid decoding a repeated favicon for every ping or CSV row.
+        let renewed = sqlx::query(
+            "UPDATE web_favicon_cache SET updated_at=?1
+             WHERE normalized_domain=?2 AND updated_at<?1 AND favicon_url=?3",
+        )
+        .bind(timestamp_ms)
+        .bind(domain)
+        .bind(favicon)
+        .execute(&mut *db)
+        .await?;
+        if renewed.rows_affected() != 0 {
+            return Ok(());
+        }
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
+            return Ok(());
+        };
+        let visible = crate::domain::color::has_visible_icon_pixels(&bytes);
+        if !visible && !small_svg(favicon, &bytes) {
+            return Ok(());
+        }
+        visible
+    } else {
+        false
+    };
+
+    // Older senders may still supply addresses. Keep them for export, but a
+    // local image wins over an address, including at the same observation time.
     sqlx::query(
         "INSERT INTO web_favicon_cache (normalized_domain, favicon_url, updated_at)
          VALUES (?, ?, ?)
          ON CONFLICT(normalized_domain) DO UPDATE SET
              favicon_url = excluded.favicon_url,
              updated_at = excluded.updated_at
-         WHERE excluded.updated_at > web_favicon_cache.updated_at",
+         WHERE (excluded.updated_at > web_favicon_cache.updated_at
+                AND (?4 OR web_favicon_cache.favicon_url NOT GLOB 'data:image/*'))
+            OR (excluded.updated_at = web_favicon_cache.updated_at
+                AND ?5 AND web_favicon_cache.favicon_url NOT GLOB 'data:image/*')",
     )
     .bind(domain)
     .bind(favicon)
     .bind(timestamp_ms)
+    .bind(raster)
+    .bind(embedded)
     .execute(db)
     .await?;
 
@@ -1254,20 +1421,77 @@ mod tests {
         assert_eq!(end_time, Some(3_000));
     }
 
+    fn png_favicon(bgra: [u8; 4]) -> String {
+        let bytes = crate::icon_png_from_bgra(&bgra, 1, 1).unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    }
+
+    #[tokio::test]
+    async fn small_svg_favicon_upgrades_only_a_legacy_address() {
+        let pool = setup_test_db().await;
+        let svg = |xml: &str| {
+            format!(
+                "data:image/svg+xml;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(xml)
+            )
+        };
+        let valid = svg(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle r="8"/></svg>"#,
+        );
+        let broken = svg("<svg><path/>");
+        let large = svg(&format!("<svg>{}</svg>", "a".repeat(MAX_FAVICON_URL_UNITS)));
+        let raster = png_favicon([10, 20, 30, 255]);
+        let url = "https://example.org/old.ico";
+        let mut tx = pool.begin().await.unwrap();
+        for (time, incoming, expected) in [
+            (1, url, url),
+            (2, broken.as_str(), url),
+            (3, large.as_str(), url),
+            (4, valid.as_str(), valid.as_str()),
+            (5, url, valid.as_str()),
+            (6, raster.as_str(), raster.as_str()),
+            (7, valid.as_str(), raster.as_str()),
+        ] {
+            upsert_favicon_cache_tx(&mut tx, "example.org", Some(incoming), time)
+                .await
+                .unwrap();
+            let actual: String = sqlx::query_scalar("SELECT favicon_url FROM web_favicon_cache")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
+        tx.commit().await.unwrap();
+    }
+
     #[tokio::test]
     async fn active_segment_upsert_maintains_domain_favicon_cache() {
         let pool = setup_test_db().await;
+        let one = png_favicon([10, 20, 30, 255]);
+        let two = png_favicon([40, 50, 60, 255]);
 
+        // An address from an older extension may be followed by the real
+        // browser image in the same millisecond.
         upsert_active_segment(
             &pool,
-            &input_with_favicon("github.com", "Issue", "data:image/png;base64,one"),
+            &input_with_favicon("github.com", "Issue", "https://github.com/favicon.ico"),
             1_000,
         )
         .await
         .unwrap();
         upsert_active_segment(
             &pool,
-            &input_with_favicon("github.com", "Issue", "data:image/png;base64,one"),
+            &input_with_favicon("github.com", "Issue", &one),
+            1_000,
+        )
+        .await
+        .unwrap();
+        upsert_active_segment(
+            &pool,
+            &input_with_favicon("github.com", "Issue", &one),
             2_000,
         )
         .await
@@ -1281,11 +1505,11 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(first, ("data:image/png;base64,one".to_string(), 2_000));
+        assert_eq!(first, (one.clone(), 2_000));
 
         upsert_active_segment(
             &pool,
-            &input_with_favicon("github.com", "Issue", "data:image/png;base64,two"),
+            &input_with_favicon("github.com", "Issue", &two),
             3_000,
         )
         .await
@@ -1299,9 +1523,34 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(second, ("data:image/png;base64,two".to_string(), 3_000));
+        assert_eq!(second, (two, 3_000));
+        let transparent = png_favicon([0, 0, 0, 0]);
+        for (index, invalid) in [
+            "https://example.org/later.ico",
+            "data:image/png;base64,",
+            "data:image/png;base64,invalid!",
+            "data:image/png;base64,YmFk",
+            "data:image/svg+xml;base64,YmFk",
+            &transparent,
+            " ",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            upsert_active_segment(
+                &pool,
+                &input_with_favicon("github.com", "Issue", invalid),
+                4000 + index as i64,
+            )
+            .await
+            .unwrap();
+        }
         let mut tx = pool.begin().await.unwrap();
-        for (icon, time) in [(Some("old.ico"), 2_500), (Some(" "), 4_000), (None, 5_000)] {
+        for (icon, time) in [
+            (Some(one.as_str()), 2_500),
+            (Some(one.as_str()), 3_000),
+            (None, 5_000),
+        ] {
             upsert_favicon_cache_tx(&mut tx, "github.com", icon, time)
                 .await
                 .unwrap();
@@ -1325,6 +1574,15 @@ mod tests {
             .await
             .unwrap(),
             0
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT updated_at FROM web_activity_segments WHERE end_time IS NULL"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            4006
         );
     }
 }

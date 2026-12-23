@@ -16,20 +16,8 @@ pub(super) fn populate(
     merge_gap: i64,
     locale: crate::Locale,
 ) -> Result<(), String> {
-    // The representative icon follows the same lifetime-duration ordering as the website catalog.
-    let mut candidates: Vec<_> = snapshot
-        .favicons
-        .iter()
-        .filter(|(domain, _)| {
-            mapping.is_web_domain_enabled(domain) && snapshot.totals.contains_key(*domain)
-        })
-        .collect();
-    candidates
-        .sort_by(|(a, _), (b, _)| snapshot.totals[*b].cmp(&snapshot.totals[*a]).then(a.cmp(b)));
-    for (domain, icon) in candidates {
-        day.favicons
-            .entry(resolve_owner(domain, &snapshot.rules))
-            .or_insert_with(|| icon.clone());
+    for (owner, icon) in snapshot.owner_icons(|domain| mapping.is_web_domain_enabled(domain)) {
+        day.favicons.insert(owner, icon.clone());
     }
 
     let mut segments = snapshot.segments.unwrap_or_default();

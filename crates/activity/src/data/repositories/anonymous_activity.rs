@@ -185,16 +185,37 @@ pub async fn read_range_tx(
         .bind(start_ms)
         .fetch_all(&mut **tx)
         .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| AnonymousActivityRecord {
-            id: row.get("id"),
-            start_time: row.get("start_time"),
-            end_time: row.get("end_time"),
-            observed_until: row.get("observed_until"),
-            is_web: row.get("is_web"),
-        })
-        .collect())
+    Ok(rows.into_iter().map(anonymous_row).collect())
+}
+
+// Statistics need positive intervals only. A portable export also accounts
+// for candidates with no confirmed duration, including a first observation.
+pub(crate) async fn export_candidates(
+    pool: &Pool<Sqlite>,
+    start_ms: i64,
+    end_ms: i64,
+    now_ms: i64,
+) -> Result<Vec<AnonymousActivityRecord>, sqlx::Error> {
+    sqlx::query(
+        "SELECT id, start_time, end_time, observed_until, is_web FROM anonymous_activity
+         WHERE start_time < ? AND COALESCE(end_time, ?) > ? ORDER BY start_time, id",
+    )
+    .bind(end_ms)
+    .bind(now_ms)
+    .bind(start_ms)
+    .map(anonymous_row)
+    .fetch_all(pool)
+    .await
+}
+
+fn anonymous_row(row: sqlx::sqlite::SqliteRow) -> AnonymousActivityRecord {
+    AnonymousActivityRecord {
+        id: row.get("id"),
+        start_time: row.get("start_time"),
+        end_time: row.get("end_time"),
+        observed_until: row.get("observed_until"),
+        is_web: row.get("is_web"),
+    }
 }
 
 pub async fn merge_for_restore(

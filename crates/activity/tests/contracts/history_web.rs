@@ -27,8 +27,8 @@ fn websites_preserve_sources_grouping_icons_and_privacy() -> Result<(), Error> {
         }
         sqlx::query("UPDATE web_activity_segments SET url='https://example.com/page' WHERE normalized_domain='a.example.com'").execute(&mut c).await?;
         for (domain, value) in [
-            ("a.example.com", icon),
-            ("b.example.com", "   "),
+            ("a.example.com", "https://example.com/legacy.ico"),
+            ("b.example.com", icon),
             ("hidden.example.com", "data:image/png;base64,hidden"),
             ("orphan.example.com", "data:image/png;base64,orphan"),
         ] {

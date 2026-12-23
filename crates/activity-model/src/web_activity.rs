@@ -34,7 +34,19 @@ impl WebActivityChange {
 const MAX_BROWSER_CLIENT_ID_CHARS: usize = 128;
 const MAX_BROWSER_KIND_CHARS: usize = 32;
 const MAX_TITLE_CHARS: usize = 512;
-const MAX_FAVICON_URL_CHARS: usize = 8192;
+pub const MAX_FAVICON_URL_UNITS: usize = 8192;
+
+// Older imports may contain larger icons than the browser bridge accepts.
+// Keep this check allocation-free for grouped website lists and history.
+pub fn embedded_favicon_data(source: &str) -> Option<&str> {
+    let (header, data) = source.strip_prefix("data:image/")?.split_once(',')?;
+    (header.ends_with(";base64") && !data.is_empty() && data.len() <= 6 * 1024 * 1024)
+        .then_some(data)
+}
+
+pub fn is_embedded_favicon(source: &str) -> bool {
+    embedded_favicon_data(source).is_some()
+}
 
 const WEB_ACTIVITY_CHROMIUM_BROWSER_EXES: &[&str] = &[
     "chrome.exe",
@@ -186,7 +198,18 @@ pub fn sanitize_active_tab_payload(
         normalized_domain,
         url: Some(raw_url.to_string()),
         title: sanitize_optional_text(payload.title.as_deref(), MAX_TITLE_CHARS),
-        favicon_url: sanitize_optional_text(payload.fav_icon_url.as_deref(), MAX_FAVICON_URL_CHARS),
+        // A partial image or address is unusable. Match the extension's UTF-16
+        // limit without dropping the rest of an otherwise valid observation.
+        favicon_url: payload
+            .fav_icon_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && (s.len() <= MAX_FAVICON_URL_UNITS
+                        || s.encode_utf16().nth(MAX_FAVICON_URL_UNITS).is_none())
+            })
+            .map(str::to_owned),
     }))
 }
 
@@ -237,6 +260,25 @@ fn truncate_chars(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_tab_favicon_limit_never_truncates_images_or_addresses() {
+        for prefix in ["data:image/png;base64,", "https://example.org/🦊/"] {
+            let exact = format!(
+                "{prefix}{}",
+                "a".repeat(MAX_FAVICON_URL_UNITS - prefix.encode_utf16().count())
+            );
+            for (raw, expected) in [(&exact, Some(exact.as_str())), (&format!("{exact}b"), None)] {
+                let payload = serde_json::from_value(serde_json::json!({
+                    "url":"https://example.org/", "favIconUrl":raw,
+                }))
+                .unwrap();
+                let tab = sanitize_active_tab_payload(payload).unwrap().unwrap();
+                assert_eq!(tab.favicon_url.as_deref(), expected);
+                assert_eq!(tab.url.as_deref(), Some("https://example.org/"));
+            }
+        }
+    }
 
     #[test]
     fn active_tab_sanitizer_preserves_full_url_for_export() {

@@ -94,7 +94,7 @@ fn sample_color(mut pixels: image::Rgba32FImage) -> Option<u32> {
     crate::icon_color::from_rgba(sample.as_raw(), size as usize)
 }
 
-pub fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
+fn decode_icon(bytes: &[u8]) -> Option<image::DynamicImage> {
     if bytes.len() > 4 * 1024 * 1024 {
         return None;
     }
@@ -106,7 +106,20 @@ pub fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
     limits.max_image_height = Some(2048);
     limits.max_alloc = Some(32 * 1024 * 1024);
     reader.limits(limits);
-    let decoded = reader.decode().ok()?.thumbnail(128, 128);
+    reader.decode().ok()
+}
+
+/// Use the same bounded decoder as the desktop, without re-encoding the image
+/// or sampling its color just to decide whether it can replace a cached icon.
+pub fn has_visible_icon_pixels(bytes: &[u8]) -> bool {
+    use image::GenericImageView;
+    decode_icon(bytes).is_some_and(|image| {
+        !image.color().has_alpha() || image.pixels().any(|(_, _, rgba)| rgba[3] != 0)
+    })
+}
+
+pub fn icon_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = decode_icon(bytes)?.thumbnail(128, 128);
     let mut output = std::io::Cursor::new(Vec::new());
     decoded
         .write_to(&mut output, image::ImageOutputFormat::Png)

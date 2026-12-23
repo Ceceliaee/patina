@@ -100,19 +100,20 @@ impl WebsiteRuleDraft {
                 let favicon = members
                     .iter()
                     .filter(|m| group.is_none() || m.track)
-                    .filter(|m| {
-                        self.favicons
+                    .filter_map(|m| {
+                        let icon = self
+                            .favicons
                             .get(&m.domain)
-                            .is_some_and(|s| !s.trim().is_empty())
+                            .filter(|s| !s.trim().is_empty())?;
+                        let total = self.totals.get(&m.domain).copied().unwrap_or_default();
+                        Some((
+                            (crate::web_activity::is_embedded_favicon(icon), total),
+                            icon,
+                        ))
                     })
-                    .min_by(|a, b| {
-                        self.totals
-                            .get(&b.domain)
-                            .unwrap_or(&0)
-                            .cmp(self.totals.get(&a.domain).unwrap_or(&0))
-                            .then(a.domain.cmp(&b.domain))
-                    })
-                    .and_then(|m| self.favicons.get(&m.domain))
+                    // Members follow domain order. Keep the first on equal ranks.
+                    .min_by_key(|(rank, _)| std::cmp::Reverse(*rank))
+                    .map(|(_, icon)| icon)
                     .cloned();
                 WebsiteRule {
                     root: registrable_domain(&domain),
