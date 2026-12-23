@@ -23,6 +23,8 @@ pub mod windows {
     pub mod packaged_app;
     pub mod process;
     #[cfg(feature = "sampling")]
+    pub mod proxy;
+    #[cfg(feature = "sampling")]
     pub mod resource;
     #[cfg(feature = "sampling")]
     pub mod signal_sampling;

@@ -15,6 +15,8 @@ use crate::{
 use sqlx::SqlitePool;
 use std::{sync::Arc, time::Duration};
 
+mod firefox_icons;
+
 pub struct ActivityBridges {
     accepting_requests: tokio::sync::RwLock<bool>,
     remote: crate::engine::remote_status_bridge::RemoteStatusBridgeRuntimeState,
@@ -22,6 +24,7 @@ pub struct ActivityBridges {
     pool: SqlitePool,
     listener: WebActivityBridgeRuntimeState,
     web: WebActivityRuntimeState,
+    firefox_icons: firefox_icons::FirefoxIcons,
 }
 
 impl ActivityBridges {
@@ -36,6 +39,7 @@ impl ActivityBridges {
             host,
             listener: Default::default(),
             web: Default::default(),
+            firefox_icons: Default::default(),
         }
     }
 
@@ -47,6 +51,7 @@ impl ActivityBridges {
                 handle_http_request: Self::request,
             },
         ) {
+            self.firefox_icons.clear();
             self.web.expiry_changed.notify_one();
         }
         self.remote.update(self.clone(), prefs.remote.clone());
@@ -62,6 +67,7 @@ impl ActivityBridges {
         );
         self.remote.update(self.clone(), Default::default());
         *self.accepting_requests.write().await = false;
+        self.firefox_icons.clear();
     }
 
     fn request(
@@ -78,11 +84,13 @@ impl ActivityBridges {
                 enabled: current.enabled && *accepting,
                 token: current.token,
             };
-            let (settings, payload) =
+            let (settings, mut payload) =
                 match web_activity_request::authorize_and_parse(request, Ok(settings), now) {
                     Ok(parsed) => parsed,
                     Err(response) => return response,
                 };
+            let hint = firefox_icons::take_hint(&mut payload);
+            let observed_at = payload.captured_at_ms.unwrap_or(now);
             let store = SqliteWebActivityStore::new(this.pool.clone());
             let context = WebActivityContext {
                 runtime: &this.web,
@@ -98,6 +106,16 @@ impl ActivityBridges {
                     if change.changed() {
                         this.web.expiry_changed.notify_one();
                         this.host.notify();
+                        if let Some(url) =
+                            hint.filter(|url| firefox_icons::named_change(&change, url))
+                        {
+                            this.schedule_firefox_icon(
+                                url,
+                                observed_at,
+                                generation,
+                                &settings.token,
+                            );
+                        }
                     }
                     web_activity_request::recording_response(&change, now)
                 }
