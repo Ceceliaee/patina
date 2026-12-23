@@ -6,11 +6,13 @@ pub use locales::Catalogs;
 mod notification;
 mod official;
 pub use official::{OFFICIAL_PUBLISHER, official_slug};
+#[cfg(windows)]
+mod cache;
 mod package;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod test_fixtures;
 
-use extism::{Plugin, PluginBuilder, Wasm};
+use extism::{CompiledPlugin, Plugin, PluginBuilder, Wasm};
 pub use package::{Package, identifier as valid_plugin_id, supports_plugin_api};
 pub use patina_plugin_sdk::{Capability, Control, Manifest};
 use patina_plugin_sdk::{Event, Request, Response, Timer};
@@ -600,9 +602,22 @@ impl Host {
         )?;
         self.retry_at.remove(&id);
         if let Some(plugin) = plugin {
-            self.loaded.insert(id, plugin);
+            self.loaded.insert(id, plugin.commit());
+        } else {
+            #[cfg(windows)]
+            cache::remove(&self.root, &id);
         }
         Ok(installed)
+    }
+
+    // Dispatch and notifications check access and the installation generation first.
+    fn ensure_loaded(&mut self, id: &str) -> Result<(), String> {
+        if !self.loaded.contains_key(id) {
+            let package = self.read_installed(id)?;
+            self.loaded
+                .insert(id.into(), PreparedPlugin::new(self, &package)?.commit());
+        }
+        Ok(())
     }
 
     fn open_guest(
@@ -611,10 +626,10 @@ impl Host {
         state: Value,
         locale: &str,
         requires_timer_restart: bool,
-    ) -> Result<(LoadedPlugin, Response), String> {
-        let mut plugin = LoadedPlugin::new(package)?;
+    ) -> Result<(PreparedPlugin, Response), String> {
+        let mut plugin = PreparedPlugin::new(self, package)?;
         let mut response = invoke(
-            &mut plugin,
+            &mut plugin.loaded,
             &package.manifest,
             state,
             Event::Open,
@@ -681,7 +696,7 @@ impl Host {
             next.state = response.state;
             next.timer = response.timer;
             self.save(id, next)?;
-            self.loaded.insert(id.into(), guest);
+            self.loaded.insert(id.into(), guest.commit());
         } else {
             // Persist the pause instant before touching the task database.
             // A failed task write must never restart timers or notifications.
@@ -792,10 +807,6 @@ impl Host {
         let manifest = p.manifest.clone();
         let data = self.data_for(&p.manifest)?;
         let state = r.state.clone();
-        if !self.loaded.contains_key(id) {
-            let plugin = LoadedPlugin::new(&self.read_installed(id)?)?;
-            self.loaded.insert(id.to_owned(), plugin);
-        }
         let explicit_action = matches!(
             event,
             Event::Action(_)
@@ -811,6 +822,7 @@ impl Host {
                 if matches!(notice.target, patina_plugin_sdk::notification::NoticeTarget::Timer | patina_plugin_sdk::notification::NoticeTarget::Focus { .. })
                     && r.notice.as_ref().is_some_and(|pending| pending.at_ms == notice.at_ms)
         );
+        self.ensure_loaded(id)?;
         let result = invoke(
             self.loaded.get_mut(id).unwrap(),
             &manifest,
@@ -912,9 +924,9 @@ impl Host {
             && self.check_access(&files.manifest).is_ok()
             && files.manifest.capabilities.contains(&Capability::Timer)
             && let Ok(p) = self.read_installed(id)
-            && let Ok(mut guest) = LoadedPlugin::new(&p)
+            && let Ok(mut guest) = PreparedPlugin::new(self, &p)
             && let Ok(response) = invoke(
-                &mut guest,
+                &mut guest.loaded,
                 &p.manifest,
                 state.clone(),
                 Event::Uninstall,
@@ -957,6 +969,8 @@ impl Host {
             },
             None,
         )?;
+        #[cfg(windows)]
+        cache::remove(&self.root, id);
         self.loaded.remove(id);
         self.retry_at.remove(id);
         Ok(())
@@ -1098,13 +1112,13 @@ fn validate_dormant_guest(package: &Package) -> Result<(), String> {
     Err("Invalid plugin entry point".into())
 }
 
-fn compile(package: &Package) -> Result<Plugin, String> {
+fn compile(package: &Package, cache_config: Option<&Path>) -> Result<CompiledPlugin, String> {
     let mut config = wasmtime::Config::new();
     config.cranelift_opt_level(wasmtime::OptLevel::None);
     let manifest = extism::Manifest::new([Wasm::data(package.validated_wasm()?)])
         .with_memory_max(256)
         .with_timeout(Duration::from_millis(250));
-    // Keep the compiled instance in the host after its compilation workers exit.
+    // The temporary pool exits after compilation, including a Wasmtime cache miss.
     let workers = rayon::ThreadPoolBuilder::new()
         .thread_name(|index| format!("patina-wasm-{index}"))
         .build();
@@ -1113,15 +1127,17 @@ fn compile(package: &Package) -> Result<Plugin, String> {
     }
     let builder = PluginBuilder::new(manifest)
         .with_wasmtime_config(config)
-        .with_cache_disabled()
         .with_wasi(false)
         .with_fuel_limit(5_000_000);
-    let compiled = match workers {
+    let builder = match cache_config {
+        Some(path) => builder.with_cache_config(path),
+        None => builder.with_cache_disabled(),
+    };
+    match workers {
         Ok(pool) => pool.install(|| builder.compile()),
         Err(_) => builder.compile(),
     }
-    .map_err(|error| error.to_string())?;
-    Plugin::new_from_compiled(&compiled).map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())
 }
 
 struct LoadedPlugin {
@@ -1129,12 +1145,40 @@ struct LoadedPlugin {
     locales: Catalogs,
 }
 
-impl LoadedPlugin {
-    fn new(package: &Package) -> Result<Self, String> {
+// Publish the disk entry only after the host accepts the installation.
+// Failed upgrades and temporary uninstall guests drop their staged files.
+struct PreparedPlugin {
+    loaded: LoadedPlugin,
+    #[cfg(windows)]
+    pending: Option<cache::Pending>,
+}
+
+impl PreparedPlugin {
+    fn new(_host: &Host, package: &Package) -> Result<Self, String> {
+        #[cfg(windows)]
+        let (compiled, pending) = match cache::load(_host, package) {
+            Some(result) => result,
+            None => (compile(package, None)?, None),
+        };
+        #[cfg(not(windows))]
+        let compiled = compile(package, None)?;
+        let wasm = Plugin::new_from_compiled(&compiled).map_err(|error| error.to_string())?;
         Ok(Self {
-            wasm: compile(package)?,
-            locales: package.locales.clone(),
+            loaded: LoadedPlugin {
+                wasm,
+                locales: package.locales.clone(),
+            },
+            #[cfg(windows)]
+            pending,
         })
+    }
+
+    fn commit(self) -> LoadedPlugin {
+        #[cfg(windows)]
+        if let Some(pending) = self.pending {
+            pending.commit();
+        }
+        self.loaded
     }
 }
 

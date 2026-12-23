@@ -84,7 +84,7 @@ fn disabled_update_checks_the_entry_without_running_the_start_function() {
 fn computation_is_interrupted_before_returning_a_panel() {
     let p=fixture("(module (func (export \"panel\") (result i32) (local i32)
         (loop local.get 0 i32.const 1 i32.add local.tee 0 i32.const 10000000 i32.lt_u br_if 0) i32.const 0))");
-    let mut guest = compile(&p).unwrap();
+    let mut guest = Plugin::new_from_compiled(&compile(&p, None).unwrap()).unwrap();
     let error = guest.call::<_, &[u8]>("panel", &[][..]).unwrap_err();
     let message = format!("{error:#}").to_lowercase();
     assert!(
@@ -98,7 +98,11 @@ fn guest_has_no_application_database_import() {
     let p = fixture(
         "(module (import \"patina\" \"database\" (func)) (func (export \"panel\") (result i32) i32.const 0))",
     );
-    assert!(compile(&p).is_err());
+    assert!(
+        compile(&p, None)
+            .and_then(|compiled| Plugin::new_from_compiled(&compiled).map_err(|e| e.to_string()))
+            .is_err()
+    );
 }
 
 #[test]
@@ -108,69 +112,51 @@ fn cold_compilation_and_repeated_panel_calls() {
     let guests = PathBuf::from(
         std::env::var_os("PATINA_MEASURE_GUEST_DIR").expect("compiled guest directory"),
     );
-    for (guest, manifest) in [
-        (
-            "patina_reminders.wasm",
-            include_str!("../../../plugins/official/reminders/manifest.json"),
-        ),
-        (
-            "patina_focus.wasm",
-            include_str!("../../../plugins/official/focus/manifest.json"),
-        ),
-    ] {
-        let package = Package {
-            manifest: serde_json::from_str(manifest).unwrap(),
-            wasm: fs::read(guests.join(guest)).unwrap(),
-            locales: Default::default(),
-            publisher: String::new(),
-            signature: String::new(),
-        };
+    for slug in ["reminders", "focus"] {
+        let guest = format!("patina_{slug}.wasm");
+        let package = test_fixtures::package_in(slug, &guests).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let open = || test_fixtures::open(dir.path().into()).unwrap();
+        let manifest = package.manifest.clone();
+        let id = &manifest.id;
+        open().seed(package, "zh-CN").unwrap();
         let mut expected = None;
-        for single_pass in [false, true, true, false] {
+        for round in 0..6 {
+            let mut host = open();
+            #[cfg(windows)]
+            if round % 2 == 0 {
+                cache::remove(dir.path(), id);
+            }
             let started = Instant::now();
-            let wasm = if single_pass {
-                let manifest =
-                    extism::Manifest::new([Wasm::data(package.validated_wasm().unwrap())])
-                        .with_memory_max(256)
-                        .with_timeout(Duration::from_millis(250));
-                let mut config = wasmtime::Config::new();
-                config.cranelift_opt_level(wasmtime::OptLevel::None);
-                config.cranelift_regalloc_algorithm(wasmtime::RegallocAlgorithm::SinglePass);
-                PluginBuilder::new(manifest)
-                    .with_wasmtime_config(config)
-                    .with_cache_disabled()
-                    .with_wasi(false)
-                    .with_fuel_limit(5_000_000)
-                    .build()
-                    .unwrap()
-            } else {
-                compile(&package).unwrap()
-            };
-            let mut plugin = LoadedPlugin {
-                wasm,
-                locales: package.locales.clone(),
-            };
-            let compile_ms = started.elapsed().as_secs_f64() * 1000.;
+            host.ensure_loaded(id).unwrap();
+            let plugin = host.loaded.get_mut(id).unwrap();
+            let load_ms = started.elapsed().as_secs_f64() * 1000.;
             let mut micros = Vec::new();
-            for _ in 0..128 {
+            let mut first_ms = 0.;
+            for round in 0..=128 {
                 let started = Instant::now();
                 let panel = invoke(
-                    &mut plugin,
-                    &package.manifest,
+                    plugin,
+                    &manifest,
                     Value::Null,
                     Event::Open,
-                    "en-US",
+                    "zh-CN",
                     1000,
                     None,
                 )
                 .unwrap();
-                micros.push(started.elapsed().as_micros());
+                let elapsed = started.elapsed();
+                if round == 0 {
+                    first_ms = load_ms + elapsed.as_secs_f64() * 1000.;
+                } else {
+                    micros.push(elapsed.as_micros());
+                }
                 let panel = serde_json::to_vec(&panel).unwrap();
                 assert_eq!(&panel, expected.get_or_insert_with(|| panel.clone()));
             }
             micros.sort_unstable();
             eprintln!(
-                "{guest} singlePass={single_pass} compile={compile_ms:.1}ms panel us med={} p95={} max={}",
+                "{guest} round={round} load={load_ms:.1}ms first={first_ms:.1}ms warm us med={} p95={} max={}",
                 micros[63], micros[121], micros[127]
             );
         }

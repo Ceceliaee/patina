@@ -386,6 +386,10 @@ mod tests {
         );
         let first = host.install_official(&zip, &preview, "en-US", false)?;
         assert!(host.can_auto_update(id));
+        #[cfg(windows)]
+        let artifact = dir.path().join("wasm-cache/plugin-patina.focus.bin");
+        #[cfg(windows)]
+        assert!(artifact.is_file());
         let mut stale = host.inspect(&zip)?;
         stale.digest.clear();
         assert!(matches!(
@@ -393,6 +397,8 @@ mod tests {
             Err(InstallError::StalePreview)
         ));
         host.uninstall(id, &first.generation)?;
+        #[cfg(windows)]
+        assert!(!artifact.exists());
         drop(host);
         let mut host = open_fixture_host(dir.path().into())?;
         bind(&mut host, Value::Null)?;
@@ -789,12 +795,21 @@ mod tests {
             .push(Capability::Timer);
         record.timer = Some(future);
         assert!(host.can_auto_update(id));
+        #[cfg(windows)]
+        let artifact = dir.path().join("wasm-cache/plugin-patina.reminders.bin");
+        #[cfg(windows)]
+        {
+            fs::create_dir_all(artifact.parent().unwrap())?;
+            fs::write(&artifact, b"previous version")?;
+        }
         // The new guest sees no scheduled tasks. Losing the registered deadline must abort.
         assert!(matches!(
             host.install_official(&zip, &preview, "en-US", true),
             Err(InstallError::Rejected(reason)) if reason.contains("scheduled timer")
         ));
         assert_eq!(host.records[id].generation, generation);
+        #[cfg(windows)]
+        assert_eq!(fs::read(&artifact)?, b"previous version");
         assert_eq!(host.records[id].timer.as_ref().unwrap().at_ms, i64::MAX);
         bind(
             &mut host,
@@ -804,6 +819,8 @@ mod tests {
         )?;
         let updated = host.install_official(&zip, &preview, "en-US", true)?;
         assert_ne!(updated.generation, generation);
+        #[cfg(windows)]
+        assert_ne!(fs::read(&artifact)?, b"previous version");
         assert_eq!(host.records[id].timer.as_ref().unwrap().at_ms, i64::MAX);
         let record = host.records.get_mut(id).unwrap();
         record.timer.as_mut().unwrap().at_ms = 1;

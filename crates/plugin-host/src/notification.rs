@@ -1,4 +1,4 @@
-use super::{Event, Host, LoadedPlugin, Request, locales, now_ms, package};
+use super::{Event, Host, Request, locales, now_ms, package};
 use patina_plugin_sdk::notification::{NoticeContent, NoticeContext};
 use std::collections::HashSet;
 
@@ -22,10 +22,7 @@ impl Host {
             .map(|store| store.read(locale, now, &state))
             .transpose()?
             .unwrap_or_default();
-        if !self.loaded.contains_key(id) {
-            let loaded = LoadedPlugin::new(&self.read_installed(id)?)?;
-            self.loaded.insert(id.to_owned(), loaded);
-        }
+        self.ensure_loaded(id)?;
         let plugin = self.loaded.get_mut(id).unwrap();
         if !plugin.wasm.function_exists("notification") {
             return Ok(None);
