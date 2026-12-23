@@ -8,6 +8,7 @@
   "export.deselectGroupFields": "Снять выделение",
   "export.expandFieldGroup": "Развернуть",
   "export.exportAction": "Экспорт",
+  "export.replaceFile": "Заменить этот файл?",
   "export.exportDone": {"$type":"message","body":{"$op":"concat","parts":["Экспортировано записей: ",{"$op":"arg","name":"count"},""]}},
   "export.exportFailed": "Не удалось экспортировать",
   "export.exporting": "Экспорт...",

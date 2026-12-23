@@ -8,6 +8,7 @@
   "export.deselectGroupFields": "Deselect all",
   "export.expandFieldGroup": "Expand",
   "export.exportAction": "Export",
+  "export.replaceFile": "Replace this file?",
   "export.exportDone": {"$type":"message","body":{"$op":"concat","parts":["Exported ",{"$op":"arg","name":"count"}," records"]}},
   "export.exportFailed": "Export failed",
   "export.exporting": "Exporting...",

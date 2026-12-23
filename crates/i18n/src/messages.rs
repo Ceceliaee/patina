@@ -67,6 +67,7 @@ pub fn backup_exported_at(locale: Locale, value: &str) -> String { super::format
 pub fn backup_format_label(locale: Locale) -> String { super::format_text(locale, "backup.formatLabel", &[]) }
 pub fn backup_import_item_counts(locale: Locale, batch_count: f64, exact_count: f64, bucket_count: f64) -> String { super::format_text(locale, "backup.importItemCounts", &[("batchCount", batch_count.to_string()), ("exactCount", exact_count.to_string()), ("bucketCount", bucket_count.to_string())]) }
 pub fn backup_item_counts(locale: Locale, session_count: f64, setting_count: f64, icon_cache_count: f64) -> String { super::format_text(locale, "backup.itemCounts", &[("sessionCount", session_count.to_string()), ("settingCount", setting_count.to_string()), ("iconCacheCount", icon_cache_count.to_string())]) }
+pub fn backup_restore_message(locale: Locale, key: Option<&str>, args: &[&str], fallback: &str) -> String { super::format_text(locale, "backup.restoreMessage", &[("key", key.map(|value| value.to_owned()).unwrap_or_default()), ("args", args.join(", ")), ("fallback", fallback.to_owned())]) }
 pub fn backup_restore_safety(locale: Locale, message: &str) -> String { super::format_text(locale, "backup.restoreSafety", &[("message", message.to_owned())]) }
 pub fn backup_snapshot_size_limit(locale: Locale, actual: &str, limit: &str) -> String { super::format_text(locale, "backup.snapshotSizeLimit", &[("actual", actual.to_owned()), ("limit", limit.to_owned())]) }
 pub fn categories_other(locale: Locale) -> String { super::format_text(locale, "categories.other", &[]) }
@@ -308,6 +309,7 @@ pub fn export_group_web(locale: Locale) -> String { super::format_text(locale, "
 pub fn export_next_range(locale: Locale) -> String { super::format_text(locale, "export.nextRange", &[]) }
 pub fn export_open_range_picker(locale: Locale) -> String { super::format_text(locale, "export.openRangePicker", &[]) }
 pub fn export_previous_range(locale: Locale) -> String { super::format_text(locale, "export.previousRange", &[]) }
+pub fn export_replace_file(locale: Locale) -> String { super::format_text(locale, "export.replaceFile", &[]) }
 pub fn export_restore_format_defaults(locale: Locale) -> String { super::format_text(locale, "export.restoreFormatDefaults", &[]) }
 pub fn export_scheduled_errors_database_unavailable(locale: Locale) -> String { super::format_text(locale, "export.scheduledErrors.databaseUnavailable", &[]) }
 pub fn export_scheduled_errors_disk_full(locale: Locale) -> String { super::format_text(locale, "export.scheduledErrors.diskFull", &[]) }
@@ -461,6 +463,7 @@ pub fn native_export_anonymous_activity(locale: Locale) -> String { super::forma
 pub fn native_export_completed(locale: Locale, count: f64, path: &str) -> String { super::format_text(locale, "native.export.completed", &[("count", count.to_string()), ("path", path.to_owned())]) }
 pub fn native_export_duration(locale: Locale, hours: i64, minutes: i64) -> String { super::format_text(locale, "native.export.duration", &[("hours", hours.to_string()), ("minutes", minutes.to_string())]) }
 pub fn native_export_empty(locale: Locale) -> String { super::format_text(locale, "native.export.empty", &[]) }
+pub fn native_export_excluded(locale: Locale, count: f64) -> String { super::format_text(locale, "native.export.excluded", &[("count", count.to_string())]) }
 pub fn native_export_exported_at(locale: Locale, value: &str) -> String { super::format_text(locale, "native.export.exportedAt", &[("value", value.to_owned())]) }
 pub fn native_export_field_app_name(locale: Locale) -> String { super::format_text(locale, "native.export.field.app_name", &[]) }
 pub fn native_export_field_browser_client_id(locale: Locale) -> String { super::format_text(locale, "native.export.field.browser_client_id", &[]) }
@@ -588,6 +591,7 @@ pub fn settings_data_import_conflicted_apps_label(locale: Locale) -> String { su
 pub fn settings_data_import_csv_changed(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvChanged", &[]) }
 pub fn settings_data_import_csv_columns(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvColumns", &[]) }
 pub fn settings_data_import_csv_encoding(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvEncoding", &[]) }
+pub fn settings_data_import_csv_hint(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvHint", &[]) }
 pub fn settings_data_import_csv_title(locale: Locale) -> String { super::format_text(locale, "settings.dataImport.csvTitle", &[]) }
 pub fn settings_data_import_delete_success(locale: Locale, count: i64) -> String { super::format_text(locale, "settings.dataImport.deleteSuccess", &[("count", count.to_string())]) }
 pub fn settings_data_import_destructure_success(locale: Locale, count: i64, path: &str) -> String { super::format_text(locale, "settings.dataImport.destructureSuccess", &[("count", count.to_string()), ("path", path.to_owned())]) }

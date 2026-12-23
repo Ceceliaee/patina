@@ -608,9 +608,9 @@
     "settings.dataImport.dialogTitle": "8f752e7530589bca",
     "settings.dataImport.csvTitle": "7210b0a51094aa55",
     "settings.dataImport.csvChanged": "e95eb7ed748603ab",
-    "settings.dataImport.csvColumns": "1057d81d9b7ac24e",
+    "settings.dataImport.csvColumns": "a0747146321a26b3",
     "settings.dataImport.csvEncoding": "81b0a4d18b7d6e09",
-    "settings.dataImport.csvHint": "71743dccea198ff3",
+    "settings.dataImport.csvHint": "794a75cf088a61b2",
     "settings.dataImport.destructureTitle": "00135d22ad1990aa",
     "settings.dataImport.destructureSuccess": "b0a58eb3ba8a30e5",
     "settings.dataImport.destructureHint": "cf437eebdf8c5568",
@@ -862,7 +862,7 @@
     "native.export.range": "e4037f603541f5a8",
     "native.export.exportedAt": "029ae269905adb2b",
     "native.export.records": "64458d4d568d83af",
-    "native.export.totalDuration": "bc3d2854630b5940",
+    "native.export.totalDuration": "a2257da8d0b4bc6a",
     "native.export.duration": "7b10a2838dc0e918",
     "accessibility.data.categoryTrendRange": "6f921e3e1c34d60d",
     "data.categoryHeatmap": "c2a23341166f3afd",
@@ -1170,6 +1170,8 @@
     "destinationDetail.secondUnit": "2721e3380759d54f",
     "destinationDetail.usageHint": "04cf91b4e9710fea",
     "destinationDetail.usageUnavailable": "761cd8ba90ce6960",
-    "destinationDetail.usageUnit": "d3b0824e269bbcd7"
+    "destinationDetail.usageUnit": "d3b0824e269bbcd7",
+    "export.replaceFile": "d3d676297fb9276d",
+    "native.export.excluded": "ab15431653ca1e7d"
   }
 }

@@ -1,5 +1,6 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["已导出 ",{"$op":"arg","name":"count"}," 条记录","\n",{"$op":"arg","name":"path"}]}},
+  "native.export.excluded": {"$type":"message","body":{"$op":"concat","parts":["已略过无有效时段的记录数：",{"$op":"arg","name":"count"},""]}},
   "data.overview": "总览",
   "data.foregroundTime": "用时",
   "data.titleEmpty": "所选范围内没有可统计的标题",
@@ -80,7 +81,7 @@
   "native.export.rangeCurrent": "当前",
   "native.export.records": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"other":{"$op":"concat","parts":["记录数量：",{"$op":"arg","name":"count"}]}}}},
   "native.export.title": "Patina 活动记录",
-  "native.export.totalDuration": {"$type":"message","body":{"$op":"concat","parts":["总时长：",{"$op":"arg","name":"value"},""]}},
+  "native.export.totalDuration": {"$type":"message","body":{"$op":"concat","parts":["范围内去重时长：",{"$op":"arg","name":"value"},""]}},
   "native.tools.activityReminderAppTitle": "应用提醒",
   "native.tools.activityReminderCategoryTitle": "分类提醒",
   "native.tools.activityReminderDefaultBody": {"$type":"message","body":{"$op":"concat","parts":[{"$op":"arg","name":"targetName"}," 今日已活动 ",{"$op":"plural","arg":"usageMinutes","cases":{"other":{"$op":"concat","parts":[{"$op":"arg","name":"usageMinutes"}," 分钟"]}}},"，已达到 ",{"$op":"plural","arg":"limitMinutes","cases":{"other":{"$op":"concat","parts":[{"$op":"arg","name":"limitMinutes"}," 分钟上限"]}}}]}},

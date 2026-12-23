@@ -8,6 +8,7 @@
   "export.deselectGroupFields": "取消全选",
   "export.expandFieldGroup": "展开",
   "export.exportAction": "导出",
+  "export.replaceFile": "替换此文件？",
   "export.exportDone": {"$type":"message","body":{"$op":"concat","parts":["已导出 ",{"$op":"arg","name":"count"}," 条记录"]}},
   "export.exportFailed": "导出失败",
   "export.exporting": "导出中...",

@@ -1,5 +1,6 @@
 {
   "native.export.completed": {"$type":"message","body":{"$op":"concat","parts":["Экспортировано записей: ",{"$op":"arg","name":"count"},"","\n",{"$op":"arg","name":"path"}]}},
+  "native.export.excluded": {"$type":"message","body":{"$op":"concat","parts":["Пропущено записей без корректного интервала: ",{"$op":"arg","name":"count"},""]}},
   "data.overview": "Обзор",
   "data.foregroundTime": "Время",
   "data.titleEmpty": "В этом периоде нет заголовков с учтённым временем",
@@ -80,7 +81,7 @@
   "native.export.rangeCurrent": "Текущий",
   "native.export.records": {"$type":"message","body":{"$op":"plural","arg":"count","cases":{"one":{"$op":"concat","parts":[{"$op":"arg","name":"count"}," запись"]},"few":{"$op":"concat","parts":[{"$op":"arg","name":"count"}," записи"]},"many":{"$op":"concat","parts":[{"$op":"arg","name":"count"}," записей"]},"other":{"$op":"concat","parts":[{"$op":"arg","name":"count"}," записи"]}}}},
   "native.export.title": "Записи активности Patina",
-  "native.export.totalDuration": {"$type":"message","body":{"$op":"concat","parts":["Общая длительность: ",{"$op":"arg","name":"value"},""]}},
+  "native.export.totalDuration": {"$type":"message","body":{"$op":"concat","parts":["Время в диапазоне без повторного учёта пересечений: ",{"$op":"arg","name":"value"},""]}},
   "native.tools.activityReminderAppTitle": "Напоминание об активности прил.",
   "native.tools.activityReminderCategoryTitle": "Напоминание об активности категории",
   "native.tools.activityReminderDefaultBody": {"$type":"message","body":{"$op":"concat","parts":["Активность «",{"$op":"arg","name":"targetName"},"» за сегодня: ",{"$op":"plural","arg":"usageMinutes","cases":{"one":{"$op":"concat","parts":[{"$op":"arg","name":"usageMinutes"}," минута"]},"few":{"$op":"concat","parts":[{"$op":"arg","name":"usageMinutes"}," минуты"]},"many":{"$op":"concat","parts":[{"$op":"arg","name":"usageMinutes"}," минут"]},"other":{"$op":"concat","parts":[{"$op":"arg","name":"usageMinutes"}," минуты"]}}},". Достигнут дневной лимит: ",{"$op":"plural","arg":"limitMinutes","cases":{"one":{"$op":"concat","parts":[{"$op":"arg","name":"limitMinutes"}," минута"]},"few":{"$op":"concat","parts":[{"$op":"arg","name":"limitMinutes"}," минуты"]},"many":{"$op":"concat","parts":[{"$op":"arg","name":"limitMinutes"}," минут"]},"other":{"$op":"concat","parts":[{"$op":"arg","name":"limitMinutes"}," минуты"]}}},"."]}},

@@ -8,6 +8,7 @@
   "export.deselectGroupFields": "Deseleccionar todo",
   "export.expandFieldGroup": "Expandir",
   "export.exportAction": "Exportar",
+  "export.replaceFile": "¿Reemplazar este archivo?",
   "export.exportDone": {"$type":"message","body":{"$op":"if","when":{"$op":"eq","left":{"$op":"arg","name":"count"},"right":1},"then":{"$op":"concat","parts":["Exportado: ",{"$op":"arg","name":"count"}," registro"]},"else":{"$op":"concat","parts":["Exportados: ",{"$op":"arg","name":"count"}," registros"]}}},
   "export.exportFailed": "Error de exportación",
   "export.exporting": "Exportando...",
