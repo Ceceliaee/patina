@@ -2,15 +2,19 @@ use super::common::{
     current_time_ms, load_export_classification, load_sessions, load_web_activity,
     ms_to_datetime_str, ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week,
     ms_to_local_weekday, replace_output_file, resolve_export_fields, unique_temp_path,
-    ExportClassification, ExportTimeFilter, SessionRow, WebRow,
+    AnonymousExportRow, ExportClassification, ExportTimeFilter, SessionRow, WebRow,
 };
-use arrow::array::{Float64Array, Int64Array, StringArray};
+use arrow::array::{Float64Array, Int64Array, StringBuilder};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
 use parquet::file::properties::WriterProperties;
 use sqlx::{Pool, Sqlite};
 use std::sync::Arc;
+
+// Keep Arrow's i32 UTF-8 offsets local to a batch, including when the same
+// cached favicon is projected onto many thousands of web rows.
+const BATCH_ROWS: usize = 4096;
 
 pub async fn export_to_parquet(
     pool: &Pool<Sqlite>,
@@ -22,18 +26,7 @@ pub async fn export_to_parquet(
 ) -> Result<u64, String> {
     let fields = resolve_export_fields(selected_fields)?;
     let classification = load_export_classification(pool).await?;
-    let schema = Schema::new(
-        fields
-            .iter()
-            .map(|name| {
-                Field::new(
-                    *name,
-                    field_data_type(name),
-                    !field_is_always_not_null(name),
-                )
-            })
-            .collect::<Vec<_>>(),
-    );
+    let schema = Arc::new(parquet_schema(&fields));
     let filter = ExportTimeFilter {
         visible_only,
         start_time,
@@ -41,38 +34,40 @@ pub async fn export_to_parquet(
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_sessions(pool, filter, &classification).await?;
-    let web = load_web_activity(pool, filter, &classification).await?;
+    let sessions = load_sessions(pool, filter, &classification, &fields).await?;
+    let web = load_web_activity(pool, filter, &classification, &fields).await?;
     let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
     let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;
-    let batch = build_record_batch(
-        &fields,
-        schema,
-        &sessions,
-        &web,
-        &anonymous,
-        &classification,
-    )?;
-
     let temp_path = unique_temp_path(output_path, "parquet")?;
-    let write_result = (|| -> Result<(), String> {
+    {
         let file = std::fs::File::create(&temp_path)
             .map_err(|e| format!("failed to create output file: {e}"))?;
-        let props = WriterProperties::builder().build();
-        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props))
+        let props = WriterProperties::builder()
+            .set_max_row_group_row_count(Some(BATCH_ROWS))
+            .build();
+        let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))
             .map_err(|e| format!("failed to create parquet writer: {e}"))?;
-        writer
-            .write(&batch)
-            .map_err(|e| format!("failed to write parquet: {e}"))?;
+        let mut write = |s: &[SessionRow], w: &[WebRow], a: &[AnonymousExportRow]| {
+            let batch = build_record_batch(&fields, schema.clone(), s, w, a, &classification)?;
+            writer
+                .write(&batch)
+                .map_err(|e| format!("failed to write parquet: {e}"))
+        };
+        for rows in sessions.chunks(BATCH_ROWS) {
+            write(rows, &[], &[])?;
+            tokio::task::yield_now().await;
+        }
+        for rows in web.chunks(BATCH_ROWS) {
+            write(&[], rows, &[])?;
+            tokio::task::yield_now().await;
+        }
+        for rows in anonymous.chunks(BATCH_ROWS) {
+            write(&[], &[], rows)?;
+            tokio::task::yield_now().await;
+        }
         writer
             .close()
             .map_err(|e| format!("failed to close parquet writer: {e}"))?;
-        Ok(())
-    })();
-
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(error);
     }
 
     replace_output_file(&temp_path, output_path)?;
@@ -135,7 +130,11 @@ fn field_is_always_not_null(name: &str) -> bool {
 
 pub(crate) fn resolved_parquet_schema(selected_fields: &[String]) -> Result<Schema, String> {
     let fields = resolve_export_fields(Some(selected_fields))?;
-    Ok(Schema::new(
+    Ok(parquet_schema(&fields))
+}
+
+fn parquet_schema(fields: &[&str]) -> Schema {
+    Schema::new(
         fields
             .iter()
             .map(|name| {
@@ -146,15 +145,22 @@ pub(crate) fn resolved_parquet_schema(selected_fields: &[String]) -> Result<Sche
                 )
             })
             .collect::<Vec<_>>(),
-    ))
+    )
+}
+
+fn check_utf8_offset(current: usize, next: usize) -> Result<(), String> {
+    if current.saturating_add(next) > i32::MAX as usize {
+        return Err("Parquet text column exceeds the Arrow UTF-8 offset limit".into());
+    }
+    Ok(())
 }
 
 fn build_record_batch(
     fields: &[&str],
-    schema: Schema,
+    schema: Arc<Schema>,
     sessions: &[SessionRow],
     web: &[WebRow],
-    anonymous: &[super::common::AnonymousExportRow],
+    anonymous: &[AnonymousExportRow],
     classification: &ExportClassification,
 ) -> Result<RecordBatch, String> {
     let mut columns: Vec<Arc<dyn arrow::array::Array>> = Vec::with_capacity(fields.len());
@@ -162,19 +168,24 @@ fn build_record_batch(
     for &name in fields {
         let array: Arc<dyn arrow::array::Array> = match field_data_type(name) {
             DataType::Utf8 => {
-                let values: Vec<Option<String>> =
-                    sessions
-                        .iter()
-                        .map(|row| session_string_value(name, row, classification))
-                        .chain(
-                            web.iter()
-                                .map(|row| web_string_value(name, row, classification)),
-                        )
-                        .chain(anonymous.iter().map(|row| {
-                            super::common::anonymous_field_value(name, row, classification)
-                        }))
-                        .collect();
-                Arc::new(StringArray::from(values))
+                let values = sessions
+                    .iter()
+                    .map(|row| session_string_value(name, row, classification))
+                    .chain(
+                        web.iter()
+                            .map(|row| web_string_value(name, row, classification)),
+                    )
+                    .chain(anonymous.iter().map(|row| {
+                        super::common::anonymous_field_value(name, row, classification)
+                    }));
+                let mut text = StringBuilder::new();
+                for value in values {
+                    if let Some(s) = &value {
+                        check_utf8_offset(text.values_slice().len(), s.len())?;
+                    }
+                    text.append_option(value);
+                }
+                Arc::new(text.finish())
             }
             DataType::Int64 => {
                 let values: Vec<Option<i64>> = sessions
@@ -207,8 +218,7 @@ fn build_record_batch(
         columns.push(array);
     }
 
-    RecordBatch::try_new(Arc::new(schema), columns)
-        .map_err(|e| format!("failed to create record batch: {e}"))
+    RecordBatch::try_new(schema, columns).map_err(|e| format!("failed to create record batch: {e}"))
 }
 
 fn session_string_value(
@@ -216,12 +226,12 @@ fn session_string_value(
     row: &SessionRow,
     classification: &ExportClassification,
 ) -> Option<String> {
-    let category = classification.resolve_session_category(&row.exe_name);
+    let category = || classification.resolve_session_category(&row.exe_name);
     match name {
         "record_type" => Some("session".to_string()),
-        "category" => Some(category.label),
-        "category_id" => Some(category.id),
-        "category_color" => Some(category.color),
+        "category" => Some(category().label),
+        "category_id" => Some(category().id),
+        "category_color" => Some(category().color),
         "app_name" => Some(row.app_name.clone()),
         "exe_name" => Some(row.exe_name.clone()),
         "window_title" => row.window_title.clone(),
@@ -242,12 +252,12 @@ fn web_string_value(
     row: &WebRow,
     classification: &ExportClassification,
 ) -> Option<String> {
-    let category = classification.resolve_web_category(&row.normalized_domain);
+    let category = || classification.resolve_web_category(&row.normalized_domain);
     match name {
         "record_type" => Some("web".to_string()),
-        "category" => Some(category.label),
-        "category_id" => Some(category.id),
-        "category_color" => Some(category.color),
+        "category" => Some(category().label),
+        "category_id" => Some(category().id),
+        "category_color" => Some(category().color),
         "domain" => Some(row.domain.clone()),
         "normalized_domain" => Some(row.normalized_domain.clone()),
         "url" => row.url.clone(),
@@ -292,4 +302,110 @@ fn web_i64_value(name: &str, row: &WebRow) -> Option<i64> {
 
 fn duration_minutes(duration: Option<i64>) -> Option<f64> {
     duration.map(|duration| duration as f64 / 60_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{Array, StringArray};
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    #[test]
+    fn parquet_utf8_offsets_fail_before_arrow_overflow() {
+        let max = i32::MAX as usize;
+        assert!(check_utf8_offset(max - 8192, 8192).is_ok());
+        assert!(check_utf8_offset(max - 8191, 8192).is_err());
+        assert!(check_utf8_offset(0, max + 1).is_err());
+    }
+
+    #[tokio::test]
+    async fn parquet_batches_keep_source_order_and_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::open_database(&dir.path().join("records.db"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+            VALUES('App','app.exe',1,2,1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
+            INSERT INTO web_activity_segments(id,browser_client_id,browser_kind,browser_exe_name,
+                domain,normalized_domain,start_time,end_time,duration,created_at,updated_at)
+            SELECT i,'edge','edge','edge.exe','example.org','example.org',i,i+1,1,i,i+1 FROM n",
+        )
+        .bind((BATCH_ROWS + 1) as i64)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO web_favicon_cache(normalized_domain,favicon_url,updated_at)
+            VALUES('example.org','icon',1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO anonymous_activity VALUES('anon',4,5,5,0)")
+            .execute(&db)
+            .await
+            .unwrap();
+        let output = dir.path().join("report.parquet");
+        let fields = ["record_type", "web_segment_id", "favicon_url"].map(String::from);
+        let count = export_to_parquet(
+            &db,
+            output.to_str().unwrap(),
+            false,
+            Some(&fields),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(count as usize, BATCH_ROWS + 3);
+        let reader =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(output).unwrap()).unwrap();
+        assert_eq!(reader.metadata().num_row_groups(), 2);
+        assert_eq!(
+            reader.schema().as_ref(),
+            &resolved_parquet_schema(&fields).unwrap()
+        );
+        let mut index = 0;
+        for batch in reader.build().unwrap() {
+            let batch = batch.unwrap();
+            let kinds = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let ids = batch
+                .column(1)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let icons = batch
+                .column(2)
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            for row in 0..batch.num_rows() {
+                if index == 0 || index == BATCH_ROWS + 2 {
+                    assert_eq!(
+                        kinds.value(row),
+                        if index == 0 { "session" } else { "anonymous" }
+                    );
+                    assert!(ids.is_null(row) && icons.is_null(row));
+                } else {
+                    assert_eq!(kinds.value(row), "web");
+                    assert_eq!(ids.value(row), index as i64);
+                    assert_eq!(icons.value(row), "icon");
+                }
+                index += 1;
+            }
+        }
+        assert_eq!(index, BATCH_ROWS + 3);
+        db.close().await;
+    }
 }

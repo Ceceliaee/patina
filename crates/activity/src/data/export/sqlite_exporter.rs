@@ -1,30 +1,12 @@
 use super::common::{
-    build_overlap_where_clause, current_time_ms, load_export_classification, load_sessions,
+    current_time_ms, load_export_classification, load_sessions, load_web_activity,
     ms_to_datetime_str, ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week,
     ms_to_local_weekday, replace_output_file, resolve_export_fields, unique_temp_path,
     ExportClassification, ExportTimeFilter,
 };
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
-use sqlx::{Pool, Row, SqlSafeStr, Sqlite};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Pool, SqlSafeStr, Sqlite};
 use std::path::Path;
-
-const WEB_SOURCE_COLUMNS: &[&str] = &[
-    "id",
-    "browser_client_id",
-    "browser_kind",
-    "browser_exe_name",
-    "domain",
-    "normalized_domain",
-    "url",
-    "title",
-    "favicon_url",
-    "start_time",
-    "end_time",
-    "duration",
-    "source",
-    "created_at",
-    "updated_at",
-];
 
 #[derive(Clone, Copy)]
 enum ColumnKind {
@@ -68,8 +50,6 @@ pub async fn export_to_sqlite(
     let resolved = resolve_sqlite_fields(selected_fields)?;
     let classification = load_export_classification(pool).await?;
     let temp_path = unique_temp_path(output_path, "sqlite")?;
-    let _ = std::fs::remove_file(&temp_path);
-
     let dst = open_output_db(&temp_path).await?;
     let filter = ExportTimeFilter {
         visible_only,
@@ -88,13 +68,7 @@ pub async fn export_to_sqlite(
     .await;
     dst.close().await;
 
-    let row_count = match copy_result {
-        Ok(row_count) => row_count,
-        Err(error) => {
-            let _ = std::fs::remove_file(&temp_path);
-            return Err(error);
-        }
-    };
+    let row_count = copy_result?;
 
     replace_output_file(&temp_path, output_path)?;
     Ok(row_count)
@@ -388,7 +362,12 @@ async fn copy_sessions(
         return Ok(0);
     }
 
-    let rows = load_sessions(src, filter, classification).await?;
+    let fields: Vec<_> = resolved
+        .session_cols
+        .iter()
+        .map(|col| col.output_name)
+        .collect();
+    let rows = load_sessions(src, filter, classification, &fields).await?;
     let insert_sql = build_insert_query("sessions", &resolved.session_cols);
 
     for row in &rows {
@@ -457,14 +436,12 @@ async fn copy_web(
         return Ok(0);
     }
 
-    let (query, params) =
-        build_select_query("web_activity_with_favicons", WEB_SOURCE_COLUMNS, filter);
-    let mut rows = fetch_rows(src, sqlx::AssertSqlSafe(query), params).await?;
-    if filter.visible_only {
-        rows.retain(|r| {
-            classification.is_web_domain_enabled(r.get::<&str, _>("normalized_domain"))
-        });
-    }
+    let fields: Vec<_> = resolved
+        .web_cols
+        .iter()
+        .map(|col| col.output_name)
+        .collect();
+    let rows = load_web_activity(src, filter, classification, &fields).await?;
     let insert_sql = build_insert_query("web_activity_segments", &resolved.web_cols);
 
     for row in &rows {
@@ -472,95 +449,43 @@ async fn copy_web(
         for column in &resolved.web_cols {
             query = match column.output_name {
                 "record_type" => query.bind("web"),
-                "category" => {
-                    let normalized_domain: String = row.get("normalized_domain");
-                    query.bind(
-                        classification
-                            .resolve_web_category(&normalized_domain)
-                            .label,
-                    )
-                }
-                "category_id" => {
-                    let normalized_domain: String = row.get("normalized_domain");
-                    query.bind(classification.resolve_web_category(&normalized_domain).id)
-                }
-                "category_color" => {
-                    let normalized_domain: String = row.get("normalized_domain");
-                    query.bind(
-                        classification
-                            .resolve_web_category(&normalized_domain)
-                            .color,
-                    )
-                }
-                "domain" | "normalized_domain" | "browser_client_id" | "browser_kind"
-                | "browser_exe_name" => {
-                    let value: String = row.get(column.output_name);
-                    query.bind(value)
-                }
-                "url" | "favicon_url" => {
-                    let value: Option<String> = row.get(column.output_name);
-                    query.bind(value)
-                }
-                "page_title" => {
-                    let value: Option<String> = row.get("title");
-                    query.bind(value)
-                }
-                "web_source" => {
-                    let value: String = row.get("source");
-                    query.bind(value)
-                }
-                "web_segment_id" => {
-                    let value: i64 = row.get("id");
-                    query.bind(value)
-                }
-                "start_time" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_datetime_str(value))
-                }
-                "end_time" => {
-                    let value: Option<i64> = row.get("end_time");
-                    query.bind(value.map(ms_to_datetime_str))
-                }
-                "created_at" | "updated_at" => {
-                    let value: i64 = row.get(column.output_name);
-                    query.bind(ms_to_datetime_str(value))
-                }
-                "duration_ms" => {
-                    let value: Option<i64> = row.get("duration");
-                    query.bind(value)
-                }
-                "duration_minutes" => {
-                    let value: Option<i64> = row.get("duration");
-                    query.bind(value.map(|duration| duration as f64 / 60_000.0))
-                }
-                "local_date" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_date(value))
-                }
-                "local_week" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_week(value))
-                }
-                "local_month" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_month(value))
-                }
-                "weekday" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_weekday(value))
-                }
-                "start_hour" => {
-                    let value: i64 = row.get("start_time");
-                    query.bind(ms_to_local_hour(value))
-                }
-                "source_key" => {
-                    let value: String = row.get("normalized_domain");
-                    query.bind(value.to_ascii_lowercase())
-                }
-                "source_name" => {
-                    let value: String = row.get("domain");
-                    query.bind(value)
-                }
+                "category" => query.bind(
+                    classification
+                        .resolve_web_category(&row.normalized_domain)
+                        .label,
+                ),
+                "category_id" => query.bind(
+                    classification
+                        .resolve_web_category(&row.normalized_domain)
+                        .id,
+                ),
+                "category_color" => query.bind(
+                    classification
+                        .resolve_web_category(&row.normalized_domain)
+                        .color,
+                ),
+                "domain" | "source_name" => query.bind(&row.domain),
+                "normalized_domain" => query.bind(&row.normalized_domain),
+                "browser_client_id" => query.bind(&row.browser_client_id),
+                "browser_kind" => query.bind(&row.browser_kind),
+                "browser_exe_name" => query.bind(&row.browser_exe_name),
+                "url" => query.bind(row.url.as_deref()),
+                "favicon_url" => query.bind(row.favicon_url.as_deref()),
+                "page_title" => query.bind(row.title.as_deref()),
+                "web_source" => query.bind(&row.source),
+                "web_segment_id" => query.bind(row.id),
+                "start_time" => query.bind(ms_to_datetime_str(row.start_time)),
+                "end_time" => query.bind(row.end_time.map(ms_to_datetime_str)),
+                "created_at" => query.bind(ms_to_datetime_str(row.created_at)),
+                "updated_at" => query.bind(ms_to_datetime_str(row.updated_at)),
+                "duration_ms" => query.bind(row.duration),
+                "duration_minutes" => query.bind(row.duration.map(|ms| ms as f64 / 60_000.0)),
+                "local_date" => query.bind(ms_to_local_date(row.start_time)),
+                "local_week" => query.bind(ms_to_local_week(row.start_time)),
+                "local_month" => query.bind(ms_to_local_month(row.start_time)),
+                "weekday" => query.bind(ms_to_local_weekday(row.start_time)),
+                "start_hour" => query.bind(ms_to_local_hour(row.start_time)),
+                "source_key" => query.bind(row.normalized_domain.to_ascii_lowercase()),
                 _ => unreachable!("web export column should be known"),
             };
         }
@@ -598,21 +523,6 @@ async fn create_table(
     Ok(())
 }
 
-fn build_select_query(
-    table: &str,
-    source_cols: &[&str],
-    filter: ExportTimeFilter,
-) -> (String, Vec<i64>) {
-    let (clause, params) = build_overlap_where_clause(filter);
-    (
-        format!(
-            "SELECT {} FROM {table} {clause} ORDER BY id ASC",
-            source_cols.join(", ")
-        ),
-        params,
-    )
-}
-
 fn build_insert_query(table: &'static str, columns: &[ExportColumn]) -> sqlx::SqlStr {
     let insert_cols: Vec<&str> = columns.iter().map(|column| column.output_name).collect();
     let placeholders: Vec<&str> = columns.iter().map(|_| "?").collect();
@@ -622,19 +532,4 @@ fn build_insert_query(table: &'static str, columns: &[ExportColumn]) -> sqlx::Sq
         placeholders.join(", ")
     ))
     .into_sql_str()
-}
-
-async fn fetch_rows(
-    pool: &Pool<Sqlite>,
-    query: impl sqlx::SqlSafeStr,
-    params: Vec<i64>,
-) -> Result<Vec<SqliteRow>, String> {
-    let mut query = sqlx::query(query);
-    for param in params {
-        query = query.bind(param);
-    }
-    query
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("query failed: {e}"))
 }
