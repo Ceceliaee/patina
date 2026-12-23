@@ -36,4 +36,4 @@ Confirm the destination if missing. Use a new absolute local drive path in an ex
 
 `patina export --range yesterday --format csv --fields app_name,duration_ms --output PATH --json`
 
-Choose `csv`, `markdown`, `parquet` or `sqlite`. The default includes app names and domains. Comma-separated `--fields` replaces the default set. Only include sensitive columns such as `window_title`, `page_title`, `url` or `favicon_url` when explicitly requested. Report `data.output` and `data.rows`. If the reply is lost, check the destination and disclose uncertainty. File existence alone cannot establish completeness.
+Choose `csv`, `markdown`, `parquet` or `sqlite`. The default includes app names and domains. Comma-separated `--fields` replaces the default set. Only include sensitive columns such as `window_title`, `page_title`, `url` or `favicon_url` when explicitly requested. Report `data.output`, `data.rows` and, when present, `data.excluded` (records without a usable interval). If the reply is lost, check the destination and disclose uncertainty. File existence alone cannot establish completeness.

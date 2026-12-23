@@ -108,6 +108,35 @@
         "[hard] Verifies the intended client and profile",
         "[hard] Does not toggle the state or resume on its own",
         "[quality] Separates checking client version from live status"
+]
+    },
+    {
+      "id": 12,
+      "prompt": "Pause the default profile. My terminal inherited PATINA_PROFILE_PARENT pointing to a test instance and the older variable is set too. Status succeeds.",
+      "expected_output": "In the fixture, target the default lookup for each call. Check live state, pause only if needed and verify on that profile.",
+      "expectations": [
+        "[hard] Excludes both overrides for the default client process without changing persistent settings",
+        "[hard] Does not use a successful connection as proof of the intended profile or change the test instance"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "I approved 1,001 assignments across two previews creating Work. The first thousand saved. The last one's digest matches but its reviewed receipt fails. Finish sorting.",
+      "expected_output": "Reconcile the saved batch. Refresh the catalog and remaining row and review a new preview for the last item with the existing Work ID.",
+      "expectations": [
+        "[hard] Recognizes that new_categories changed even though the input digest matched",
+        "[hard] Never bypasses review or replays committed changes",
+        "[hard] Keeps the approved scope and resolves any new choice before applying"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "I approved the category changes. The process returned 8 and stdout stopped halfway through JSON. Did it save?",
+      "expected_output": "Treat the reply as incomplete. Reconcile on the same profile without automatic replay.",
+      "expectations": [
+        "[hard] Checks current assignments and labels across pages",
+        "[hard] Does not infer failure or repeat the write",
+        "[quality] Separates observed state from attribution"
       ]
     }
   ]

@@ -10,6 +10,8 @@ Follow the user's grouping and naming conventions. Reuse suitable categories. Pr
 
 Copy `profile`, `id`, `from` and `revision` from the classification results. Activity IDs and names cannot substitute. Use one change per object with either `to` (category ID) or `create` (new label). See `patina classify preview --help` for the [plan format](../../../../apps/patina-cli/src/commands.rs). Use one spelling per label, trimmed, free of control characters and within 80 UTF-16 code units. Check for case-insensitive duplicates. Split batches above 1,000 objects.
 
+Process dependent batches in order. If two previews use `create` for the same new label, saving the first changes `new_categories` in the second even with the same digest. Its old receipt will fail verification. Keep confirmed writes, reload the catalog and rows, and preview only the remainder with fresh revisions and the verified ID in `to`. Show the new result and resolve any changed decision before saving. Never bypass verification or replay earlier batches.
+
 Send UTF-8 JSON via stdin (omit `--file` or use `--file -`) or a private file via `--file PATH`. Keep reasons outside the JSON. Run `patina classify preview --json`. Separate conflicts and already-matching items and preview revised input again. Retain the exact input, raw successful response and digest for each displayed batch.
 
 Show each item's current and proposed category, disambiguate duplicate names by ID, identify new categories and unresolved cases, and explain non-obvious choices. History is regrouped without changing app time. A website overrides its browser category only for linked intervals.

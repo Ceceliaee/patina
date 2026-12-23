@@ -38,6 +38,6 @@ For habit questions, check how often a pattern recurs across days and whether on
 
 ## Export scope
 
-For a requested `patina export`, specify `--range`, `--format` (`csv`, `markdown`, `parquet` or `sqlite`), `--output` and `--json`. Use a new absolute drive path in an existing local directory outside the profile. Resolve a missing destination before writing. Never overwrite. Report `data.output` and `data.rows` without reproducing private records. If the reply is lost, check the destination. File existence alone cannot prove completeness.
+For a requested `patina export`, specify `--range`, `--format` (`csv`, `markdown`, `parquet` or `sqlite`), `--output` and `--json`. Use a new absolute drive path in an existing local directory outside the profile. Resolve a missing destination before writing. Never overwrite. Report `data.output`, `data.rows` and, when present, `data.excluded` (records without a usable interval) without reproducing private records. If the reply is lost, check the destination. File existence alone cannot prove completeness.
 
 The [default selection](../../../../apps/patina/src/requests/cli.rs) includes domains. Use comma-separated `--fields` for requested columns. Exports include whole records overlapping the dates, even across midnight. For a single app or time of day, use a filtered timeline. Only save a derived report if requested and label the filter. Avoid overbroad raw exports.

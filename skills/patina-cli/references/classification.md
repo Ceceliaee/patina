@@ -21,6 +21,8 @@ Copy `profile` and each object's `id`, `from` and `revision` from the classifica
 
 Use one spelling per new label, trimmed and free of control characters, up to 80 UTF-16 code units. Avoid case-insensitive collisions. Include each ID once and split batches above 1,000 changes. Keep reasons outside the JSON.
 
+Process dependent batches in order. If two previews use `create` for the same new label, saving the first changes `new_categories` in the second even with the same digest. Its old receipt will fail verification. Keep confirmed writes, reload the catalog and rows, and preview only the remainder with fresh revisions and the verified ID in `to`. Show the new result and resolve any changed decision before saving. Never bypass verification or replay earlier batches.
+
 Run `patina classify preview --json` with UTF-8 JSON on stdin. Omitting `--file` and passing `--file -` both select stdin. If the shell may change the encoding, use a private UTF-8 file via `--file PATH`. Separate conflicts and already-matching rows. Preview any revised input again. Retain each batch's exact input, original successful stdout and relevant catalog labels.
 
 Show the scope, counts and every proposed change in chat. Give the current and target categories, IDs for ambiguous names, new labels, reasons for non-obvious moves and unresolved cases. Explain that history is regrouped while app time stays the same. Sites replace the browser category only for linked intervals.
