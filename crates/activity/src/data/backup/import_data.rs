@@ -173,11 +173,30 @@ pub(super) async fn merge_external_import_backup_in_tx(
         .collect::<HashSet<_>>();
 
     for batch in &backup.batches {
-        let new_exact_sessions = batch
-            .exact_sessions
-            .iter()
-            .filter(|record| known_exact_fingerprints.insert(record.fingerprint.clone()))
-            .collect::<Vec<_>>();
+        let mut new_exact_sessions = Vec::new();
+        for record in &batch.exact_sessions {
+            if known_exact_fingerprints.contains(&record.fingerprint) {
+                continue;
+            }
+            // Archives do not preserve the CSV timestamp precision. Only an exact
+            // stored boundary is safe here, never the legacy one-second tolerance.
+            if batch.source_kind == "patina-export"
+                && csv_activity::native_exact_exists(
+                    tx,
+                    record.start_time,
+                    record.duration,
+                    &record.exe_name,
+                    &record.window_title,
+                    false,
+                )
+                .await
+                .map_err(|error| error.to_string())?
+            {
+                continue;
+            }
+            known_exact_fingerprints.insert(record.fingerprint.clone());
+            new_exact_sessions.push(record);
+        }
         let new_time_buckets = batch
             .time_buckets
             .iter()
@@ -193,7 +212,7 @@ pub(super) async fn merge_external_import_backup_in_tx(
             .await
             .map_err(|e| e.to_string())?;
             if !already_owned
-                && !csv_activity::exists(tx, record)
+                && !csv_activity::exists(tx, record, batch.source_kind == "patina-export")
                     .await
                     .map_err(|e| e.to_string())?
             {
@@ -387,6 +406,49 @@ mod tests {
             duration, continuity_group_start_time) VALUES(100, 'Backup Native', ?, 'Backup Window', 3000, 4000, 1000, 3000)")
             .bind(exe_name).execute(&source).await.unwrap();
         source
+    }
+
+    #[tokio::test]
+    async fn native_dedup_only_matches_exact_patina_exports() {
+        let source = setup_pool().await;
+        insert_batch(&source, "batch", "one", "exact", "bucket").await;
+        let mut backup = load_external_import_backup_from_pool(&source)
+            .await
+            .unwrap();
+        for (kind, start, title, sample, count) in [
+            ("patina-export", 1000, "Window", None, 0_i64),
+            ("patina-export", 1001, "Window", None, 1),
+            ("patina-export", 1000, "Other", None, 1),
+            ("patina-csv", 1000, "Window", None, 1),
+            ("patina-export", 1000, "Window", Some(2000), 0),
+            ("patina-export", 1000, "Window", Some(2001), 1),
+            ("patina-csv", 1000, "Window", Some(2000), 1),
+        ] {
+            backup.batches[0].source_kind = kind.into();
+            backup.batches[0].time_buckets.clear();
+            let target = setup_pool().await;
+            sqlx::query("INSERT INTO sessions(app_name, exe_name, window_title, start_time, end_time, duration)
+                         VALUES('External','External.exe',?,?,?,?)")
+                .bind(title).bind(start).bind(sample.is_none().then_some(start + 1000))
+                .bind(sample.is_none().then_some(1000)).execute(&target).await.unwrap();
+            if let Some(ms) = sample {
+                sqlx::query("INSERT INTO settings(key,value) VALUES('__tracker_last_successful_sample_ms',?)")
+                    .bind(ms.to_string()).execute(&target).await.unwrap();
+            }
+            let mut tx = target.begin().await.unwrap();
+            merge_external_import_backup_in_tx(&mut tx, &backup)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let found: (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM import_batches),
+                        (SELECT count(*) FROM import_exact_sessions)",
+            )
+            .fetch_one(&target)
+            .await
+            .unwrap();
+            assert_eq!(found, (1, count, count), "{kind} {start} {title}");
+        }
     }
 
     #[tokio::test]

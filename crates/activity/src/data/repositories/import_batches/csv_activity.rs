@@ -16,16 +16,41 @@ pub(crate) async fn native_session_exists(
     app: &CanonicalImportRecord,
     legacy: bool,
 ) -> Result<bool, sqlx::Error> {
-    let (lo, hi) = time_bounds(app.start_time_ms, legacy);
+    native_exact_exists(
+        db,
+        app.start_time_ms,
+        app.duration_ms,
+        &app.exe_name,
+        app.title.as_deref().unwrap_or(""),
+        legacy,
+    )
+    .await
+}
+
+pub(crate) async fn native_exact_exists(
+    db: &mut SqliteConnection,
+    start: i64,
+    duration: i64,
+    exe: &str,
+    title: &str,
+    legacy: bool,
+) -> Result<bool, sqlx::Error> {
+    let (lo, hi) = time_bounds(start, legacy);
+    // An active native row has no stored duration. Match a portable snapshot
+    // only at its exact start and observed end, never a rounded/overlapping row.
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sessions WHERE start_time BETWEEN ? AND ?
-        AND duration=? AND lower(exe_name)=? AND coalesce(window_title,'')=?)",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE start_time BETWEEN ?1 AND ?2
+        AND lower(exe_name)=?4 AND coalesce(window_title,'')=?5
+        AND (duration=?3 OR (?6 AND end_time IS NULL
+            AND (SELECT value FROM settings WHERE key=?7)=CAST(start_time+?3 AS TEXT))))",
     )
     .bind(lo)
     .bind(hi)
-    .bind(app.duration_ms)
-    .bind(&app.exe_name)
-    .bind(app.title.as_deref().unwrap_or(""))
+    .bind(duration)
+    .bind(exe)
+    .bind(title)
+    .bind(!legacy)
+    .bind(crate::engine::tracking::ports::TRACKER_LAST_SUCCESSFUL_SAMPLE_KEY)
     .fetch_one(db)
     .await
 }
@@ -33,21 +58,25 @@ pub(crate) async fn native_session_exists(
 pub(crate) async fn exists(
     db: &mut SqliteConnection,
     record: &CsvActivity,
+    desktop_export: bool,
 ) -> Result<bool, sqlx::Error> {
     let (lo, hi) = time_bounds(record.start, record.legacy_seconds);
     let duration = record.end - record.start;
+    let match_open = desktop_export && !record.legacy_seconds;
     match &record.kind {
         ActivityKind::Web(w) => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM web_activity_segments WHERE
-            normalized_domain=?1 AND start_time BETWEEN ?2 AND ?3 AND duration=?4
+            normalized_domain=?1 AND start_time BETWEEN ?2 AND ?3
+            AND (duration=?4 OR (?10 AND end_time IS NULL AND updated_at=start_time+?4))
             AND (?5 IS NULL OR url IS NULL OR url=?5) AND (?6 IS NULL OR title IS NULL OR title=?6)
             AND (?7='' OR browser_client_id='' OR browser_client_id=?7)
             AND (?8='' OR browser_kind='' OR browser_kind=?8)
             AND (?9='' OR browser_exe_name='' OR browser_exe_name=?9 COLLATE NOCASE))")
             .bind(&w.normalized_domain).bind(lo).bind(hi).bind(duration).bind(&w.url).bind(&w.title)
-            .bind(&w.client).bind(&w.browser).bind(&w.exe).fetch_one(db).await,
+            .bind(&w.client).bind(&w.browser).bind(&w.exe).bind(match_open).fetch_one(db).await,
         ActivityKind::Anonymous { is_web } => sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM anonymous_activity WHERE
-            coalesce(end_time,observed_until) BETWEEN ? AND ? AND end_time-start_time=? AND is_web=?)")
-            .bind(lo+duration).bind(hi+duration).bind(duration).bind(is_web).fetch_one(db).await,
+            coalesce(end_time,observed_until) BETWEEN ? AND ? AND coalesce(end_time,observed_until)-start_time=?
+            AND is_web=? AND (end_time IS NOT NULL OR ?))")
+            .bind(lo+duration).bind(hi+duration).bind(duration).bind(is_web).bind(match_open).fetch_one(db).await,
     }
 }
 

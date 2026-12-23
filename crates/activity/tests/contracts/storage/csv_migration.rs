@@ -1,6 +1,48 @@
 use super::*;
 
 #[tokio::test]
+async fn desktop_export_preserves_the_picked_path_and_requires_explicit_replacement(
+) -> Result<(), Error> {
+    let dir = tempfile::tempdir()?;
+    let path = |name: &str| dir.path().join(name);
+    let pool = patina_activity::open_database(&path("patina.db")).await?;
+    let storage = patina_activity::StorageOperations::new(
+        dir.path(),
+        &path("patina.db"),
+        pool.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    let request = |name: &str| ExportDataRequest {
+        format: "csv".into(),
+        output_path: path(name).to_string_lossy().into_owned(),
+        start_time: None,
+        end_time: None,
+        selected_fields: None,
+    };
+    fs::write(path("report.csv"), "original")?;
+    for name in ["report", "report.v2"] {
+        storage.request(R::Export(request(name))).await?;
+        assert!(path(name).is_file());
+    }
+    assert!(matches!(
+        storage.request(R::Export(request("report.csv"))).await?,
+        StorageReply::ExportExists
+    ));
+    assert_eq!(fs::read(path("report.csv"))?, b"original");
+    storage
+        .request(R::ReplaceExport(request("report.csv")))
+        .await?;
+    assert_ne!(fs::read(path("report.csv"))?, b"original");
+    assert!(storage
+        .request(R::ReplaceExport(request("patina.db")))
+        .await
+        .is_err());
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownership(
 ) -> Result<(), Error> {
     let root = tempfile::tempdir()?;
@@ -172,6 +214,18 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
     to.request(R::Backup(archive.clone())).await?;
     for _ in 0..2 {
         let preview = response!(
+            from.request(R::PreviewRestore(archive.to_string_lossy().into()))
+                .await?,
+            Restore
+        );
+        from.request(R::Restore {
+            hash: preview.preview.hash,
+            replace: false,
+        })
+        .await?;
+        assert!(response!(from.request(R::Batches).await?, Batches).is_empty());
+        check_exported_formats(from, root.path(), None, &expected).await?;
+        let preview = response!(
             after_restore
                 .request(R::PreviewRestore(archive.to_string_lossy().into()))
                 .await?,
@@ -278,6 +332,261 @@ async fn desktop_export_round_trips_across_profiles_and_preserves_batch_ownershi
     Ok(())
 }
 
+#[tokio::test]
+async fn portable_csv_seals_only_observed_activity_and_skips_invalid_rows() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let profile = |name: &str| root.path().join(name);
+    let database = profile("live.db");
+    let pool = patina_activity::open_database(&database).await?;
+    let storage = patina_activity::StorageOperations::new(
+        root.path(),
+        &database,
+        pool.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    sqlx::query(
+        "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+        VALUES('Done','done.exe',101,501,400),('Zero','zero.exe',601,601,0),
+              ('Live','live.exe',1001,NULL,NULL)",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO settings(key,value) VALUES('__tracker_last_successful_sample_ms','1901')",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,created_at,updated_at)
+        VALUES('edge','edge','msedge.exe','example.org','example.org',1101,1101,1801)").execute(&pool).await?;
+    sqlx::query("INSERT INTO anonymous_activity VALUES('anon',701,NULL,901,0)")
+        .execute(&pool)
+        .await?;
+    let export = |name: &str| {
+        R::Export(ExportDataRequest {
+            format: "csv".into(),
+            output_path: profile(name).to_string_lossy().into_owned(),
+            start_time: None,
+            end_time: None,
+            selected_fields: None,
+        })
+    };
+    let counts = response!(storage.request(export("live.csv")).await?, ExportPartial);
+    assert_eq!((counts.written, counts.excluded), (4, 1));
+    let target = profile("target.db");
+    let other = patina_activity::open_database(&target).await?;
+    let to = patina_activity::StorageOperations::new(
+        root.path(),
+        &target,
+        other.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    let path = profile("live.csv").to_string_lossy().into_owned();
+    let original = response!(storage.request(R::PreviewCsv(path.clone())).await?, Csv);
+    assert_eq!(
+        (
+            original.valid_records,
+            original.error_records,
+            original.duplicate_records
+        ),
+        (4, 0, 4)
+    );
+    let same_profile = response!(
+        storage
+            .request(R::Import {
+                path: path.clone(),
+                fingerprint: original.file_fingerprint,
+            })
+            .await?,
+        Imported
+    );
+    assert_eq!(
+        (
+            same_profile.imported_records,
+            same_profile.duplicate_records
+        ),
+        (0, 4)
+    );
+    assert!(same_profile.batch_id.is_none());
+    let preview = response!(to.request(R::PreviewCsv(path.clone())).await?, Csv);
+    assert_eq!(
+        (
+            preview.valid_records,
+            preview.error_records,
+            preview.duplicate_records
+        ),
+        (4, 0, 0)
+    );
+    let commit = R::Import {
+        path,
+        fingerprint: preview.file_fingerprint,
+    };
+    assert_eq!(
+        response!(to.request(commit.clone()).await?, Imported).imported_records,
+        4
+    );
+    assert_eq!(
+        response!(to.request(commit).await?, Imported).duplicate_records,
+        4
+    );
+    let ends: (i64, i64) = sqlx::query_as(
+        "SELECT
+        (SELECT end_time FROM import_exact_sessions WHERE exe_name='live.exe'),
+        (SELECT end_time FROM web_activity_segments)",
+    )
+    .fetch_one(&other)
+    .await?;
+    assert_eq!(ends, (1901, 1801));
+    sqlx::query("DELETE FROM settings WHERE key='__tracker_last_successful_sample_ms'")
+        .execute(&pool)
+        .await?;
+    sqlx::query("UPDATE anonymous_activity SET observed_until=start_time WHERE id='anon'")
+        .execute(&pool)
+        .await?;
+    let counts = response!(
+        storage.request(export("no-sample.csv")).await?,
+        ExportPartial
+    );
+    assert_eq!((counts.written, counts.excluded), (2, 3));
+    let live: (i64, i64, i64) = sqlx::query_as(
+        "SELECT
+        (SELECT count(*) FROM sessions WHERE end_time IS NULL),
+        (SELECT count(*) FROM web_activity_segments WHERE end_time IS NULL),
+        (SELECT count(*) FROM anonymous_activity WHERE end_time IS NULL)",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(live, (1, 1, 1));
+    pool.close().await;
+    other.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn csv_favicons_keep_visible_images_and_ignore_anonymous_metadata() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("patina.db");
+    let pool = patina_activity::open_database(&db).await?;
+    let storage = patina_activity::StorageOperations::new(
+        root.path(),
+        &db,
+        pool.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    let icon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGNQSDjwH4QZYAwASvQI/dnllI8AAAAASUVORK5CYII=";
+    let path = root.path().join("icons.csv");
+    fs::write(
+        &path,
+        format!(
+            "record_type,start_time,duration_ms,domain,favicon_url\n\
+        web,1970-01-01T00:00:01Z,500,example.org,\"{icon}\"\n\
+        web,1970-01-01T00:00:02Z,500,example.org,https://example.org/new.ico\n\
+        web,1970-01-01T00:00:03Z,500,example.org,\"data:image/png;base64,YmFk\"\n\
+        anonymous_web,1970-01-01T00:00:04Z,500,private.test,\"{icon}\"\n"
+        ),
+    )?;
+    let path = path.to_string_lossy().into_owned();
+    let preview = response!(storage.request(R::PreviewCsv(path.clone())).await?, Csv);
+    assert_eq!(preview.error_records, 0);
+    let report = response!(
+        storage
+            .request(R::Import {
+                path,
+                fingerprint: preview.file_fingerprint,
+            })
+            .await?,
+        Imported
+    );
+    assert_eq!(report.imported_records, 4);
+    let cached: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT normalized_domain,favicon_url,updated_at FROM web_favicon_cache")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(cached, [("example.org".to_owned(), icon.to_owned(), 1500)]);
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn csv_category_plan_uses_only_new_unassigned_unambiguous_records() -> Result<(), Error> {
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("patina.db");
+    let pool = patina_activity::open_database(&db).await?;
+    let storage = patina_activity::StorageOperations::new(
+        root.path(),
+        &db,
+        pool.clone(),
+        patina_activity::RecordingSignals::new(|| {}),
+        tokio::runtime::Handle::current(),
+    );
+    sqlx::query(r#"INSERT INTO settings(key,value) VALUES('__app_override::kept.exe','{"category":"development"}')"#)
+        .execute(&pool).await?;
+    sqlx::query(
+        "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+        VALUES('Native','native.exe',1000,2000,1000)",
+    )
+    .execute(&pool)
+    .await?;
+    let file = root.path().join("categories.csv");
+    fs::write(
+        &file,
+        concat!(
+            "record_type,start_time,duration_ms,exe_name,category\n",
+            "session,1970-01-01T00:00:01Z,1000,native.exe,Duplicate\n",
+            "session,1970-01-01T00:00:03Z,1000,kept.exe,Unused\n",
+            "session,1970-01-01T00:00:04Z,1000,multi.exe,ConflictOne\n",
+            "session,1970-01-01T00:00:05Z,1000,multi.exe,ConflictTwo\n",
+            "session,1970-01-01T00:00:06Z,1000,new.exe,AssignedLabel\n",
+        ),
+    )?;
+    let path = file.to_string_lossy().into_owned();
+    let preview = response!(storage.request(R::PreviewCsv(path.clone())).await?, Csv);
+    assert_eq!(
+        (
+            preview.valid_records,
+            preview.error_records,
+            preview.duplicate_records
+        ),
+        (5, 0, 1)
+    );
+    assert!(!preview
+        .category_candidates
+        .iter()
+        .any(|x| x.exe_name == "native.exe"));
+    assert!(preview
+        .category_candidates
+        .iter()
+        .any(|x| x.exe_name == "multi.exe" && x.categories.len() == 2));
+    let commit = R::Import {
+        path,
+        fingerprint: preview.file_fingerprint,
+    };
+    let first = response!(storage.request(commit.clone()).await?, Imported);
+    assert_eq!(first.imported_records, 4);
+    assert_eq!(
+        response!(storage.request(commit).await?, Imported).duplicate_records,
+        5
+    );
+    let labels: Vec<String> = sqlx::query_scalar(
+        "SELECT value FROM settings WHERE key GLOB '__category_label_override::custom:*'",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(labels, ["AssignedLabel"]);
+    let saved: (String,String,i64) = sqlx::query_as("SELECT
+        (SELECT json_extract(value,'$.category') FROM settings WHERE key='__app_override::kept.exe'),
+        (SELECT json_extract(value,'$.category') FROM settings WHERE key='__app_override::new.exe'),
+        (SELECT count(*) FROM settings WHERE key IN ('__app_override::multi.exe','__app_override::native.exe'))")
+        .fetch_one(&pool).await?;
+    assert_eq!(saved.0, "development");
+    assert!(saved.1.starts_with("custom:"));
+    assert_eq!(saved.2, 0);
+    pool.close().await;
+    Ok(())
+}
+
 async fn check_exported_formats(
     storage: &patina_activity::StorageOperations,
     directory: &std::path::Path,
@@ -289,7 +598,7 @@ async fn check_exported_formats(
 
     for format in ["markdown", "parquet", "sqlite"] {
         let path = directory.join(format!("check.{format}"));
-        let request = R::Export(ExportDataRequest {
+        let request = R::ReplaceExport(ExportDataRequest {
             format: format.into(),
             output_path: path.to_string_lossy().into_owned(),
             start_time: range.map(|r| r.0),

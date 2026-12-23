@@ -1,3 +1,4 @@
+mod categories;
 pub(crate) mod csv_activity;
 use crate::data::import::desktop_csv::CsvActivity;
 use crate::data::import::model::{record_fingerprint, ParsedCanonicalCsv};
@@ -140,7 +141,7 @@ pub async fn commit_records(
         source_fingerprint,
         &parsed,
         error_records,
-        classification_mutations,
+        Some(classification_mutations),
     )
     .await
 }
@@ -152,7 +153,7 @@ pub async fn commit(
     source_fingerprint: &str,
     parsed: &ParsedCanonicalCsv,
     error_records: usize,
-    classification_mutations: &[ClassificationSettingMutation],
+    classification_mutations: Option<&[ClassificationSettingMutation]>,
 ) -> Result<ImportCommitReportDto, String> {
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
@@ -175,6 +176,15 @@ pub async fn commit(
         });
     }
 
+    let planned;
+    let classification_mutations = if let Some(explicit) = classification_mutations {
+        explicit
+    } else {
+        let candidates =
+            crate::data::import::preview::collect_category_candidates(new_records.iter().copied());
+        planned = categories::import_categories(&mut tx, candidates, &activity).await?;
+        &planned
+    };
     let imported_at = now_ms();
     let batch_id = build_batch_id(source_fingerprint, imported_at);
     let exact_sessions = new_records
@@ -273,7 +283,7 @@ pub(crate) async fn unique_records<'a>(
     for record in &parsed.activity {
         let fingerprint = record.fingerprint();
         if known.insert(fingerprint.clone())
-            && !csv_activity::exists(db, record)
+            && !csv_activity::exists(db, record, parsed.desktop_export)
                 .await
                 .map_err(|e| e.to_string())?
         {
