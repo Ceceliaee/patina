@@ -8,6 +8,7 @@ use patina_i18n::text;
 use quietpro::{ControlSize, Icon, IconControl};
 
 pub(super) struct SettingsDialog {
+    from_locked_plugin: bool,
     preferences: Option<NoticePreferences>,
     focus: Option<FocusHandle>,
     title_focus: FocusHandle,
@@ -43,8 +44,9 @@ pub(super) fn row(name: String, scale: f32) -> Div {
 }
 
 impl Tools {
-    pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_settings(&mut self, from_locked_plugin: bool, cx: &mut Context<Self>) {
         self.settings = Some(SettingsDialog {
+            from_locked_plugin,
             preferences: None,
             focus: None,
             title_focus: cx.focus_handle(),
@@ -76,9 +78,20 @@ impl Tools {
             return;
         }
         self.account.close_settings();
-        self.settings = None;
+        let from_locked_plugin = self
+            .settings
+            .take()
+            .is_some_and(|dialog| dialog.from_locked_plugin);
         self.error = None;
-        win.focus(&self.settings_focus, cx);
+        if from_locked_plugin
+            && self.locked_selection()
+            && self.account.status.configured
+            && self.can_open_plugin_login()
+        {
+            win.focus(&self.locked_plugin_focus, cx);
+        } else {
+            win.focus(&self.settings_focus, cx);
+        }
         if std::mem::take(&mut self.refresh_pending) {
             self.background_refresh(cx);
         }

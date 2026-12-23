@@ -100,6 +100,7 @@ pub(crate) struct Tools {
     account: account::State,
     settings: Option<settings::SettingsDialog>,
     settings_focus: FocusHandle,
+    locked_plugin_focus: FocusHandle,
     target: Option<patina_activity_model::ToolTarget>,
     pending: Option<Confirm>,
     update_notes_scroll: ScrollHandle,
@@ -156,6 +157,7 @@ impl Tools {
             account: Default::default(),
             settings: None,
             settings_focus: cx.focus_handle(),
+            locked_plugin_focus: cx.focus_handle(),
             target,
             pending: None,
             update_notes_scroll: ScrollHandle::new(),
@@ -809,7 +811,7 @@ impl Render for Tools {
             quietpro::Icon::Settings,
             &self.settings_focus,
         )
-        .on_click(cx.listener(|t, _, _, cx| t.open_settings(cx)));
+        .on_click(cx.listener(|t, _, _, cx| t.open_settings(false, cx)));
         let top = quietpro::scaled_page_title_row(
             tr("tools.title"),
             quietpro::Icon::ToolCase,
@@ -913,9 +915,10 @@ impl Render for Tools {
                                     "plugin-login",
                                     tr(title),
                                     colors,
-                                    ready,
+                                    ready && self.can_open_plugin_login(),
                                     scale,
                                 )
+                                .track_focus(&self.locked_plugin_focus)
                                 .on_click(cx.listener(|t, _, _, cx| t.open_plugin_login(cx))),
                             )
                         }),

@@ -38,6 +38,135 @@ fn market_refresh_uses_the_last_success_and_ignores_future_timestamps() {
 }
 
 #[gpui_kit::test]
+fn account_refresh_preserves_market_detail_and_restores_usable_focus(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let (window, page) = cx.update(|cx| {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                size(px(1080.), px(740.)),
+            ))),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |_, cx| {
+            cx.new(|cx| Tools::new(client.clone(), None, cx))
+        })
+        .unwrap()
+    });
+    let signed = PluginAccount {
+        configured: true,
+        email: Some("test@example.test".into()),
+        ..Default::default()
+    };
+    let list = |cx: &mut TestAppContext| {
+        let (id, ToolRequest::List) = next_tool_request(&requests) else {
+            panic!("expected plugin list")
+        };
+        client.test_answer(id, Reply::Tools((vec![plugin("paid", true)], false, None)));
+        cx.run_until_parked();
+    };
+    let account = |cx: &mut TestAppContext| {
+        let (id, ToolRequest::AccountStatus) = next_tool_request(&requests) else {
+            panic!("expected local account")
+        };
+        client.test_answer(id, Reply::PluginAccount(signed.clone()));
+        cx.run_until_parked();
+    };
+    let settings = |cx: &mut TestAppContext| {
+        let (id, ToolRequest::Preferences) = next_tool_request(&requests) else {
+            panic!("expected plugin settings")
+        };
+        client.test_answer(id, Reply::NoticePreferences(Default::default()));
+        account(cx);
+    };
+    list(cx);
+    account(cx);
+    for market in [false, true] {
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.click("tool-settings", cx);
+        })
+        .unwrap();
+        settings(cx);
+        let (refresh, ToolRequest::RefreshAccount) = next_tool_request(&requests) else {
+            panic!("expected an account refresh")
+        };
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.press("escape", cx);
+            win.render_frame(cx);
+            assert_eq!(win.find("plugin-login").disabled(), Some(true));
+            if market {
+                win.click("tool-manager", cx);
+            }
+        })
+        .unwrap();
+        if market {
+            list(cx);
+            let (id, ToolRequest::OfficialStatus) = next_tool_request(&requests) else {
+                panic!("expected local market status")
+            };
+            client.test_answer(
+                id,
+                Reply::OfficialStatus(OfficialStatus {
+                    last_checked_ms: Some(now_ms()),
+                    account: signed.clone(),
+                    ..Default::default()
+                }),
+            );
+            cx.run_until_parked();
+        }
+        let trigger = if market {
+            "market-manage"
+        } else {
+            "plugin-login"
+        };
+        cx.update_window(window, |_, win, cx| {
+            if market {
+                win.render_frame(cx);
+                win.click("plugin-actions-paid", cx);
+                win.render_frame(cx);
+                win.click("details-paid", cx);
+            }
+            win.render_frame(cx);
+            assert_eq!(win.find(trigger).disabled(), Some(true));
+            page.update(cx, |t, cx| t.open_plugin_login(cx));
+            assert!(page.read(cx).settings.is_none());
+            if market {
+                win.render_frame(cx);
+                win.find("market-detail-paid");
+            }
+            assert!(requests.try_recv().is_err());
+        })
+        .unwrap();
+        client.test_answer(refresh, Reply::PluginAccount(signed.clone()));
+        cx.run_until_parked();
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            assert_ne!(win.find(trigger).disabled(), Some(true));
+            win.click(trigger, cx);
+        })
+        .unwrap();
+        settings(cx);
+        let (id, ToolRequest::OpenAccount) = next_tool_request(&requests) else {
+            panic!("expected account management")
+        };
+        client.test_answer(id, Reply::PluginAccount(signed.clone()));
+        cx.run_until_parked();
+        assert!(requests.try_recv().is_err());
+        cx.update_window(window, |_, win, cx| {
+            win.render_frame(cx);
+            win.press("escape", cx);
+            win.render_frame(cx);
+            let target = if market { "tool-settings" } else { trigger };
+            assert_eq!(win.find(target).focused(), Some(true));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn empty_market_can_retry_the_catalog_and_fill_the_grid(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();

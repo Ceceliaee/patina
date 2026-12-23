@@ -97,12 +97,23 @@ impl State {
 }
 
 impl Tools {
+    pub(super) fn can_open_plugin_login(&self) -> bool {
+        !self.busy && self.settings.is_none() && self.account.task.is_none()
+    }
+
     pub(super) fn open_plugin_login(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.settings.is_some() || self.account.task.is_some() {
+        if !self.can_open_plugin_login() {
             return;
         }
+        let from_locked_plugin = !self.manager && self.locked_selection();
+        if self.manager {
+            self.manager = false;
+            self.store = Default::default();
+            self.store_focus = None;
+            self.error = None;
+        }
         self.account.enter_after_read = true;
-        self.open_settings(cx);
+        self.open_settings(from_locked_plugin, cx);
     }
 
     pub(super) fn read_account(&mut self, cx: &mut Context<Self>) {

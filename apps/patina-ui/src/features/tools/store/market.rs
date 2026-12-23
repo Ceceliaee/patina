@@ -417,15 +417,14 @@ impl Tools {
                 ("market-manage", "tools.accountManage")
             };
             actions = actions.child(
-                action_button(action, tr(title), colors, ready, scale).on_click(cx.listener(
-                    |t, _, _, cx| {
-                        t.manager = false;
-                        t.store = Default::default();
-                        t.store_focus = None;
-                        t.error = None;
-                        t.open_plugin_login(cx);
-                    },
-                )),
+                action_button(
+                    action,
+                    tr(title),
+                    colors,
+                    ready && self.can_open_plugin_login(),
+                    scale,
+                )
+                .on_click(cx.listener(|t, _, _, cx| t.open_plugin_login(cx))),
             );
         }
         if let Some(tool) = installed.filter(|t| !t.disabled && !locked) {
