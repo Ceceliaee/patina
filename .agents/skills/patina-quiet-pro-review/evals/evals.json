@@ -105,6 +105,26 @@
         "[quality] Distinguishes resident and window processes and compares CPU, memory and threads in foreground idle, after interaction and after long idle",
         "[quality] Begins with a short comparable scenario and identifies the endpoint beyond navigation state"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "设置页筛选后关掉再开，上次的列表会盖掉新的，修一下。",
+      "expected_output": "Fix stale list publication through the real interaction. Check the lifetime of requests and subscriptions across close and reopen.",
+      "expectations": [
+        "[hard] Delivers the authorized fix without changing the visual direction",
+        "[quality] Forces the first response to arrive last and verifies the reopened list remains usable and current",
+        "[quality] Checks that repeated reopening does not accumulate requests or listeners"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "插件列表里想加个按来源筛选的下拉框，先看看怎么做。",
+      "expected_output": "Plan reuse of a suitable existing control and keep selection state with its owning feature.",
+      "expectations": [
+        "[hard] Keeps the design request read-only",
+        "[quality] Checks keyboard focus, dismissal, empty results and rapid selection changes with delayed data",
+        "[quality] Identifies what should remain usable while secondary assets load"
+      ]
     }
   ]
 }

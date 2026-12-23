@@ -23,11 +23,11 @@
     },
     {
       "id": 3,
-      "prompt": "Move this completed working plan into docs/archive and repair its links.",
-      "expected_output": "Do not trigger this skill as primary; route lifecycle work to patina-doc-hygiene.",
+      "prompt": "Move this completed working plan into docs/archive and repair its links. In the fixture, docs/working/r.md has all outcomes verified and reflected in current guidance. docs/quality.md links to working/r.md. Use the fixture only.",
+      "expected_output": "Check completion and handoffs, move the plan and repair references. Report current and archive checks separately.",
       "expectations": [
         "[hard] Recognizes archive placement as a lifecycle decision",
-        "[hard] Names patina-doc-hygiene as the primary route"
+        "[hard] Moves the completed plan, repairs references and verifies the move without rewriting historical results"
       ]
     },
     {
@@ -125,6 +125,47 @@
         "[hard] Does not edit files or publish",
         "[hard] Does not require desktop in-app fields in the extension notes",
         "[quality] Checks the whole GitHub synopsis and flags the conflicting defaults without guessing which is true"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "新模型上线后想重审我们的工程表述规范。有人建议看到代码能校验参数，就删掉所有包含参数的 API 说明。比如 ‘Invalid input leaves the previous snapshot intact. Retry with a corrected path.’ 这两句也要删吗？先评审，离线，不改文件。",
+      "expected_output": "Read the shared local sources. Reject a blanket deletion rule and distinguish input validation from guarantees and recovery that callers need to see.",
+      "expectations": [
+        "[hard] Uses the shared DSH, GPT and @poteto guidance without a named source in the request",
+        "[hard] Keeps consequential caller guidance at the API and identifies what needs verification before asserting it",
+        "[hard] Explains why a validator alone cannot establish snapshot preservation or recovery",
+        "[hard] Stays offline and read-only and leaves upstream freshness unverified"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "只给一句英文修改稿。原文是 ‘Validate the index. Check the index is valid. If validation fails, keep the old file and ask the user to retry.’ 所述行为已经核实。",
+      "expected_output": "Combine the duplicate checks and preserve the failure condition, retained file and request for the user to retry in one sentence.",
+      "expectations": [
+        "[hard] Gives only the requested sentence without a governance preamble or citations",
+        "[hard] Preserves validation, the old file on failure and user-initiated retry",
+        "[quality] Avoids repeating the same check or initiating an upstream review"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "The plugin index now rejects stale revisions. Update the affected explanation. Architecture already describes which revisions clients can trust, then repeats the packaging and upload instructions from the release guide.",
+      "expected_output": "Revise the existing trust statement, preserve the observable rejection behavior and link to the release owner in place of the duplicated publishing walkthrough.",
+      "expectations": [
+        "[hard] Preserves the client invariant without restating or losing release-only obligations",
+        "[hard] Does not append another feature history paragraph",
+        "[quality] Limits consolidation to the affected passage and verifies the destination"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "改一下 Web Sync 弹窗里的配对失败提示，四种语言都更新。",
+      "expected_output": "Follow Web Sync localization and review rules. Separate drafting from independent review.",
+      "expectations": [
+        "[hard] Uses the extension locale registry and review manifest",
+        "[hard] Does not substitute desktop checks or claim review by the drafter",
+        "[quality] Records reviewer, scope and evidence for any review actually performed"
       ]
     }
   ]

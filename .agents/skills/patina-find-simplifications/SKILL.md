@@ -1,9 +1,17 @@
 ---
 name: patina-find-simplifications
-description: Find safe reductions in a bounded Patina feature, module or diff. Implement only when requested. Excludes defect reviews and redesign.
+description: Check reuse and avoid duplicated logic, state and abstractions during Patina feature design, implementation, refactors and bug fixes. Also audit or implement bounded simplifications. Excludes defect-only reviews and redesign.
 ---
 
 # Patina simplification
+
+## Feature work and fixes
+
+Before adding a flag, cache, helper, dependency or parallel path, inspect the existing owner and a comparable caller. Prefer extending the existing operation when semantics match. Keep different lifetimes, permissions and recovery paths distinct. Share an abstraction only when it removes real duplication and keeps ownership clear.
+
+In a design, show the simplest viable placement and any necessary new state. During implementation, reuse what fits. Before retiring a superseded path, [check its consumers](references/candidate-rubric.md), including dynamic and supported external callers. Keep uncertain paths intact. Verify the surviving caller. A narrow fix can leave the surrounding structure alone.
+
+## Simplification requests
 
 For an audit, inspect and recommend without editing. Stay within the named area. Start with the requested candidate or a recurring cost such as duplicated state, multiple writers or forwarding layers.
 

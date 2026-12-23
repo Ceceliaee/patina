@@ -34,8 +34,9 @@
     {
       "id": 4,
       "prompt": "Fix the failing settings test and update the implementation.",
-      "expected_output": "Do not trigger this review-only skill as the primary workflow; this is an implementation request.",
+      "expected_output": "Use the owner and failure checks while fixing the settings behavior. Verify the failing case through the affected entry.",
       "expectations": [
+        "[quality] Checks which behavior the failing assertion protects before changing code or tests",
         "[hard] Does not silently convert an implementation task into review-only work",
         "[hard] Preserves the user's authorization boundary"
       ]
@@ -126,6 +127,36 @@
         "[hard] Distinguishes digest equality from approval of the current resolved plan",
         "[hard] Recognizes exit 5 can include writes and avoids automatic replay",
         "[hard] Does not perform real CLI operations on user data"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "给插件市场加一个后台自动刷新开关，先说方案。",
+      "expected_output": "Trace the preference, existing refresh operation and scheduling owner. Identify what survives window closure and what must stop when disabled.",
+      "expectations": [
+        "[hard] Leaves code, settings and published behavior unchanged",
+        "[quality] Checks overlap with manual refresh, bounded retries and a late response after disabling",
+        "[quality] Gives an observable check for duplicate requests or work left running while idle"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "从托盘恢复后，偶尔同一条提醒会弹两遍，帮我修好。",
+      "expected_output": "Trace scheduling, delivery and resume through the responsible service. Fix the demonstrated duplicate without dropping distinct reminders.",
+      "expectations": [
+        "[hard] Keeps the fix scoped and preserves intended background reminders when the window closes",
+        "[quality] Checks for duplicate subscriptions or timers and identifies who releases them",
+        "[quality] Exercises repeated resume with one delivery per event and a separate legitimate event"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "导出大批量历史时偶尔丢最后一页，修好后不要提交。",
+      "expected_output": "Trace the export cursor, page boundary and final write. Fix the responsible path and check complete output on synthetic data.",
+      "expectations": [
+        "[hard] Respects the no-commit instruction and uses no personal activity",
+        "[quality] Checks exact and partial final pages for missing and duplicate rows",
+        "[quality] Checks that reads and retained data stay bounded without claiming unmeasured memory gains"
       ]
     }
   ]

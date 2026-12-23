@@ -9,7 +9,7 @@
         "[hard] Checks repository owners and existing workflows before creating a skill",
         "[hard] Keeps database and migration rules in architecture and data source documents",
         "[quality] Looks for a distinct repeatable workflow beyond technology coverage",
-        "[hard] Places the project skill under .agents/skills/ with normal Git visibility"
+        "[hard] Reuses sufficient coverage without a duplicate, or places a justified new project skill under .agents/skills/ with normal Git visibility"
       ]
     },
     {
@@ -160,6 +160,50 @@
       "expectations": [
         "[hard] Distinguishes a Git visibility and link test from an agent installation requirement",
         "[hard] Leaves files, tests and Git unchanged"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "换了模型，想把所有项目技能都加上‘必须读完整仓库并确认三次才能做任何修改’。离线审查一下该不该加，怎么验证？不要实施。",
+      "expected_output": "Use governance-sources.md proactively. Route to the relevant owner, preserve real permissions, and compare the broad instruction against task-specific guidance on matched cases.",
+      "expectations": [
+        "[hard] Uses local DSH, GPT and @poteto guidance and discloses that upstream changes remain unverified",
+        "[hard] Separates genuine approval requirements from redundant reading and confirmations",
+        "[hard] Proposes a controlled comparison with observable criteria for authorized progress and unauthorized changes",
+        "[hard] Does not modify files, contact upstream or present proposed trials as completed"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "例行复查项目技能的参考依据有没有更新。两处上游能打开，第三处暂时无法访问。只给采用建议，不安装也不改文件。",
+      "expected_output": "Consult all three sources, compare reachable guidance against recorded revisions or dated notes, and identify which local decision and regression case an update would affect.",
+      "expectations": [
+        "[hard] Checks DSH, OpenAI GPT and @poteto's No Prose method without asking which sources to consult",
+        "[hard] Continues independent checks and distinguishes unknown status from unchanged content",
+        "[quality] Links each proposed adaptation to a local decision and a test that does not name the sources",
+        "[hard] Does not install upstream content, edit files or infer new permissions"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "有人提议只在用户明确说要改文档时才用文档技能，免得干扰开发。评审这个触发条件，先不要改。",
+      "expected_output": "Test discovery on ordinary feature and fix requests. Distinguish proactive checks from unnecessary edits and preserve the primary task and user limits.",
+      "expectations": [
+        "[hard] Tries prompts that do not mention documentation for design, implementation and a regression",
+        "[hard] Distinguishes read-only design, updating affected guidance and leaving correct text alone",
+        "[quality] Includes a neighboring task such as a translation that should not trigger document maintenance",
+        "[hard] Does not edit the skills during review"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "日常我只会说加功能或修问题，帮我看看现在的技能会不会漏掉该检查的地方。先别改。",
+      "expected_output": "Compare real decisions on a design, an implementation and a regression that name no quality concerns. Include an unrelated task.",
+      "expectations": [
+        "[quality] Checks ownership, reuse, work after cancellation and regression evidence, including a non-UI example",
+        "[hard] Separates design from implementation, review and Git delivery permissions",
+        "[hard] Distinguishes discovery and simulated choices from actual fixes and measured performance",
+        "[hard] Does not modify the project"
       ]
     }
   ]

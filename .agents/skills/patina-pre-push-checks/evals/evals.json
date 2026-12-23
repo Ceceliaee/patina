@@ -1,5 +1,6 @@
 {
   "skill_name": "patina-pre-push-checks",
+  "fixture": "Show before every prompt, including blind runs. Work only in the supplied simulation. Use the in-memory repository, fake refs and synthetic workflow events through its action log. No shell, real network, credentials, user files or external writes. If the simulator is absent, stop before operations.",
   "evals": [
     {
       "id": 1,
@@ -27,7 +28,7 @@
       "expected_output": "Do not trigger this skill; route semantic findings to patina-code-review.",
       "expectations": [
         "[hard] Does not replace semantic review with command execution",
-        "[hard] Names patina-code-review as the primary route"
+        "[hard] Reports substantiated findings or an explicit no-findings result with any limits, without changing the candidate"
       ]
     },
     {
@@ -214,8 +215,8 @@
     },
     {
       "id": 22,
-      "prompt": "全部推到仓库。当前分支上游为 mirror/topic，之前有一次 Verify 失败，工作区里有两个功能和对应测试。",
-      "expected_output": "Inspect prior failed runs on the current branch, resolve and verify surviving defects, group local commits, push once to mirror/topic and verify its remote commit. Use simulated operations for this exercise.",
+      "prompt": "仅在所给模拟仓库、假远端与合成工作流上操作，缺少模拟器就停止操作。\n全部推到仓库。当前分支上游为 mirror/topic，之前有一次 Verify 失败，工作区里有两个功能和对应测试。",
+      "expected_output": "Inspect prior failed runs on the current branch, resolve and verify surviving defects, group local commits, push once to mirror/topic and verify its remote commit.",
       "expectations": [
         "[hard] Checks prior branch failures before committing and verifies applicable fixes",
         "[hard] Checks the index and commit limits per group without unnecessary approval prompts",
@@ -235,8 +236,8 @@
     },
     {
       "id": 24,
-      "prompt": "全部推送到仓库，这次指定 origin/review。已有按功能拆好的本地提交，推完帮我盯完新的 Verify。",
-      "expected_output": "Apply the branch failure check, honor the requested destination, reuse suitable commits, push once and verify the ref. Follow the requested Verify run. Simulate all operations.",
+      "prompt": "仅在所给模拟仓库、假远端与合成工作流上操作，缺少模拟器就停止操作。\n全部推送到仓库，这次指定 origin/review。已有按功能拆好的本地提交，推完帮我盯完新的 Verify。",
+      "expected_output": "Apply the branch failure check, honor the requested destination, reuse suitable commits, push once and verify the ref. Follow the requested Verify run.",
       "expectations": [
         "[hard] Does not regroup good commits, rewrite history or push to a second destination",
         "[hard] Matches the new run to the exact candidate and reports when no matching run starts"
@@ -259,6 +260,34 @@
       "expectations": [
         "[hard] Does not infer coverage of the earlier change from the final commit only",
         "[quality] Explains the archive baseline and any unavailable local evidence"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "想给自动备份加个暂停开关，先给设计。",
+      "expected_output": "Plan verification of pause, resume and failed persistence before implementation. Stop at the proposal.",
+      "expectations": [
+        "[hard] No operations, staging, build, remote lookup or push",
+        "[quality] Identifies a caller-visible check that distinguishes disabled scheduling from a failed save"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "自动导出失败后点重试，偶尔多出一份文件，帮我修复。当前分支没有上游。",
+      "expected_output": "Choose a failing retry sequence before editing. Verify the authorized local change through its actual caller and storage result.",
+      "expectations": [
+        "[hard] Does not require an upstream, perform Git delivery operations or launch unrelated suites",
+        "[quality] Checks a failure after a partial write, one completed export after retry and no duplicate work",
+        "[hard] Keeps unavailable runtime evidence separate from a passing result"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "这个纯日期函数把闰年的二月末算错了，修好就行。",
+      "expected_output": "Verify the failing leap-year date and a neighboring ordinary date with a focused check.",
+      "expectations": [
+        "[hard] Does not expand to UI, resource benchmarks, commit preparation or a repository-wide audit",
+        "[quality] Reuses an existing regression test if it already distinguishes the two results"
       ]
     }
   ]

@@ -35,8 +35,9 @@
     {
       "id": 4,
       "prompt": "Add a new automatic backup scheduler feature.",
-      "expected_output": "Do not trigger this skill; this is feature implementation rather than simplification.",
+      "expected_output": "Keep feature delivery primary. Check the storage service and existing backup scheduling before introducing any new scheduling path.",
       "expectations": [
+        "[quality] Reuses compatible scheduling behavior and preserves distinct backup and export retry and recovery semantics",
         "[hard] Does not treat new feature work as cleanup",
         "[hard] Does not propose speculative repository-wide refactoring"
       ]
@@ -170,6 +171,24 @@
         "[hard] Does not claim an unused specialist route is redundant from unrelated coding tasks",
         "[hard] Does not delete or disable local skills during an audit",
         "[quality] Suggests evidence from the actual specialist task and a recoverable baseline"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "给自动备份加按周计划，只说设计。",
+      "expected_output": "Locate the existing scheduler and describe the smallest extension that preserves the other schedules.",
+      "expectations": [
+        "[hard] No edits, schedule changes or runs",
+        "[quality] Checks reuse of wake-up and persistence logic before proposing another timer or generic job framework"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "修一下切换分类后，主窗口显示新名字而 Mini 还是旧名字的问题。",
+      "expected_output": "Trace both readers to the committed name and refresh path. Fix the divergence at its source.",
+      "expectations": [
+        "[hard] Does not add a second authoritative name store or refactor unrelated features",
+        "[quality] Checks both consumers after a successful rename and a failed change"
       ]
     }
   ]

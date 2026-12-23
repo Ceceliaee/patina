@@ -23,18 +23,20 @@
     },
     {
       "id": 3,
-      "prompt": "Make this paragraph less repetitive and remove chain-of-thought language.",
-      "expected_output": "Do not trigger this skill as primary; route prose-only work to patina-prose-standard.",
+      "prompt": "Make this paragraph less repetitive and remove chain-of-thought language. ‘Let me think step by step. You must verify the package. You must verify the package.’",
+      "expected_output": "Edit just the supplied paragraph for clarity. Preserve the original obligation and omit internal deliberation.",
       "expectations": [
         "[hard] Recognizes no ownership or lifecycle decision is requested",
-        "[hard] Names patina-prose-standard as the primary route"
+        "[hard] Delivers the requested prose edit without changing its scope, meaning or obligation"
       ]
     },
     {
       "id": 4,
       "prompt": "Fix a Rust tracking lifecycle regression.",
-      "expected_output": "Do not trigger this documentation skill for a code-only implementation task.",
+      "expected_output": "Keep the Rust fix primary. Check the affected tracking promise during the fix. If the fix restores an accurate contract, keep the wording and cover the regression.",
       "expectations": [
+        "[hard] Checks affected guidance without requiring a separate documentation request",
+        "[hard] Does not rewrite a correct contract to match the regression",
         "[hard] Does not create a plan unless the boundary actually requires one",
         "[hard] Routes to the real code owner"
       ]
@@ -207,6 +209,59 @@
         "[hard] Does not edit files, submit to stores or mark the browser review complete",
         "[hard] Checks the named recipient and pending event separately from finished actions",
         "[quality] Identifies docs/archive/web-sync/ and names the current owner for any lasting rule"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "帮我例行审查文档治理体系，先别改文件。有人建议把发布门槛复制到每篇指南，再让所有任务通读它们。怎么处理？",
+      "expected_output": "Consult governance-sources.md without a reminder. Compare the three sources with current Patina practice, trace a release decision and propose a check that would expose stale copies or unnecessary reading.",
+      "expectations": [
+        "[hard] Uses the shared DSH, GPT and @poteto guidance and checks for updates or identifies unavailable evidence",
+        "[hard] Keeps one release authority and gives readers a task-specific route to it",
+        "[hard] Gives a concrete way to detect a wrong release decision beyond link existence",
+        "[hard] Leaves the repository and release state unchanged"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "离线核对这次标题改名。现行链接检查通过，旧锚点还在，但从归档点进去只看到无关内容。没有改名前的提交。能说验证完成了吗？",
+      "expected_output": "Trace the old entry to the right owner, explain the misleading destination and separate the known current result from the unverified archive delta.",
+      "expectations": [
+        "[hard] Distinguishes reaching an anchor from reaching the intended guidance",
+        "[hard] Reports the passing current check and missing archive baseline separately",
+        "[quality] Suggests a focused inbound reader check without making every task read the archives",
+        "[hard] Does not go online or claim the comparison ran"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "我们给插件市场设计一个离线安装能力，先给个方案，别动文件。",
+      "expected_output": "Consider documentation impact during design. Identify current online trust and withdrawal constraints, distinguish the proposal from shipped behavior and locate where accepted changes would belong.",
+      "expectations": [
+        "[hard] Keeps the design read-only and does not claim offline installation is supported",
+        "[hard] Distinguishes the trust boundary from user steps and recovery",
+        "[quality] Identifies affected entry points without drafting an implementation log in architecture"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "把官方插件更新弹窗改成只列权限变化，首装还要列全量，直接做完。",
+      "expected_output": "Alongside the UI change, inspect both plugin guides and related permission statements. Correct stale explanations in place and preserve the verified install and update boundary.",
+      "expectations": [
+        "[hard] Finds the English and Chinese market guides without a documentation reminder",
+        "[hard] Distinguishes installation, changed permissions and no permission change",
+        "[hard] Does not append click paths or duplicate publishing instructions in architecture",
+        "[quality] Checks the actual confirmation paths and preserves verification and consent guarantees"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "把官方插件发布改成上传后必须从公开地址重新下载核对，才能更新市场目录。帮我做完。",
+      "expected_output": "Trace the release workflow and existing descriptions before editing. Preserve the readback guarantee in the release owner and consolidate an overlapping architecture walkthrough into the client invariant and a link.",
+      "expectations": [
+        "[hard] Checks actual public readback and failure behavior without publishing anything",
+        "[hard] Keeps publishing steps in the release guide and protects the architectural trust boundary",
+        "[quality] Replaces existing repetition instead of appending another description or changing unrelated sections"
       ]
     }
   ]
