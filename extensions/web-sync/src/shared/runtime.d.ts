@@ -41,7 +41,8 @@ declare global {
     DEFAULT_STATUS_STATE: Readonly<StatusState>;
     STATUS_SCHEMA_VERSION: number;
     FAVICON_URL_MAX_CODE_UNITS: number;
-    observationBody(page: WebSyncPage | null, technical: WebSyncTechnical | null): string | null;
+    observationBody(page: WebSyncPage | null, technical: WebSyncTechnical | null): { body: string; includesIcon: boolean } | null;
+    iconKey(pageUrl: string, image: string): Promise<string>;
     pageKey(tab: WebSyncTab, lastSeenAt: number): Promise<string>;
     classifyBridgeResponse(response: Pick<Response, "ok" | "status">, data: unknown, jsonParsed: boolean): BridgeResult;
     normalizePort(value: unknown): string;

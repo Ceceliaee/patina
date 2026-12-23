@@ -55,19 +55,28 @@
     const encoder = new TextEncoder();
     for (const field of ["favIconUrl", "title", null] as const) {
       const body = JSON.stringify(payload);
-      if (body.length <= 65536 && encoder.encode(body).byteLength <= 65536) return body;
+      if (body.length <= 65536 && encoder.encode(body).byteLength <= 65536) {
+        return { body, includesIcon: Boolean(payload.favIconUrl) };
+      }
       if (field) delete payload[field];
     }
     return null;
   }
 
-  // One confirmation in worker memory, never a history of pages. Include the
-  // URL so a same-tab navigation is detected even before its event arrives.
-  async function pageKey(tab: WebSyncTab, lastSeenAt: number) {
-    if (tab.incognito || tab.id === undefined || !tab.url) return "";
-    const value = JSON.stringify([tab.windowId, tab.id, tab.url, lastSeenAt]);
+  async function digestKey(parts: unknown[]) {
+    const value = JSON.stringify(parts);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
     return btoa(String.fromCharCode(...new Uint8Array(digest)));
+  }
+
+  // A popup confirmation depends on the full URL. A favicon belongs to one host.
+  async function pageKey(tab: WebSyncTab, lastSeenAt: number) {
+    if (tab.incognito || tab.id === undefined || !tab.url) return "";
+    return digestKey([tab.windowId, tab.id, tab.url, lastSeenAt]);
+  }
+
+  function iconKey(pageUrl: string, image: string) {
+    return digestKey([new URL(pageUrl).hostname, image]);
   }
 
   function isRecord(value: unknown): value is Record<string, unknown> {
@@ -180,6 +189,6 @@
   globalThis.PatinaStatus = Object.freeze({
     DEFAULT_STATUS_STATE, STATUS_SCHEMA_VERSION, FAVICON_URL_MAX_CODE_UNITS,
     classifyBridgeResponse, normalizePort, normalizeToken,
-    normalizeStoredState, statusPatch, withPairingLock, observationBody, pageKey,
+    normalizeStoredState, statusPatch, withPairingLock, observationBody, pageKey, iconKey,
   });
 })();

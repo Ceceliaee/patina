@@ -38,6 +38,7 @@ interface WebSyncRuntime {
 }
 
 interface WebSyncApi {
+  runtime: WebSyncRuntime;
   alarms: {
     create(name: string, options: { periodInMinutes: number }): void | Promise<void>;
     onAlarm: WebSyncEvent<[{ name: string }]>;
@@ -117,4 +118,25 @@ interface WebSyncPage {
   url: string;
   title?: string;
   favIconUrl?: string;
+}
+
+type WebSyncPrepareFavicon = (
+  tab: WebSyncTab | null,
+  signal: AbortSignal,
+  readCache?: (url: string, signal: AbortSignal) => Promise<Blob | undefined>,
+) => Promise<(current: WebSyncTab) => string | undefined>;
+declare const prepareFavicon: WebSyncPrepareFavicon;
+
+interface WebSyncAdapter {
+  api: WebSyncApi;
+  toolbarHasFocus?(windowId: number): Promise<boolean>;
+  prepare(tab: WebSyncTab | null, clientId: string, signal: AbortSignal): Promise<{
+    technical: WebSyncTechnical | null;
+    favicon(current: WebSyncTab): string | undefined;
+  }>;
+  listen(actions: {
+    queueActiveTab(reason: WebSyncTrigger): void;
+    sendActiveTab(reason: WebSyncTrigger): Promise<void>;
+    confirmPage(key: string): boolean;
+  }): void;
 }

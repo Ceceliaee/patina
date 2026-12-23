@@ -38,8 +38,12 @@ export async function buildGeneratedOutputs(root = ROOT, selected: readonly Targ
     shared.push({ name, content: renderDefaultHtml(template) });
   }
   const outputs: { relativePath: string; content: string }[] = [];
+  const favicon = await browserScript(root, "shared/favicon.ts");
+  const worker = await browserScript(root, "shared/background-worker.ts");
   for (const target of selected) {
-    const background = await browserScript(root, `${target}/background.ts`);
+    const adapter = await browserScript(root, `${target}/background.ts`);
+    const background = `${adapter}\n${favicon}\n${worker}`;
+    new Script(background, { filename: `${target}/background.js` });
     for (const { name, content } of [...shared, { name: "background.js", content: background }]) {
       outputs.push({ relativePath: outputPrefix(target) + name, content });
     }
