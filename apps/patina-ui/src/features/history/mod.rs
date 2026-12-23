@@ -80,6 +80,7 @@ pub(crate) struct History {
     web_data: Option<timeline::DisplayDay>,
     web_error: bool,
     favicon_read: Option<Task<()>>,
+    favicon_refresh_pending: bool,
     by_category: bool,
     timeline_categories: bool,
     modes_ready: bool,
@@ -363,6 +364,7 @@ impl History {
             web_data: None,
             web_error: false,
             favicon_read: None,
+            favicon_refresh_pending: false,
             by_category: false,
             timeline_categories: false,
             modes_ready: false,
@@ -500,6 +502,7 @@ impl History {
                     if !this.modes_ready && this.target.is_none() {
                         this.apply_modes(modes, enabled);
                     }
+                    this.modes_ready = true;
                     if !enabled {
                         this.by_web = false;
                         this.timeline_web = false;
@@ -508,7 +511,6 @@ impl History {
                         this.web_error = false;
                     }
                 }
-                this.modes_ready = true;
                 cx.notify();
             });
             if let Some(zoom) = zoom {
@@ -672,6 +674,7 @@ impl History {
         self.date = date;
         self.records_view.close_details();
         self.favicon_read = None;
+        self.favicon_refresh_pending = false;
         self.error = false;
         if self.target.is_none()
             && !self.web
@@ -882,12 +885,19 @@ impl Render for History {
         let mut page = shell(colors)
             .p(layout.scaled(quietpro::CONTENT_INSET))
             .gap(gap);
-        let retry = (self.error || self.web_error).then(|| {
-            let accessible_name = tr("common.retry");
-            quietpro::scaled_text_button("retry-history", tr("common.retry"), colors, true, scale)
+        let retry = (self.error || self.web_error || (!self.modes_ready && self.data.is_some()))
+            .then(|| {
+                let accessible_name = tr("common.retry");
+                quietpro::scaled_text_button(
+                    "retry-history",
+                    tr("common.retry"),
+                    colors,
+                    true,
+                    scale,
+                )
                 .accessibility_label(accessible_name)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-        });
+            });
         let header = quietpro::scaled_page_title_row(self.title(), Icon::Clock, colors, scale)
             .children(
                 self.requested_date_error()
@@ -1304,6 +1314,10 @@ impl History {
         ]
     }
     fn remember_modes(&self, cx: &mut Context<Self>) {
+        // The service saves both modes together. Never persist an unread sibling's default.
+        if !self.modes_ready {
+            return;
+        }
         let write = self.client.history_modes(Some(self.modes()));
         cx.spawn(async move |_, _| {
             if let Err(error) = write.await {

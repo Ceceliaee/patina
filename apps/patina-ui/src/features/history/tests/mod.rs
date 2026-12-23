@@ -325,6 +325,171 @@ fn first_history_reads_overlap_and_only_confirmed_modes_add_a_web_overview(
 }
 
 #[gpui_kit::test]
+fn history_favicon_refresh_coalesces_replacements_and_cancels_on_day_change(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (client, _requests) = Client::test_connection();
+    let date = 86_400_000;
+    let sites = |embedded| {
+        let mut day = history_day(date);
+        day.favicons
+            .insert("csv.example".into(), "http://csv.example/icon".into());
+        day.favicons
+            .insert("old.example".into(), "https://old.example/icon".into());
+        if embedded {
+            day.favicons.insert(
+                "local.example".into(),
+                format!(
+                    "data:image/png;base64,{}",
+                    crate::test_support::fixtures::RANKING_ICON_PNG
+                ),
+            );
+        }
+        day
+    };
+    let page =
+        cx.update(|cx| cx.new(|cx| History::unstarted(client.clone(), date, None, false, cx)));
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            p.web_data = Some(sites(false).into());
+            p.load_favicons(cx);
+            assert!(p.favicon_read.is_none());
+        })
+    });
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            p.web_data = Some(sites(true).into());
+            p.load_favicons(cx);
+            assert!(p.favicon_read.is_some());
+            p.change_day(date * 2, cx);
+            assert!(p.favicon_read.is_none());
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            assert!(p.icons.is_empty());
+            p.web_data = Some(sites(true).into());
+            p.load_favicons(cx);
+            // A second snapshot arrives before the first decode has completed.
+            let mut next = sites(true);
+            let png = next.favicons["local.example"].clone();
+            next.favicons.insert("old.example".into(), png.clone());
+            next.favicons.insert("activity:anonymous".into(), png);
+            next.favicons.insert(
+                "bad.example".into(),
+                "data:image/png;base64,bm90LWFuLWltYWdl".into(),
+            );
+            p.web_data = Some(next.into());
+            p.load_favicons(cx);
+            assert!(p.favicon_refresh_pending);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let p = page.read(cx);
+        assert!(p.favicon_read.is_none());
+        assert!(!p.favicon_refresh_pending);
+        assert_eq!(p.icons.len(), 2);
+        assert!(p.icons.contains_key("local.example"));
+        assert!(p.icons.contains_key("old.example"));
+    });
+}
+
+#[gpui_kit::test]
+fn failed_mode_read_keeps_the_day_but_never_writes_or_caches_unknown_modes(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (client, requests) = Client::test_connection();
+    let date = 86_400_000;
+    let open = |cx: &TestAppContext, date, cache| {
+        cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
+                cx.new(|cx| History::new(client.clone(), date, None, win, cx).with_cache(cache))
+            })
+            .unwrap()
+        })
+    };
+    let answer = |cx: &TestAppContext, saved: Option<[u8; 2]>| {
+        cx.run_until_parked();
+        let mut read_modes = false;
+        for event in requests.try_iter() {
+            if let FromWindow::Request(id, request) = event {
+                match *request {
+                    WindowRequest::HistoryModes(None) => {
+                        read_modes = true;
+                        if let Some(modes) = saved {
+                            client.test_answer(id, Reply::HistoryModes((modes, false)));
+                        } else {
+                            client.test_reject(id, RequestError::Busy);
+                        }
+                    }
+                    WindowRequest::HistoryZoom(None) => client.test_answer(id, Reply::Zoom(4.)),
+                    WindowRequest::History {
+                        day, web: false, ..
+                    } => {
+                        client.test_answer(id, Reply::History(history_day(day)));
+                    }
+                    _ => panic!("unexpected request before changing the distribution"),
+                }
+            }
+        }
+        assert!(read_modes);
+        cx.run_until_parked();
+    };
+    let (window, page) = open(cx, date, Default::default());
+    answer(cx, None);
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(page.read(cx).ready_to_present() && !page.read(cx).modes_ready);
+        win.within("distribution-mode")
+            .click(("segment", 1usize), cx);
+        page.update(cx, |p, cx| p.change_day(date * 2, cx));
+    })
+    .unwrap();
+    answer(cx, None);
+    let cache = cx.update(|cx| page.update(cx, |p, _| p.take_cache()));
+    cx.update_window(window, |_, win, _| win.remove_window())
+        .unwrap();
+    let (window, page) = open(cx, date * 2, cache);
+    answer(cx, None);
+    cx.update_window(window, |_, win, cx| {
+        assert!(!page.read(cx).modes_ready);
+        win.render_frame(cx);
+        win.click("retry-history", cx);
+    })
+    .unwrap();
+    answer(cx, Some([1, 1]));
+    cx.update_window(window, |_, win, cx| {
+        assert_eq!(page.read(cx).modes(), [1, 1]);
+        win.render_frame(cx);
+        win.within("distribution-mode")
+            .click(("segment", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let FromWindow::Request(id, request) = requests.try_recv().unwrap() else {
+        panic!("expected the two confirmed modes");
+    };
+    assert!(matches!(
+        *request,
+        WindowRequest::HistoryModes(Some([0, 1]))
+    ));
+    client.test_answer(id, Reply::HistoryModes(([0, 1], false)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, _| win.remove_window())
+        .unwrap();
+    let (_, reopened) = open(cx, date, Default::default());
+    answer(cx, Some([0, 1]));
+    cx.update(|cx| {
+        assert_eq!(reopened.read(cx).modes(), [0, 1]);
+        assert!(!reopened.read(cx).web_enabled);
+    });
+}
+
+#[gpui_kit::test]
 fn late_history_response_cannot_replace_the_selected_day(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
