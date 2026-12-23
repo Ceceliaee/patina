@@ -18,6 +18,30 @@ App note en: TBD.
 
 ### Internal
 
+## [2.2.4] - 2026-12-23
+
+Release: 重启 Patina 后，首次打开已缓存的插件更快，切换插件也更流畅。Patina 会保留浏览器同步的网站图标，也能从原网站补取 Firefox 缺失的图标。桌面导出保留你选定的文件名，替换已有文件前会请你确认。Markdown 摘要只统计所选时段，浏览器和网页重叠的用时只计一次。更新包地址失效时，Patina 会重新检查更新，改用其他地址或版本前会请你确认。
+App note: 重启 Patina 后，首次打开已缓存的插件更快，切换插件也更流畅。Patina 会保留浏览器同步的网站图标，也能从原网站补取 Firefox 缺失的图标。桌面导出保留你选定的文件名，替换已有文件前会请你确认。Markdown 摘要只统计所选时段，浏览器和网页重叠的用时只计一次。更新包地址失效时，Patina 会重新检查更新，改用其他地址或版本前会请你确认。
+App note en: Cached plugins open faster after you restart Patina, and switching between plugins is smoother. Patina saves site icons from your browser. When you use Firefox, Patina can fetch missing icons from the original site. Desktop exports keep the file name you choose and ask before replacing an existing file. Markdown summaries count only time within the selected range and count overlapping browser and website activity once. If an update link no longer works, Patina checks again and asks before using a different link or version.
+
+### Changed
+
+- Patina 会把编译好的插件缓存在本机。重启后，只要缓存仍然有效，打开插件时就能省去重复编译，减少等待时间和内存占用。切换插件时，Patina 会在后台保存你的选择，让新页面更快显示。
+- Patina 会保留浏览器同步的网站图标。Firefox 系浏览器同步 HTTPS 网页时，如果只提供了图标地址且本机缺图，Patina 可向原网站补取图标。只有确认系统和环境均未配置代理时才会直连，代理不可用时会跳过下载。匿名统计、查看历史和导入数据都不会触发下载。
+
+### Fixed
+
+- 桌面导出会保留保存窗口中选定的文件名。例如，选择 `report.v2` 导出 CSV 时，不会改写已有的 `report.csv`。替换文件前，Patina 会显示目标路径，请你确认。
+- 导出 CSV 或 Markdown 时，正在进行的活动只计到最后一次有效采样。桌面端和命令行都会显示因缺少有效时长而跳过的记录数。Markdown 摘要只统计所选时段，跨日明细保留原始起止时间。如果使用浏览器 10 分钟，其中 7 分钟在浏览网页，摘要只计 10 分钟。
+- 用桌面端默认的 CSV 格式迁移记录后，将另一台电脑的备份合并回原电脑时，Patina 会跳过完全匹配的应用记录。导入 CSV 时，Patina 不会为重复记录、已归类的应用或分类冲突的应用另建分类。恢复预览和确认窗口会用当前界面语言说明备份是否兼容。若备份使用了更新的数据库结构，会提示先升级 Patina。
+- 「历史」暂时无法读取显示偏好时，仍可查看当天记录。重试成功后，切换「当日分布」的显示方式不会重置时间线的选择。
+- 更新包下载地址失效时，Patina 会重新检查一次更新。即使已开启自动更新，改用其他地址或版本前也会请你确认。
+
+### Internal
+
+- 大批量导出按所选字段读取标题、网址和图标。Markdown 分段写入文件，Parquet 分批写入，减少同时保留的数据量。
+- 仅在安装包地址返回 HTTP 404 或 410 时触发本次重查。已验证界面操作，更新器的下载与重启恢复用例尚未运行。
+
 ## [2.2.3] - 2026-12-22
 
 Release: 更新官方插件前，可以查看新版说明和权限变化。窗口最大化或全屏时，页面和弹窗会自动调整布局，文字和图标最高可放大至 125%。「提醒」中的目标搜索框改用较小字号显示提示文字。「历史」「数据」等页面的选中项不再上下贴边。全屏时，过长的分类名不再挤占应用名称的空间。
