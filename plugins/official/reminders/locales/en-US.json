@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.3": "Resuming a paused reminder now keeps its original schedule. An overdue one-time reminder will go off one minute after you resume it.",
   "common.cancel": "Cancel",
   "common.save": "Save",
   "miniWindow.nextPage": "Next page",

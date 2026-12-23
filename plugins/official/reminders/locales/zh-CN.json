@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.3": "恢复单条提醒时，周期提醒按原计划继续，尚未到期的提醒保留原定时间。已过期的一次性提醒会在恢复一分钟后响起。",
   "common.cancel": "取消",
   "common.save": "保存",
   "miniWindow.nextPage": "下一页",

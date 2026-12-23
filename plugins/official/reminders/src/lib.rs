@@ -93,12 +93,20 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
                     );
                 }
             }
-            Some("paused") => button(
-                &mut actions,
-                format!("enable-{id}"),
-                label("tools.start"),
-                json!({"kind":"edit","id":id,"label":title,"enabled":true,"at":at.max(request.now_ms+60000),"recurrence":item["recurrence"]}),
-            ),
+            Some("paused") => {
+                // The host advances an unchanged recurring schedule from its original anchor.
+                let resume_at = if item["recurrence"].is_null() && at <= request.now_ms {
+                    request.now_ms.saturating_add(60_000)
+                } else {
+                    at
+                };
+                button(
+                    &mut actions,
+                    format!("enable-{id}"),
+                    label("tools.start"),
+                    json!({"kind":"edit","id":id,"label":title,"enabled":true,"at":resume_at,"recurrence":item["recurrence"]}),
+                );
+            }
             _ => (),
         }
         actions.push((edit, label("tools.reminderEditTitle")));

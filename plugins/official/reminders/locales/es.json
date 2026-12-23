@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.3": "Al reanudar un recordatorio se conserva su horario original. Si un recordatorio de una sola vez ya ha vencido, recibirás el aviso un minuto después de reanudarlo.",
   "common.cancel": "Cancelar",
   "common.save": "Guardar",
   "miniWindow.nextPage": "Página siguiente",

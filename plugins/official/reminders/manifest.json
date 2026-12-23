@@ -1,7 +1,7 @@
 {
   "id": "patina.reminders",
   "name": "Reminder",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "api": 8,
   "entry": "panel",
   "capabilities": [

@@ -255,6 +255,107 @@ mod tests {
     }
 
     #[test]
+    fn reminder_buttons_resume_the_original_cadence_after_reopening()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use chrono::{Local, TimeZone};
+        use patina_plugin_host::test_fixtures::action_at;
+
+        let root = tempfile::tempdir()?;
+        let db = root.path().join("data.db");
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let pool = rt.block_on(patina_activity::open_database(&db))?;
+        let storage = patina_activity::NativeToolData::new(pool.clone(), rt.handle().clone());
+        let mut host = open_fixture_host(root.path().join("tools"))?;
+        let plugin = "patina.reminders";
+        bind(&mut host, package(plugin)?, &storage, "en-US")?;
+        let generation = host.bound_installation(plugin).unwrap().generation;
+        let nine = |day| {
+            Local
+                .with_ymd_and_hms(2026, 1, day, 9, 0, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let interval = json!({"kind":"interval","minutes":30});
+        let cases = [
+            ("past", interval.clone(), 60_000, 5_000_000, 5_460_000),
+            ("soon", interval, 60_000, 30_000, 60_000),
+            ("overdue", Value::Null, 60_000, 5_000_000, 5_060_000),
+            ("once", Value::Null, 60_000, 30_000, 60_000),
+            (
+                "daily",
+                json!({"kind":"daily"}),
+                nine(12),
+                nine(12) + 1,
+                nine(13),
+            ),
+            ("weekly", json!("weekly"), nine(12), nine(12) + 1, nine(19)),
+        ];
+        for (label, rule, at, resume, expected) in &cases {
+            storage.reminders().apply(
+                json!({"kind":"create", "label":label,"at":at,"recurrence":rule}),
+                0,
+            )?;
+            let data = storage.reminders().read("en-US", 0, &Value::Null)?;
+            let row = data["reminders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["label"] == *label)
+                .unwrap();
+            let id = row["id"].as_i64().unwrap();
+            for (op, time) in [
+                ("pause", 1),
+                ("enable", *resume),
+                ("pause", *resume),
+                ("enable", *resume),
+            ] {
+                let panel = action_at(&mut host, plugin, &generation, format!("{op}-{id}"), time)?;
+                let next = if op == "pause" { "enable" } else { "pause" };
+                assert!(
+                    panel
+                        .iter()
+                        .any(|c| matches!(c, Control::ListRow {actions, ..}
+                    if actions.iter().any(|(key,_)| key == &format!("{next}-{id}"))))
+                );
+            }
+            let resumed = storage.reminders().read("en-US", *resume, &Value::Null)?;
+            assert!(
+                resumed["reminders"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["id"] == id
+                        && r["scheduled_at"] == *expected
+                        && r["status"] == "scheduled"),
+                "{label}"
+            );
+        }
+        drop(host);
+        drop(storage);
+        rt.block_on(pool.close());
+        let pool = rt.block_on(patina_activity::open_database(&db))?;
+        let storage = patina_activity::NativeToolData::new(pool, rt.handle().clone());
+        let saved = storage.reminders().read("en-US", 0, &Value::Null)?;
+        for (label, rule, at, _, expected) in cases {
+            let row = saved["reminders"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["label"] == label)
+                .unwrap();
+            assert_eq!(row["scheduled_at"], expected, "{label}");
+            assert_eq!(
+                row["recurrence_anchor_at"],
+                json!((!rule.is_null()).then_some(at))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn weekly_reminder_follows_the_selected_local_date_and_time()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
