@@ -18,6 +18,12 @@ same-file = "1"
 percent-encoding = "2"
 tokio-util = { version = "0.7", features = ["io"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# Firefox icons use IP-pinned tunnels with the original HTTPS server name.
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "tokio"] }
+tower-service = "0.3"
 quick-xml = "0.41.0"
 tempfile = "3.27.0"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }

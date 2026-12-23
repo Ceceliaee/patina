@@ -5312,6 +5312,10 @@ dependencies = [
  "crc32fast",
  "csv",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
  "image 0.24.9",
  "parquet",
  "patina-activity-model",
@@ -5331,6 +5335,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+ "tower-service",
  "url",
  "uuid",
  "windows 0.62.2",
@@ -5399,6 +5404,7 @@ name = "patina-plugin-host"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "dirs-sys-next",
  "extism",
  "patina-plugin-sdk",
  "rayon",

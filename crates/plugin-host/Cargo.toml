@@ -22,5 +22,8 @@ tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 wasmtime = { version = "48.0.12", default-features = false, features = ["cranelift"] }
 
+[target.'cfg(windows)'.dependencies]
+dirs-sys-next = "0.1.2"
+
 [dev-dependencies]
 wat = "1"
