@@ -1,6 +1,16 @@
 # Patina
 
+## Feature work and fixes
+
+For feature design, implementation, refactors and bug fixes, use the relevant checks without waiting for a review request. Trace the action to its [owner and failure paths](.agents/skills/patina-code-review/SKILL.md#feature-work-and-fixes), check [reuse](.agents/skills/patina-find-simplifications/SKILL.md#feature-work-and-fixes) before adding a second path, and choose [regression evidence](.agents/skills/patina-pre-push-checks/SKILL.md#feature-work-and-fixes) before editing.
+
+For repeated work, I/O or long-lived resources, check [cost and cleanup](.agents/skills/patina-code-review/references/risk-review-map.md#performance-and-cleanup). For desktop interactions use [Quiet Pro](.agents/skills/patina-quiet-pro-review/SKILL.md).
+
+Keep proposals read-only. During implementation fix issues on the affected path and verify the result. Respect narrower requests and leave unrelated cleanup out.
+
 <a id="documentation-hygiene"></a>
+
+Apply [documentation hygiene](.agents/skills/patina-doc-hygiene/SKILL.md#feature-work-and-fixes) to features and fixes. Follow the [affected guidance](docs/documentation.md#知识的归属) through the reader’s entry points. Keep correct guarantees when fixing regressions. Use the [handoff and archive rules](docs/documentation.md#工作记录与归档) for execution records.
 
 ## Task Scope and Continuation
 

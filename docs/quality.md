@@ -20,7 +20,7 @@ cargo build --locked --manifest-path plugins/official/Cargo.toml --workspace --t
 
 | 实际改动 | 本地验收范围 |
 | --- | --- |
-| 纯文档 | [文档检查](documentation.md#验证文档)与事实核对。治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
+| 文档（含与代码同改） | [文档检查](documentation.md#验证文档)与事实核对。治理或验证政策变化追加 `cargo test -p xtask docs::` 及受影响规则的正反场景 |
 | 插件与账户 | `cargo xtask check plugins` 检查官方插件、示例、SDK 和宿主。目录、发布脚本和账户服务另有 [Node 离线检查](release.md#官方插件独立发布) |
 | Web Sync 扩展 | [浏览器端验证](../extensions/web-sync/docs/development.md#验证)。跨端协议变化另测[接收端](../crates/activity/src/engine/web_activity)。普通桌面改动无需扩展工具链 |
 | 局部窗口、QuietPro 控件或选项持久化 | 所属 Rust 模块或活动数据契约、受影响的具名原生交互用例，以及相关格式、编译或本地化检查；不运行无关页面与资源长测 |
@@ -52,7 +52,7 @@ cargo build --locked --manifest-path plugins/official/Cargo.toml --workspace --t
 
 ## 修复与回归证据
 
-从可观察的结果和原始数据找到负责该行为的模块，修复后核对同一入口。简单文案或局部实现可以直接用现有检查验证。并发、权限、持久化与进程生命周期等仅靠成功结果无法区分的风险，需要能显现原缺陷的复现、失败输入或负向对照。跨模块时追溯数据来源、实际调用者和事务边界，避免在消费方另建状态或绕过校验。
+从可观察的结果和原始数据找到负责该行为的模块，修复后核对同一入口和[读者可见的承诺](documentation.md#知识的归属)。简单文案或局部实现可以直接用现有检查验证。并发、权限、持久化与进程生命周期等仅靠成功结果无法区分的风险，需要能显现原缺陷的复现、失败输入或负向对照。跨模块时追溯数据来源、实际调用者和事务边界，避免在消费方另建状态或绕过校验。
 
 发现改动涉及共享 API、兼容窗口、数据恢复或不可逆操作时，重新核对影响和授权。已授权的独立工作可以继续。历史格式的适用条件与退出要求见[发布兼容](release.md#旧备份读取器的丢弃窗口)，抽象和依赖的落点见[架构](architecture.md)。需要交接或恢复工作时按[执行记录](documentation.md#工作记录与归档)留证。
 

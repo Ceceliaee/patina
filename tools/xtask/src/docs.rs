@@ -39,7 +39,9 @@ pub(crate) fn web_sync_document(file: &str) -> bool {
 pub(crate) fn product_guide(file: &str) -> bool {
     matches!(
         file,
-        "services/plugin-api/README.md"
+        "plugins/README.md"
+            | "plugins/README.zh-CN.md"
+            | "services/plugin-api/README.md"
             | "plugins/examples/counter/README.md"
             | "examples/remote-status-bridge-worker/README.md"
             | "extensions/web-sync/docs/development.md"
@@ -431,6 +433,35 @@ pub fn check(root: &Path, archives: bool, base: Option<&str>) -> Result<(), Box<
 mod tests {
     use super::*;
     #[test]
+    fn market_guides_check_outbound_links_even_when_the_entry_links_resolve() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let guides = ["plugins/README.md", "plugins/README.zh-CN.md"];
+        let mut files = BTreeSet::from(["README.md".to_owned()]);
+        fs::create_dir(root.join("plugins")).unwrap();
+        fs::write(
+            root.join("README.md"),
+            "[English](plugins/README.md)\n[中文](plugins/README.zh-CN.md)",
+        )
+        .unwrap();
+        let valid = "# Market\n[Home](../README.md)";
+        for guide in guides {
+            fs::write(root.join(guide), valid).unwrap();
+            files.insert(guide.to_owned());
+        }
+        for guide in guides {
+            fs::write(root.join(guide), "# Market\n[Home](../missing.md)").unwrap();
+            validate(root, &BTreeSet::from(["README.md".to_owned()]), false, None).unwrap();
+            assert_eq!(
+                validate(root, &files, false, None).unwrap_err().to_string(),
+                format!("{guide}:2: missing target: ../missing.md")
+            );
+            fs::write(root.join(guide), valid).unwrap();
+            validate(root, &files, false, None).unwrap();
+        }
+    }
+
+    #[test]
     fn archive_delta_compares_references_and_inbound_targets_to_a_git_tree() {
         let repo = tempfile::tempdir().unwrap();
         let root = repo.path();
@@ -458,19 +489,22 @@ mod tests {
         let target = root.join("docs/archive/b.md");
         fs::write(&target, "# Heading").unwrap();
         fs::write(root.join("README.md"), "[a](docs/archive/a.md)").unwrap();
-        git(&["add", "."]);
-        git(&[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            "baseline",
-        ]);
+        let commit = |message: &str| {
+            git(&["add", "-A"]);
+            git(&[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "-m",
+                message,
+            ]);
+        };
+        commit("baseline");
         fs::write(&old, format!("edited\n{existing}")).unwrap();
         run(root, true).unwrap();
         assert!(
@@ -479,8 +513,11 @@ mod tests {
                 .to_string()
                 .contains("gone")
         );
-        fs::write(&old, format!("{existing} [duplicate](gone)")).unwrap();
-        assert!(run(root, true).unwrap_err().to_string().contains("gone"));
+        fs::write(&old, format!("{existing}\n[duplicate](gone)")).unwrap();
+        assert_eq!(
+            run(root, true).unwrap_err().to_string(),
+            "docs/archive/a.md:2: missing target: gone"
+        );
         fs::write(
             &old,
             format!("{existing}\n[details][source]\n[source]: missing.md"),
@@ -493,6 +530,11 @@ mod tests {
                 .contains("missing.md")
         );
         fs::write(&old, existing).unwrap();
+        fs::remove_file(&target).unwrap();
+        assert_eq!(
+            run(root, true).unwrap_err().to_string(),
+            "docs/archive/a.md:1: missing target: b.md#heading"
+        );
         fs::write(&target, "# Renamed").unwrap();
         assert!(
             run(root, true)
@@ -500,9 +542,20 @@ mod tests {
                 .to_string()
                 .contains("missing fragment")
         );
+        fs::write(&target, "# Heading").unwrap();
         fs::rename(&target, root.join("docs/archive/moved.md")).unwrap();
         assert!(run(root, true).unwrap_err().to_string().contains("b.md"));
-        fs::write(&old, "[target](moved.md#renamed)").unwrap();
+        commit("move target");
+        fs::write(root.join("README.md"), "See [a](docs/archive/a.md)").unwrap();
+        commit("unrelated edit");
+        // HEAD and its parent already contain the move. The push base does not.
+        run(root, true).unwrap();
+        check(root, true, Some("HEAD^")).unwrap();
+        assert_eq!(
+            check(root, true, Some("HEAD~2")).unwrap_err().to_string(),
+            "docs/archive/a.md:1: missing target: b.md#heading"
+        );
+        fs::write(&old, "[target](moved.md#heading)").unwrap();
         run(root, true).unwrap();
         fs::rename(&old, root.join("docs/archive/new.md")).unwrap();
         assert!(

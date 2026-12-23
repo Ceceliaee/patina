@@ -45,7 +45,7 @@ continuation.
 Before implementing a fix or feature:
 
 1. Search existing issues and pull requests for related work.
-2. Read the relevant active project documents.
+2. Check the [affected guidance](docs/documentation.md#知识的归属) from the reader’s entry points. Update it with the change and preserve correct guarantees when fixing a regression.
 3. Identify the real owner of the behavior before choosing a file.
 4. Keep unrelated cleanup out of the pull request.
 
@@ -90,7 +90,7 @@ Check [local restrictions](docs/quality.md#验证范围) before choosing command
 cargo xtask dev
 ```
 
-The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`cargo xtask cli tracking status`](docs/cli.md#连接开发版) from this checkout in another terminal. Use the [native build and release policy](docs/release.md#windows-安装与更新) when preparing an installer.
+The launcher builds and reloads the desktop app and CLI together, using a separate profile under LOCALAPPDATA. Enable the command line interface in the preview, save, then run [`cargo xtask cli tracking status`](docs/cli.md#连接开发版) from this checkout in another terminal. For an official installer, check the [release requirements](docs/release.md#发布前的最低验证门槛) and [release workflow](docs/release.md#默认发布流程). Signing and publishing require separate authorization.
 
 Use Node.js 24.24.0 or later for repository scripts and the [plugin account sandbox](services/plugin-api/README.md). Keep the sources in strict TypeScript. The shared compiler and Node types live in [tools/typescript](tools/typescript/package.json). Run these commands from the repository root with pnpm 12.30.1 to install them and repeat the CI checks.
 
@@ -182,7 +182,11 @@ Choose [targeted checks and local restrictions](docs/quality.md#验证范围) fo
 
 ### 6.1 Documentation-Only Changes
 
-Check links, wording and operational claims against the [current references](docs/documentation.md#验证文档). Mark only completed checks in the PR. [Intake](tools/xtask/src/ci/intake/body.rs) accepts `cargo xtask check` or the relevant focused checks. For a documentation-only PR, focused evidence includes `cargo xtask docs check` and, for governance files, the documentation tests or a covering suite.
+Check the changed reader paths, links and operational claims against the [current references](docs/documentation.md#验证文档). Report only checks you ran. For [intake](tools/xtask/src/ci/intake/body.rs), focused checks must cover both documentation and any changed code. Include `cargo xtask docs check` for guides, including either plugin market guide. Governed paths, skill guides and their evaluation files need the link check plus `cargo test -p xtask docs::` or a covering suite. `cargo xtask check tools` and `cargo xtask check` cover both documentation checks.
+
+The docs tests check selection and the standalone CLI package. Exercise changed skill behavior separately with representative tasks. Neither Rust suite replaces the Web Sync or plugin API checks for changes to those products’ code or assets.
+
+List each affected Rust package in focused tests. Repeat `-p` or give separate commands. Identify the cases that ran and explain cross-package coverage. Intake checks the declared scope. Reviewers verify that the consumer exercises the change. Listing, compiling or matching zero tests cannot establish a pass.
 
 <a id="65-risk-based-additional-checks"></a>
 
@@ -448,7 +452,7 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 开始实现修复或功能前：
 
 1. 搜索是否已有相关 issue 和 Pull Request。
-2. 阅读相关的有效项目文档。
+2. 从读者入口核对[受影响的说明](docs/documentation.md#知识的归属)。随改动修正说明，修复回归时保留正确承诺。
 3. 先识别行为的真实 owner，再选择文件。
 4. 不要在 Pull Request 中混入无关清理。
 
@@ -490,7 +494,16 @@ Patina 是一个面向个人使用、本地优先的 Windows 桌面时间追踪�
 cargo xtask dev
 ```
 
-启动器一起构建和热更新桌面程序与命令行客户端，在 LOCALAPPDATA 下使用开发专用资料目录。在开发版打开命令行接口并保存，另开终端，在同一仓库运行 [`cargo xtask cli tracking status`](docs/cli.md#连接开发版)。安装包按[原生发布规范](docs/release.md#windows-安装与更新)准备。
+启动器一起构建和热更新桌面程序与命令行客户端，在 LOCALAPPDATA 下使用开发专用资料目录。在开发版打开命令行接口并保存，另开终端，在同一仓库运行 [`cargo xtask cli tracking status`](docs/cli.md#连接开发版)。准备正式安装包时核对[发布门槛](docs/release.md#发布前的最低验证门槛)与[发布流程](docs/release.md#默认发布流程)。签名与发布须分别取得授权。
+
+仓库脚本和[插件账户沙箱](services/plugin-api/README.md)使用 Node.js 24.24.0 或更新版本，源码采用严格模式的 TypeScript。用 pnpm 12.30.1 在仓库根目录安装[共享编译器与 Node 类型](tools/typescript/package.json)，执行与 CI 相同的检查。
+
+```sh
+pnpm --dir tools/typescript install --frozen-lockfile --ignore-scripts
+pnpm --dir tools/typescript run check:types
+```
+
+Web Sync 有[独立的工具链和检查](extensions/web-sync/README.zh-CN.md)。生成的浏览器脚本不进 Git。
 
 ### 4. 分支与提交工作流
 
@@ -542,6 +555,16 @@ git rebase upstream/main
 
 按行为或可独立验证的阶段拆分。确实无法拆开的超限提交需说明原因并获明确批准。标题使用简洁的约定式写法，例如 `fix: restore keyboard focus after closing settings`。[核实过的引用](#73-引用-issue但不要自动关闭)放在正文独立段落。保留已推送的历史。
 
+克隆后或[凭据扫描器](.github/scripts/check-secrets.ts)更新后，先审阅脚本，再在仓库根目录用 Node.js 24.24.0 或更新版本为本仓库安装提交前钩子。
+
+```sh
+node .github/scripts/check-secrets.ts --install
+```
+
+已有自定义钩子或钩子目录时，保留原配置，在原钩子中调用 `node .github/scripts/check-secrets.ts --staged`，将失败状态传回 Git。扫描覆盖暂存的路径和内容，包括强制加入的文件。发现风险时按提示的路径和类别清除凭据，重新暂存并重试。已经暴露的凭据要撤销。
+
+暂存前用 `node .github/scripts/check-secrets.ts --worktree` 检查已跟踪文件和未被忽略的新文件。Verify 用 `node .github/scripts/check-secrets.ts --all` 检查检出版本的完整索引。扫描只识别已知模式，仍需人工复查差异中的私人数据和凭据。
+
 ### 5. 实现边界
 
 按[落点表](docs/architecture.md#代码落点)和 [Quiet Pro](docs/ui.md) 确定负责该行为的组件。可见文案遵循[本地化](docs/localization.md#修改或新增文案)。改变视觉方向前先确认。
@@ -562,7 +585,11 @@ git rebase upstream/main
 
 #### 6.1 仅文档改动
 
-对照[当前约定](docs/documentation.md#验证文档)核对链接、表述与实际操作。PR 只勾选已经完成的检查。[准入检查](tools/xtask/src/ci/intake/body.rs)接受 `cargo xtask check` 或相应的定向证据。纯文档 PR 走定向路径时须有 `cargo xtask docs check`，治理文件还须有文档专项测试或覆盖该测试的检查。
+从受影响的读者入口对照[当前约定](docs/documentation.md#验证文档)核对链接、表述与实际操作。PR 只勾选已经完成的检查。[准入检查](tools/xtask/src/ci/intake/body.rs)走定向路径时，文档与代码混改须分别提供证据。修改指南（含中英文插件市场说明）须有 `cargo xtask docs check`。治理文件、技能指引和评测文件还须提供文档专项测试，运行 `cargo test -p xtask docs::` 或覆盖它的测试。`cargo xtask check tools` 和 `cargo xtask check` 均覆盖两项文档检查。
+
+文档专项核对文件选择和 CLI 独立包。技能行为变化另用代表性任务验证。改动 Web Sync 或插件 API 的代码或资源，仍需各自的专项检查。
+
+定向 Rust 测试按改动所属包填写。涉及多个包时可重复指定 `-p` 或分别列出命令。说明实际命中的用例和跨包调用关系。准入检查只能核对声明的范围，评审还要确认消费者确实覆盖了改动。仅列出用例、只编译或没有命中用例均不能证明测试通过。
 
 <a id="65-基于风险追加验证"></a>
 
