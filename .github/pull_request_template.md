@@ -72,13 +72,13 @@ Call out changes to tracking, local data, privacy, security, migrations, backup,
 
 <!--
 Check the commands that were run. Select required validation under [validation scope](../docs/quality.md#验证范围) and [contributor checks](../CONTRIBUTING.md#6-validation-requirements).
-For a documentation-only PR, a completed cargo xtask check satisfies the command requirement. With focused checks, select cargo xtask docs check and, for a governed path, the docs tests or a covering suite. See [documentation checks](../CONTRIBUTING.md#64-documentation-only-changes). Validate changed policies and operational claims with relevant cases.
+For guides, include the documentation check even in mixed changes. For governed paths and skills, include both the documentation check and the docs tests. Both check tools and the full Rust suite cover these two checks. Exercise changed skill behavior separately. Validate changed policies and operational claims with relevant cases. See [documentation checks](../CONTRIBUTING.md#64-documentation-only-changes).
 Follow docs/release.md for version, tag, updater, packaging, and formal release acceptance.
 For mixed changes, select checks for each affected area. Web Sync and plugin API checks are separate from the full Rust suite.
 -->
 
-- [ ] `cargo xtask docs check` for documentation-only changes
-- [ ] `cargo test -p xtask docs::` for governed documentation paths or changes to governance or validation policy
+- [ ] `cargo xtask docs check` for documentation changes
+- [ ] `cargo test -p xtask docs::` for governed documentation paths, skills or changes to governance or validation policy
 - [ ] `cargo xtask check tools` for repository tooling changes
 - [ ] `cargo xtask check desktop` for desktop dependencies, release notes, translations and the remote status bridge example
 - [ ] `cargo xtask check native` for headless Rust workspace checks
@@ -92,7 +92,7 @@ For mixed changes, select checks for each affected area. Web Sync and plugin API
 - [ ] `cargo xtask release validate-version-files <version>` for formal release preparation
 - [ ] Added or updated focused tests for the changed behavior
 
-Additional validation (for local changes, list the actual related commands as checked items):
+Additional validation (list the actual commands as checked items for each changed package, including the matched cases and any cross-package coverage):
 
 -
 

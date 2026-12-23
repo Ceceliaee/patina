@@ -183,6 +183,7 @@ fn product_paths_distinguish_shared_contracts_and_independent_changes() {
                 "plugins/official/focus/src/lib.rs",
                 "plugins/official/reminders/locales/en-US.json",
                 "plugins/catalog.json",
+                "plugins/official/focus/README.zh-CN.md",
                 ".github/workflows/plugin-release.yml",
                 ".github/scripts/plugin-release/compiled.ts",
                 "services/plugin-api/test/accounts.test.ts",
@@ -251,9 +252,15 @@ fn product_paths_distinguish_shared_contracts_and_independent_changes() {
                 "docs/quality.md",
                 "CONTRIBUTING.md",
                 "README.zh-CN.md",
+                "plugins/README.md",
+                "plugins/README.zh-CN.md",
                 "services/plugin-api/README.md",
                 "plugins/examples/counter/README.md",
                 "extensions/web-sync/docs/development.md",
+                ".agents/skills/patina-cli/SKILL.md",
+                ".agents/skills/patina-cli/evals/evals.json",
+                "skills/patina-cli/SKILL.md",
+                "skills/patina-cli/references/reports.md",
             ],
         ),
     ];
@@ -264,6 +271,19 @@ fn product_paths_distinguish_shared_contracts_and_independent_changes() {
             assert_eq!(checks(scope), expected, "{path}");
         }
     }
+}
+
+#[test]
+fn market_guides_do_not_override_code_or_shared_protocol_scope() {
+    let mut scope = scope::Scope::default();
+    scope.include("plugins/official/focus/src/lib.rs", || false);
+    scope.include("plugins/README.zh-CN.md", || false);
+    assert_eq!(checks(scope), ["plugin"]);
+
+    let mut scope = scope::Scope::default();
+    scope.include("plugins/README.md", || false);
+    scope.include("docs/web-sync-protocol.md", || false);
+    assert_eq!(checks(scope), EXTENSION_LINK);
 }
 
 #[test]

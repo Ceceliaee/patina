@@ -16,6 +16,10 @@ fn body_fails(body: &str, files: &[Change]) -> bool {
     !errors.is_empty()
 }
 
+fn validation(commands: &[&str]) -> String {
+    BODY.replace("cargo xtask check", &commands.join("`\n- [x] `"))
+}
+
 #[test]
 fn intake_requires_accepted_scope_complete_visible_fields_and_external_evidence() {
     let files = [change("apps/patina-ui/src/features/today/mod.rs")];
@@ -114,6 +118,175 @@ fn docs_only_and_governance_evidence_match_actual_file_types() {
     }
 }
 #[test]
+fn market_guides_are_documents_but_do_not_exempt_code_or_skill_changes() {
+    let docs = "cargo xtask docs check";
+    let plugins = "cargo xtask check plugins";
+    for guide in ["plugins/README.md", "plugins/README.zh-CN.md"] {
+        assert!(!body_fails(&validation(&[docs]), &[change(guide)]));
+        let files = [change(guide), change("plugins/official/focus/src/lib.rs")];
+        assert!(body_fails(&validation(&[docs]), &files));
+        assert!(body_fails(&validation(&[plugins]), &files));
+        assert!(!body_fails(&validation(&[docs, plugins]), &files));
+    }
+    let nested = change("plugins/official/focus/README.zh-CN.md");
+    let helper = change(".agents/skills/patina-cli/scripts/helper.rs");
+    let tools = validation(&["cargo xtask check tools"]);
+    assert!(body_fails(&tools, &[helper]));
+    assert!(body_fails(&validation(&[docs]), &[nested]));
+    let tests = "cargo test -p xtask docs::";
+    for path in [
+        ".agents/skills/patina-cli/SKILL.md",
+        ".agents/skills/patina-cli/evals/evals.json",
+        "skills/patina-cli/SKILL.md",
+        "skills/patina-cli/references/reports.md",
+    ] {
+        for insufficient in [docs, tests, "cargo test -p patina"] {
+            assert!(body_fails(&validation(&[insufficient]), &[change(path)]));
+        }
+        assert!(!body_fails(&validation(&[docs, tests]), &[change(path)]));
+        assert!(!body_fails(&tools, &[change(path)]));
+        assert!(!body_fails(BODY, &[change(path)]), "{path}");
+    }
+}
+
+#[test]
+fn mixed_governance_and_desktop_changes_require_independent_evidence() {
+    let docs = "cargo xtask docs check";
+    let tools = "cargo xtask check tools";
+    let tests = "cargo test -p xtask docs::";
+    let desktop = "cargo test -p patina";
+    let files = [
+        change("docs/documentation.md"),
+        change("apps/patina/src/main.rs"),
+    ];
+    assert!(body_fails(&validation(&[desktop]), &files));
+    assert!(body_fails(&validation(&[docs, desktop]), &files));
+    assert!(body_fails(&validation(&[tests, desktop]), &files));
+    assert!(body_fails(&validation(&[tools]), &files));
+    assert!(!body_fails(&validation(&[tools]), &files[..1]));
+    assert!(body_fails(&validation(&[docs, tests]), &files));
+    for unrelated in [
+        "cargo test --locked -p xtask docs::",
+        "cargo test -p xtask",
+        "cargo test --locked -p xtask",
+        "cargo test --package=xtask",
+        "cargo test -p 'xtask'",
+        "cargo test --workspace --bin xtask",
+        "cargo test --workspace --bin=xtask",
+        "cargo test --manifest-path apps/patina/Cargo.toml -p xtask",
+        "cargo test --workspace docs::",
+        "cargo test --manifest-path tools/xtask/Cargo.toml",
+        "cargo test",
+        "cargo test -- --package patina",
+    ] {
+        assert!(
+            body_fails(&validation(&[docs, tests, unrelated]), &files),
+            "{unrelated}"
+        );
+    }
+    for suite in [
+        "cargo test --workspace",
+        "cargo test --locked --workspace",
+        "cargo xtask check native",
+    ] {
+        assert!(!body_fails(&validation(&[docs, suite]), &files));
+        assert!(body_fails(&validation(&[suite]), &files));
+    }
+    for filtered in [
+        "cargo test --workspace --exclude xtask",
+        "cargo test --workspace --lib",
+        "cargo test --workspace one_case",
+    ] {
+        assert!(body_fails(&validation(&[docs, filtered]), &files));
+    }
+    for product in [
+        desktop,
+        "cargo test --locked --package patina",
+        "cargo test --manifest-path apps/patina/Cargo.toml",
+        "cargo test --workspace",
+        "cargo xtask check native",
+    ] {
+        assert!(!body_fails(&validation(&[docs, tests, product]), &files));
+        assert!(!body_fails(&validation(&[tools, product]), &files));
+    }
+    assert!(!body_fails(BODY, &files));
+}
+
+#[test]
+fn focused_rust_tests_select_the_owner_before_the_harness_arguments() {
+    let source = change("crates/activity/src/recording/storage.rs");
+    let files = [source, change("apps/patina-cli/src/output.rs")];
+    for wrong in [
+        "cargo test -p patina-cli-protocol",
+        "cargo test --manifest-path crates/storage/Cargo.toml",
+        "cargo test --workspace --exclude patina-activity",
+        "cargo test --workspace --exclude=patina-activity",
+        "cargo test --workspace --bin patina-cli",
+        "cargo test --workspace --test cli",
+        "cargo test --manifest-path examples/remote-status-bridge-worker/Cargo.toml --workspace",
+        "cargo test --manifest-path plugins/official/Cargo.toml --workspace",
+        "cargo test -p patina-cli -- -p patina-activity",
+        "cargo test -p patina-activity --no-run",
+        "cargo test -p patina-activity -- --list",
+        "cargo test -p xtask",
+    ] {
+        assert!(body_fails(&validation(&[wrong]), &files[..1]), "{wrong}");
+    }
+    for good in [
+        "cargo test --manifest-path ./crates/activity/Cargo.toml",
+        "cargo test --manifest-path crates/activity/Cargo.toml --workspace",
+        "cargo test --workspace --test contracts",
+        "cargo test -ppatina-activity",
+        "cargo test --package='patina-activity'",
+        "cargo test --workspace --exclude xtask",
+    ] {
+        assert!(!body_fails(&validation(&[good]), &files[..1]), "{good}");
+    }
+    assert!(body_fails(
+        &validation(&["cargo test -p patina-activity"]),
+        &files
+    ));
+    assert!(body_fails(
+        &validation(&["cargo test --workspace --lib"]),
+        &files[1..]
+    ));
+    assert!(!body_fails(
+        &validation(&["cargo test --workspace --bin patina-cli"]),
+        &files[1..]
+    ));
+    for commands in [
+        vec!["cargo test -p patina-activity -p patina-cli"],
+        vec![
+            "cargo test -p patina-activity",
+            "cargo test --package patina-cli",
+        ],
+        vec!["cargo test --workspace"],
+    ] {
+        assert!(!body_fails(&validation(&commands), &files));
+    }
+    let tools = [change("tools/xtask/src/check.rs")];
+    assert!(body_fails(
+        &validation(&["cargo test -p patina-cli"]),
+        &tools
+    ));
+    assert!(!body_fails(&validation(&["cargo test -p xtask"]), &tools));
+}
+
+#[test]
+fn documentation_tests_cannot_supply_vendored_code_evidence() {
+    let files = [
+        change("docs/ui.md"),
+        change("vendor/gpui-pre-windows/src/smooth_scroll.rs"),
+    ];
+    let docs = "cargo xtask docs check";
+    for unrelated in ["cargo test -p xtask docs::", "cargo test -p xtask"] {
+        assert!(body_fails(&validation(&[docs, unrelated]), &files));
+    }
+    let vendor = "cargo test --manifest-path vendor/gpui-pre-windows/Cargo.toml";
+    assert!(!body_fails(&validation(&[docs, vendor]), &files));
+}
+
+#[test]
 fn focused_checks_must_cover_each_changed_area() {
     let tools = "cargo xtask check tools";
     let desktop = "cargo xtask check desktop";
@@ -121,8 +294,6 @@ fn focused_checks_must_cover_each_changed_area() {
     let plugins = "cargo xtask check plugins";
     let api = "node --test --test-isolation=none services/plugin-api/test/*.test.ts";
     let web = "pnpm --dir extensions/web-sync run check";
-    let validation =
-        |commands: &[&str]| BODY.replace("cargo xtask check", &commands.join("`\n- [x] `"));
     let template = include_str!("../../../../../.github/pull_request_template.md");
     let areas = [
         (tools, "tools/xtask/src/check.rs"),
@@ -187,6 +358,17 @@ fn focused_checks_must_cover_each_changed_area() {
         &validation(&[api, web]),
         &[sandbox, change(areas[5].1)]
     ));
+    let mixed = [
+        change("docs/documentation.md"),
+        change("apps/patina/src/main.rs"),
+        change("services/plugin-api/test/accounts.test.ts"),
+        change("extensions/web-sync/src/firefox/background.ts"),
+    ];
+    let full = "cargo xtask check";
+    assert!(body_fails(&validation(&[full, api]), &mixed));
+    assert!(body_fails(&validation(&[full, web]), &mixed));
+    assert!(!body_fails(&validation(&[full, api, web]), &mixed));
+    assert!(!body_fails(&validation(&[tools, native, api, web]), &mixed));
 }
 
 #[test]
@@ -222,6 +404,9 @@ fn web_sync_validation_cannot_replace_desktop_or_documentation_checks() {
     assert!(body_fails(&code, &[change(web), change(desktop)]));
     assert!(body_fails(BODY, &[change(web), change(desktop)]));
     assert!(!body_fails(&both, &[change(web), change(desktop)]));
+    // The protocol guide has documentation evidence here. Candidate scope
+    // independently selects the desktop and extension checks.
+    assert!(!body_fails(&docs, &[change(protocol)]));
     assert!(body_fails(&code, &[change(web), change(protocol)]));
     let guidance = "extensions/web-sync/AGENTS.md";
     assert!(body_fails(&code, &[change(web), change(guidance)]));

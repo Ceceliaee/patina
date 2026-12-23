@@ -74,6 +74,141 @@ fn screenshots(s: &str) -> bool {
             }
         })
 }
+// Resolve from repository layout, without consulting manifests supplied by a PR.
+fn package_for(path: &str) -> Option<(String, String)> {
+    let mut parts = path.split('/');
+    let area = parts.next()?;
+    let dir = parts.next()?;
+    let package = match (area, dir) {
+        ("apps", _) | ("crates", "quietpro") | ("tools", "xtask") => dir.to_owned(),
+        ("crates", _) => format!("patina-{dir}"),
+        ("vendor", "gpui-platform") => {
+            let variant = parts.next()?;
+            return Some((
+                format!("gpui-{variant}-platform"),
+                format!("vendor/gpui-platform/{variant}/Cargo.toml"),
+            ));
+        }
+        ("vendor", _) => dir.to_owned(),
+        _ => return None,
+    };
+    Some((package, format!("{area}/{dir}/Cargo.toml")))
+}
+
+fn selects_package(args: std::str::SplitWhitespace<'_>, path: &str) -> bool {
+    let owner = package_for(path);
+    let vendor = path.starts_with("vendor/");
+    let mut args = args.take_while(|&arg| arg != "--");
+    let mut workspace = false;
+    let mut package = None;
+    let mut manifest = None;
+    let mut excluded = false;
+    let mut target_selected = false;
+    let mut target_matches = false;
+    let has_bin = owner
+        .as_ref()
+        .is_some_and(|(name, _)| matches!(name.as_str(), "patina" | "patina-cli" | "xtask"));
+    let matches = |value: &str| {
+        let name = value
+            .trim_matches(['\'', '"'])
+            .split(['@', ':'])
+            .next()
+            .unwrap_or("");
+        owner
+            .as_ref()
+            .map_or(!matches!(name, "" | "xtask"), |(target, _)| name == target)
+    };
+    while let Some(arg) = args.next() {
+        let (flag, value) = arg
+            .split_once('=')
+            .map_or((arg, None), |(f, v)| (f, Some(v)));
+        let mut argument = || value.or_else(|| args.next()).unwrap_or("");
+        match flag {
+            "--workspace" | "--all" => workspace = true,
+            "-p" | "--package" => {
+                package = Some(matches(argument()) || package.unwrap_or(false));
+            }
+            _ if arg.starts_with("-p") => {
+                package = Some(matches(&arg[2..]) || package.unwrap_or(false));
+            }
+            "--exclude" => {
+                let name = argument();
+                if name.contains(['*', '?', '[']) {
+                    return false;
+                }
+                excluded |= owner.is_some() && matches(name);
+            }
+            "--manifest-path" => {
+                let raw = argument().trim_matches(['\'', '"']).replace('\\', "/");
+                manifest = Some(raw.strip_prefix("./").unwrap_or(&raw).to_string());
+            }
+            "--bin" | "--bins" | "--lib" | "--test" | "--tests" | "--all-targets" => {
+                target_selected = true;
+                target_matches |= match flag {
+                    "--bin" => matches(argument()) && has_bin,
+                    "--bins" => has_bin,
+                    "--lib" => {
+                        !path.starts_with("apps/patina-cli/") && !path.starts_with("tools/xtask/")
+                    }
+                    "--test" => {
+                        let case = argument().trim_matches(['\'', '"']);
+                        !case.is_empty()
+                            && case
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                            && owner.as_ref().is_some_and(|(_, manifest)| {
+                                let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                    .join("../..")
+                                    .join(manifest)
+                                    .with_file_name("tests");
+                                tests.join(format!("{case}.rs")).is_file()
+                                    || tests.join(case).join("main.rs").is_file()
+                            })
+                    }
+                    _ => true,
+                };
+            }
+            _ => {}
+        }
+    }
+    if target_selected && !target_matches {
+        return false;
+    }
+    let exact_manifest = manifest.as_ref().is_some_and(|m| {
+        owner.as_ref().map_or_else(
+            || m.starts_with("apps/") || m.starts_with("crates/"),
+            |(_, target)| m == target,
+        )
+    });
+    if vendor || manifest.as_ref().is_some_and(|m| m.starts_with("vendor/")) {
+        return vendor && exact_manifest && package.unwrap_or(true);
+    }
+    if manifest
+        .as_ref()
+        .is_some_and(|m| m != "Cargo.toml" && package_for(m).is_none_or(|(_, target)| target != *m))
+    {
+        return false;
+    }
+    if workspace {
+        return !excluded;
+    }
+    package.unwrap_or(exact_manifest || (manifest.is_none() && path.starts_with("tools/xtask/")))
+}
+
+fn covers_docs_tests(command: &str) -> bool {
+    matches!(
+        command,
+        "cargo test -p xtask docs::"
+            | "cargo test --locked -p xtask docs::"
+            | "cargo test -p xtask"
+            | "cargo test --locked -p xtask"
+            | "cargo test --workspace"
+            | "cargo test --locked --workspace"
+            | "cargo test --workspace --locked"
+            | "cargo xtask check native"
+    )
+}
+
 fn test_command(s: &str, path: &str) -> bool {
     let mut tokens = s.split_whitespace();
     if tokens.next() != Some("cargo") {
@@ -83,10 +218,26 @@ fn test_command(s: &str, path: &str) -> bool {
     let workspace_crate = path.starts_with("apps/") || path.starts_with("crates/");
     match tokens.next() {
         Some("test") => {
+            let docs_filter = tokens
+                .clone()
+                .any(|arg| arg.trim_matches(['\'', '"']).starts_with("docs::"));
+            if docs_filter
+                && path != "tools/xtask/src/docs.rs"
+                && !path.starts_with("tools/xtask/src/docs/")
+            {
+                return false;
+            }
             !path.starts_with("plugins/")
                 && !path.starts_with("locales/")
                 && !path.starts_with("examples/")
-                && !tokens.any(|arg| matches!(arg, "--list" | "--no-run" | "--help" | "-h"))
+                && !tokens
+                    .clone()
+                    .any(|arg| matches!(arg, "--list" | "--no-run" | "--help" | "-h"))
+                && (!(manifest
+                    || workspace_crate
+                    || path.starts_with("vendor/")
+                    || path.starts_with("tools/xtask/"))
+                    || selects_package(tokens, path))
         }
         Some("xtask") => match tokens.collect::<Vec<_>>().as_slice() {
             ["check", "tools"] => path.starts_with("tools/xtask/"),
@@ -188,6 +339,14 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
     let document = |f: &Change| {
         !f.binary && matches!(f.status, b'A' | b'D' | b'M') && is_documentation_path(&f.path)
     };
+    // Skills share link and packaging checks. Behavior still needs review.
+    let skill = |f: &Change| {
+        !f.binary
+            && matches!(f.status, b'A' | b'D' | b'M')
+            && (f.path.starts_with(".agents/skills/") || f.path.starts_with("skills/patina-cli/"))
+            && (f.path.ends_with(".md") || f.path.ends_with("/evals/evals.json"))
+    };
+    let skills_changed = files.iter().any(skill);
     let web = files
         .iter()
         .any(|f| f.path.starts_with(WEB_SYNC) && !document(f));
@@ -206,34 +365,28 @@ pub(super) fn assess(body: &str, files: &[Change], errors: &mut Vec<String>) {
     {
         errors.push(format!("incomplete-pr-sections: confirm {API_TEST}"));
     }
+    // The full Rust suite includes tools, but neither covers the Node checks above.
     if !commands.contains(&"cargo xtask check") {
-        // Node checks above remain mandatory for mixed changes, even with the full Rust suite.
-        let mut remaining = files
-            .iter()
-            .filter(|f| {
-                !document(f) && !f.path.starts_with(WEB_SYNC) && !f.path.starts_with(PLUGIN_API)
-            })
-            .peekable();
-        if remaining.peek().is_none() && files.iter().any(document) {
+        if (files.iter().any(document) || skills_changed)
+            && !commands.contains(&"cargo xtask check tools")
+        {
             if !commands.contains(&"cargo xtask docs check") {
                 errors.push("incomplete-pr-sections: confirm cargo xtask docs check".into())
             }
-            if files.iter().any(|f| GOVERNANCE.contains(&f.path.as_str()))
-                && !commands.iter().any(|c| {
-                    matches!(
-                        *c,
-                        "cargo test -p xtask docs::"
-                            | "cargo test --locked -p xtask docs::"
-                            | "cargo xtask check tools"
-                            | "cargo test -p xtask"
-                            | "cargo test --locked -p xtask"
-                    )
-                })
+            if (skills_changed || files.iter().any(|f| GOVERNANCE.contains(&f.path.as_str())))
+                && !commands.iter().any(|c| covers_docs_tests(c))
             {
                 errors.push("incomplete-pr-sections: confirm documentation governance tests".into())
             }
-        } else if files.is_empty()
-            || remaining.any(|f| !commands.iter().any(|s| test_command(s, &f.path)))
+        }
+        if files.is_empty()
+            || files.iter().any(|f| {
+                !document(f)
+                    && !skill(f)
+                    && !f.path.starts_with(WEB_SYNC)
+                    && !f.path.starts_with(PLUGIN_API)
+                    && !commands.iter().any(|s| test_command(s, &f.path))
+            })
         {
             errors
                 .push("incomplete-pr-sections: confirm focused tests for each changed area".into())
