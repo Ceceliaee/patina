@@ -3,6 +3,8 @@ use super::desktop::{RecordingSignals, TrackingHost};
 mod capacity_tests;
 #[cfg(test)]
 mod cli_tests;
+#[cfg(all(test, windows))]
+mod export_measurements;
 #[cfg(test)]
 mod schedule_tests;
 use crate::data::{
@@ -10,9 +12,8 @@ use crate::data::{
     user_data_maintenance as cleanup,
 };
 use patina_activity_model::views::storage::{
-    DavAccount, MovePreview, RestorePreview, StorageInfo, StorageReply,
+    DavAccount, ExportCounts, MovePreview, RestorePreview, StorageInfo, StorageReply,
 };
-use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::{
     path::{Path, PathBuf},
@@ -190,7 +191,7 @@ impl StorageOperations {
     pub async fn export_new(
         &self,
         request: export::write::ExportDataRequest,
-    ) -> Result<u64, String> {
+    ) -> Result<ExportCounts, String> {
         let storage = self.storage.clone();
         let pool = self.pool.clone();
         self.runtime
@@ -199,7 +200,7 @@ impl StorageOperations {
                 if *stopped {
                     return Err("storage stopped".into());
                 }
-                storage.export_file(&pool, request, true).await
+                storage.export_file(&pool, request, ExportTarget::Cli).await
             })
             .await
             .map_err(|e| e.to_string())?
@@ -225,15 +226,31 @@ impl StorageOperations {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportTarget {
+    Cli,
+    NewFile,
+    ConfirmedReplacement,
+}
+
+fn export_reply(counts: ExportCounts) -> StorageReply {
+    if counts.excluded == 0 {
+        StorageReply::ExportCount(counts.written)
+    } else {
+        StorageReply::ExportPartial(counts)
+    }
+}
+
 impl Storage {
     async fn export_file(
         &self,
         pool: &SqlitePool,
         request: export::write::ExportDataRequest,
-        external: bool,
-    ) -> Result<u64, String> {
+        target: ExportTarget,
+    ) -> Result<ExportCounts, String> {
         let path = Path::new(&request.output_path);
         self.protect(path)?;
+        let external = target == ExportTarget::Cli;
         if external
             && (path.try_exists().map_err(|e| e.to_string())?
                 || crate::data::storage_path_safety::resolved_path_is_same_or_child(
@@ -256,10 +273,10 @@ impl Storage {
             external,
         )
         .await?;
-        if external {
-            tmp.persist_noclobber(path)
-        } else {
+        if target == ExportTarget::ConfirmedReplacement {
             tmp.persist(path)
+        } else {
+            tmp.persist_noclobber(path)
         }
         .map_err(|e| e.to_string())?;
         Ok(count)
@@ -382,7 +399,19 @@ impl Storage {
                 patina_storage::location::schedule_storage_move(&s.profile, directory.as_deref())?;
                 StorageReply::Done
             }
-            Export(r) => StorageReply::ExportCount(s.export_file(pool, r, false).await?),
+            Export(r) => {
+                let path = Path::new(&r.output_path);
+                if path.is_file() {
+                    s.protect(path)?;
+                    StorageReply::ExportExists
+                } else {
+                    export_reply(s.export_file(pool, r, ExportTarget::NewFile).await?)
+                }
+            }
+            ReplaceExport(r) => export_reply(
+                s.export_file(pool, r, ExportTarget::ConfirmedReplacement)
+                    .await?,
+            ),
             Convert(path) => {
                 StorageReply::Converted(import::destructure::destructure_external_file(path).await?)
             }
@@ -390,13 +419,9 @@ impl Storage {
                 StorageReply::Csv(import::preview::preview_in_pool(pool, path).await?)
             }
             Import { path, fingerprint } => {
-                let mut parsed =
+                let parsed =
                     import::prepared::prepare_canonical_import(path, fingerprint, vec![]).await?;
                 let _lock = host.projection().transition.lock().await;
-                let candidates =
-                    import::preview::collect_category_candidates(&parsed.parsed.records);
-                parsed.classification_mutations =
-                    import_categories(pool, candidates, &parsed.parsed.activity).await?;
                 let report = import::prepared::commit_in_pool(pool, parsed).await?;
                 host.titles().invalidate_app_overrides();
                 host.projection().note_tracking_policy_change();
@@ -553,128 +578,4 @@ impl Storage {
         };
         Ok(value)
     }
-}
-
-async fn import_categories(
-    pool: &SqlitePool,
-    candidates: Vec<import::model::ImportCategoryCandidateDto>,
-    activity: &[import::desktop_csv::CsvActivity],
-) -> Result<
-    Vec<crate::data::repositories::classification_settings::ClassificationSettingMutation>,
-    String,
-> {
-    use crate::data::repositories::classification_settings::{
-        load_classification_snapshot, ClassificationSettingMutation as Change,
-    };
-    let catalog = load_classification_snapshot(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut labels = std::collections::HashMap::new();
-    for c in catalog.available_categories() {
-        labels.insert(c.label.to_lowercase(), c.id.clone());
-        labels.insert(c.id.to_lowercase(), c.id);
-    }
-    for (label, id) in [
-        ("开发", "development"),
-        ("开发编码", "development"),
-        ("dev", "development"),
-        ("办公", "office"),
-        ("浏览器", "browser"),
-        ("通讯", "communication"),
-        ("chat", "communication"),
-        ("视频", "video"),
-        ("音乐", "music"),
-        ("游戏", "game"),
-        ("设计", "design"),
-        ("工具", "utility"),
-        ("tools", "utility"),
-        ("未分类", "other"),
-        ("其他", "other"),
-    ] {
-        if catalog.resolve_category_by_id(id).is_some() {
-            labels.entry(label.to_owned()).or_insert_with(|| id.into());
-        }
-    }
-    let mut changes = vec![];
-    let now = crate::platform::clock::unix_timestamp_millis_i64();
-    let mut by_key =
-        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
-    for entry in candidates {
-        if !crate::domain::classification::is_classifiable_app(&entry.exe_name) {
-            continue;
-        }
-        let owner = catalog.app_owner(&entry.exe_name);
-        if owner.is_empty() {
-            continue;
-        }
-        by_key
-            .entry(format!("__app_override::{owner}"))
-            .or_default()
-            .extend(entry.categories);
-    }
-    for record in activity {
-        if let import::desktop_csv::ActivityKind::Web(web) = &record.kind {
-            if let Some(category) = &web.category {
-                let owner = catalog.web_owner(&web.normalized_domain);
-                let key = crate::domain::web_links::group_domain(&owner).map_or_else(
-                    || format!("__web_domain_override::{owner}"),
-                    |root| format!("__web_site::{root}"),
-                );
-                by_key.entry(key).or_default().insert(category.clone());
-            }
-        }
-    }
-    for (key, categories) in by_key {
-        let mut ids = vec![];
-        for name in categories {
-            let id = labels.entry(name.to_lowercase()).or_insert_with(|| {
-                let id = format!("custom:category_{}", uuid::Uuid::new_v4().simple());
-                changes.push(Change {
-                    key: format!("__custom_category::{id}"),
-                    value: Some(now.to_string()),
-                });
-                changes.push(Change {
-                    key: format!("__category_label_override::{id}"),
-                    value: Some(name),
-                });
-                id
-            });
-            ids.push(id.clone());
-        }
-        if let [id] = ids.as_slice() {
-            if id == "other" {
-                continue;
-            }
-            let current: Option<String> =
-                sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
-                    .bind(&key)
-                    .fetch_optional(pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            let grouped_site = key.starts_with("__web_site::");
-            let mut value: Value = match current {
-                Some(raw) => serde_json::from_str(&raw).map_err(|e| e.to_string())?,
-                None if grouped_site => Value::Null,
-                None => json!({}),
-            };
-            if value["category"].as_str().is_none_or(str::is_empty)
-                && (value.is_object() || (grouped_site && value.is_null()))
-            {
-                if grouped_site {
-                    let mut next = value.clone();
-                    next["version"] = json!(2);
-                    next["category"] = json!(id);
-                    value = json!({"previous":value,"next":next});
-                } else {
-                    value["category"] = json!(id);
-                    value["updatedAt"] = json!(now);
-                }
-                changes.push(Change {
-                    key,
-                    value: Some(value.to_string()),
-                });
-            }
-        }
-    }
-    Ok(changes)
 }

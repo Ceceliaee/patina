@@ -1,11 +1,14 @@
 use super::common::{
-    current_time_ms, load_export_classification, load_sessions, load_web_activity,
-    ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week, ms_to_local_weekday,
-    replace_output_file, resolve_export_fields, sanitize_csv_text_for_excel, unique_temp_path,
-    ExportClassification, ExportTimeFilter, SessionRow, WebRow,
+    current_time_ms, load_export_classification, ms_to_local_date, ms_to_local_hour,
+    ms_to_local_month, ms_to_local_week, ms_to_local_weekday, portable_rows, replace_output_file,
+    resolve_export_fields, sanitize_csv_text_for_excel, unique_temp_path, ExportClassification,
+    ExportTimeFilter, PortableRows, SessionRow, WebRow,
 };
 use sqlx::{Pool, Sqlite};
 use std::io::Write;
+
+#[cfg(all(test, windows))]
+pub(crate) static FIRST_ROW: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 pub async fn export_to_csv(
     pool: &Pool<Sqlite>,
@@ -14,7 +17,7 @@ pub async fn export_to_csv(
     start_time: Option<i64>,
     end_time: Option<i64>,
     selected_fields: Option<&[String]>,
-) -> Result<u64, String> {
+) -> Result<super::write::ExportCounts, String> {
     let fields = resolve_export_fields(selected_fields)?;
     let classification = load_export_classification(pool).await?;
     let filter = ExportTimeFilter {
@@ -24,13 +27,15 @@ pub async fn export_to_csv(
         effective_now_ms: current_time_ms(),
     };
 
-    let sessions = load_sessions(pool, filter, &classification).await?;
-    let web = load_web_activity(pool, filter, &classification).await?;
-    let anonymous = super::common::load_anonymous_activity(pool, filter).await?;
-    let total_rows = (sessions.len() + web.len() + anonymous.len()) as u64;
+    let PortableRows {
+        sessions,
+        web,
+        anonymous,
+        counts,
+    } = portable_rows(pool, filter, &classification, &fields).await?;
 
     let temp_path = unique_temp_path(output_path, "csv")?;
-    let write_result = (|| -> Result<(), String> {
+    {
         let mut file = std::fs::File::create(&temp_path)
             .map_err(|e| format!("failed to create output file: {e}"))?;
         file.write_all(&[0xEF, 0xBB, 0xBF])
@@ -43,6 +48,9 @@ pub async fn export_to_csv(
 
         let total = sessions.len() + web.len();
         for index in 0..total {
+            if index > 0 && index.is_multiple_of(256) {
+                tokio::task::yield_now().await;
+            }
             let record: Vec<String> = fields
                 .iter()
                 .map(|field| get_csv_value(field, &sessions, &web, index, &classification))
@@ -50,9 +58,16 @@ pub async fn export_to_csv(
             writer
                 .write_record(&record)
                 .map_err(|e| format!("failed to write csv row: {e}"))?;
+            #[cfg(all(test, windows))]
+            if index == 0 {
+                FIRST_ROW.get_or_init(std::time::Instant::now);
+            }
         }
 
-        for row in &anonymous {
+        for (index, row) in anonymous.iter().enumerate() {
+            if index > 0 && index.is_multiple_of(256) {
+                tokio::task::yield_now().await;
+            }
             let values = fields.iter().map(|field| match *field {
                 "start_time" => csv_timestamp(row.start_time),
                 "end_time" => csv_timestamp(row.end_time.unwrap_or(row.observed_until)),
@@ -66,16 +81,10 @@ pub async fn export_to_csv(
         writer
             .flush()
             .map_err(|e| format!("failed to flush csv writer: {e}"))?;
-        Ok(())
-    })();
-
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(error);
     }
 
     replace_output_file(&temp_path, output_path)?;
-    Ok(total_rows)
+    Ok(counts)
 }
 
 fn csv_text(value: &str) -> String {
@@ -116,12 +125,12 @@ fn get_csv_value(
 ) -> String {
     if index < sessions.len() {
         let row = &sessions[index];
-        let category = classification.resolve_session_category(&row.exe_name);
+        let category = || classification.resolve_session_category(&row.exe_name);
         match name {
             "record_type" => "session".to_string(),
-            "category" => csv_text(&category.label),
-            "category_id" => csv_text(&category.id),
-            "category_color" => csv_text(&category.color),
+            "category" => csv_text(&category().label),
+            "category_id" => csv_text(&category().id),
+            "category_color" => csv_text(&category().color),
             "session_id" if row.id > 0 => row.id.to_string(),
             "web_segment_id" => String::new(),
             "app_name" => csv_text(&row.app_name),
@@ -149,12 +158,12 @@ fn get_csv_value(
         }
     } else {
         let row = &web[index - sessions.len()];
-        let category = classification.resolve_web_category(&row.normalized_domain);
+        let category = || classification.resolve_web_category(&row.normalized_domain);
         match name {
             "record_type" => "web".to_string(),
-            "category" => csv_text(&category.label),
-            "category_id" => csv_text(&category.id),
-            "category_color" => csv_text(&category.color),
+            "category" => csv_text(&category().label),
+            "category_id" => csv_text(&category().id),
+            "category_color" => csv_text(&category().color),
             "session_id" => String::new(),
             "web_segment_id" => row.id.to_string(),
             "app_name" | "exe_name" | "window_title" | "continuity_group_start_time" => {

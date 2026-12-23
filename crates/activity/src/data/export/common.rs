@@ -4,7 +4,6 @@ use chrono::{DateTime, Datelike, Timelike};
 use sqlx::{Pool, Row, Sqlite};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use patina_activity_model::views::storage::{ALL_EXPORT_FIELDS, DEFAULT_EXPORT_FIELDS};
 
@@ -88,12 +87,14 @@ pub async fn load_anonymous_activity(
     .await
     .map_err(|error| format!("failed to read anonymous export activity: {error}"))?;
     for row in &mut rows {
-        row.end_time = Some(
-            row.end_time
-                .unwrap_or(row.observed_until)
-                .min(filter.effective_now_ms)
-                .max(row.start_time),
-        );
+        let end = row.end_time.unwrap_or_else(|| {
+            crate::domain::tracking::resolve_interrupted_session_end(
+                row.start_time,
+                Some(row.observed_until),
+                filter.effective_now_ms,
+            )
+        });
+        row.end_time = Some(end.min(filter.effective_now_ms).max(row.start_time));
     }
     Ok(rows)
 }
@@ -233,23 +234,25 @@ pub fn sanitize_csv_text_for_excel(value: &str) -> String {
     }
 }
 
-pub fn unique_temp_path(output_path: &str, extension: &str) -> Result<PathBuf, String> {
+pub(super) fn unique_temp_path(
+    output_path: &str,
+    extension: &str,
+) -> Result<tempfile::TempPath, String> {
     let output = Path::new(output_path);
-    let directory = output.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = output
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "output path must include a file name".to_string())?;
-    let extension = extension.trim_start_matches('.');
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-
-    Ok(directory.join(format!(
-        ".{file_name}.tmp-{}-{suffix}.{extension}",
-        std::process::id()
-    )))
+    let directory = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if output.file_name().is_none() {
+        return Err("output path must include a file name".into());
+    }
+    // The stage is private to this attempt. Dropping a cancelled future must clean it up too.
+    tempfile::Builder::new()
+        .prefix(".patina-export-")
+        .suffix(&format!(".{extension}"))
+        .tempfile_in(directory)
+        .map(|file| file.into_temp_path())
+        .map_err(|e| format!("failed to create export stage: {e}"))
 }
 
 pub fn replace_output_file(temp_path: &Path, output_path: &str) -> Result<(), String> {
@@ -288,19 +291,106 @@ pub(super) struct WebRow {
     pub(super) updated_at: i64,
 }
 
+pub(super) struct PortableRows {
+    pub(super) sessions: Vec<SessionRow>,
+    pub(super) web: Vec<WebRow>,
+    pub(super) anonymous: Vec<AnonymousExportRow>,
+    pub(super) counts: super::write::ExportCounts,
+}
+
+// A portable interval must stand on its own after recording has stopped.
+// Never extend an unfinished row to the export clock or update the live source.
+pub(super) async fn portable_rows(
+    pool: &Pool<Sqlite>,
+    filter: ExportTimeFilter,
+    classification: &ExportClassification,
+    fields: &[&str],
+) -> Result<PortableRows, String> {
+    let sample = crate::data::repositories::tracker_settings::load_tracker_timestamp(
+        pool,
+        crate::engine::tracking::ports::TRACKER_LAST_SUCCESSFUL_SAMPLE_KEY,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut sessions = load_sessions(pool, filter, classification, fields).await?;
+    let mut web = load_web_activity(pool, filter, classification, fields).await?;
+    let mut anonymous = crate::data::repositories::anonymous_activity::export_candidates(
+        pool,
+        filter.start_time.unwrap_or(i64::MIN),
+        filter.end_time.unwrap_or(i64::MAX),
+        filter.effective_now_ms,
+    )
+    .await
+    .map_err(|error| format!("failed to read anonymous export activity: {error}"))?;
+    let candidates = sessions.len() + web.len() + anonymous.len();
+    let resolve = |start: i64, end: Option<i64>, observed| {
+        let finish = end.unwrap_or_else(|| {
+            crate::domain::tracking::resolve_interrupted_session_end(
+                start,
+                observed,
+                filter.effective_now_ms,
+            )
+        });
+        if finish <= start || filter.start_time.is_some_and(|from| finish <= from) {
+            return None;
+        }
+        Some((finish, finish.checked_sub(start)?))
+    };
+    sessions.retain_mut(|r| {
+        let Some((end, duration)) = resolve(r.start_time, r.end_time, sample) else {
+            return false;
+        };
+        r.end_time = Some(end);
+        r.duration = Some(duration);
+        true
+    });
+    web.retain_mut(|r| {
+        let Some((end, duration)) = resolve(r.start_time, r.end_time, Some(r.updated_at)) else {
+            return false;
+        };
+        r.end_time = Some(end);
+        r.duration = Some(duration);
+        true
+    });
+    anonymous.retain_mut(|r| {
+        let finish = r.end_time.map(|end| end.min(filter.effective_now_ms));
+        let Some((end, _)) = resolve(r.start_time, finish, Some(r.observed_until)) else {
+            return false;
+        };
+        r.end_time = Some(end);
+        true
+    });
+    let written = (sessions.len() + web.len() + anonymous.len()) as u64;
+    let excluded = candidates as u64 - written;
+    Ok(PortableRows {
+        sessions,
+        web,
+        anonymous,
+        counts: super::write::ExportCounts { written, excluded },
+    })
+}
+
 pub(super) async fn load_sessions(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
     classification: &ExportClassification,
+    fields: &[&str],
 ) -> Result<Vec<SessionRow>, String> {
     let (clause, params) = build_overlap_where_clause(filter);
+    let titles = fields.contains(&"window_title");
+    let title = if titles { "window_title" } else { "NULL" };
+    let app_name = if fields.contains(&"app_name") || fields.contains(&"source_name") {
+        "app_name"
+    } else {
+        "''"
+    };
     let sql = format!(
         "SELECT * FROM (
-            SELECT id, app_name, exe_name, window_title, start_time, end_time, duration,
+            SELECT id, {app_name} AS app_name, exe_name, {title} AS window_title, start_time, end_time, duration,
                    COALESCE(continuity_group_start_time, start_time) AS continuity_group_start_time
             FROM sessions
             UNION ALL
-            SELECT -e.id, e.app_name, e.exe_name, e.window_title, e.start_time, e.end_time,
+            SELECT -e.id, {app_name}, e.exe_name, {title}, e.start_time, e.end_time,
                    e.duration, e.start_time
             FROM import_exact_sessions e JOIN import_batches b ON b.id = e.batch_id
             WHERE b.source_kind = 'patina-export'
@@ -310,13 +400,7 @@ pub(super) async fn load_sessions(
     for param in params {
         query = query.bind(param);
     }
-    let rows = query
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("failed to read sessions: {e}"))?;
-
-    let mut sessions = rows
-        .into_iter()
+    let mut sessions = query
         .map(|row| SessionRow {
             id: row.get("id"),
             app_name: row.get("app_name"),
@@ -327,13 +411,18 @@ pub(super) async fn load_sessions(
             duration: row.get("duration"),
             continuity_group_start_time: row.get("continuity_group_start_time"),
         })
-        .collect::<Vec<_>>();
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("failed to read sessions: {e}"))?;
     if filter.visible_only {
-        let blocked: Vec<(String, String)> =
+        let blocked: Vec<(String, String)> = if titles {
             sqlx::query_as("SELECT app,title FROM blocked_window_titles")
                 .fetch_all(pool)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?
+        } else {
+            Vec::new()
+        };
         let blocked = blocked.into_iter().collect::<HashSet<_>>();
         sessions.retain_mut(|session| {
             let Some(owner) = classification.tracked_app_owner(&session.exe_name) else {
@@ -359,30 +448,38 @@ pub(super) async fn load_web_activity(
     pool: &Pool<Sqlite>,
     filter: ExportTimeFilter,
     classification: &ExportClassification,
+    fields: &[&str],
 ) -> Result<Vec<WebRow>, String> {
     let (clause, params) = build_overlap_where_clause(filter);
+    let source = if fields.contains(&"favicon_url") {
+        "web_activity_with_favicons"
+    } else {
+        "web_activity_segments"
+    };
+    // Field names below are literal projections. External column names never enter SQL.
+    let optional = |field, column| {
+        if fields.contains(&field) {
+            column
+        } else {
+            "NULL"
+        }
+    };
+    let url = optional("url", "url");
+    let title = optional("page_title", "title");
+    let icon = optional("favicon_url", "favicon_url");
     let sql = format!(
         "SELECT id, browser_client_id, browser_kind, browser_exe_name, domain,
-                normalized_domain, url, title, favicon_url, start_time, end_time,
+                normalized_domain, {url} AS url, {title} AS title, {icon} AS favicon_url, start_time, end_time,
                 duration, source, created_at, updated_at
-         FROM web_activity_with_favicons {} ORDER BY id ASC",
-        clause
+         FROM {source} {clause} ORDER BY id ASC"
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for param in params {
         query = query.bind(param);
     }
-    let rows = query
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("failed to read web activity: {e}"))?;
-
-    Ok(rows
-        .into_iter()
-        .filter(|row| {
-            !filter.visible_only
-                || classification.is_web_domain_enabled(row.get::<&str, _>("normalized_domain"))
-        })
+    // Decode while SQLx advances the cursor. Keeping both SqliteRows and
+    // owned records until the end duplicates all selected image payloads.
+    let mut rows = query
         .map(|row| WebRow {
             id: row.get("id"),
             browser_client_id: row.get("browser_client_id"),
@@ -400,12 +497,69 @@ pub(super) async fn load_web_activity(
             created_at: row.get("created_at"),
             updated_at: row.get("updated_at"),
         })
-        .collect())
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("failed to read web activity: {e}"))?;
+    if filter.visible_only {
+        rows.retain(|row| classification.is_web_domain_enabled(&row.normalized_domain));
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn narrow_rows_leave_wide_columns_unread_and_keep_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::open_database(&dir.path().join("data.db"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions(app_name,exe_name,window_title,start_time,end_time,duration)
+            VALUES('App','app.exe','Title',100,200,100)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,
+            domain,normalized_domain,start_time,end_time,duration,created_at,updated_at,title,url)
+            VALUES('id','edge','browser.exe','example.org','example.org',100,150,50,100,150,'Page','url'),
+                  ('id','edge','browser.exe','example.org','example.org',150,200,50,150,200,'Page','url')")
+            .execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO web_favicon_cache(normalized_domain, favicon_url, updated_at)
+            VALUES('example.org',hex(zeroblob(2048)),200)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let filter = ExportTimeFilter {
+            start_time: None,
+            end_time: None,
+            effective_now_ms: 500,
+            visible_only: false,
+        };
+        let classification = load_export_classification(&pool).await.unwrap();
+        let narrow = portable_rows(&pool, filter, &classification, &["duration_ms"])
+            .await
+            .unwrap();
+        let full = portable_rows(&pool, filter, &classification, ALL_EXPORT_FIELDS)
+            .await
+            .unwrap();
+        assert_eq!((narrow.counts.written, full.counts.written), (3, 3));
+        assert!(narrow.sessions[0].window_title.is_none());
+        assert_eq!(full.sessions[0].window_title.as_deref(), Some("Title"));
+        for (row, reference) in narrow.web.iter().zip(&full.web) {
+            assert_eq!((row.id, row.duration), (reference.id, reference.duration));
+            assert!(row.title.is_none() && row.url.is_none() && row.favicon_url.is_none());
+            assert_eq!(reference.favicon_url.as_ref().unwrap().len(), 4096);
+            assert_eq!(reference.title.as_deref(), Some("Page"));
+            assert_eq!(reference.url.as_deref(), Some("url"));
+        }
+        pool.close().await;
+    }
 
     #[test]
     fn empty_user_field_selection_is_rejected() {
@@ -463,6 +617,19 @@ mod tests {
         assert_eq!(sanitize_csv_text_for_excel("=1+1"), "'=1+1");
         assert_eq!(sanitize_csv_text_for_excel("  @cmd"), "'  @cmd");
         assert_eq!(sanitize_csv_text_for_excel("plain"), "plain");
+    }
+
+    #[test]
+    fn unpublished_stage_is_removed_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.csv");
+        std::fs::write(&target, b"original").unwrap();
+        let stage = unique_temp_path(target.to_str().unwrap(), "csv").unwrap();
+        let path = stage.to_path_buf();
+        std::fs::write(&stage, b"incomplete").unwrap();
+        drop(stage);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
     }
 
     #[test]

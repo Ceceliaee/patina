@@ -1,4 +1,4 @@
-use super::Storage;
+use super::{ExportTarget, Storage};
 use crate::data::export::write::ExportDataRequest;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use std::fs;
@@ -32,12 +32,15 @@ async fn external_exports_select_fields_filter_private_history_and_never_replace
             end_time: Some(400),
         };
         let count = storage
-            .export_file(&db, request.clone(), true)
+            .export_file(&db, request.clone(), ExportTarget::Cli)
             .await
             .unwrap();
-        assert_eq!(count, 2, "{format}");
+        assert_eq!(count.written, 2, "{format}");
         let bytes = fs::read(&path).unwrap();
-        assert!(storage.export_file(&db, request, true).await.is_err());
+        assert!(storage
+            .export_file(&db, request, ExportTarget::Cli)
+            .await
+            .is_err());
         assert_eq!(bytes, fs::read(&path).unwrap());
         match format {
             "csv" => {
@@ -124,7 +127,41 @@ async fn external_exports_select_fields_filter_private_history_and_never_replace
         end_time: None,
         selected_fields: Some(vec!["token".into()]),
     };
-    assert!(storage.export_file(&db, invalid, true).await.is_err());
+    assert!(storage
+        .export_file(&db, invalid, ExportTarget::Cli)
+        .await
+        .is_err());
     assert_eq!(entries(), before);
     db.close().await;
+}
+
+#[tokio::test]
+async fn new_export_never_clobbers_a_late_file_and_failed_replace_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("patina.db");
+    let pool = crate::open_database(&file).await.unwrap();
+    let storage = Storage::new(dir.path(), &file, pool.clone());
+    let output = dir.path().join("report.csv");
+    let mut req = ExportDataRequest {
+        format: "csv".into(),
+        output_path: output.to_str().unwrap().into(),
+        start_time: None,
+        end_time: None,
+        selected_fields: None,
+    };
+    fs::write(&output, "original").unwrap();
+    let before = fs::read_dir(dir.path()).unwrap().count();
+    assert!(storage
+        .export_file(&pool, req.clone(), ExportTarget::NewFile)
+        .await
+        .is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"original");
+    req.selected_fields = Some(vec!["unknown".into()]);
+    assert!(storage
+        .export_file(&pool, req, ExportTarget::ConfirmedReplacement)
+        .await
+        .is_err());
+    assert_eq!(fs::read(&output).unwrap(), b"original");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), before);
+    pool.close().await;
 }

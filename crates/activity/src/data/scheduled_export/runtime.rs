@@ -1129,6 +1129,68 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn markdown_summary_clips_and_counts_overlap_once_in_each_locale() {
+        use crate::domain::localization::{format_text, Locale};
+        use sqlx::Executor;
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("activity.db");
+        let pool = crate::open_database(&db).await.unwrap();
+        pool.execute(
+            "INSERT INTO sessions(app_name,exe_name,start_time,end_time,duration)
+               VALUES('Browser','browser.exe',0,660000,660000);
+             INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,
+               domain,normalized_domain,start_time,created_at,updated_at)
+               VALUES('id','edge','browser.exe','example.org','example.org',60000,60000,480000);
+             INSERT INTO anonymous_activity(id,start_time,end_time,observed_until,is_web)
+               VALUES('web',480000,600000,600000,1);",
+        )
+        .await
+        .unwrap();
+        let output = dir.path().join("activity.md");
+        let fields = vec!["record_type".to_owned(), "duration_ms".to_owned()];
+        for locale in [Locale::ZhCn, Locale::EnUs, Locale::RuRu, Locale::Es] {
+            sqlx::query("INSERT OR REPLACE INTO settings(key,value) VALUES ('language',?)")
+                .bind(locale.tag())
+                .execute(&pool)
+                .await
+                .unwrap();
+            for (start, expected, minutes) in [(60000, 3, "10"), (700000, 0, "0")] {
+                let count = write_export(
+                    &pool,
+                    &db,
+                    ExportDataRequest {
+                        format: "markdown".into(),
+                        output_path: output.to_string_lossy().into_owned(),
+                        start_time: Some(start),
+                        end_time: Some(start + 600000),
+                        selected_fields: Some(fields.clone()),
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(count, expected);
+                validate_markdown(&output, &fields, expected).unwrap();
+                let doc = fs::read_to_string(&output).unwrap();
+                let duration = format_text(
+                    locale,
+                    "native.export.duration",
+                    &[("hours", "0".into()), ("minutes", minutes.into())],
+                );
+                assert!(doc.contains(&format_text(
+                    locale,
+                    "native.export.totalDuration",
+                    &[("value", duration)]
+                )));
+                if expected > 0 {
+                    assert!(doc.contains("| session | 660000 |"));
+                    assert!(doc.contains("| web | 420000 |"));
+                }
+            }
+        }
+        pool.close().await;
+    }
+
     #[test]
     fn markdown_validation_rejects_truncated_or_wrong_count_documents() {
         let dir = temp_dir("markdown");

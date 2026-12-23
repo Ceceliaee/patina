@@ -1,12 +1,14 @@
 use super::{common, csv_exporter, markdown_exporter, parquet_exporter, sqlite_exporter};
-pub use patina_activity_model::views::storage::ExportDataRequest;
+pub use patina_activity_model::views::storage::{ExportCounts, ExportDataRequest};
 
 pub async fn write_export(
     pool: &sqlx::SqlitePool,
     database_path: &std::path::Path,
     request: ExportDataRequest,
 ) -> Result<u64, String> {
-    write_scoped(pool, database_path, request, false).await
+    Ok(write_scoped(pool, database_path, request, false)
+        .await?
+        .written)
 }
 
 pub(crate) async fn write_scoped(
@@ -14,7 +16,7 @@ pub(crate) async fn write_scoped(
     database_path: &std::path::Path,
     request: ExportDataRequest,
     visible_only: bool,
-) -> Result<u64, String> {
+) -> Result<ExportCounts, String> {
     common::validate_time_range(request.start_time, request.end_time)?;
     if common::paths_refer_to_same_file(std::path::Path::new(&request.output_path), database_path) {
         return Err("export path cannot overwrite the Patina database".into());
@@ -33,28 +35,32 @@ pub(crate) async fn write_scoped(
             )
             .await
         }
-        "sqlite" => {
-            sqlite_exporter::export_to_sqlite(
-                pool,
-                &request.output_path,
-                visible_only,
-                request.start_time,
-                request.end_time,
-                selected_fields,
-            )
-            .await
-        }
-        "parquet" => {
-            parquet_exporter::export_to_parquet(
-                pool,
-                &request.output_path,
-                visible_only,
-                selected_fields,
-                request.start_time,
-                request.end_time,
-            )
-            .await
-        }
+        "sqlite" => sqlite_exporter::export_to_sqlite(
+            pool,
+            &request.output_path,
+            visible_only,
+            request.start_time,
+            request.end_time,
+            selected_fields,
+        )
+        .await
+        .map(|written| ExportCounts {
+            written,
+            excluded: 0,
+        }),
+        "parquet" => parquet_exporter::export_to_parquet(
+            pool,
+            &request.output_path,
+            visible_only,
+            selected_fields,
+            request.start_time,
+            request.end_time,
+        )
+        .await
+        .map(|written| ExportCounts {
+            written,
+            excluded: 0,
+        }),
         "markdown" => {
             markdown_exporter::export_to_markdown(
                 pool,

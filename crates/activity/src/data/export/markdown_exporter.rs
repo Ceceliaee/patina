@@ -1,12 +1,12 @@
 use super::common::{
-    current_time_ms, load_export_classification, load_sessions, load_web_activity,
-    ms_to_datetime_str, ms_to_local_date, ms_to_local_hour, ms_to_local_month, ms_to_local_week,
-    ms_to_local_weekday, replace_output_file, resolve_export_fields, unique_temp_path,
-    ExportClassification, ExportTimeFilter, SessionRow, WebRow,
+    current_time_ms, load_export_classification, ms_to_datetime_str, ms_to_local_date,
+    ms_to_local_hour, ms_to_local_month, ms_to_local_week, ms_to_local_weekday, portable_rows,
+    replace_output_file, resolve_export_fields, unique_temp_path, ExportClassification,
+    ExportTimeFilter, SessionRow, WebRow,
 };
 use crate::domain::localization::{self, Locale};
 use sqlx::{Pool, Sqlite};
-use std::fmt::Write as FmtWrite;
+use std::io::{BufWriter, Write};
 
 enum ActivityRow {
     Anonymous(super::common::AnonymousExportRow),
@@ -41,7 +41,7 @@ pub async fn export_to_markdown(
     start_time: Option<i64>,
     end_time: Option<i64>,
     selected_fields: Option<&[String]>,
-) -> Result<u64, String> {
+) -> Result<super::write::ExportCounts, String> {
     let fields = resolve_export_fields(selected_fields)?;
     let classification = load_export_classification(pool).await?;
     let effective_now_ms = current_time_ms();
@@ -51,64 +51,76 @@ pub async fn export_to_markdown(
         end_time,
         effective_now_ms,
     };
-    let mut rows = load_sessions(pool, filter, &classification)
-        .await?
+    let source = portable_rows(pool, filter, &classification, &fields).await?;
+    let mut rows = source
+        .sessions
         .into_iter()
         .map(ActivityRow::Session)
-        .chain(
-            load_web_activity(pool, filter, &classification)
-                .await?
-                .into_iter()
-                .map(ActivityRow::Web),
-        )
+        .chain(source.web.into_iter().map(ActivityRow::Web))
+        .chain(source.anonymous.into_iter().map(ActivityRow::Anonymous))
         .collect::<Vec<_>>();
-    rows.extend(
-        super::common::load_anonymous_activity(pool, filter)
-            .await?
-            .into_iter()
-            .map(ActivityRow::Anonymous),
-    );
     rows.sort_by_key(ActivityRow::start_time);
 
-    let document = render_document(
-        &rows,
-        &fields,
-        &classification,
-        start_time,
-        end_time,
-        effective_now_ms,
-    );
     let temp_path = unique_temp_path(output_path, "md")?;
-    if let Err(error) = std::fs::write(&temp_path, document.as_bytes()) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(format!("failed to write Markdown export: {error}"));
+    {
+        let file = std::fs::File::create(&temp_path)
+            .map_err(|error| format!("failed to create Markdown export: {error}"))?;
+        let mut output = BufWriter::new(file);
+        write_document(
+            &mut output,
+            &rows,
+            &fields,
+            &classification,
+            start_time,
+            end_time,
+            effective_now_ms,
+        )
+        .await
+        .and_then(|_| output.flush())
+        .map_err(|error| format!("failed to write Markdown export: {error}"))?;
     }
-    if let Err(error) = replace_output_file(&temp_path, output_path) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    Ok(rows.len() as u64)
+    replace_output_file(&temp_path, output_path)?;
+    Ok(source.counts)
 }
 
-fn render_document(
+// The detail table keeps raw overlapping records. For its summary, sweep the
+// same sorted rows once, charging each instant inside the selected range once.
+fn covered_duration(rows: &[ActivityRow], start: Option<i64>, end: Option<i64>) -> i64 {
+    let mut cursor = start.unwrap_or(i64::MIN);
+    let mut total = 0_i64;
+    for row in rows {
+        let left = row.start_time().max(cursor);
+        let right = row
+            .start_time()
+            .saturating_add(row.duration().unwrap_or_default())
+            .min(end.unwrap_or(i64::MAX));
+        if right > left {
+            total = total.saturating_add(right - left);
+            cursor = right;
+        }
+    }
+    total
+}
+
+async fn write_document(
+    output: &mut impl Write,
     rows: &[ActivityRow],
     fields: &[&str],
     classification: &ExportClassification,
     start_time: Option<i64>,
     end_time: Option<i64>,
     exported_at: i64,
-) -> String {
+) -> std::io::Result<()> {
     let locale = Locale::from_tag(Some(classification.language()));
-    let total_duration: i64 = rows.iter().filter_map(ActivityRow::duration).sum();
+    let total_duration = covered_duration(rows, start_time, end_time);
     let range_start = start_time
         .map(ms_to_local_date)
         .unwrap_or_else(|| localization::text(locale, "native.export.rangeAll"));
     let range_end = end_time
         .map(|value| ms_to_local_date(value.saturating_sub(1)))
         .unwrap_or_else(|| localization::text(locale, "native.export.rangeCurrent"));
-    let mut output = String::new();
     let title = localization::text(locale, "native.export.title");
-    let _ = writeln!(output, "# {title}\n");
+    writeln!(output, "# {title}\n")?;
     let range = localization::format_text(
         locale,
         "native.export.range",
@@ -130,37 +142,40 @@ fn render_document(
         "native.export.totalDuration",
         &[("value", duration)],
     );
-    let _ = writeln!(output, "- {range}");
-    let _ = writeln!(output, "- {exported}");
-    let _ = writeln!(output, "- {records}");
-    let _ = writeln!(output, "- {total}\n");
+    writeln!(output, "- {range}")?;
+    writeln!(output, "- {exported}")?;
+    writeln!(output, "- {records}")?;
+    writeln!(output, "- {total}\n")?;
 
     if rows.is_empty() {
         let message = localization::text(locale, "native.export.empty");
-        let _ = writeln!(output, "{message}");
-        return output;
+        writeln!(output, "{message}")?;
+        return Ok(());
     }
 
     let mut current_date = String::new();
-    for row in rows {
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 && index.is_multiple_of(256) {
+            tokio::task::yield_now().await;
+        }
         let date = ms_to_local_date(row.start_time());
         if date != current_date {
             current_date = date;
-            let _ = writeln!(output, "## {current_date}\n");
+            writeln!(output, "## {current_date}\n")?;
             let labels = fields
                 .iter()
                 .map(|field| escape_markdown_header(&field_label(field, locale)))
                 .collect::<Vec<_>>();
-            let _ = writeln!(output, "| {} |", labels.join(" | "));
-            let _ = writeln!(output, "| {} |", vec!["---"; fields.len()].join(" | "));
+            writeln!(output, "| {} |", labels.join(" | "))?;
+            writeln!(output, "| {} |", vec!["---"; fields.len()].join(" | "))?;
         }
         let values = fields
             .iter()
             .map(|field| escape_markdown_cell(&field_value(field, row, classification)))
             .collect::<Vec<_>>();
-        let _ = writeln!(output, "| {} |", values.join(" | "));
+        writeln!(output, "| {} |", values.join(" | "))?;
     }
-    output
+    Ok(())
 }
 
 fn field_value(field: &str, row: &ActivityRow, classification: &ExportClassification) -> String {
@@ -170,12 +185,12 @@ fn field_value(field: &str, row: &ActivityRow, classification: &ExportClassifica
                 .unwrap_or_else(empty_value)
         }
         ActivityRow::Session(row) => {
-            let category = classification.resolve_session_category(&row.exe_name);
+            let category = || classification.resolve_session_category(&row.exe_name);
             match field {
                 "record_type" => "session".into(),
-                "category" => category.label,
-                "category_id" => category.id,
-                "category_color" => category.color,
+                "category" => category().label,
+                "category_id" => category().id,
+                "category_color" => category().color,
                 "session_id" => row.id.to_string(),
                 "web_segment_id" => empty_value(),
                 "app_name" => present(&row.app_name),
@@ -208,12 +223,12 @@ fn field_value(field: &str, row: &ActivityRow, classification: &ExportClassifica
             }
         }
         ActivityRow::Web(row) => {
-            let category = classification.resolve_web_category(&row.normalized_domain);
+            let category = || classification.resolve_web_category(&row.normalized_domain);
             match field {
                 "record_type" => "web".into(),
-                "category" => category.label,
-                "category_id" => category.id,
-                "category_color" => category.color,
+                "category" => category().label,
+                "category_id" => category().id,
+                "category_color" => category().color,
                 "session_id" => empty_value(),
                 "web_segment_id" => row.id.to_string(),
                 "app_name" | "exe_name" | "window_title" | "continuity_group_start_time" => {

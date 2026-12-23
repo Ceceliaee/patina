@@ -114,6 +114,7 @@ pub enum StorageRequest {
     },
     SaveBackupSchedule(backup_schedule::ScheduledBackupConfigInput),
     SaveExportSchedule(export_schedule::ScheduledExportConfigInput),
+    ReplaceExport(ExportDataRequest),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -155,6 +156,12 @@ pub struct RestorePreview {
     pub preview: backup::BackupPreview,
     pub file_path: PathBuf,
 }
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct ExportCounts {
+    pub written: u64,
+    pub excluded: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub enum StorageReply {
     Done,
@@ -175,4 +182,6 @@ pub enum StorageReply {
     DavList(Vec<dav::RemoteBackupEntry>),
     BackupSchedule(Box<backup_schedule::ScheduledBackupSnapshot>),
     ExportSchedule(Box<export_schedule::ScheduledExportSnapshot>),
+    ExportPartial(ExportCounts),
+    ExportExists,
 }

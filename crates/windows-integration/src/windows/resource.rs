@@ -81,6 +81,11 @@ fn current_gui_resources(flags: GET_GUI_RESOURCES_FLAGS) -> Option<u32> {
     }
 }
 
+/// A frequent memory sample need not enumerate the system's threads.
+pub fn current_process_private_bytes() -> Option<usize> {
+    current_process_memory_counters().map(|counters| counters.PrivateUsage)
+}
+
 fn current_process_memory_counters() -> Option<PROCESS_MEMORY_COUNTERS_EX> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX {
         cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
