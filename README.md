@@ -194,7 +194,7 @@ cargo xtask dev
 
 The development and release builds use separate data directories and can run side by side.
 
-To build a release installer, see the [Windows packaging instructions](docs/release.md#windows-安装与更新).
+For personal use, [download the installer](#download). To prepare an official build, check the [release requirements](docs/release.md#发布前的最低验证门槛) and follow the [release workflow](docs/release.md#默认发布流程). Local preparation grants no permission to sign or publish.
 
 ### Tech Stack
 

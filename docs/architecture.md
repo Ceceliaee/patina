@@ -91,11 +91,21 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 [网页分类](../crates/activity/src/data/activity_read_model/web_categories.rs)在同一快照核对原生会话与原始程序，取查询范围、会话和[网页有效期](web-sync-protocol.md#活动资格与有效截止)的交集。先判断原域名可见性，再归组。同网站重复覆盖只分配一次，不同网站冲突的部分沿用应用分类。匿名和无明确关联的记录不推断归属。[小时查询](../crates/activity/src/data/activity_read_model/hourly.rs)只对受影响的小时改读精确事实，应用和标题明细保留原边界。
 
-窗口标题片段分别保存会话、起止时间及对原文的引用。不同片段可以共享同一条标题原文。清空标题保留时间边界，最后一个引用消失时才删除原文。网页图标按规范化的完整域名保存，历史页面和导出使用该域名最近观察到的有效图标。录制和 CSV 导入按观察时间更新图标。合并备份时保留目标库已有图标，补齐缺失域名。
+窗口标题片段分别保存会话、起止时间及对原文的引用。不同片段可以共享同一条标题原文。清空标题保留时间边界，最后一个引用消失时才删除原文。
 
 应用关联使用独立的成员到主程序设置，不修改 canonical executable 或原始会话。活动查询在分类统计中解析归属。配置 repository 在同一事务中检查预期旧归属与最终完整关系，拒绝自身关联、嵌套和循环。来源优先级、时间裁剪与原程序排除先于归属聚合，精确明细保留原程序边界。备份恢复验证合并后的完整关系。
 
 存储页按时间清理活动记录，保留应用和网站的用户配置。记录删除事务只检查本次涉及的对象。仍有活动记录、已保存的关联、分类配置或使用提醒引用时保留图标，否则一并移除数据库中的图标缓存。
+
+#### 网页图标
+
+[图标缓存](../crates/activity/src/data/repositories/web_activity.rs)按规范化的完整域名保存。录制和 CSV 导入按观察时间更新图片。缺少图片、只有地址或图片损坏时保留已有的可用图片。合并备份时保留目标库已有图标，补齐缺失域名。展示和导入都不下载图标。
+
+仅当实时具名同步已提交，[录制服务](../crates/activity/src/recording/services/firefox_icons.rs)才可用 [Firefox 图标地址](web-sync-protocol.md#request-body)补齐缺图。请求前和写入前均核对记录规则、活动会话、浏览器进程、域名和已有图片。网络等待不占用数据库连接。每个接收服务最多同时处理两个任务，最近 128 个域名用内存摘要限频，同一域名一小时内不重复尝试。更换连接设置或关闭服务时取消任务并清空摘要。
+
+[下载器](../crates/activity/src/platform/firefox_favicon.rs)在解析域名前和发送请求前，按环境变量和 [Windows 设置](../crates/windows-integration/src/windows/proxy.rs)两次[选择连接方式](../crates/activity/src/platform/firefox_favicon/route.rs)。仅当两次均确认没有代理时允许直连。代理不一致、目标域名匹配绕过规则、需要代理凭据、配置了 PAC 或仅有自动检测时跳过。代理失败不转直连。
+
+[图标请求](../crates/activity/src/platform/firefox_favicon/transport.rs)仅访问原网站的 HTTPS 443 端口。系统解析域名，所有结果均须为公网地址。通过 HTTP(S) CONNECT 或 SOCKS5 建立隧道时，代理收到已核验的目标 IP。TLS 证书校验、SNI 和 Host 仍使用原网站域名。请求不跟随重定向，不带 Cookie、来源页或同步凭据。总时限 5 秒，响应最多 256 KiB。解码尺寸不超过 512 × 512，只保存最长边不超过 32 像素的 PNG。
 
 #### 存储位置与启动控制状态
 
@@ -203,47 +213,41 @@ Shell 缓存未命中时，等待一次性子进程与通信线程正常结束�
 
 ### 插件
 
-窗口渲染插件声明并收集输入。[常驻插件服务](../apps/patina/src/tool_service.rs)在关窗后继续调度任务，[插件宿主](../crates/plugin-host/src/lib.rs)执行 Wasm。编译资源在首次加载结束后释放，保留实例供后续事件复用。
+窗口渲染插件声明并收集输入。[常驻插件服务](../apps/patina/src/tool_service.rs)在关窗后继续调度任务，切换成功时先返回面板，再按请求顺序保存选择。[插件宿主](../crates/plugin-host/src/lib.rs)执行 Wasm，复用已加载的实例。
+
+Windows 宿主只在安装、启用或实际需要运行插件时加载 Wasm。已安装的包仍须通过签名、内容摘要与权限检查。[编译缓存](../crates/plugin-host/src/cache.rs)在每份资料的 `tools/wasm-cache/` 下按插件保存，跨进程复用。宿主用当前用户本机目录 `Patina.Wasm` 下的独立密钥验证缓存和源 Wasm 的对应关系。Wasmtime 只读取宿主在该目录中为本次加载准备的临时文件，并按引擎版本、目标 CPU 和编译配置判断能否复用。缓存缺失、损坏或不兼容时重新编译，无法写入缓存不影响插件运行。
+
+单个缓存文件最多 16 MiB。每次写入后按修改时间从旧到新清理，目标为每份资料最多 128 个文件、合计 64 MiB。卸载成功后清除该插件的缓存。临时编译线程随编译结束而退出，启用缓存的 Wasmtime 引擎在实例存活期间保留一个等待事件的维护线程。
 
 #### 安装与授权
 
-插件以普通 ZIP 分发，清单、Wasm、发布者签名和可选语言资源放在根目录或同一插件文件夹中。[包校验](../crates/plugin-host/src/package.rs)检查资源范围、API 版本和 Ed25519 签名。宿主在安装前列出所需能力。用户确认后，[安装入口](../crates/plugin-host/src/lib.rs)重新校验包并比对[预览](../crates/plugin-sdk/src/installation.rs)中的摘要、清单、发布者和待替换的安装实例。任一变化都会使原确认失效。
+每个插件 ID 只有一个安装目录。[包校验](../crates/plugin-host/src/package.rs)限制 ZIP 内的资源范围，检查 API 版本和 Ed25519 签名。清单、Wasm、签名和可选语言资源须在包根目录或同一插件文件夹中。更新须通过原公钥校验。宿主用[内置公钥和合法 ID](../crates/plugin-host/src/official.rs)识别官方插件，卸载后仍保留版本和内容摘要，拒绝降级或同版本异包。旧版未签名插件无法运行，原有的提醒和专注可用官方签名包修复。
 
-每个 ID 只有一个安装目录，更新须通过原公钥校验。同一发布者更新时继承任务和状态，内容完全相同且原安装仍有效时沿用原实例。插件只能通过清单声明的能力访问自己的任务。[后台绑定](../apps/patina/src/bundled_tools.rs)按插件身份隔离任务存储。通知和快捷入口还携带所属安装实例，避免旧操作落到同 ID 的新安装上。
+桌面正式版不随附插件包。升级 Patina 不补装或替换插件。[市场](../apps/patina-ui/src/features/tools/store/market.rs)按 ID 合并安装信息与可用版本。内置的[提醒](../plugins/official/reminders/manifest.json)和[专注](../plugins/official/focus/manifest.json)清单用于识别旧任务和首次无缓存时展示插件。[仓库候选清单](../plugins/catalog.json)只供[官方插件独立发布](release.md#官方插件独立发布)校验。客户端从固定的 R2 地址读取[公开目录](../apps/patina/src/tool_service/catalog.rs) `plugins/catalog.json`，空目录和下架记录同样生效。
 
-桌面正式版提供插件框架，不随附插件安装包。新用户的「已安装」列表为空。升级 Patina 时保留已安装插件的版本、启用状态和数据，不自动补装插件。旧版未签名的插件无法运行，用户可从市场安装官方签名包。
+第 2 版目录用修订号、在架版本和下架记录约束后续更新。客户端拒绝修订号或版本倒退、同一修订号内容冲突、同版本条目变更及下架范围缩小或丢失。收到下架记录即拒绝相关版本的旧预览和待安装包，保留已安装实例及数据。离线期间无法获知新的下架决定。
 
-[插件市场](../apps/patina-ui/src/features/tools/store/market.rs)按 ID 合并已安装插件和官方目录中的可用版本。桌面端保留[提醒](../plugins/official/reminders/manifest.json)和[专注](../plugins/official/focus/manifest.json)的清单，用于识别旧任务。首次打开市场时，若本机尚无目录缓存，市场按这两份清单展示插件。取得官方目录后以目录为准，包括空目录和下架记录。开发版还可在「插件管理」中按 `Insert` 选择本地 ZIP 包。
+启动时核对 `tools/` 下的 `official-catalog.json` 和 `official-catalog.recovery.json`，单份损坏时使用另一份。两份冲突或已有缓存全部损坏时，仍可管理已安装插件，重新检查成功前不展示内置候选。`official-catalog.checked` 按修订号记录上次成功检查时间，供[市场界面](../apps/patina-ui/src/features/tools/store.rs)判断[何时自动刷新](../plugins/README.zh-CN.md#检查更新)。刷新只查询目录，失败可继续浏览缓存。旧版设置不再触发定时检查。
 
-宿主依据[发布者公钥](../crates/plugin-host/src/official.rs)识别官方插件。[官方插件工作区](../plugins/official/Cargo.toml)与[作者示例](../plugins/examples/counter)分开构建，只有官方插件进入[发布候选清单](../plugins/catalog.json)。[发布工作流](release.md#官方插件独立发布)从标签对应的源码编译 Wasm，签名并打包到 ZIP。从 Cloudflare R2 公开地址回读并校验安装包后，工作流才更新客户端使用的 `plugins/catalog.json`。
+[常驻服务](../apps/patina/src/tool_service/official.rs)每次准备安装、重装或更新都要联网核对所选版本仍在架。服务按受限 ID 和稳定版本号构造固定的 R2 下载地址，核对 ZIP 的 SHA-256、官方签名及清单中的 ID、名称、版本、API 和购买要求。安装确认的有效期独立于市场的 5 分钟自动刷新间隔。计时从本进程最近一次成功查询目录的请求发出时开始，包含下载和排队时间，满 15 分钟须重新核验。磁盘缓存不能授权安装。
 
-[市场界面](../apps/patina-ui/src/features/tools/store.rs)先展示本机已有内容。用户从「插件管理」点击「浏览」，或未安装插件时点击「前往插件市场」，界面会请求[插件服务](../apps/patina/src/tool_service/official.rs)在后台刷新官方目录。距上次成功检查不足 5 分钟时跳过自动刷新。「检查更新」和空市场的「重试」不受此限制。刷新只查询 [R2 公共目录](../apps/patina/src/tool_service/catalog.rs)，失败时保留已有内容。启动和仅进入「插件管理」不会触发查询，也不再按旧版设置定时检查。
+[确认弹窗](../apps/patina-ui/src/features/tools/consent.rs)依据验签后的[预览](../crates/plugin-sdk/src/installation.rs)展示权限。与当前安装实例匹配的官方更新只列权限增减，其他安装列出全部所需权限。用户确认后，宿主重新验签并核对包摘要、清单、发布者及待替换实例，任一变化都会使原确认失效。见[安装与管理](../plugins/README.zh-CN.md#安装与管理)及[开发版本地安装](../plugins/examples/counter/README.md#构建与安装)。
 
-目录格式为第 2 版，含递增的修订号、在架版本和下架记录。客户端将新目录与上次接受的目录比对。修订号倒退、同一修订号内容冲突、插件版本倒退、下架记录丢失或缩小都会中止更新。R2 不可用时可继续浏览已缓存的目录，但不能仅凭磁盘缓存开始线上安装。
+同一发布者更新时保留任务、状态和启用偏好。内容相同且原安装仍有效时沿用原实例。专注运行中或有待处理的定时、用量提醒时，常规升级返回忙碌。停用会释放 Wasm 实例，停止计时和通知，暂停专注并保留提醒安排。重新启用须先验包、初始化实例再恢复调度。卸载只清理该插件的任务、历史、计时、通知和私有状态。
 
-`tools/` 目录下的 `official-catalog.json` 和 `official-catalog.recovery.json` 保存最近通过检查的目录。启动时核对两份记录，单份损坏时使用另一份。两份冲突或已有缓存全部损坏时，仍可管理已安装插件，但在再次成功检查前不显示初始清单中的候选版本。`official-catalog.checked` 按目录修订号记录上次成功检查时间，供界面显示和判断是否需要自动刷新。这个时间戳不能授权安装。
-
-用户在市场选择「安装」或「更新」时，客户端先联网核对所选版本是否仍在架，再用受限的插件 ID 和稳定版本号拼出固定的 R2 下载地址。客户端下载 ZIP，按目录核对 SHA-256、ID、名称、版本和 API，验证官方签名后展示权限，等用户确认后安装。确认时，最近一次成功检查须在 15 分钟以内，从开始查询目录计时。下载耗时超过有效期时需重新核对目录。收到下架记录后，客户端会拒绝相关版本的旧预览和待安装包，保留已安装插件及数据。离线期间无法获知新的下架决定。
-
-专注运行中、定时提醒或用量提醒待处理时，对应插件的更新请求会返回忙碌状态，需稍后重试。
-
-宿主保存每个插件的启用状态，更新后保留该设置。停用时释放 Wasm 实例，停止计时和通知，暂停运行中的专注并保留提醒安排。重新启用时先验证插件包并初始化实例，再恢复调度。
-
-[宿主](../crates/plugin-host/src/official.rs)按官方插件 ID 保留版本和内容摘要，拒绝降级和同版本异包。卸载只清理该插件的任务、历史、计时、通知和私有状态，并记住卸载选择。从市场重装时仍需联网核对目录。相同能力的多个插件可以同时工作，旧版提醒和专注沿用原有的数据库记录与备份身份。[任务存储](../crates/activity/src/recording/tools.rs) · [通知派发](../apps/patina/src/tool_events.rs)
+[后台绑定](../apps/patina/src/bundled_tools.rs)按插件身份隔离[任务存储](../crates/activity/src/recording/tools.rs)。相同能力的插件可并存，只能通过声明的能力访问自己的任务。旧版提醒和专注沿用原有的数据库记录与备份身份。[通知](../apps/patina/src/tool_events.rs)和快捷入口还绑定安装实例，防止旧操作落到同 ID 的新安装上。
 
 #### 插件账户与服务
 
-「插件设置」始终显示[账户分组](../apps/patina-ui/src/features/tools/account.rs)。开启调试断言且未启用 `distribution` 的桌面端默认连接[账户中心沙箱](../services/plugin-api/README.md#在本机试用)，可登录和注册。发行版将「登录」和「注册」按钮置灰并禁用，忽略测试地址，不读取测试凭据。
+只有开启调试断言且未启用 `distribution` 的桌面端默认连接[账户沙箱](../services/plugin-api/README.md#在本机试用)。发行版保留[账户分组](../apps/patina-ui/src/features/tools/account.rs)，禁用登录和注册，忽略测试地址且不读取测试凭据。
 
-[常驻进程](../apps/patina/src/plugin_account.rs)负责登录和凭据管理。已有用户在桌面端用邮箱验证码登录。新用户在浏览器验证一次邮箱并同意协议后，网页将一次性授权交给[本机回环监听器](../apps/patina/src/plugin_account/registration.rs)。发起注册的进程用授权和本机保留的随机凭据兑换桌面会话。「管理」使用[短时票据](../services/plugin-api/src/handoff.ts)在浏览器建立独立会话。桌面令牌保存在 Windows 凭据管理器中，按服务域名和本地资料目录隔离，不传给窗口或浏览器。账户请求独立于插件定时器和下载任务。
+[常驻进程](../apps/patina/src/plugin_account.rs)管理桌面会话，账户请求独立于计时和下载任务。注册时，[回环监听器](../apps/patina/src/plugin_account/registration.rs)接收网页的一次性授权，发起进程凭授权和本机随机凭据兑换会话。桌面令牌按服务域名和资料目录隔离在 Windows 凭据管理器中，不传给窗口或浏览器。浏览器凭[短时票据](../services/plugin-api/src/handoff.ts)建立独立会话。
 
-[签名清单](../crates/plugin-sdk/src/lib.rs)的 `requires_service` 默认为 `false`。[线上目录](../apps/patina/src/tool_service/catalog.rs)中的声明必须与插件包一致。对声明为 `true` 的插件，[宿主](../crates/plugin-host/src/lib.rs)仅在桌面会话有效且已购列表包含该插件 ID 时允许安装、启用、运行面板和后台任务。失去授权时保留安装、数据和启用偏好，仍允许卸载。免费插件不检查账户。
+[签名清单](../crates/plugin-sdk/src/lib.rs)的 `requires_service` 默认为 `false`，免费插件不检查账户。声明为 `true` 时，宿主仅在桌面会话有效且已购列表包含该插件 ID 时允许安装、启用、运行面板和后台任务。失去授权仍可卸载，安装、数据和启用偏好均保留。
 
-桌面端缓存会话截止时间和已购插件 ID。启动时从本机凭据恢复，超过凭据容量时仅保留身份和会话信息。打开「插件设置」或在设置打开时切回窗口会联网刷新。远程退款和退出在成功刷新后生效，离线缓存最多使用至桌面会话结束。登录过期不会改变购买记录。
+桌面端启动时从凭据恢复会话截止时间和已购插件 ID。超出凭据容量时仅保留身份和会话信息。登录后打开「插件设置」或在设置打开时切回窗口会联网刷新。远程退款和退出在成功刷新后生效，离线缓存最多使用至会话结束。会话过期不改变购买记录。
 
-[测试服务](../services/plugin-api/src/index.ts)使用 Patina 专用的 Worker 和 D1 数据库管理[账户、会话、订单和权益](../services/plugin-api/README.md#数据与会话)。网页和接口同源。处理账户请求或定时清理前，服务端核对沙箱模式、HTTPS 源地址配置和[数据库标记](../services/plugin-api/migrations/0002_sandbox.sql)。[商品目录](../services/plugin-api/src/catalog.ts)确定插件 ID 和单价。服务端核验支付宝沙箱通知或查单回执，按账户、环境和插件分别确认买断。同一插件至多有一笔待付或已付订单。交易关闭或全额退款只撤销该笔订单的授权。[发信限额和异常提醒](../services/plugin-api/README.md#发信额度与异常提醒)与[定时查单](../services/plugin-api/README.md#下单和退款)由沙箱独立管理。
-
-[账户服务](../services/plugin-api/src/accounts.ts)按独立 HMAC 索引查找用户，使用 [AES-256-GCM](../services/plugin-api/src/privacy.ts) 将邮箱绑定到账户 ID 和索引。数据库只保留密文、索引和密钥指纹。网页注销要求当前会话和专用验证码同时有效，[数据库触发器](../services/plugin-api/migrations/0001_accounts.sql)在同一事务内删除关联数据。环境隔离、新库初始化和第三方数据保留见[服务说明](../services/plugin-api/README.md#密钥和部署检查)。
+[测试服务](../services/plugin-api/README.md#支付宝沙箱)使用独立的 Worker 和 D1，网页与接口同源。服务端按账户、环境和商品确认[订单与权益](../services/plugin-api/README.md#下单和退款)。[注销账户](../services/plugin-api/README.md#注销与数据保留)会删除关联的测试订单和权益，保留本机活动记录。邮件服务商、支付平台和数据库恢复点仍可能保留记录。
 
 #### 页面与通知兼容
 
