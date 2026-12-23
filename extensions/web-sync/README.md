@@ -50,7 +50,13 @@ Before installing, you can verify the downloaded Chromium ZIP or Firefox XPI aga
 2. Open the extension settings, enter the port and Token shown in the desktop app and select “Save”.
 3. Open a regular webpage to sync it automatically. You can also select “Sync current page” in the extension popup.
 
-To disconnect, clear either the port or the Token in the extension settings, select “Save” and check that “Disconnected” appears.
+### Stop syncing
+
+- **Disconnect the extension.** Clear either the port or the Token in the extension settings, select “Save” and check for “Disconnected”. The extension then stops sending new requests. If saving fails, the previous pairing stays active.
+- **Disable or uninstall the extension** in your browser if saving fails, the confirmation is missing or your version cannot clear a saved pairing. Version 0.2.1 can keep the old pairing even after you clear the fields.
+- **Stop the desktop app from accepting new records.** In Patina, open “Settings → Services”, turn off “Web sync” and select “Save”. A paired extension may still try to connect to the local port.
+
+Requests already sent may still reach your computer. All of these actions leave existing desktop records intact. See [User Controls](PRIVACY.md#user-controls).
 
 ### Troubleshooting
 
@@ -67,7 +73,11 @@ To disconnect, clear either the port or the Token in the extension settings, sel
 ## Privacy
 
 - **Local sync.** The extension sends webpage data only to Patina on your computer. It never uploads it to the cloud or third-party servers.
-- **Synced data.** The extension syncs the active page’s full URL and, when available, its title and site icon. The URL may contain search terms.
+- **Synced data.** The extension syncs the active page’s full URL and, when available, its title and site icon information. The URL may contain search terms.
+- **Site icons.** The extension sends a small image when available. Chrome and Edge can also use their local icon cache. The extension never contacts a website to get its icon.
+- **Firefox-based browsers.** If an HTTPS page supplies only an icon address, the extension can suggest an icon on the same site. After accepting a live, named record, a compatible desktop app may request a missing icon from that host over HTTPS. It sends no cookies or referrer. Anonymous tracking and viewing past records never trigger this request.
+- **Proxy settings.** Patina can use a supported proxy set in Windows or the environment. It connects directly only when these settings show no proxy. If the site is excluded, the settings are unclear or the proxy fails, Patina skips the download and keeps local icons. Patina cannot detect a proxy set only in the browser.
+- **Network visibility.** Even with a proxy, Patina uses system DNS to check the site’s public IP addresses. DNS servers may see the domain, the proxy may see the destination IP and domain, and the site may see the connection’s exit IP and icon path.
 - **Private browsing.** The extension skips incognito, private and InPrivate windows, as well as internal browser pages.
 - **Data access.** The extension does not read page contents, form entries, passwords, cookies or browsing history.
 - **Anonymous tracking.** The desktop app records when the activity occurred and marks it as web activity. It does not retain the page URL, title or icon.

@@ -23,6 +23,12 @@ v1 的 JSON 对象使用 camelCase。[客户端类型](../extensions/web-sync/sr
 
 `url` 是浏览器提供的完整页面 URL，包括 path、query 和 fragment。具名记录在本机保存该值，供数据导出的 `url` / “URL 地址”字段使用，同时从中提取域名用于分类和统计；匿名路径不保存该值。查询参数可能包含搜索词或其他敏感内容，因此商店声明和隐私政策必须明确披露完整 URL。
 
+可选字段 `favIconUrl` 沿用 v1，含前缀最多 8192 个 UTF-16 代码单元。扩展优先发送 `data:image/png;base64,…`，也兼容小型内嵌 SVG。[扩展后台](../extensions/web-sync/src/shared/background-worker.ts)省略重复图标不影响网页计时。字段缺失不能清除已有图片。普通网页的响应不承诺图标已持久化，也不透露匿名设置。
+
+[Firefox 扩展](../extensions/web-sync/src/firefox/background.ts)只拿到 HTTP(S) 图标地址时，可以为标准端口的 HTTPS 页面发送同源图标地址。路径只允许简单的 ICO、PNG、JPEG 或 GIF 文件路径，最多 256 字符，去掉查询和片段。跨站或不合适的路径改用原站的 `/favicon.ico`。不要发送页面路径或第三方地址。
+
+[桌面端](../crates/activity/src/recording/services/firefox_icons.rs)独立校验地址，只有实时具名记录通过前台 Firefox 系进程检查且本机缺图时才允许补取。可选技术字段缺失不影响该判断。地址只用于本次观察，不能用历史、备份或导入的地址发起请求。下载与计时响应分开，规则见[网页图标](architecture.md#网页图标)。
+
 [接收端](../crates/activity/src/platform/web_activity_bridge.rs)按序列化后的 UTF-8 字节限制请求体。[扩展边界测试](../extensions/web-sync/scripts/check-runtime-privacy.ts)覆盖多字节、转义和上限。超限先舍弃图标再舍弃标题，不能截断 URL 或丢弃来源证明。仍超限就停止发送。
 
 Chromium 发送客户端标识、浏览器类型和扩展版本。Firefox 只有获准 `technicalAndInteraction` 时才发送整组字段。接收端允许三者同时缺失，也不能要求新客户端补发旧版的窗口、标签、时间或事件字段。
@@ -31,9 +37,13 @@ Chromium 发送客户端标识、浏览器类型和扩展版本。Firefox 只有
 
 只有匹配当前有效原生活动的观察才能计时。具名网页依附浏览器会话，匿名网页只占匿名时段的一部分。两者都不增加桌面总时长，也都受原生截止约束。
 
-[接收端的时间检查](../crates/activity/src/engine/web_activity/mod.rs)分别约束原生采样、请求排队和旧版 `capturedAtMs`。缺省使用接收时刻。暂停、锁屏、休眠、恢复或桥接配置变化后，旧请求不能恢复失效活动。关闭记录或清空令牌后需新的观察。
+**每次有效网页观察最多计时 [45 秒](../crates/activity-model/src/web_activity.rs)。** 默认从桌面端接收请求时起算。当前扩展不发送采集时间。旧版若提供 `capturedAtMs`，从通过[时间检查](../crates/activity/src/engine/web_activity/mod.rs)的采集时刻起算。接收端还分别检查原生采样与请求排队时间。
 
-[观察有效期](../crates/activity-model/src/web_activity.rs)为扩展调度预留余量。失联可能少记，过期后访问同一网址也会另起片段。
+有效期为扩展的定时刷新预留了余量。桌面端接受同一页的新观察后可以续期。有效页面切换、原生活动截止或[同源停止通知](#无页面信息的停止通知)都能提前结束旧页计时。无法确认停止来源时，通知不会结束旧页，也不会续期。
+
+没有续期或提前截止时，[具名网页片段的过期检查](../crates/activity/src/engine/web_activity/tests/stops.rs)在恰满 45 秒时仍保留片段。再过 1 毫秒检查时，片段结束时间仍记为第 45 秒。失联可能少记，过期后访问同一网址也会另起片段。
+
+暂停、锁屏、休眠、恢复或桥接配置变化后，旧请求不能恢复失效活动。关闭记录或清空令牌后需新的观察。
 
 ## 匿名统计与标题隐私
 
