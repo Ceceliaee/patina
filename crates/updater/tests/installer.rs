@@ -86,7 +86,9 @@ fn main() {
         std::fs::write(&args[2], b"clean").unwrap();
     } else {
         let path = std::env::current_exe().unwrap().parent().unwrap().join("started.txt");
-        std::fs::write(path, args.join("\n")).unwrap();
+        let pending = path.with_extension("tmp");
+        std::fs::write(&pending, args.join("\n")).unwrap();
+        std::fs::rename(pending, path).unwrap();
     }
 }"##,
     )?;
