@@ -270,6 +270,34 @@ fn plugin_switcher_and_reminder_preferences_keep_keyboard_selections() -> Result
         (date()? == original_date + chrono::Days::new(1) && button(hwnd, "Next month").is_none())
             .then_some(())
     })?;
+    // UIA exposes every option before the dropdown has scrolled to the
+    // highlighted row. Wait for the popup's own viewport, without sending
+    // wheel events to the page underneath it.
+    let click_time_option = |name: &str, value: &str| -> Result<(), Error> {
+        click_settled_control(
+            hwnd,
+            &format!("{name} option {value} scrolled into view"),
+            || unsafe {
+                let list = field(UIA_ListControlTypeId, name)
+                    .ok_or("missing time options")?
+                    .CurrentBoundingRectangle()
+                    .map_err(|e| e.to_string())?;
+                let option =
+                    field(UIA_ListItemControlTypeId, value).ok_or("missing time option")?;
+                let row = option
+                    .CurrentBoundingRectangle()
+                    .map_err(|e| e.to_string())?;
+                let x = (row.left + row.right) / 2;
+                let y = (row.top + row.bottom) / 2;
+                if x <= list.left || x >= list.right || y <= list.top || y >= list.bottom {
+                    return Err(format!("option={row:?}, list={list:?}"));
+                }
+                Ok(option)
+            },
+            |_| 0,
+        )?;
+        Ok(())
+    };
     for (name, value) in [("Hour", "23"), ("Minute", "59")] {
         let trigger = field(UIA_ComboBoxControlTypeId, name).ok_or("time selector")?;
         activate_control(hwnd, &trigger, true)?;
@@ -278,8 +306,7 @@ fn plugin_switcher_and_reminder_preferences_keep_keyboard_selections() -> Result
         if name == "Hour" {
             key(hwnd, 13)?;
         } else {
-            let option = wait("last minute", || field(UIA_ListItemControlTypeId, value))?;
-            activate_control(hwnd, &option, false)?;
+            click_time_option(name, value)?;
         }
         wait(&format!("{name} value selected"), || {
             (selected(name)? == value).then_some(())
@@ -321,11 +348,11 @@ fn plugin_switcher_and_reminder_preferences_keep_keyboard_selections() -> Result
     })?;
     let hour = field(UIA_ComboBoxControlTypeId, "Hour").ok_or("interval hours")?;
     activate_control(hwnd, &hour, true)?;
-    key(hwnd, 35)?;
-    let last_hour = wait("last interval hour scrolled into view", || {
-        field(UIA_ListItemControlTypeId, "23")
+    wait("interval hour options", || {
+        field(UIA_ListControlTypeId, "Hour")
     })?;
-    activate_control(hwnd, &last_hour, false)?;
+    key(hwnd, 35)?;
+    click_time_option("Hour", "23")?;
     wait("interval hours end at 23", || {
         (selected("At intervals")? == "23h").then_some(())
     })?;
@@ -337,10 +364,7 @@ fn plugin_switcher_and_reminder_preferences_keep_keyboard_selections() -> Result
     })?;
     let minute = field(UIA_ComboBoxControlTypeId, "Minute").ok_or("interval minutes")?;
     activate_control(hwnd, &minute, false)?;
-    let three = wait("three-minute option", || {
-        field(UIA_ListItemControlTypeId, "03")
-    })?;
-    activate_control(hwnd, &three, false)?;
+    click_time_option("Minute", "03")?;
     wait("interval updated independently of reminder time", || {
         (selected("Minute")? == "03" && selected("Remind at")?.ends_with("23:59")).then_some(())
     })?;
