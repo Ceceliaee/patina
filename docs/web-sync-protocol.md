@@ -23,7 +23,7 @@ v1 的 JSON 对象使用 camelCase。[客户端类型](../extensions/web-sync/sr
 
 `url` 是浏览器提供的完整页面 URL，包括 path、query 和 fragment。具名记录在本机保存该值，供数据导出的 `url` / “URL 地址”字段使用，同时从中提取域名用于分类和统计；匿名路径不保存该值。查询参数可能包含搜索词或其他敏感内容，因此商店声明和隐私政策必须明确披露完整 URL。
 
-可选字段 `favIconUrl` 沿用 v1，含前缀最多 8192 个 UTF-16 代码单元。扩展优先发送 `data:image/png;base64,…`，也兼容小型内嵌 SVG。[扩展后台](../extensions/web-sync/src/shared/background-worker.ts)省略重复图标不影响网页计时。字段缺失不能清除已有图片。普通网页的响应不承诺图标已持久化，也不透露匿名设置。
+可选字段 `favIconUrl` 沿用 v1，含前缀最多 8192 个 UTF-16 代码单元。扩展优先发送 `data:image/png;base64,…`，也兼容小型内嵌 SVG。Chromium 端没有可用的本地图片时省略此字段。图标同步成功后，[扩展后台](../extensions/web-sync/src/shared/background-worker.ts)可在连续浏览同一网站时省略相同图标，最长 5 分钟。手动同步可以提前重发。字段缺失不影响网页计时，也不能清除已有图片。普通网页的响应不承诺图标已持久化，也不透露匿名设置。
 
 [Firefox 扩展](../extensions/web-sync/src/firefox/background.ts)只拿到 HTTP(S) 图标地址时，可以为标准端口的 HTTPS 页面发送同源图标地址。路径只允许简单的 ICO、PNG、JPEG 或 GIF 文件路径，最多 256 字符，去掉查询和片段。跨站或不合适的路径改用原站的 `/favicon.ico`。不要发送页面路径或第三方地址。
 

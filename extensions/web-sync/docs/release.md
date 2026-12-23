@@ -53,7 +53,9 @@ pnpm audit
 
 ### 复建 Firefox 审核包
 
-扩展用 Node 的 `stripTypeScriptTypes` 从浏览器 TypeScript 源码生成 JavaScript，并用自定义脚本生成界面和语言文件。产物不压缩、不混淆、不合并成单一脚本。AMO 审核源码包应与候选版本一致，根目录对应 `extensions/web-sync/`。收录 `.node-version`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig.json`、`src/tsconfig.json`、`LICENSE`、`locales/`、`src/`、`scripts/` 和独立构建说明，排除凭据、个人配置、依赖目录和本地产物。
+扩展用 Node 的 `stripTypeScriptTypes` 从浏览器 TypeScript 源码生成 JavaScript。[构建脚本](../scripts/runtime.ts)依次拼接对应浏览器的 `background.ts`、`shared/favicon.ts` 和 `shared/background-worker.ts`，生成 `background.js`。其他脚本分别输出，界面和语言文件由脚本生成。代码不压缩、不混淆。
+
+AMO 审核源码包应与候选版本一致，根目录对应 `extensions/web-sync/`。收录 `.node-version`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`tsconfig.json`、`src/tsconfig.json`、`LICENSE`、`locales/`、`src/`、`scripts/` 和独立构建说明，排除凭据、个人配置、依赖目录和本地产物。
 
 随包写明操作系统、[清单](../package.json)中锁定的 Node 和 pnpm 版本、[安装方法](development.md#准备工具链)、复建步骤与输出路径。解压到空目录，在含 `package.json` 的目录执行下列命令。复建无需父仓、工作流或凭据。完整的 `pnpm run check` 还会读取主仓文件。
 

@@ -47,6 +47,8 @@ Automatic checks run on startup, active tab or page changes, window focus change
 
 Verify the request uses the same local-only payload and privacy checks. The popup uses only the active regular tab in the focused window.
 
+If the popup cannot read the saved connection or active tab, check that it clears the previous page details and offers **Reload**. Restore access and select **Reload**. This refreshes the popup without requesting a manual sync. **Sync current page** checks the connection and active tab again before sending anything. A failed read or a switch to a private tab must prevent that manual request.
+
 In Chrome, open the popup from the extensions menu, then pin the extension and repeat from the toolbar. Both routes should show the active page and allow manual sync. Switch to a second window and confirm that the popup follows its active tab.
 
 ### Response checks
