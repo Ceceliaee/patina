@@ -9,6 +9,13 @@ import { localeRegistry } from "../locales/registry.ts";
 import { prepareTarget } from "./runtime.ts";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const iconFile = (size: number) => readFile(join(REPO_ROOT, "src/chromium/icons", `icon-${size}.png`));
+const [smallPng, mediumPng, largePng] = await Promise.all([16, 32, 128].map(iconFile));
+const pngUrl = (bytes: Buffer) => "data:image/png;base64," + bytes.toString("base64");
+const SMALL_ICON = pngUrl(smallPng);
+const MEDIUM_ICON = pngUrl(mediumPng);
+const LARGE_ICON = pngUrl(largePng);
+const pngBlob = (bytes: Buffer) => new Blob([new Uint8Array(bytes)], { type: "image/png" });
 const FORBIDDEN_PAYLOAD_FIELDS = ["tabId", "windowId", "capturedAtMs", "eventReason"] as const;
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, "package.json"), "utf8")) as { version: string };
 const roots = {
@@ -27,7 +34,8 @@ type TestTab = {
 };
 type ResponseCase = {
   body?: unknown; jsonError?: boolean; networkError?: boolean; ok?: boolean; status?: number;
-  hangBody?: boolean; hangFavicon?: boolean; faviconData?: boolean;
+  hangBody?: boolean; hangFavicon?: boolean; faviconData?: boolean | Blob;
+  decodeGate?: Promise<void>; encodeGate?: Promise<void>; oversizeAt?: number;
   route?: (request: RequestRecord) => ResponseCase;
 };
 type RequestRecord = {
@@ -124,6 +132,33 @@ async function runTarget(
 ) {
   const requests: RequestRecord[] = [];
   let iconReads = 0;
+  const icons = { decoded: 0, closed: 0, resized: [] as number[], redirects: [] as unknown[] };
+  // Node has neither browser bitmap decoding nor a canvas. Stand in for those
+  // APIs with known PNGs while running the actual worker's sizing and cleanup.
+  async function createImageBitmap(blob: Blob, { resizeWidth, resizeHeight }: { resizeWidth: number; resizeHeight: number }) {
+    icons.decoded++;
+    if (responseCase.decodeGate) await responseCase.decodeGate;
+    const bytes = Buffer.from(await blob.arrayBuffer());
+    if (![smallPng, mediumPng, largePng].some((png) => bytes.equals(png))) throw new Error("invalid image");
+    if (resizeWidth > 32 || resizeHeight > 32) throw new Error("unbounded output bitmap");
+    return { width: resizeWidth, height: resizeHeight, close() { icons.closed++; } };
+  }
+  class OffscreenCanvas {
+    width: number;
+    height: number;
+    constructor(width: number, height: number) { this.width = width; this.height = height; }
+    getContext() {
+      return { drawImage: (_source: unknown, x: number, y: number, width: number, height: number) => {
+        if (!x && !y && width === this.width && height === this.height) icons.resized.push(width);
+      } };
+    }
+    async convertToBlob({ type }: { type: string }) {
+      if (responseCase.encodeGate) await responseCase.encodeGate;
+      if (type !== "image/png" || this.width !== this.height) throw new Error("unexpected canvas output");
+      if (responseCase.oversizeAt && this.width >= responseCase.oversizeAt) return pngBlob(largePng);
+      return pngBlob(this.width === 32 ? mediumPng : smallPng);
+    }
+  }
   const workerMaps: Map<unknown, unknown>[] = [];
   class ObservedMap extends Map<unknown, unknown> {
     constructor() { super(); workerMaps.push(this); }
@@ -152,12 +187,14 @@ async function runTarget(
     const url = String(rawUrl);
     if (url.startsWith(target + "-extension://test/_favicon/")) {
       iconReads++;
+      icons.redirects.push((options as { redirect?: unknown }).redirect);
       if (responseCase.hangFavicon) await new Promise((_, reject) => {
         const signal = (options as RequestRecord).signal!;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
       if (faviconHold) { const held = faviconHold; faviconHold = null; held.entered(); await held.release; }
-      if (responseCase.faviconData) return { ok: true, blob: async () => new Blob(["icon"], { type: "image/png" }) };
+      const data = responseCase.faviconData;
+      if (data) return { ok: true, blob: async () => data === true ? pngBlob(smallPng) : data };
       return { ok: false, status: 404 };
     }
     const request = { url, at: now, ...(options as Omit<RequestRecord, "url" | "at">) };
@@ -168,7 +205,7 @@ async function runTarget(
     return bridgeResponse(result, request.signal);
   };
   const common = {
-    Map: ObservedMap, btoa, TextEncoder,
+    Map: ObservedMap, btoa, atob, Blob, createImageBitmap, OffscreenCanvas, TextEncoder,
     URL, Uint8Array, AbortController, AbortSignal, clearTimeout(id: number) { timers.delete(id); }, console,
     crypto: { subtle, randomUUID: () => globalThis.crypto.randomUUID() }, fetch: fetchImpl,
     importScripts() {}, navigator: { locks: extensionLocks(), userAgent: target === "firefox" ? "Mozilla/5.0 Firefox" : "Mozilla/5.0 Chrome" },
@@ -239,7 +276,7 @@ async function runTarget(
   };
   return {
     requests, state: localStorage.state, writes: localStorage.writes, context, uiApi, messages,
-    iconReads: () => iconReads,
+    icons, iconReads: () => iconReads,
     retainedPageKeys: () => workerMaps.flatMap((map) => [...map.keys()]).filter((key) => String(key).includes("track.example")).length,
     setTimeout: common.setTimeout, clearTimeout: common.clearTimeout, locks: common.navigator.locks,
     setFocused(value: boolean) { focused = value; },
@@ -404,7 +441,8 @@ assert(missingParameterFailed, "Missing localization parameters must fail closed
 for (const target of ["chromium", "firefox"] as const) {
   const statusContext = vm.createContext({ console, Date, TextEncoder });
   vm.runInContext(await readFile(join(roots[target], "background-status.js"), "utf8"), statusContext);
-  const body = vm.runInContext("PatinaStatus.observationBody", statusContext);
+  const encode = vm.runInContext("PatinaStatus.observationBody", statusContext);
+  const body = (page: unknown, technical: unknown) => encode(page, technical)?.body;
   const page = { url: "https://page.example/?q=x#p", title: "Title", favIconUrl: "https://page.example/icon" };
   const technical = { browserKind: "firefox", extensionVersion: "0.2.2", browserClientId: "fixture" };
   const base = { protocolVersion: 1, incognito: false };
@@ -426,6 +464,8 @@ for (const target of ["chromium", "firefox"] as const) {
   edge.url += "a".repeat(free);
   deepStrictEqual(JSON.parse(body(edge, technical)), { ...base, ...edge, ...technical });
   const over = { ...edge, url: edge.url + "b" };
+  assert(encode(edge, technical).includesIcon && !encode(over, technical).includesIcon,
+    "an icon removed to fit the request must not be remembered as sent");
   deepStrictEqual(JSON.parse(body(over, technical)), { ...base, ...technical, url: over.url, title: over.title });
   const normalize = (value: Record<string, unknown>) => JSON.parse(JSON.stringify(
     vm.runInContext(`PatinaStatus.normalizeStoredState(${JSON.stringify(value)})`, statusContext),
@@ -602,6 +642,22 @@ for (const target of ["chromium", "firefox"] as const) {
   invalidated.alarm();
   await invalidated.advance(200);
   assert(invalidated.requests.length === 2 && invalidated.state.webActivityPublished === false, "A stop acknowledged with changed:false must not trigger native or periodic retries.");
+}
+
+{
+  const response = { body: { ok: true, changed: false } };
+  const [chromium, firefox] = await Promise.all([
+    runTarget("chromium", { ...regularTab }, response),
+    runTarget("firefox", { ...regularTab }, response, { allowTechnicalData: false }),
+  ]);
+  chromium.focus(false);
+  await chromium.advance(200);
+  assert(!(await chromium.fireTimer(1_000)), "Chromium focus loss must cancel its retry");
+  assert(await firefox.fireTimer(1_000), "Firefox must retain its independent retry");
+  const stop = JSON.parse(chromium.requests[1].body!);
+  const retry = JSON.parse(firefox.requests[1].body!);
+  assert(stop.url === "about:blank" && stop.browserKind === "chrome", "Chromium must send a technical stop");
+  assert(retry.url === regularTab.url && !("browserKind" in retry), "Firefox must still omit technical data");
 }
 
 for (const target of ["chromium","firefox"] as const) {
@@ -809,15 +865,180 @@ console.log("Pairing, stale responses, timeout, restart, consent and connection-
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+for (const target of ["chromium", "firefox"] as const) {
+  const embedded = await runTarget(target, { ...regularTab, favIconUrl: SMALL_ICON }, { faviconData: pngBlob(mediumPng) });
+  assert(parsePayload(embedded.requests).favIconUrl === SMALL_ICON && !embedded.iconReads(),
+    target + " must prefer a valid embedded PNG and avoid any cache lookup");
+  assert(embedded.icons.closed === 1 && !embedded.icons.resized.length, "release the validated small image without resizing");
+  for (const [oversizeAt, expected, sizes] of [
+    [0, MEDIUM_ICON, [32]], [32, SMALL_ICON, [32, 16]], [16, undefined, [32, 16]],
+  ] as const) {
+    const large = await runTarget(target, { ...regularTab, favIconUrl: LARGE_ICON }, { oversizeAt });
+    const payload = parsePayload(large.requests);
+    assert(payload.favIconUrl === expected && large.icons.closed === 1, target + " must send only an in-budget PNG");
+    deepStrictEqual(large.icons.resized, sizes);
+  }
+  const svg = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h16v16H0z"/></svg>');
+  const vector = await runTarget(target, { ...regularTab, favIconUrl: svg });
+  assert(parsePayload(vector.requests).favIconUrl === svg && !vector.icons.decoded && !vector.iconReads(),
+    "preserve small inline SVGs for desktop rendering without browser resource loading");
+  const hugeGrid = Buffer.from(smallPng);
+  hugeGrid.writeUInt32BE(65_536, 16);
+  for (const favIconUrl of [
+    undefined, "", "chrome://favicon/", "https://", regularTab.favIconUrl, "data:image/png;base64,!", "data:image/png;base64,YmFk",
+    "data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64," + "A".repeat(350_000),
+    pngUrl(hugeGrid),
+  ]) {
+    const omitted = await runTarget(target, { ...regularTab, favIconUrl });
+    assert(!("favIconUrl" in parsePayload(omitted.requests)), target + " may not send a remote URL, damaged or oversized icon");
+    assert(omitted.iconReads() === (target === "chromium" && favIconUrl === regularTab.favIconUrl ? 1 : 0),
+      "only Chromium with a browser-reported icon address may query its local cache");
+    if (favIconUrl === pngUrl(hugeGrid) || (favIconUrl && favIconUrl.length > 350_000)) {
+      assert(!omitted.icons.decoded, "bound both compressed input and PNG dimensions before decoding");
+    }
+  }
+  const privateTab = await runTarget(target, { ...regularTab, incognito: true, favIconUrl: LARGE_ICON });
+  assert(!privateTab.icons.decoded && !privateTab.iconReads() && !privateTab.requests.length, "skip even embedded icons on private tabs");
+  const encoding = Promise.withResolvers<void>();
+  const stalled = await runTarget(target, { ...regularTab, favIconUrl: LARGE_ICON }, { encodeGate: encoding.promise }, { skipInitialSend: true });
+  await stalled.advance(2_200);
+  assert(stalled.icons.closed === 1 && !("favIconUrl" in parsePayload(stalled.requests)), "release the bitmap at the deadline even while encoding");
+  encoding.resolve();
+  await flush();
+  assert(stalled.icons.closed === 1 && stalled.requests.length === 1, "late canvas output must have no side effects");
+  for (const timeout of [false, true]) {
+    const tab = { ...regularTab, favIconUrl: SMALL_ICON };
+    const gate = Promise.withResolvers<void>();
+    const pending = await runTarget(target, tab, { decodeGate: gate.promise }, { skipInitialSend: true });
+    await pending.advance(200);
+    assert(pending.icons.decoded === 1 && !pending.requests.length, "decode must be in flight");
+    if (timeout) {
+      await pending.advance(2_000);
+      assert(!("favIconUrl" in parsePayload(pending.requests)), "the page must proceed if decoding stalls");
+    } else {
+      tab.favIconUrl = MEDIUM_ICON;
+    }
+    gate.resolve();
+    await flush();
+    assert(!("favIconUrl" in parsePayload(pending.requests)) && pending.icons.closed === 1,
+      target + " must discard a stale or late bitmap and release it exactly once");
+  }
+}
+{
+  const cached = await runTarget("chromium", regularTab, { faviconData: pngBlob(largePng) });
+  assert(parsePayload(cached.requests).favIconUrl === MEDIUM_ICON, "scale the local Chromium cache image too");
+  deepStrictEqual(cached.icons.redirects, ["error"]);
+  const broken = await runTarget("chromium", regularTab, { faviconData: pngBlob(Buffer.from("bad")) });
+  assert(!("favIconUrl" in parsePayload(broken.requests)), "a corrupt cache response must not reveal the icon address");
+  const oversize = await runTarget("chromium", regularTab, { faviconData: pngBlob(Buffer.alloc(256 * 1024 + 1)) });
+  assert(!oversize.icons.decoded && !("favIconUrl" in parsePayload(oversize.requests)), "bound cached images before decoding");
+  const tab = { ...regularTab, favIconUrl: "" };
+  const loading = await runTarget("chromium", tab, { faviconData: true });
+  assert(!("favIconUrl" in parsePayload(loading.requests)) && !loading.iconReads(), "skip the browser default before an icon is known");
+  tab.favIconUrl = "https://icons.example/favicon.ico";
+  loading.update({ favIconUrl: tab.favIconUrl });
+  await loading.advance(200);
+  assert(parsePayload(loading.requests.slice(1)).favIconUrl === SMALL_ICON && loading.iconReads() === 1,
+    "an icon-only update must retry the cache once a real icon becomes available");
+}
+console.log("Embedded and cached PNG selection, resizing, expiry, privacy and cleanup regressions passed.");
+
+{
+  const origin = "https://reader.example";
+  const url = origin + "/article/private?view=full#details";
+  const fallback = origin + "/favicon.ico";
+  const icon = origin + "/images/a_1-small.v2.PNG";
+  const limit = origin + "/" + "i".repeat(251) + ".jpg";
+  const longestHost = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(49), "example.com"].join(".");
+  const longestHint = "https://" + longestHost + "/" + "i".repeat(251) + ".png";
+  const accepted = { body: { ok: true, changed: true } };
+  const longest = await runTarget("firefox", {
+    ...regularTab, url: "https://" + longestHost + ":443/article", favIconUrl: longestHint + "?cache=1",
+  }, accepted, { allowTechnicalData: false });
+  assert(longestHost.length === 253 && Buffer.byteLength(longestHint) === 517
+    && parsePayload(longest.requests).favIconUrl === longestHint, "desktop hints must fit the maximum DNS name and icon path");
+  for (const [favIconUrl, expected] of [
+    [icon + "?version=1#art", icon], [limit, limit], [limit.replace(".jpg", ".jpeg"), fallback],
+    ["https://READER.example:443/a.jpeg", origin + "/a.jpeg"], [origin + "/a.gif", origin + "/a.gif"],
+    ["https://cdn.example/icons/user.png?t=secret", fallback], ["http://reader.example/a.png", fallback],
+    ["https://user:pass@reader.example/a.ico", fallback], [origin + ":8443/a.png", fallback],
+    [origin + "//a.png", fallback], [origin + "/a%20b.png", fallback], [origin + "/a;id=1.png", fallback],
+    [origin + "/a.webp", fallback], [origin + "/download", fallback],
+    ["", undefined], [undefined, undefined], ["https://", undefined], ["file:///a.ico", undefined],
+    ["data:image/png;base64,YmFk", undefined], [SMALL_ICON, SMALL_ICON],
+  ] as const) {
+    const run = await runTarget("firefox", { ...regularTab, url, favIconUrl }, accepted, { allowTechnicalData: false });
+    const page = parsePayload(run.requests);
+    assert(page.url === url && page.favIconUrl === expected, "Firefox must project only the permitted same-origin icon hint");
+    assert(!run.iconReads() && !("browserKind" in page) && !("browserClientId" in page) && !("extensionVersion" in page),
+      "Firefox must not fetch icons or add technical data without consent");
+    assert(!JSON.stringify(run.writes).includes("reader.example"), "icon hints must not enter browser storage");
+  }
+  for (const address of [
+    "http://reader.example/", "https://reader.example:8443/", "https://test:pass@reader.example/",
+    "https://localhost/", "https://app.localhost/", "https://intranet/", "https://127.0.0.1/",
+    "https://[::1]/", "https://127.1/", "https://server.local/", "https://home.arpa/", "https://site.onion/",
+    "https://" + "x".repeat(64) + ".example.com/", "https://" + longestHost.replace("example.com", "examples.com") + "/",
+    fallback,
+  ]) {
+    const run = await runTarget("firefox", { ...regularTab, url: address, favIconUrl: fallback });
+    assert(!("favIconUrl" in parsePayload(run.requests)), "ineligible page or page path reused as icon");
+  }
+  const file = await runTarget("firefox", { ...regularTab, url: icon + "?photo=1", favIconUrl: icon });
+  assert(parsePayload(file.requests).favIconUrl === fallback, "a viewed image must never become its own icon hint");
+  const chrome = await runTarget("chromium", { ...regularTab, url, favIconUrl: icon });
+  assert(!("favIconUrl" in parsePayload(chrome.requests)) && chrome.iconReads() === 1, "Chromium keeps its local-only cache policy");
+  const tab = { ...regularTab, url, favIconUrl: icon };
+  const run = await runTarget("firefox", tab, accepted);
+  assert(parsePayload(run.requests).favIconUrl === icon, "send the initial Firefox hint");
+  tab.favIconUrl += "?v=2";
+  run.update({ favIconUrl: tab.favIconUrl });
+  await run.advance(200);
+  assert(!("favIconUrl" in parsePayload(run.requests.slice(1))), "query-only changes must not resend a confirmed hint");
+  tab.favIconUrl = "https://cdn.example/changed.png";
+  run.update({ favIconUrl: tab.favIconUrl });
+  await run.advance(200);
+  assert(parsePayload(run.requests.slice(2)).favIconUrl === fallback, "a changed candidate must reach the desktop");
+  tab.incognito = true;
+  run.activate();
+  await run.advance(200);
+  const stop = parsePayload(run.requests.slice(3));
+  assert(stop.url === "about:blank" && !("favIconUrl" in stop) && !run.iconReads(), "a private tab must send only a stop");
+
+  for (const timeout of [false, true]) {
+    const current = { ...regularTab, url, favIconUrl: icon };
+    const pending = await runTarget("firefox", current, accepted, { skipInitialSend: true });
+    const gate = Promise.withResolvers<{ data_collection: string[] }>();
+    pending.setPermissions(() => gate.promise);
+    await pending.advance(200);
+    if (timeout) await pending.advance(2_000);
+    else current.favIconUrl = fallback;
+    gate.resolve({ data_collection: [] });
+    await flush();
+    assert(!("favIconUrl" in parsePayload(pending.requests)), "a stale hint or expired lookup must not accompany the page");
+  }
+
+  const longPage = { ...regularTab, url, title: "", favIconUrl: icon };
+  longPage.url += "x".repeat(65536 - Buffer.byteLength(JSON.stringify({ protocolVersion: 1, url, incognito: false, title: "" })));
+  const limited = await runTarget("firefox", longPage, accepted, { allowTechnicalData: false });
+  assert(!("favIconUrl" in parsePayload(limited.requests)), "a hint cannot displace the page address");
+  longPage.url = url;
+  limited.update({ url });
+  await limited.advance(200);
+  assert(parsePayload(limited.requests.slice(1)).favIconUrl === icon, "an omitted hint must not count as sent");
+}
+console.log("Firefox same-origin icon hints, consent, revalidation, duplicate and budget checks passed.");
+
 async function checkIconPrivacy() {
   const tab = { ...regularTab };
-  const run = await runTarget("chromium", tab, { faviconData: true }, { skipInitialSend: true });
+  const run = await runTarget("chromium", tab, { faviconData: true, body: { ok: true, changed: true } }, { skipInitialSend: true });
   for (let i = 0; i < 130; i++) {
     tab.url = "https://track.example/?q=" + i + "#fragment";
     run.update({ url: tab.url });
     await run.advance(200);
     const page = parsePayload([run.requests[i]]);
-    assert(page.url === tab.url && page.favIconUrl === "data:image/png;base64,aWNvbg==", "local icon and complete current URL must be sent together");
+    assert(page.url === tab.url && page.favIconUrl === (i === 0 ? SMALL_ICON : undefined),
+      "send a confirmed local icon once across same-host navigation, without losing page URLs");
   }
   run.focus(false);
   await run.advance(200);
@@ -1138,3 +1359,55 @@ for (const target of ["chromium", "firefox"] as const) {
   await checkBodyBudget(target);
 }
 console.log("Local icon privacy, page-specific confirmation, and UTF-8 request boundaries passed.");
+
+for (const target of ["chromium", "firefox"] as const) {
+  const tab = { ...regularTab, favIconUrl: SMALL_ICON };
+  const synced = { body: { ok: true, changed: true } };
+  const run = await runTarget(target, tab, synced);
+  const latest = () => JSON.parse(run.requests.at(-1)!.body!);
+  assert(latest().favIconUrl === SMALL_ICON, target + " must send the first embedded image");
+  const repeat = async () => {
+    run.alarm();
+    assert(await run.fireTimer(200), "periodic sync must run after coalescing");
+    return latest();
+  };
+  assert(!("favIconUrl" in await repeat()), target + " repeated a confirmed image");
+  tab.favIconUrl = MEDIUM_ICON;
+  assert((await repeat()).favIconUrl === MEDIUM_ICON, "changed artwork must refresh the same host");
+  tab.favIconUrl = SMALL_ICON;
+  assert((await repeat()).favIconUrl === SMALL_ICON, "returning to an earlier image is a change");
+  tab.url = "https://other.example/path";
+  assert((await repeat()).favIconUrl === SMALL_ICON, "the same image on a different host must be sent");
+  assert(!("favIconUrl" in await repeat()), "a confirmed image on the new host should not repeat");
+  await vm.runInContext('sendActiveTab("manual")', run.context);
+  assert(latest().favIconUrl === SMALL_ICON, "manual sync must refresh the desktop cache");
+  vm.runInContext("sentIcon.at -= ICON_RESEND_MS", run.context);
+  assert((await repeat()).favIconUrl === SMALL_ICON, "a repeated observation must not extend the deadline");
+  tab.incognito = true;
+  assert((await repeat()).url === "about:blank" && !("favIconUrl" in latest()), "private pages only send a stop");
+  tab.incognito = false;
+  assert((await repeat()).favIconUrl === SMALL_ICON, "a private page must clear the previous confirmation");
+  run.save({ token: "new-pair" });
+  assert(await run.fireTimer(200), "replacing the pair must schedule an observation");
+  assert(latest().favIconUrl === SMALL_ICON, "a different pair needs the image too");
+  assert(!JSON.stringify(run.writes).includes(SMALL_ICON), "never persist image bytes in extension storage");
+
+  const large = { ...tab, url: "https://limit.example/" + "x".repeat(65350) };
+  const limited = await runTarget(target, large, synced);
+  assert(!("favIconUrl" in parsePayload(limited.requests)), "long URLs must take priority over images");
+  large.url = "https://limit.example/short";
+  limited.update({ url: large.url });
+  assert(await limited.fireTimer(200), "the new page must be observed even if its icon is unchanged");
+  assert(JSON.parse(limited.requests[1].body!).favIconUrl === SMALL_ICON,
+    "an icon omitted to fit a long URL must be sent on the next eligible page");
+
+  for (const first of [{ networkError: true }, { body: { ok: true, changed: false } }]) {
+    let calls = 0;
+    const retry = await runTarget(target, tab, { route: () => ++calls === 1 ? first : synced });
+    if ("networkError" in first) retry.alarm();
+    assert(await retry.fireTimer("networkError" in first ? 200 : 1_000), "expected a retry after a missed update");
+    assert(retry.requests.length === 2 && JSON.parse(retry.requests[1].body!).favIconUrl === SMALL_ICON,
+      "a failed or unconfirmed send must not suppress the retry image");
+  }
+}
+console.log("Both workers resend icons after missed updates, pairing changes and cache expiry.");

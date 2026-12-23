@@ -7,7 +7,7 @@ const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const files = [
   "src/shared/background-status.ts", "src/shared/ui/platform.ts", "src/shared/ui/i18n.ts",
   "src/shared/ui/options.html", "src/shared/ui/options.ts", "src/shared/ui/popup.html", "src/shared/ui/popup.ts",
-  "src/chromium/background.ts", "src/firefox/background.ts",
+  "src/chromium/background.ts", "src/firefox/background.ts", "src/shared/background-worker.ts", "src/shared/favicon.ts",
 ];
 const exceptions: HardcodedException[] = [
   { file: "src/shared/background-status.ts", value: "无效", owner: "storage-migration", reason: "Recognizes one retired localized status fragment without displaying it." },
