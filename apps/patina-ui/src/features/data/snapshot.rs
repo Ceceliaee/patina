@@ -381,12 +381,14 @@ impl DataPage {
                 .iter()
                 .map(|s| {
                     let source = (request.trend.kind == SeriesKind::Web)
-                        .then(|| s.favicon.clone())
-                        .flatten();
+                        .then(|| super::icons::site_source(s))
+                        .flatten()
+                        .map(str::to_owned);
                     let previous = previous
                         .and_then(|frame| frame.icons.get(&s.key))
                         .filter(|old| old.source == source)
-                        .and_then(|old| old.value.get());
+                        .and_then(|old| old.value.get())
+                        .filter(|pinned| source.is_none() || pinned.is_some());
                     let value = match previous {
                         Some(pinned) => std::cell::OnceCell::from(pinned.clone()),
                         None if source.is_some() && !visible.contains(s.key.as_str()) => {

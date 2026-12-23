@@ -1,5 +1,8 @@
 use super::{Tools, fields::PanelView};
-use crate::{client::Client, features::source_icon::cache::SiteIcons};
+use crate::{
+    client::Client,
+    features::source_icon::{cache::SiteIcons, embedded_source},
+};
 use gpui_kit::{
     base::{
         Align, Button, POPUP_PRIORITY, Placement, Positioner,
@@ -23,7 +26,7 @@ use std::{
 const OPTION_HEIGHT: f32 = 28.;
 const TARGET_VALUE_SIZE: f32 = 14.;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod tests;
 
 struct OptionRow {
@@ -78,8 +81,9 @@ fn catalog(rules: ClassificationRules, locale: patina_i18n::Locale) -> Vec<Optio
                         .websites
                         .favicons
                         .get(&member.domain)
-                        .filter(|url| !url.trim().is_empty())
-                        .or(site.favicon.as_ref())
+                        .into_iter()
+                        .chain(site.favicon.as_ref())
+                        .find(|src| embedded_source(src))
                         .cloned();
                     add(Kind::Web, member.domain, label, None, favicon);
                 }
@@ -383,6 +387,7 @@ impl TargetPicker {
         let glyph = match image {
             Some(image) => div()
                 .id("target-icon")
+                .test_support()
                 .role(Role::Image)
                 .aria_label(target.label.clone())
                 .size(px(16. * scale))

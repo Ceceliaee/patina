@@ -334,9 +334,9 @@ impl Classification {
             .filter(|s| !s.is_empty())
             .filter_map(|source| {
                 if self.web
-                    && let Some(icon) = self.icons.get(source)
+                    && let Some(Some(icon)) = self.icons.get(source)
                 {
-                    return Some((source.clone(), icon.clone()));
+                    return Some((source.clone(), Some(icon.clone())));
                 }
                 (self.cache.sites.ready(source) || visible.is_some_and(|set| set.contains(source)))
                     .then(|| (source.clone(), self.cache.sites.get(source)))

@@ -1,8 +1,8 @@
-use super::favicon;
+use super::{embedded_source, favicon};
 use futures::{
     FutureExt, StreamExt,
     channel::oneshot,
-    future::{Shared, join_all, select},
+    future::{Shared, join_all},
     stream,
 };
 use gpui_kit::{BackgroundExecutor, Image, ImageFormat, RenderImage, SvgRenderer, Task};
@@ -252,8 +252,8 @@ fn hidden_slow_site_does_not_delay_ready_icons_and_departure_cancels_it(
 ) {
     let (worker, renderer) = cx.update(|cx| (cx.background_executor().clone(), cx.svg_renderer()));
     let mut sites = SiteIcons::default();
-    let hidden = "https://hidden.example/icon";
-    let shown = "https://visible.example/icon";
+    let hidden = "data:image/png;base64,hidden";
+    let shown = "data:image/png;base64,shown";
     let slow = sites.pending(hidden);
     sites.pending(shown).send(None).ok().unwrap();
     let read = sites.prepare(
@@ -279,32 +279,24 @@ fn hidden_slow_site_does_not_delay_ready_icons_and_departure_cancels_it(
 
 #[cfg(all(test, feature = "test-support"))]
 #[gpui_kit::test]
-fn new_site_keys_share_a_bounded_queue_and_release_it_on_exit(cx: &mut gpui_kit::TestAppContext) {
+fn external_sources_stay_on_placeholders_without_queueing_work(cx: &mut gpui_kit::TestAppContext) {
     let (executor, renderer) =
         cx.update(|cx| (cx.background_executor().clone(), cx.svg_renderer()));
     let mut sites = SiteIcons::default();
-    let visible = Default::default();
-    let mut peak = 0;
-    for round in 0..16 {
-        let urls: Vec<_> = (0..128)
-            .map(|i| format!("invalid:fixture-{round}-{i}"))
-            .collect();
-        let read = sites.prepare(
-            urls.iter().map(String::as_str),
-            &visible,
-            &executor,
-            renderer.clone(),
-        );
-        let queued = sites.entries.len();
-        assert!((1..=48).contains(&queued));
-        peak = peak.max(queued);
-        drop(read);
-        sites.trim(&mut RetainedIcons::default());
-        assert!(sites.entries.is_empty());
-        cx.run_until_parked();
+    let urls = [
+        "http://csv.example/icon",
+        "https://old.example/icon",
+        "invalid:key",
+    ];
+    let visible = urls.into_iter().collect();
+    let read = sites.prepare(urls.into_iter(), &visible, &executor, renderer);
+    assert!(sites.entries.is_empty());
+    cx.run_until_parked();
+    assert!(read.now_or_never().is_some());
+    for source in urls {
+        assert!(sites.ready(source) && sites.get(source).is_none());
     }
-    assert_eq!(peak, 48);
-    let retry_key = "invalid:cached";
+    let retry_key = "data:image/png;base64,broken";
     sites.pending(retry_key).send(None).ok().unwrap();
     assert!(sites.ready(retry_key));
     sites.entries.get_mut(retry_key).unwrap().started -= Duration::from_secs(61);
@@ -334,9 +326,11 @@ impl SiteIcons {
         });
     }
     pub(crate) fn ready(&self, source: &str) -> bool {
-        self.entries
-            .get(source)
-            .is_some_and(|read| !read.expired() && read.result.clone().now_or_never().is_some())
+        !embedded_source(source)
+            || self
+                .entries
+                .get(source)
+                .is_some_and(|read| !read.expired() && read.result.clone().now_or_never().is_some())
     }
 
     pub(crate) fn get(&self, source: &str) -> Option<SourceIcon> {
@@ -374,40 +368,10 @@ impl SiteIcons {
         renderer: SvgRenderer,
     ) -> Task<()> {
         self.renderer = Some(renderer.clone());
-        let (local, mut remote) = sources
-            .filter(|src| !src.starts_with("data:image/") || visible.contains(src))
-            .partition::<Vec<_>, _>(|src| src.starts_with("data:image/"));
-        remote.sort_by_key(|src| !visible.contains(src));
-        let local = self.start_sites(local, None, executor, renderer.clone());
-        let remote = self.start_sites(remote, Some(visible), executor, renderer);
-        let budget = executor.timer(Duration::from_millis(150));
-        executor.spawn(async move {
-            join_all(local).await;
-            if !remote.is_empty() {
-                let _ = select(join_all(remote), budget).await;
-            }
-        })
-    }
-
-    fn start_sites(
-        &mut self,
-        sources: Vec<&str>,
-        visible: Option<&std::collections::HashSet<&str>>,
-        executor: &BackgroundExecutor,
-        renderer: SvgRenderer,
-    ) -> Vec<SiteResult> {
         let mut jobs = Vec::new();
         let mut pending = Vec::new();
-        static REMOTE_QUEUE: async_lock::Semaphore = async_lock::Semaphore::new(48);
-        for source in sources {
+        for source in sources.filter(|s| embedded_source(s) && visible.contains(s)) {
             if self.entries.get(source).is_none_or(SiteRead::expired) {
-                let ticket = if source.starts_with("data:image/") {
-                    None
-                } else if let Some(ticket) = REMOTE_QUEUE.try_acquire() {
-                    Some(ticket)
-                } else {
-                    continue;
-                };
                 let (send, recv) = oneshot::channel();
                 self.entries.insert(
                     source.to_owned(),
@@ -416,34 +380,27 @@ impl SiteIcons {
                         started: Instant::now(),
                     },
                 );
-                jobs.push((source.to_owned(), send, ticket));
+                jobs.push((source.to_owned(), send));
             }
             let result = &self.entries[source].result;
-            if visible.is_none_or(|keys| keys.contains(source))
-                && result.clone().now_or_never().is_none()
-            {
+            if result.clone().now_or_never().is_none() {
                 pending.push(result.clone());
             }
         }
         if !jobs.is_empty() {
-            let worker = executor.clone();
             executor
                 .spawn(async move {
                     stream::iter(jobs)
-                        .for_each_concurrent(6, |(source, mut send, ticket)| {
+                        .for_each_concurrent(2, |(source, mut send)| {
                             let renderer = renderer.clone();
-                            let worker = &worker;
                             async move {
-                                let _ticket = ticket;
                                 if !send.is_canceled() {
-                                    let icon = favicon(
-                                        &source,
-                                        worker,
-                                        renderer.clone(),
-                                        send.cancellation(),
-                                    )
-                                    .await
-                                    .and_then(|bytes| SourceIcon::from_png(bytes, renderer));
+                                    let icon =
+                                        favicon(&source, renderer.clone(), send.cancellation())
+                                            .await
+                                            .and_then(|bytes| {
+                                                SourceIcon::from_png(bytes, renderer)
+                                            });
                                     let _ = send.send(icon);
                                 }
                             }
@@ -452,6 +409,8 @@ impl SiteIcons {
                 })
                 .detach();
         }
-        pending
+        executor.spawn(async move {
+            join_all(pending).await;
+        })
     }
 }

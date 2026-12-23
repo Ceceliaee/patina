@@ -14,11 +14,14 @@ pub(super) struct IconCache {
     sites: SiteIcons,
 }
 
-fn site_source(series: &Series) -> Option<&str> {
+pub(super) fn site_source(series: &Series) -> Option<&str> {
+    if series.key == "activity:anonymous" {
+        return None;
+    }
     series
         .favicon
         .as_deref()
-        .filter(|source| !source.is_empty())
+        .filter(|source| crate::features::source_icon::embedded_source(source))
 }
 
 impl IconCache {
@@ -140,18 +143,12 @@ impl DataPage {
                 .into_iter()
                 .filter_map(site_source)
                 .collect();
-            return Some(
-                self.cache.icons.sites.prepare(
-                    trend
-                        .series
-                        .iter()
-                        .filter(|s| s.key != "activity:anonymous")
-                        .filter_map(site_source),
-                    &visible,
-                    &executor,
-                    renderer,
-                ),
-            );
+            return Some(self.cache.icons.sites.prepare(
+                trend.series.iter().filter_map(site_source),
+                &visible,
+                &executor,
+                renderer,
+            ));
         }
         self.prepare_app_icons(
             trend.series.iter().map(|s| s.key.as_str()),

@@ -9,10 +9,12 @@ use gpui_kit::{
     test::{ClickOptions, TestWindowExt},
 };
 use patina_desktop_protocol::{FromWindow, Reply, WindowRequest};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 #[gpui_kit::test]
-fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut TestAppContext) {
+fn detail_icons_are_drawable_on_entry_and_favicon_replacements_appear_on_refresh(
+    cx: &mut TestAppContext,
+) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let (window, view) = cx.update(|cx| {
@@ -67,10 +69,13 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
     });
     assert!(app_icon.as_bytes(0).is_some());
 
-    let slow = "https://slow.example/icon.png";
-    let send = cx.update(|cx| view.update(cx, |page, _| page.cache.icons.sites.pending(slow)));
+    let slow = "data:image/png;base64,delayed";
+    let retry = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.update(cx, |page, _| page.cache.icons.sites.pending(slow)))
+    };
+    let first = retry(cx);
     click(cx, "destination-mode", SeriesKind::Web as usize);
-    let web_data = || {
+    let web_data = |updated| {
         let Reply::Trends(mut data) = trends("local.example") else {
             unreachable!()
         };
@@ -80,14 +85,23 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
         };
         slow_data.series[0].favicon = Some(slow.into());
         data.series.append(&mut slow_data.series);
+        let Reply::Trends(mut old) = trends("old.example") else {
+            unreachable!()
+        };
+        old.series[0].favicon = Some(if updated {
+            format!("data:image/png;base64,{PNG}")
+        } else {
+            "https://old.example/icon.png".into()
+        });
+        data.series.append(&mut old.series);
         Reply::Trends(data)
     };
     for id in reads(&client, &requests) {
-        client.test_answer(id, web_data());
+        client.test_answer(id, web_data(false));
     }
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).data_kind == SeriesKind::App));
-    cx.executor().advance_clock(Duration::from_millis(151));
+    first.send(None).ok().unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         let page = view.read(cx);
@@ -102,6 +116,7 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
                 .is_some()
         );
         assert!(page.icon("slow.example").is_none());
+        assert!(page.icon("old.example").is_none());
         assert!(page.icon("Editor").is_none());
     });
     let icon = cx.update(|cx| {
@@ -113,17 +128,22 @@ fn detail_icons_are_drawable_on_entry_and_late_sites_wait_for_reentry(cx: &mut T
         )
         .unwrap()
     });
-    assert!(send.send(Some(icon)).is_ok());
+    assert!(retry(cx).send(Some(icon)).is_ok());
+    cx.update(|cx| assert!(view.read(cx).icon("slow.example").is_none()));
     cx.update(|cx| view.update(cx, |page, cx| page.refresh(cx)));
     assert!(reads(&client, &requests).is_empty());
     cx.run_until_parked();
     let fresh = reads(&client, &requests);
     assert_eq!(fresh.len(), 2);
     for id in fresh {
-        client.test_answer(id, web_data());
+        client.test_answer(id, web_data(true));
     }
     cx.run_until_parked();
-    cx.update(|cx| assert!(view.read(cx).icon("slow.example").is_none()));
+    cx.update(|cx| {
+        let page = view.read(cx);
+        assert!(page.icon("slow.example").is_some());
+        assert!(page.icon("old.example").is_some());
+    });
     click(cx, "destination-mode", SeriesKind::App as usize);
     cx.update(|cx| {
         assert!(Arc::ptr_eq(

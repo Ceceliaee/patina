@@ -33,7 +33,7 @@ fn filtered_reminder_targets_require_a_catalog_entry_and_stay_anchored(cx: &mut 
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();
     let picked = Rc::new(RefCell::new(Vec::new()));
-    let window = cx.update(|cx| {
+    let (window, picker) = cx.update(|cx| {
         let (window, form) = gpui_kit::open_window(WindowOptions::default(), cx, |win, cx| {
             let picker =
                 cx.new(|cx| TargetPicker::new(client.clone(), "Target".into(), None, win, cx));
@@ -48,7 +48,7 @@ fn filtered_reminder_targets_require_a_catalog_entry_and_stay_anchored(cx: &mut 
             }
         })
         .detach();
-        window
+        (window, picker)
     });
     cx.run_until_parked();
     let request = requests
@@ -68,25 +68,44 @@ fn filtered_reminder_targets_require_a_catalog_entry_and_stay_anchored(cx: &mut 
         titles: false,
         original: None,
     };
-    client.test_answer(
-        request,
-        Reply::Rules(ClassificationRules {
-            apps: vec![
-                make_app("Editor", true),
-                make_app("EditorTwo", true),
-                make_app("Excluded", false),
-            ],
-            categories: vec![],
-            app_links: Default::default(),
-            category_colors: Default::default(),
-            category_default_colors: Default::default(),
-            category_color_overrides: Default::default(),
-            websites: Default::default(),
-            titles_enabled: false,
-            web_enabled: false,
-            web_mode: false,
-        }),
-    );
+    let mut rules = ClassificationRules {
+        apps: vec![
+            make_app("Editor", true),
+            make_app("EditorTwo", true),
+            make_app("Excluded", false),
+        ],
+        categories: vec![],
+        app_links: Default::default(),
+        category_colors: Default::default(),
+        category_default_colors: Default::default(),
+        category_color_overrides: Default::default(),
+        websites: Default::default(),
+        titles_enabled: false,
+        web_enabled: true,
+        web_mode: false,
+    };
+    let domain = "old.example";
+    rules.websites.domains.insert(domain.into());
+    rules.websites.totals.insert(domain.into(), 60000);
+    rules
+        .websites
+        .favicons
+        .insert(domain.into(), "https://old.example/icon".into());
+    let member = "docs.example.org";
+    let png = crate::test_support::fixtures::RANKING_ICON_PNG;
+    for (domain, total, icon) in [
+        (member, 90_000, "https://docs.example.org/icon".into()),
+        (
+            "www.example.org",
+            1_000,
+            format!("data:image/png;base64,{png}"),
+        ),
+    ] {
+        rules.websites.domains.insert(domain.into());
+        rules.websites.totals.insert(domain.into(), total);
+        rules.websites.favicons.insert(domain.into(), icon);
+    }
+    client.test_answer(request, Reply::Rules(rules));
     cx.run_until_parked();
     let search = |query: &str, cx: &mut TestAppContext| {
         cx.update_window(window, |_, win, cx| {
@@ -103,6 +122,25 @@ fn filtered_reminder_targets_require_a_catalog_entry_and_stay_anchored(cx: &mut 
         cx.run_until_parked();
         assert!(picked.borrow().is_empty(), "{query:?}");
     }
+    search(domain, cx);
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.find(("target-option", 0usize));
+        assert!(picker.read(cx).site_read.is_none());
+        assert!(win.try_find("target-icon").is_none());
+    })
+    .unwrap();
+    search(member, cx);
+    cx.update_window(window, |_, win, cx| win.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        win.within(("target-option", 0usize)).find("target-icon");
+        let picker = picker.read(cx);
+        assert_eq!(picker.options[picker.filtered[0]].target.value, member);
+    })
+    .unwrap();
     search("EdItOr", cx);
     for (width, height) in [(900., 700.), (540., 380.), (1100., 800.)] {
         cx.simulate_window_resize(window, size(px(width), px(height)));

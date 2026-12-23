@@ -1134,7 +1134,7 @@ fn cold_entry_waits_for_icons_and_cached_cards_survive_refresh_and_retry(cx: &mu
 }
 
 #[gpui_kit::test]
-fn classification_switch_publishes_prepared_icons_and_pins_late_web_results(
+fn classification_favicon_replacements_appear_on_refresh_without_switching(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -1161,11 +1161,31 @@ fn classification_switch_publishes_prepared_icons_and_pins_late_web_results(
         );
     };
     cx.run_until_parked();
-    let slow = "https://slow.example/icon.png";
-    let send = cx.update(|cx| view.update(cx, |p, _| p.cache.sites.pending(slow)));
+    let slow = "data:image/png;base64,delayed";
+    let catalog = |web| {
+        let Reply::Rules(mut rules) = rules(web) else {
+            unreachable!()
+        };
+        rules.websites.domains.insert("retry.example".into());
+        rules
+            .websites
+            .favicons
+            .insert("retry.example".into(), slow.into());
+        if web {
+            rules.websites.favicons.insert(
+                "slow.example".into(),
+                format!("data:image/png;base64,{PNG}"),
+            );
+        }
+        Reply::Rules(rules)
+    };
+    let retry = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.update(cx, |p, _| p.cache.sites.pending(slow)))
+    };
+    let first = retry(cx);
     client.test_answer(
         request(&requests, |r| matches!(r, WindowRequest::Rules)),
-        rules(false),
+        catalog(false),
     );
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).ready_to_present()));
@@ -1179,15 +1199,15 @@ fn classification_switch_publishes_prepared_icons_and_pins_late_web_results(
     switch(cx, 1);
     cx.update(|cx| assert!(!view.read(cx).web));
     switch(cx, 0);
-    cx.executor().advance_clock(Duration::from_millis(151));
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).web));
     switch(cx, 1);
-    cx.executor().advance_clock(Duration::from_millis(151));
+    first.send(None).ok().unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         let page = view.read(cx);
         assert!(page.web && page.icons[slow].is_none());
+        assert!(page.icons["https://slow.example/icon.png"].is_none());
         assert!(
             page.icons.values().flatten().any(|i| i
                 .prepared()
@@ -1197,14 +1217,21 @@ fn classification_switch_publishes_prepared_icons_and_pins_late_web_results(
                 .is_some())
         );
     });
-    assert!(send.send(Some(app.clone())).is_ok());
+    assert!(retry(cx).send(Some(app.clone())).is_ok());
+    cx.update(|cx| assert!(view.read(cx).icons[slow].is_none()));
     cx.update(|cx| view.update(cx, |p, cx| p.reload(cx)));
     client.test_answer(
         request(&requests, |r| matches!(r, WindowRequest::Rules)),
-        rules(true),
+        catalog(true),
     );
     cx.run_until_parked();
-    cx.update(|cx| assert!(view.read(cx).icons[slow].is_none()));
+    cx.update(|cx| {
+        let page = view.read(cx);
+        assert!(page.icons[slow].is_some());
+        assert!(!page.icons.contains_key("https://slow.example/icon.png"));
+        let source = &page.rules.as_ref().unwrap().websites.favicons["slow.example"];
+        assert!(page.icons[source].is_some());
+    });
     switch(cx, 0);
     client.test_answer(
         request(&requests, |r| matches!(r, WindowRequest::Icons(_))),
