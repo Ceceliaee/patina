@@ -87,9 +87,9 @@ impl NativeToolData {
         if !focus && !reminders {
             return Ok(vec![]);
         }
-        let snapshot =
-            self.runtime
-                .block_on(db::fetch_tools_snapshot(&self.pool, now, &date(now)?))?;
+        let snapshot = self
+            .runtime
+            .block_on(db::fetch_shortcut_snapshot(&self.pool, focus, reminders))?;
         Ok(shortcuts::from_snapshot(
             snapshot,
             focus,

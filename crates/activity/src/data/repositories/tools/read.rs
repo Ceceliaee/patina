@@ -9,39 +9,45 @@ pub(super) const REMINDER_RECURRENCE_COLUMNS: &str =
     "(SELECT recurrence FROM tool_reminder_recurrences WHERE reminder_id = tool_reminders.id) AS recurrence,
      (SELECT recurrence_anchor_at FROM tool_reminder_recurrences WHERE reminder_id = tool_reminders.id) AS recurrence_anchor_at";
 
+pub(crate) async fn fetch_shortcut_snapshot(
+    pool: &Pool<Sqlite>,
+    focus: bool,
+    reminders: bool,
+) -> Result<ToolsRuntimeSnapshot, String> {
+    let mut snapshot = ToolsRuntimeSnapshot::default();
+    if focus {
+        snapshot.current_pomodoro = fetch_latest_pomodoro(pool).await?;
+        snapshot.pomodoro_tasks = super::pomodoro_tasks::fetch_tasks(pool).await?;
+        snapshot.free_focus_tasks = super::free_focus::fetch_visible(pool).await?;
+    }
+    if reminders {
+        snapshot.reminders = fetch_visible_reminders(pool).await?;
+    }
+    Ok(snapshot)
+}
+
+#[cfg(test)]
 pub async fn fetch_tools_snapshot(
     pool: &Pool<Sqlite>,
     now_ms: i64,
     date_key: &str,
 ) -> Result<ToolsRuntimeSnapshot, String> {
-    let settings = super::load_tool_runtime_settings(pool)
-        .await
-        .map_err(|error| format!("failed to load tools settings: {error}"))?;
-    let reminders = fetch_visible_reminders(pool).await?;
+    let snapshot = fetch_shortcut_snapshot(pool, true, true).await?;
     let activity_reminder_rules = fetch_active_activity_reminder_rules(pool).await?;
-    let current_pomodoro = fetch_latest_pomodoro(pool).await?;
-    let pomodoro_tasks = super::pomodoro_tasks::fetch_tasks(pool).await?;
     let today_completed_pomodoros = fetch_daily_pomodoro_count(pool, date_key).await?;
-    let next_reminder_at = reminders
+    let next_reminder_at = snapshot
+        .reminders
         .iter()
         .filter(|reminder| reminder.status == ReminderStatus::Scheduled)
         .map(|reminder| reminder.scheduled_at)
         .min();
 
     Ok(ToolsRuntimeSnapshot {
-        free_focus_tasks: super::free_focus::fetch(pool)
-            .await?
-            .into_iter()
-            .filter(|task| task.deleted_at.is_none())
-            .collect(),
-        settings,
-        reminders,
         activity_reminder_rules,
-        current_pomodoro,
-        pomodoro_tasks,
         today_completed_pomodoros,
         next_reminder_at,
         sampled_at_ms: now_ms,
+        ..snapshot
     })
 }
 
@@ -152,10 +158,16 @@ pub(crate) async fn fetch_active_activity_reminder_rules(
         .into_iter()
         .map(map_activity_reminder_rule_row)
         .collect::<Result<Vec<_>, _>>()?;
+    if rules.is_empty() {
+        return Ok(rules);
+    }
     let classification =
         crate::data::repositories::classification_settings::load_classification_snapshot(pool)
             .await?;
-    let web_activity_enabled = load_web_activity_enabled(pool).await?;
+    let web_activity_enabled = rules
+        .iter()
+        .any(|rule| matches!(rule.target, ActivityReminderTarget::Web { .. }))
+        && load_web_activity_enabled(pool).await?;
     for rule in &mut rules {
         rule.suspension_reason =
             resolve_activity_rule_suspension(rule, &classification, web_activity_enabled);
@@ -367,6 +379,7 @@ pub(super) async fn fetch_latest_pomodoro<'e>(
     .map(|row| row.map(map_pomodoro_row))
 }
 
+#[cfg(test)]
 async fn fetch_daily_pomodoro_count(pool: &Pool<Sqlite>, date_key: &str) -> Result<i64, String> {
     sqlx::query_scalar(
         "SELECT completed_pomodoros

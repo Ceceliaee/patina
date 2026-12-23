@@ -287,6 +287,7 @@ impl ToolService {
                         }
                         continue;
                     }
+                    let mut selected_section = None;
                     let result = (|| {
                         let host = host.as_mut().map_err(|e| e.clone())?;
                         bind_pending(host, &locale, &official);
@@ -441,8 +442,8 @@ impl ToolService {
                             } => {
                                 let panel =
                                     host.dispatch_panel_event(&id, &generation, action, &locale)?;
-                                if remember && let Err(error) = storage.remember_section(&id) {
-                                    eprintln!("Save selected tool: {error}");
+                                if remember {
+                                    selected_section = Some(id);
                                 }
                                 Reply::Panel(panel)
                             }
@@ -473,6 +474,13 @@ impl ToolService {
                         }
                     }
                     let _ = reply.try_send(result);
+                    // A ready panel need not wait for the preference write. Keep it on this
+                    // worker so the next list, switch or shutdown observes the same order.
+                    if let Some(id) = selected_section
+                        && let Err(error) = storage.remember_section(&id)
+                    {
+                        eprintln!("Save selected tool: {error}");
+                    }
                 }
             })?;
         Ok((
@@ -618,6 +626,216 @@ impl ToolService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "measure real plugin requests in an isolated tool service"]
+    fn panel_request_latency() -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::Instant;
+        // Run the empty-cache measurement in a child that exits before we
+        // reopen its profile. Only the signed files, cache and database survive.
+        const CHILD_PROFILE: &str = "PATINA_PANEL_TEST_CHILD_PROFILE";
+        let tmp;
+        let (profile, phase) = if let Some(path) = std::env::var_os(CHILD_PROFILE) {
+            let path = std::path::PathBuf::from(path);
+            assert!(std::fs::read_dir(&path)?.next().is_none());
+            (path, "cold")
+        } else {
+            tmp = tempfile::tempdir()?;
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "--nocapture",
+                    "tool_service::tests::panel_request_latency",
+                ])
+                .env(CHILD_PROFILE, tmp.path())
+                .status()?;
+            assert!(status.success());
+            (tmp.path().to_owned(), "restart")
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let pool = runtime.block_on(patina_activity::open_database(&profile.join("db")))?;
+        let storage = patina_activity::NativeToolData::new(pool, runtime.handle().clone());
+        let root = profile.join("tools");
+        let ids = ["patina.reminders", "patina.focus"];
+        if phase == "cold" {
+            let mut host = open_fixture_host(root.clone())?;
+            for id in ids {
+                host.seed(crate::bundled_tools::package(id)?, "zh-CN")?;
+            }
+        } else {
+            #[cfg(windows)]
+            for id in ids {
+                assert!(root.join(format!("wasm-cache/plugin-{id}.bin")).is_file());
+            }
+        }
+        let mark = |event: &str| {
+            eprintln!(
+                "panel_latency phase={phase} event={event} epoch_ms={}",
+                now_ms()
+            );
+        };
+        storage.remember_section(ids[0])?;
+        let (sender, _receiver) = async_channel::unbounded();
+        mark("start");
+        let (tools, worker) = ToolService::start(
+            root.clone(),
+            storage.clone(),
+            "zh-CN".into(),
+            sender,
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        let request = |q| runtime.block_on(tools.request(q, "zh-CN"));
+        // Wait for startup without opening either guest.
+        assert!(matches!(
+            request(ToolRequest::Shortcuts)?,
+            Reply::Shortcuts(_)
+        ));
+        mark("baseline");
+        std::thread::sleep(Duration::from_millis(1500));
+
+        mark("first_begin");
+        let start = Instant::now();
+        let Reply::Tools((items, _, last)) = request(ToolRequest::List)? else {
+            panic!("expected installed plugins")
+        };
+        let list = start.elapsed();
+        assert_eq!(last.as_deref(), Some(ids[0]));
+        let panel = |index: usize, remember| -> Result<Duration, RequestError> {
+            let tool = items.iter().find(|t| t.manifest.id == ids[index]).unwrap();
+            let started = Instant::now();
+            let response = request(ToolRequest::Panel {
+                id: ids[index].into(),
+                generation: tool.generation.clone(),
+                action: None,
+                remember,
+            })?;
+            let elapsed = started.elapsed();
+            assert!(matches!(response, Reply::Panel(controls) if !controls.is_empty()));
+            Ok(elapsed)
+        };
+        let first = panel(0, false)?;
+        let total = start.elapsed();
+        eprintln!(
+            "panel_latency phase={phase} event=first_end epoch_ms={} total_us={} list_us={} panel_us={}",
+            now_ms(),
+            total.as_micros(),
+            list.as_micros(),
+            first.as_micros()
+        );
+        std::thread::sleep(Duration::from_secs(1));
+
+        mark("switch_begin");
+        let switched = panel(1, true)?;
+        eprintln!(
+            "panel_latency phase={phase} event=switch_end epoch_ms={} total_us={}",
+            now_ms(),
+            switched.as_micros()
+        );
+
+        mark("warm_begin");
+        let mut warm = [Duration::ZERO; 60];
+        for (index, elapsed) in warm.iter_mut().enumerate() {
+            std::thread::sleep(Duration::from_millis(16));
+            *elapsed = panel(index % 2, true)?;
+        }
+        warm.sort_unstable();
+        eprintln!(
+            "panel_latency phase={phase} event=warm_end epoch_ms={} count={} mean_us={} p50_us={} p95_us={} max_us={}",
+            now_ms(),
+            warm.len(),
+            warm.iter().sum::<Duration>().as_micros() / warm.len() as u128,
+            warm[29].as_micros(),
+            warm[56].as_micros(),
+            warm[59].as_micros()
+        );
+
+        // Drain the last selection write before sampling idle resources.
+        assert!(matches!(
+            request(ToolRequest::List)?,
+            Reply::Tools((_, _, Some(last))) if last == ids[1]
+        ));
+        mark("idle");
+        std::thread::sleep(Duration::from_secs(2));
+        mark("stop");
+        worker.stop()?;
+        mark("stopped");
+        Ok(())
+    }
+
+    #[test]
+    fn panel_replies_before_saving_the_selection_in_worker_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+
+        let tmp = tempfile::tempdir()?;
+        let runtime = tokio::runtime::Runtime::new()?;
+        let path = tmp.path().join("db");
+        let pool = runtime.block_on(patina_activity::open_database(&path))?;
+        let storage = patina_activity::NativeToolData::new(pool, runtime.handle().clone());
+        let root = tmp.path().join("tools");
+        let id = "patina.focus";
+        let mut host = open_fixture_host(root.clone())?;
+        host.seed(crate::bundled_tools::package(id)?, "en-US")?;
+        let generation = host.list().pop().unwrap().generation;
+        drop(host);
+        let (sender, _receiver) = async_channel::unbounded();
+        let (tools, worker) = ToolService::start(
+            root,
+            storage.clone(),
+            "en-US".into(),
+            sender,
+            Arc::new(AtomicBool::new(false)),
+        )?;
+        let request = |q| runtime.block_on(tools.request(q, "en-US"));
+        let panel = |generation: &str, remember| ToolRequest::Panel {
+            id: id.into(),
+            generation: generation.into(),
+            action: None,
+            remember,
+        };
+        assert!(matches!(
+            request(panel(&generation, false))?,
+            Reply::Panel(_)
+        ));
+        assert!(request(panel("stale", true)).is_err());
+        assert!(matches!(
+            request(ToolRequest::List)?,
+            Reply::Tools((_, _, None))
+        ));
+
+        // A separate writer lets the warm panel read tasks but blocks saving the selection.
+        let mut writer = runtime.block_on(SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&path),
+        ))?;
+        runtime.block_on(sqlx::query("BEGIN IMMEDIATE").execute(&mut writer))?;
+        let response = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                tools.request(panel(&generation, true), "en-US"),
+            )
+            .await
+        });
+        runtime.block_on(sqlx::query("ROLLBACK").execute(&mut writer))?;
+        assert!(matches!(response??, Reply::Panel(_)));
+        assert!(matches!(
+            request(ToolRequest::List)?,
+            Reply::Tools((_, _, Some(last))) if last == id
+        ));
+
+        // Losing the caller must not let shutdown skip a successful selection.
+        storage.clear_section()?;
+        let (reply, receiver) = async_channel::bounded(1);
+        drop(receiver);
+        let job = (panel(&generation, true), "en-US".into(), reply);
+        tools.jobs.send(Message::Job(Box::new(job)))?;
+        worker.stop()?;
+        assert_eq!(storage.last_section()?.as_deref(), Some(id));
+        Ok(())
+    }
 
     #[test]
     fn clean_profile_stays_empty_after_browsing_and_restart()

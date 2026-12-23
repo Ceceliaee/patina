@@ -51,11 +51,7 @@ impl FocusTasks {
     pub fn read(&self, _language: &str, _now: i64, view: &Value) -> Result<Value, String> {
         self.0.runtime.block_on(async {
             let pomodoro = db::pomodoro_tasks::fetch_tasks(&self.0.pool).await?;
-            let free: Vec<_> = db::free_focus::fetch(&self.0.pool)
-                .await?
-                .into_iter()
-                .filter(|task| task.deleted_at.is_none())
-                .collect();
+            let free = db::free_focus::fetch_visible(&self.0.pool).await?;
             let mut data = json!({"pomodoro":pomodoro, "free":free});
             if let Some(task) = view["history_id"].as_i64() {
                 use crate::domain::focus_history::FocusKind;

@@ -28,15 +28,28 @@ fn map(row: sqlx::sqlite::SqliteRow) -> FreeFocusTask {
 }
 
 pub(crate) async fn fetch(pool: &Pool<Sqlite>) -> Result<Vec<FreeFocusTask>, String> {
-    Ok(
-        sqlx::query("SELECT * FROM tool_free_focus ORDER BY created_at,id")
-            .fetch_all(pool)
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(map)
-            .collect(),
+    fetch_rows(pool, "SELECT * FROM tool_free_focus ORDER BY created_at,id").await
+}
+
+pub(crate) async fn fetch_visible(pool: &Pool<Sqlite>) -> Result<Vec<FreeFocusTask>, String> {
+    fetch_rows(
+        pool,
+        "SELECT * FROM tool_free_focus WHERE deleted_at IS NULL ORDER BY created_at,id",
     )
+    .await
+}
+
+async fn fetch_rows(
+    pool: &Pool<Sqlite>,
+    query: &'static str,
+) -> Result<Vec<FreeFocusTask>, String> {
+    Ok(sqlx::query(query)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(map)
+        .collect())
 }
 
 async fn read(tx: &mut Transaction<'_, Sqlite>, id: i64) -> Result<FreeFocusTask, String> {

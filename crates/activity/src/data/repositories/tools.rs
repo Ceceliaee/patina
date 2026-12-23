@@ -1,6 +1,5 @@
 use crate::domain::tools::{
     CompletedPomodoroNotification, PomodoroPhase, PomodoroStatus, ToolPomodoroRun,
-    ToolRuntimeSettings,
 };
 use sqlx::{Pool, Sqlite, Transaction};
 
@@ -22,10 +21,11 @@ pub use activity_reminders::{
     fire_due_activity_reminders, merge_activity_reminder_rules, set_activity_reminder_enabled,
     update_activity_reminder_limit,
 };
+#[cfg(test)]
 pub use read::fetch_tools_snapshot;
 pub(crate) use read::{
     fetch_active_activity_reminder_rules, fetch_all_activity_reminder_rules,
-    fetch_visible_reminders,
+    fetch_shortcut_snapshot, fetch_visible_reminders,
 };
 
 pub use backup_restore::{
@@ -56,12 +56,6 @@ pub(crate) async fn delete_reminder_data(pool: &Pool<Sqlite>) -> Result<(), sqlx
         .execute(&mut *tx)
         .await?;
     tx.commit().await
-}
-
-pub async fn load_tool_runtime_settings(
-    _pool: &Pool<Sqlite>,
-) -> Result<ToolRuntimeSettings, sqlx::Error> {
-    Ok(ToolRuntimeSettings::default())
 }
 
 #[cfg(test)]
@@ -370,6 +364,57 @@ mod tests {
             db_schema::WEB_ACTIVITY_SCHEMA_SQL,
         ])
         .await
+    }
+
+    #[tokio::test]
+    async fn empty_usage_rules_do_not_read_classification_or_web_settings() {
+        let pool = crate::data::test_pool(&[
+            db_schema::ACTIVITY_REMINDER_RULES_SCHEMA_SQL,
+            db_schema::ACTIVITY_REMINDER_EXTENSION_SQL,
+            db_schema::ACTIVITY_REMINDER_ENABLED_SQL,
+        ])
+        .await;
+        assert!(fetch_active_activity_reminder_rules(&pool)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn shortcut_reads_only_require_the_requested_capability() {
+        // Leave unrelated tables out so an accidental full snapshot fails the query.
+        let reminders = crate::data::test_pool(&[
+            db_schema::TOOLS_TABLES_SCHEMA_SQL,
+            db_schema::REMINDER_RECURRENCE_SQL,
+        ])
+        .await;
+        let reminder = create_reminder(&reminders, "Break", 2_000, None, 1_000)
+            .await
+            .unwrap();
+        let snapshot = fetch_shortcut_snapshot(&reminders, false, true)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.reminders, vec![reminder]);
+
+        let focus = crate::data::test_pool(&[
+            db_schema::TOOLS_TABLES_SCHEMA_SQL,
+            db_schema::POMODORO_TASKS_SQL,
+            db_schema::POMODORO_COMPLETIONS_SQL,
+            db_schema::FREE_FOCUS_SQL,
+        ])
+        .await;
+        let run = start_pomodoro(&focus, 1_000, 1_000, 1_000, 4, 1_000)
+            .await
+            .unwrap();
+        focus.execute(
+            "INSERT INTO tool_free_focus(rest_mode, rest_minutes, rest_ratio, created_at, updated_at, deleted_at)
+             VALUES ('fixed', 5, 5, 1, 2, 2), ('fixed', 5, 5, 3, 3, NULL)",
+        ).await.unwrap();
+        let snapshot = fetch_shortcut_snapshot(&focus, true, false).await.unwrap();
+        assert_eq!(snapshot.current_pomodoro, Some(run));
+        assert_eq!(snapshot.free_focus_tasks.len(), 1);
+        assert_eq!(snapshot.free_focus_tasks[0].created_at, 3);
+        assert_eq!(free_focus::fetch(&focus).await.unwrap().len(), 2);
     }
 
     #[tokio::test]
