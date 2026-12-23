@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [workspace]
 
 [dependencies]
+crc32fast = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

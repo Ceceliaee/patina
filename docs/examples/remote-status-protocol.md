@@ -20,7 +20,7 @@
 
 ## 图标发送规则
 
-鉴权后首帧与图标哈希变化时传送可用的 PNG data URL，重连后不依赖旧缓存。其余帧的 `iconData` 为 `null`，接收端也应兼容字段缺省。无图标时 `iconHash` 为 `png:none`。
+鉴权后首帧与图标哈希变化时传送可用的 PNG data URL，重连后不依赖旧缓存。`iconHash` 为 `png:` 加完整 data URL 的 UTF-8 字节的 CRC32，以八位小写十六进制表示。其余帧的 `iconData` 为 `null`，接收端也应兼容字段缺省。无图标时 `iconHash` 为 `png:none`。
 
 <a id="7-发送时机"></a>
 
@@ -44,7 +44,7 @@
 
 ## Worker 状态建议
 
-[接收端状态](../../examples/remote-status-bridge-worker/src/lib.rs)以 `machineId` 为键，记录当前快照与接收时间。哈希未变时可复用图标，`png:none` 的展示方式由接收端决定。
+[接收端状态](../../examples/remote-status-bridge-worker/src/lib.rs)以 `machineId` 为键，记录当前快照与接收时间。快照省略图标或传入 `null` 时，只能复用同一台机器上哈希仍匹配的图标。哈希已变或为 `png:none` 时清空旧图标。
 
 Worker 是否把当前状态持久化，取决于展示链路需求。内置示例通过 Durable Object 保持最新状态跨实例恢复；自定义接收端可以采用不同存储，但必须自行说明留存和清理行为。
 
@@ -52,7 +52,7 @@ Worker 是否把当前状态持久化，取决于展示链路需求。内置示�
 
 ## 安全边界
 
-`Token` 由用户自行设置。Patina 只负责把它放进 `auth` 消息。
+Patina 在 `auth` 消息中发送设置里保存的 Token。它可以由客户端生成，也可以由用户填写。接收端须独立配置相同的值，见[开启方式](remote-status-bridge.md#开启方式)。
 
 建议：
 
@@ -66,4 +66,4 @@ Worker 是否把当前状态持久化，取决于展示链路需求。内置示�
 
 ## 实现与示例边界
 
-发送端字段与时序由 [Rust bridge](../../crates/activity/src/engine/remote_status_bridge/mod.rs)实现；[示例 Worker](../../examples/remote-status-bridge-worker/src/cloudflare.rs)保存最新状态。示例收到 `iconData: null` 或缺省时保留该机器先前的图标，因此无图标输入不保证清掉旧图标；自定义接收端需要按自身展示要求处理 `iconHash` 变化。部署结果仍需按[使用指南](./remote-status-bridge.md#确认连接与快照)验证，源码核对不代表远端部署已验收。
+发送端字段与时序由 [Rust bridge](../../crates/activity/src/engine/remote_status_bridge/mod.rs)实现。[示例 Worker](../../examples/remote-status-bridge-worker/src/cloudflare.rs)保存最新状态，读取旧版持久化快照时也会过滤与哈希不符的旧图标。已部署旧版的接收端需要更新后才有此行为。部署后仍需按[使用指南](./remote-status-bridge.md#确认连接与快照)验证。

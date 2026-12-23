@@ -66,6 +66,8 @@ curl -s https://<your-worker-host>/state
 
 收到有效快照后，`machines` 应出现对应 `machineId`，`lastReceivedAtMs` 随新快照更新。`machines` 为空通常表示尚无已保存快照；已有状态可能来自先前连接，不能只看非空就判定当前连接成功。
 
+按[图标复用规则](../../docs/examples/remote-status-protocol.md#10-worker-状态建议)检查同一台机器的连续快照。切换到无图标应用后，`/state` 应返回 `iconHash: "png:none"` 和 `iconData: null`。重新部署后读取旧快照时，示例也会过滤哈希不匹配的图标。
+
 <a id="123-websocket-握手示例"></a>
 
 ### WebSocket 握手示例

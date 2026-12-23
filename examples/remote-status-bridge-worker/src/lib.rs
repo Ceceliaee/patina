@@ -56,12 +56,24 @@ fn parse_snapshot(message: &Value, received_at_ms: i64) -> Option<MachineStatus>
     })
 }
 
+// Older stored snapshots may pair a new hash with the previous application's bytes.
+fn discard_stale_icon(machine: &mut MachineStatus) {
+    if let Some(data) = machine.icon_data.as_deref()
+        && (data.is_empty()
+            || machine.icon_hash != format!("png:{:08x}", crc32fast::hash(data.as_bytes())))
+    {
+        machine.icon_data = None;
+    }
+}
+
 fn merge_snapshot(machines: &mut MachineStates, mut incoming: MachineStatus) {
     if incoming.icon_data.is_none()
         && let Some(old) = machines.get(&incoming.machine_id)
+        && incoming.icon_hash == old.icon_hash
     {
         incoming.icon_data = old.icon_data.clone();
     }
+    discard_stale_icon(&mut incoming);
     machines.insert(incoming.machine_id.clone(), incoming);
 }
 
@@ -69,6 +81,7 @@ fn public_machine_states(machines: MachineStates, now_ms: i64) -> Vec<MachineSta
     machines
         .into_values()
         .map(|mut m| {
+            discard_stale_icon(&mut m);
             if now_ms.saturating_sub(m.last_received_at_ms) > 180_000 {
                 m.presence = Presence::Offline;
             }
@@ -188,9 +201,48 @@ mod tests {
         assert!(parse_snapshot(&json!({"version":2}), 0).is_none());
     }
     #[test]
+    fn public_icons_follow_machine_and_hash_across_restarts() {
+        let mut machines = MachineStates::new();
+        let image = "data:image/png;base64,AA==";
+        let hash = format!("png:{:08x}", crc32fast::hash(image.as_bytes()));
+        let mut frame = json!({"version":1, "machineId":"a","sampledAtMs":0,"presence":"active",
+            "appName":"One","iconHash": hash,"iconData":image});
+        merge_snapshot(&mut machines, parse_snapshot(&frame, 1).unwrap());
+        frame.as_object_mut().unwrap().remove("iconData");
+        frame["machineId"] = json!("b");
+        merge_snapshot(&mut machines, parse_snapshot(&frame, 2).unwrap());
+        frame["machineId"] = json!("a");
+        merge_snapshot(&mut machines, parse_snapshot(&frame, 3).unwrap());
+        let public = serde_json::to_value(public_machine_states(machines.clone(), 4)).unwrap();
+        assert_eq!(public[0]["iconData"], image);
+        assert!(public[1]["iconData"].is_null());
+
+        frame["appName"] = json!("Two");
+        for next in ["png:none", "png:12345678", ""] {
+            frame["iconHash"] = json!(next);
+            let mut changed = machines.clone();
+            merge_snapshot(&mut changed, parse_snapshot(&frame, 5).unwrap());
+            assert!(changed["a"].icon_data.is_none());
+
+            let mut legacy = serde_json::to_value(&machines).unwrap();
+            legacy["a"]["iconHash"] = json!(next);
+            let mut restored: MachineStates = serde_json::from_value(legacy).unwrap();
+            assert!(
+                public_machine_states(restored.clone(), 6)[0]
+                    .icon_data
+                    .is_none()
+            );
+            frame["iconData"] = Value::Null;
+            merge_snapshot(&mut restored, parse_snapshot(&frame, 7).unwrap());
+            assert!(restored["a"].icon_data.is_none());
+            frame.as_object_mut().unwrap().remove("iconData");
+        }
+    }
+
+    #[test]
     fn persisted_state_survives_reconnect_and_expires_from_receipt_time() {
         let mut machines = MachineStates::new();
-        let mut m = json!({"type":"snapshot","version":1,"machineId":" b ","sampledAtMs":10.9,"presence":"active","appName":"Demo","iconHash":"hash","iconData":"image"});
+        let mut m = json!({"type":"snapshot","version":1,"machineId":" b ","sampledAtMs":10.9,"presence":"active","appName":"Demo","iconHash":format!("png:{:08x}", crc32fast::hash(b"image")),"iconData":"image"});
         merge_snapshot(&mut machines, parse_snapshot(&m, 1000).unwrap());
         let mut restored: MachineStates =
             serde_json::from_slice(&serde_json::to_vec(&machines).unwrap()).unwrap();

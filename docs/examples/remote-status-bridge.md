@@ -2,7 +2,7 @@
 
 本指南帮助用户把 Patina 当前状态推送到自己的接收端，并确认连接是否工作。它不传历史记录，不是数据库同步。开发接收端请查[协议参考](./remote-status-protocol.md)；部署示例请查 [Worker README](../../examples/remote-status-bridge-worker/README.md)。
 
-[适用范围](#1-功能定位) · [公开留存](#公开展示与留存) · [部署配置](#部署示例接收端) · [确认成功](#确认连接与快照) · [排障](#13-排障)
+[适用范围](#1-功能定位) · [公开留存](#公开展示与留存) · [开启方式](#开启方式) · [部署示例](#部署示例接收端) · [确认成功](#确认连接与快照) · [排障](#13-排障)
 
 ## 公开展示与留存
 
@@ -43,48 +43,34 @@
 
 ## 开启方式
 
-入口在 `设置 -> 服务 -> 远程推送`。
+先准备接收端。使用[示例 Worker](#部署示例接收端)前，请确认可以[公开展示并保留最新状态](#公开展示与留存)。
 
-需要填写：
-
-- `接收地址`：Worker `WebSocket` 地址，格式通常是 `wss://<your-worker-host>/ws`。
-- `Token`：Patina 连接 Worker 时发送的鉴权值。
-- `本机标识`：Patina 自动生成并持久化，用来区分不同机器。
-
-启用规则：
-
-- 开关默认关闭。
-- `接收地址` 为空时不会连接。
-- `Token` 为空时不会连接。
-- 保存设置后，Patina 会关闭旧连接并按新配置重连。
-- `本机标识` 由 Rust 启动时生成并保存，设置页只读展示。
+1. 在 Patina 的「设置 → 服务」中打开默认关闭的「远程推送」，展开配置项。
+2. 填写「接收地址」。示例使用 `wss://<your-worker-host>/ws`，请换成自己的主机名。
+3. 核对两端的 Token。若原值为空，Patina 会在打开开关时生成一个。将生成的值配置到接收端，或在 Patina 填入接收端已有的值。「本机标识」由 Patina 自动生成并保存，只供查看和核对。
+4. 点击「保存」，再到接收端[确认本机的新快照](#确认连接与快照)。
 
 ## 部署示例接收端
 
-按 [Worker 部署说明](../../examples/remote-status-bridge-worker/README.md) 编译并部署接收端，配置上传 Token。打开 Patina 的「设置 → 服务 → 远程推送」，填写 `wss://<your-worker-host>/ws` 和同一 Token，打开开关并保存。
+按 [Worker 部署说明](../../examples/remote-status-bridge-worker/README.md#部署)部署接收端，配置上传密钥 `REMOTE_STATUS_BRIDGE_TOKEN`，再按[开启方式](#开启方式)设置 Patina。
 
 ## 确认连接与快照
 
-保存设置后，从示例的 `/state` 查询本机标识，观察 `lastReceivedAtMs` 是否随新快照更新；[响应示例](../../examples/remote-status-bridge-worker/README.md#122-http-路由示例)说明字段。只看机器列表非空或 WebSocket 升级成功都不足以确认当前连接，因为远端可能保留旧状态。
+保存后，读取示例的 [`/state` 响应](../../examples/remote-status-bridge-worker/README.md#122-http-路由示例)，找到 `machineId` 与「本机标识」相同的一项。等应用切换或[下一次心跳](./remote-status-protocol.md#7-发送时机)后再读一次，确认 `lastReceivedAtMs` 增大。机器列表可能保留旧快照，WebSocket 升级成功也只说明握手通过。
 
-关闭开关会停止推送，远端状态仍按[留存规则](#公开展示与留存)保存。配置完整但没有新快照时，按下节区分地址、鉴权和状态更新问题。
+关闭开关并保存后，Patina 停止推送。示例仍[公开保留最新状态](#公开展示与留存)。
 
 <a id="13-排障"></a>
 
 ## 排障
 
-开关打开后 Worker 没收到连接：
+**无法保存。** 启用期间，空地址、`https://` 地址、带 `#` 片段的地址或空 Token 都会阻止普通保存和退出前保存。继续编辑，填入有主机名且无片段的 `ws://` 或 `wss://` 地址和非空 Token，公网使用 `wss://`。暂时不启用时，关闭开关后再保存其他改动。
 
-- 检查 `接收地址` 是否为空。
-- 检查地址是否使用 `wss://`。
-- 检查 Worker 是否正确处理 `WebSocket` upgrade。
-- 检查网络是否允许访问该 Worker。
+**已保存，Worker 没收到连接。** 核对主机名和 `/ws` 路径，检查网络能否访问该 Worker，以及 Worker 是否支持 [WebSocket 升级](../../examples/remote-status-bridge-worker/README.md#123-websocket-握手示例)。
 
-Worker 收到连接但没有快照：
+**已连接，快照缺失或接收时间没变。** 检查双方 Token 是否一致、Worker 是否返回合法的 `{"type":"auth-ok"}`，以及是否按 `machineId` 保存新快照和接收时间。排查时不要记录或输出 Token。
 
-- 检查 Worker 是否返回了 `{"type":"auth-ok"}`。
-- 检查返回消息是否是合法 JSON。
-- 检查 `Token` 是否匹配。
+**保存后没有重新握手。** 远程推送配置未变时，保存不会重启已有连接任务。保持启用，修改接收地址或 Token 并保存后，Patina 会停止旧任务并按新配置连接。连接中断或鉴权失败后会[自动重试](./remote-status-protocol.md#9-重连行为)。
 
 Worker 只看到机器离线：
 
@@ -95,15 +81,8 @@ Worker 只看到机器离线：
 图标丢失：
 
 - 先核对[图标发送规则](./remote-status-protocol.md#6-图标发送规则)：本机没有可用图标时会发送 `png:none` 与 `iconData: null`，重连不会凭空补出图标。
-- 确认 Worker 保存了首帧中可用的 `iconData`，并在后续未重发图标时保留对应缓存。
-- 确认 Worker 在收到新 `iconHash` 且带 `iconData` 的快照时更新缓存。
+- 核对同一台机器的 `iconHash`。未重发图标时，示例只复用与当前哈希相符的缓存。换应用后仍显示旧图标时，请确认已部署[新版示例](../../examples/remote-status-bridge-worker/README.md#部署)。
 - Worker 冷启动或实例切换后，等待 Patina 重连首帧提供当前可用图标。
-
-修改配置后仍走旧连接：
-
-- 保存设置后旧连接会关闭。
-- 如果新配置完整，Patina 会按新配置重连。
-- 通过新连接的鉴权结果与 `lastReceivedAtMs` 确认生效，不记录或输出 Token。
 
 ## 接收端参考入口
 
