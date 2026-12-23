@@ -83,7 +83,9 @@ fn storage_round_trip_and_migration() -> Result<(), Error> {
     fs::create_dir(&profile)?;
     let profile = profile.canonicalize()?;
     let db = profile.join("patina.db");
-    seed(&db)?;
+    // The seed includes activity until 01:10. Export only a completed day, even at midnight.
+    let yesterday = Local::now().date_naive().pred_opt().unwrap();
+    fixture::seed_profile_on(&db, false, yesterday)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
