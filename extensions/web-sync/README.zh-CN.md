@@ -31,17 +31,17 @@
 
 ### 手动安装
 
-安装前，可对照 [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/SHA256SUMS) 校验下载的 Chromium ZIP 或 Firefox XPI 文件。
+安装前，可对照 [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/SHA256SUMS) 校验下载的 Chromium ZIP 或 Firefox XPI 文件。
 
 **Chromium 系浏览器**
 
-1. 下载并解压 [Chromium ZIP](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip)，找到包含 `manifest.json` 的目录。
+1. 下载并解压 [Chromium ZIP](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/patina-chromium-extension-v0.2.3.zip)，找到包含 `manifest.json` 的目录。
 2. 打开扩展管理页（Chrome 为 `chrome://extensions`，Edge 为 `edge://extensions`），开启开发者模式，点击「加载已解压的扩展程序」，选择该目录。
 3. 安装完成后，请保留解压目录。
 
 **Firefox 系浏览器**
 
-1. 下载[已签名的 Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-firefox-extension-v0.2.2.xpi)（适用于 Firefox 142 及以上版本）。
+1. 下载[已签名的 Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/patina-firefox-extension-v0.2.3.xpi)（适用于 Firefox 142 及以上版本）。
 2. 打开 `about:addons`，点击齿轮图标，选择「从文件安装附加组件」。选中下载的 XPI 文件，确认权限并安装。
 
 ## 连接 Patina

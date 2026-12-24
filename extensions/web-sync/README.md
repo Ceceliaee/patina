@@ -31,17 +31,17 @@ Install and run the [Patina desktop app](../../README.md), then select your brow
 
 ### Manual installation
 
-Before installing, you can verify the downloaded Chromium ZIP or Firefox XPI against [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/SHA256SUMS).
+Before installing, you can verify the downloaded Chromium ZIP or Firefox XPI against [SHA256SUMS](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/SHA256SUMS).
 
 **Chromium-based browsers**
 
-1. Download and extract the [Chromium ZIP](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-chromium-extension-v0.2.2.zip). Locate the folder containing `manifest.json`.
+1. Download and extract the [Chromium ZIP](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/patina-chromium-extension-v0.2.3.zip). Locate the folder containing `manifest.json`.
 2. Open the extensions page (`chrome://extensions` in Chrome or `edge://extensions` in Edge). Turn on “Developer mode”, select “Load unpacked” and choose that folder.
 3. Keep the extracted folder in place after installation.
 
 **Firefox-based browsers**
 
-1. Download the [signed Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.2/patina-firefox-extension-v0.2.2.xpi) for Firefox 142 or later.
+1. Download the [signed Firefox XPI](https://github.com/Ceceliaee/patina/releases/download/web-sync-v0.2.3/patina-firefox-extension-v0.2.3.xpi) for Firefox 142 or later.
 2. Open `about:addons`, click the gear icon and choose “Install Add-on From File”. Select the downloaded XPI file, review the permissions and confirm installation.
 
 ## Connect to Patina
