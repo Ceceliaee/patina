@@ -1,10 +1,12 @@
 # Changelog
 
-[扩展发布规则](docs/release.md) · 商店记录 [0.2.0](docs/store-releases/0.2.0.md) / [0.2.1](docs/store-releases/0.2.1.md) / [0.2.2](docs/store-releases/0.2.2.md)
+[扩展发布规则](docs/release.md) · 商店记录 [0.2.0](docs/store-releases/0.2.0.md) / [0.2.1](docs/store-releases/0.2.1.md) / [0.2.2](docs/store-releases/0.2.2.md) / [0.2.3](docs/store-releases/0.2.3.md)
 
 ## [Unreleased]
 
-Release: 扩展优先同步浏览器已有的网站图标。Firefox 只提供图标地址时，支持此功能的桌面端可在实时具名同步时通过已配置的代理补取图标。代理失败时不会改用直连。弹窗读取连接设置或当前标签页失败时，可以点击「重新加载」重试。
+## [0.2.3] - 2026-12-24
+
+Release: **扩展优先使用浏览器已有的网站图标，减少重复传输。Firefox 只提供图标地址时，Patina 2.2.4 可在实时具名同步时补取缺失的图标。代理失败时不会改用直连。弹窗读取连接设置或当前标签页失败时，可以点击「重新加载」重试。**
 
 ### Changed
 
