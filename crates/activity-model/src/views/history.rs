@@ -19,6 +19,9 @@ pub struct HistoryDay {
     pub start: i64,
     pub end: i64,
     pub apps: Vec<(String, String, i64)>,
+    /// Observed hosts and foreground milliseconds by app owner, longest first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub browser_sites: BTreeMap<String, Vec<(String, i64)>>,
     pub records: Vec<HistoryRecord>,
     /// Only records with website attribution have replacement intervals, keyed by record index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -37,6 +40,17 @@ pub struct HistoryDay {
     pub categories: Vec<(String, i64)>,
 }
 impl HistoryDay {
+    pub fn set_browser_sites(&mut self, sites: BTreeMap<String, BTreeMap<String, i64>>) {
+        self.browser_sites = sites
+            .into_iter()
+            .map(|(app, hosts)| {
+                let mut hosts: Vec<_> = hosts.into_iter().collect();
+                hosts.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
+                (app, hosts)
+            })
+            .collect();
+    }
+
     pub fn category_source_color(&self, label: &str) -> u32 {
         self.category_colors
             .get(label)
