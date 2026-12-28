@@ -332,6 +332,11 @@ pub fn export_title(locale: Locale) -> String { super::format_text(locale, "expo
 pub fn history_active_duration(locale: Locale) -> String { super::format_text(locale, "history.activeDuration", &[]) }
 pub fn history_active_span(locale: Locale) -> String { super::format_text(locale, "history.activeSpan", &[]) }
 pub fn history_app_distribution(locale: Locale) -> String { super::format_text(locale, "history.appDistribution", &[]) }
+pub fn history_browser_collapse(locale: Locale) -> String { super::format_text(locale, "history.browserCollapse", &[]) }
+pub fn history_browser_disabled(locale: Locale) -> String { super::format_text(locale, "history.browserDisabled", &[]) }
+pub fn history_browser_empty(locale: Locale) -> String { super::format_text(locale, "history.browserEmpty", &[]) }
+pub fn history_browser_expand(locale: Locale) -> String { super::format_text(locale, "history.browserExpand", &[]) }
+pub fn history_browser_unknown(locale: Locale) -> String { super::format_text(locale, "history.browserUnknown", &[]) }
 pub fn history_daily_hourly_activity(locale: Locale) -> String { super::format_text(locale, "history.dailyHourlyActivity", &[]) }
 pub fn history_day_distribution(locale: Locale) -> String { super::format_text(locale, "history.dayDistribution", &[]) }
 pub fn history_day_summary(locale: Locale) -> String { super::format_text(locale, "history.daySummary", &[]) }

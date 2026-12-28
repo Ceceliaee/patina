@@ -40,6 +40,77 @@ fn wait_for_day(
 }
 
 #[gpui_kit::test]
+fn browser_sites_expand_inline_and_clear_when_changing_day(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (client, _requests) = Client::test_connection();
+    let date = 86_400_000;
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            let page = cx.new(|cx| {
+                let mut page = History::unstarted(client.clone(), date, None, false, cx);
+                let mut data = history_day(date);
+                data.apps = vec![
+                    ("msedge.exe".into(), "Microsoft Edge".into(), 90_000),
+                    ("editor.exe".into(), "Editor".into(), 45_000),
+                ];
+                data.browser_sites.insert(
+                    "msedge.exe".into(),
+                    vec![
+                        ("docs.example.com".into(), 65_000),
+                        ("mail.example.com".into(), 500),
+                    ],
+                );
+                page.data = Some(data.into());
+                page.modes_ready = true;
+                page.web_enabled = true;
+                page
+            });
+            cx.new(|_| scrolled_details::HistoryPage(page))
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let toggle = "browser-toggle-msedge.exe";
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("browser-toggle-editor.exe").is_none());
+        assert!(win.try_find("browser-host-0").is_none());
+        assert!(win.find(toggle).bounds().size.width > px(20.));
+        assert_eq!(win.find(toggle).expanded(), Some(false));
+    })
+    .unwrap();
+    click_and_settle(cx, window, toggle);
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert_eq!(win.find(toggle).expanded(), Some(true));
+        assert_eq!(win.find("browser-host-0").value(), Some("docs.example.com"));
+        assert_eq!(win.find("browser-host-1").value(), Some("mail.example.com"));
+        assert_eq!(win.find(("browser-time", 0usize)).value(), Some("1m 5s"));
+        assert_eq!(win.find(("browser-time", 1usize)).value(), Some("<1s"));
+        assert_eq!(win.find("browser-unknown-time").value(), Some("24s"));
+        let first = win.find("browser-host-0").bounds();
+        assert!(first.top() > win.find(toggle).bounds().bottom());
+        assert!(first.bottom() <= win.find("browser-host-1").bounds().top());
+        assert!(win.try_find("browser-sites-unknown").is_some());
+        assert!(win.try_find("open-history-msedge.exe").is_some());
+    })
+    .unwrap();
+    click_and_settle(cx, window, toggle);
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("browser-host-0").is_none());
+    })
+    .unwrap();
+    click_and_settle(cx, window, toggle);
+    click_and_settle(cx, window, "prev-date");
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        assert!(win.try_find("browser-host-0").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn history_splits_available_space_after_gaps_and_dividers(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (client, requests) = Client::test_connection();

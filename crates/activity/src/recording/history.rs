@@ -45,11 +45,17 @@ pub(super) async fn load(
     } else {
         "min_session_secs"
     };
-    let minimum_seconds = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?")
+    let (minimum, enabled, token): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT (SELECT value FROM settings WHERE key=?),
+             (SELECT value FROM settings WHERE key='web_activity_enabled'),
+             (SELECT value FROM settings WHERE key='web_activity_token')",
+        )
         .bind(minimum_key)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let minimum_seconds = minimum
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(if app.is_some() { 60 } else { 300 })
         .clamp(0, 600);
@@ -70,6 +76,7 @@ pub(super) async fn load(
             start,
             end,
             apps: Vec::new(),
+            browser_sites: BTreeMap::new(),
             records: Vec::new(),
             category_segments: BTreeMap::new(),
             minimum_seconds,
@@ -94,7 +101,13 @@ pub(super) async fn load(
         return Ok(finish_colors(day));
     }
     let web_categories = if app.is_none() {
-        WebCategories::load(&mut tx, &mapping, start, cutoff, live).await?
+        let show_hosts = crate::WebActivityBridgeSettings::from_storage_values(
+            None,
+            enabled.as_deref(),
+            token.as_deref(),
+        )
+        .enabled;
+        WebCategories::load_with_hosts(&mut tx, &mapping, start, cutoff, live, show_hosts).await?
     } else {
         WebCategories::default()
     };
@@ -172,6 +185,7 @@ pub(super) async fn load(
         .await;
     let mut records = Vec::new();
     let mut category_segments = BTreeMap::new();
+    let mut sites = BTreeMap::<String, BTreeMap<String, i64>>::new();
     let mut groups = SessionGroups::default();
     let mut sources = std::collections::HashMap::new();
     for span in session_spans(&rows.sessions, start, cutoff, live) {
@@ -230,6 +244,10 @@ pub(super) async fn load(
             });
         }
         if r.origin == "native" && source.key != ANONYMOUS_ACTIVITY_KEY {
+            web_categories.visit_hosts(r.id, lo, hi, |host, ms| {
+                let totals = sites.entry(source.key.clone()).or_default();
+                *totals.entry(host.to_owned()).or_default() += ms;
+            });
             web_categories.visit(Some(r.id), lo, hi, |a, b, category| {
                 if category.is_some() || a != lo || b != hi {
                     let label = category.map_or(&source.category, |c| &c.label);
@@ -255,10 +273,19 @@ pub(super) async fn load(
     for record in &mut records {
         record.group_duration = groups.duration(record.group_id);
     }
+    let browser_sites = sites
+        .into_iter()
+        .map(|(app, hosts)| {
+            let mut hosts: Vec<_> = hosts.into_iter().collect();
+            hosts.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
+            (app, hosts)
+        })
+        .collect();
     Ok(finish_colors(HistoryDay {
         start,
         end,
         apps,
+        browser_sites,
         records,
         category_segments,
         minimum_seconds,

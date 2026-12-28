@@ -19,6 +19,9 @@ pub struct HistoryDay {
     pub start: i64,
     pub end: i64,
     pub apps: Vec<(String, String, i64)>,
+    /// Observed hosts and foreground milliseconds by app owner, longest first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub browser_sites: BTreeMap<String, Vec<(String, i64)>>,
     pub records: Vec<HistoryRecord>,
     /// Only records with website attribution have replacement intervals, keyed by record index.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

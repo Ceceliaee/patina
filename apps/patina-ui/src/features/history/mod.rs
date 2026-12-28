@@ -3,6 +3,7 @@ use crate::{client::Client, features::format::duration};
 use chrono::Local;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{prelude::*, *};
+use patina_activity_model::web_activity::resolve_web_activity_browser_family;
 use patina_activity_model::{HistoryDay, HistoryRecord, Locale, format_text, text};
 use quietpro::{CARD_TITLE_GAP, heading, page as shell};
 use quietpro::{HourlyBar, HourlyChart, HourlySegment, Palette};
@@ -13,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod browser_sites;
 mod cache;
 mod calendar;
 pub(crate) use cache::HistoryCache;
@@ -89,6 +91,7 @@ pub(crate) struct History {
     overlay_date_trigger: calendar::DateTrigger,
     distribution_focus: [FocusHandle; 3],
     distribution_scroll: ScrollHandle,
+    expanded_browsers: HashSet<String>,
 
     quick_edit: Option<Entity<crate::features::page_controls::quick_edit::QuickEdit>>,
     client: Rc<Client>,
@@ -380,6 +383,7 @@ impl History {
             ),
             distribution_focus: std::array::from_fn(|_| cx.focus_handle()),
             distribution_scroll: ScrollHandle::new(),
+            expanded_browsers: HashSet::new(),
             client,
             date,
             target,
@@ -671,6 +675,7 @@ impl History {
     }
     fn change_day(&mut self, date: i64, cx: &mut Context<Self>) {
         self.detail_load.cancel();
+        self.expanded_browsers.clear();
         self.date = date;
         self.records_view.close_details();
         self.favicon_read = None;
@@ -989,6 +994,7 @@ impl Render for History {
                                         this.detail_load.cancel();
                                         this.by_category = mode == 1;
                                         this.by_web = mode == 2;
+                                        this.expanded_browsers.clear();
                                         this.remember_modes(cx);
                                         cx.notify();
                                     });
@@ -1087,11 +1093,18 @@ impl Render for History {
                 let quick_key = key.to_owned();
                 let quick_name = n.clone();
                 let quick_web = self.by_web;
+                let hosts = day.and_then(|d| d.browser_sites.get(key));
+                let browser = !self.by_category
+                    && !self.by_web
+                    && self.modes_ready
+                    && (hosts.is_some() || resolve_web_activity_browser_family(key).is_some());
                 rows = rows.child(
                     quietpro::scaled_distribution_row(
                         SharedString::from(format!("dist-{key}")),
                         n.clone(),
-                        if !self.by_category && key == "activity:anonymous" {
+                        if browser {
+                            self.browser_toggle(key, n, colors, cx)
+                        } else if !self.by_category && key == "activity:anonymous" {
                             crate::features::page_controls::anonymous::scaled_name(
                                 colors.text,
                                 scale,
@@ -1148,6 +1161,16 @@ impl Render for History {
                         ))
                     }),
                 );
+                if browser && self.expanded_browsers.contains(key) {
+                    rows = rows.child(
+                        self.browser_breakdown(
+                            hosts.map(Vec::as_slice).unwrap_or_default(),
+                            ms,
+                            colors,
+                        )
+                        .id(SharedString::from(format!("browser-sites-{key}"))),
+                    );
+                }
             }
             if distribution.is_none() && (self.error || (self.by_web && self.web_error)) {
                 rows = rows

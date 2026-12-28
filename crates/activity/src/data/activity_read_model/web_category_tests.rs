@@ -69,6 +69,57 @@ async fn site(pool: &SqlitePool, id: i64, exe: &str, domain: &str, a: i64, b: i6
     }
 }
 #[tokio::test]
+async fn browser_sites_only_include_unambiguous_linked_foreground_time() {
+    let (_dir, pool) = fixture().await;
+    pool.execute(
+        r#"DELETE FROM settings WHERE key LIKE '__web_site::%';
+        INSERT OR REPLACE INTO settings(key,value) VALUES
+        ('web_activity_enabled','1'),('web_activity_token','test'),
+        ('__web_domain_override::hidden.example.com','{"enabled":false}')"#,
+    )
+    .await
+    .unwrap();
+    let q = ActivityQueries::new(pool.clone());
+    let t = start();
+    let edge = session(&pool, "msedge.exe", t, t + 20 * MIN).await;
+    let chrome = session(&pool, "chrome.exe", t + 20 * MIN, t + 30 * MIN).await;
+    for (id, exe, host, a, b) in [
+        (edge, "msedge.exe", "docs.example.com", -1, 8),
+        (edge, "msedge.exe", "docs.example.com", 3, 7),
+        (edge, "msedge.exe", "mail.example.com", 6, 10),
+        (edge, "msedge.exe", "hidden.example.com", 10, 15),
+        (edge, "chrome.exe", "wrong.example.com", 12, 15),
+        (0, "msedge.exe", "unlinked.example.com", 15, 18),
+        (edge, "msedge.exe", "mail.example.com", 19, 21),
+        (chrome, "chrome.exe", "other.example.com", 20, 24),
+    ] {
+        site(&pool, id, exe, host, t + a * MIN, t + b * MIN).await;
+    }
+    let read = || q.history_source(t, None, false, false, Locale::EnUs, None);
+    let day = read().await.unwrap();
+    assert_eq!(day.apps.iter().map(|a| a.2).sum::<i64>(), 30 * MIN);
+    assert_eq!(day.browser_sites.len(), 2);
+    assert_eq!(
+        day.browser_sites["msedge.exe"],
+        vec![
+            ("docs.example.com".into(), 6 * MIN),
+            ("mail.example.com".into(), 3 * MIN),
+        ]
+    );
+    assert_eq!(
+        day.browser_sites["chrome.exe"],
+        vec![("other.example.com".into(), 4 * MIN)]
+    );
+    pool.execute("UPDATE settings SET value='0' WHERE key='web_activity_enabled'")
+        .await
+        .unwrap();
+    let off = read().await.unwrap();
+    assert!(off.browser_sites.is_empty());
+    assert_eq!(day.apps, off.apps);
+    assert_eq!(day.categories, off.categories);
+}
+
+#[tokio::test]
 async fn day_period_splits_apps_web_and_categories_at_local_boundaries() {
     use patina_activity_model::{DataRange, DayPeriod};
     let (_dir, pool) = fixture().await;

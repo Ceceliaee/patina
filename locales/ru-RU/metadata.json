@@ -1172,6 +1172,11 @@
     "destinationDetail.usageUnavailable": "761cd8ba90ce6960",
     "destinationDetail.usageUnit": "d3b0824e269bbcd7",
     "export.replaceFile": "d3d676297fb9276d",
-    "native.export.excluded": "ab15431653ca1e7d"
+    "native.export.excluded": "ab15431653ca1e7d",
+    "history.browserExpand": "f2a980b7a0e27537",
+    "history.browserCollapse": "ff95ed1d8b7bcca5",
+    "history.browserEmpty": "bfa8a3ed8aeea452",
+    "history.browserDisabled": "4e04cefff3ecee27",
+    "history.browserUnknown": "09ca87921aa6c865"
   }
 }
