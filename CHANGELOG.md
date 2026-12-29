@@ -18,6 +18,22 @@ App note en: TBD.
 
 ### Internal
 
+## [2.2.5] - 2026-12-29
+
+Release: 首次安装 Patina 时，可以分别选择是否立即运行、创建桌面快捷方式和登录 Windows 时自动启动。三项默认勾选，升级会保留已保存的设置。卸载会清理这次安装的启动项，默认保留资料。若选择删除资料，点击卸载后会直接删除默认资料库中的记录和偏好，保留备份和自定义位置的数据库。
+App note: 首次安装 Patina 时，可以分别选择是否立即运行、创建桌面快捷方式和登录 Windows 时自动启动。三项默认勾选，升级会保留已保存的设置。卸载会清理这次安装的启动项，默认保留资料。若选择删除资料，点击卸载后会直接删除默认资料库中的记录和偏好，保留备份和自定义位置的数据库。
+App note en: When you first install Patina, you can choose whether to run it right away, create a desktop shortcut and start it when you sign in to Windows. All three options are selected by default. Upgrades keep your saved settings. Uninstalling Patina removes its startup entry and keeps your data by default. If you choose to delete your data, clicking Uninstall deletes records and preferences in the default data folder without further confirmation. Backups and databases in custom locations are kept.
+
+### Changed
+
+- 首次安装时，英文向导会让你选择安装目录和开始菜单文件夹。勾选「Do not create shortcuts」可跳过开始菜单快捷方式。
+- 完成页的「Run Patina」「Create desktop shortcut」和「Run at startup」默认勾选，可分别取消。点击「Finish」后才会执行所选操作。升级和保留资料重装时沿用已保存的自启动设置。
+- 卸载时默认保留资料。若勾选「Delete the application data」，点击「Uninstall」后会直接删除默认资料库中的记录和偏好，不再二次确认。备份和自定义位置的数据库会保留。
+
+### Fixed
+
+- 修复了卸载后 Windows 的「启动应用」中可能残留失效启动项的问题。卸载只清理指向本次安装的启动项。
+
 ## [2.2.4] - 2026-12-23
 
 Release: 重启 Patina 后，首次打开已缓存的插件更快，切换插件也更流畅。Patina 会保留浏览器同步的网站图标，也能从原网站补取 Firefox 缺失的图标。桌面导出保留你选定的文件名，替换已有文件前会请你确认。Markdown 摘要只统计所选时段，浏览器和网页重叠的用时只计一次。更新包地址失效时，Patina 会重新检查更新，改用其他地址或版本前会请你确认。
