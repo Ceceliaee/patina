@@ -6,6 +6,30 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static WRITE_PROBE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(windows)]
+pub(crate) fn set_delete_pending(file: &fs::File, pending: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
+        },
+    };
+    let flag = FILE_DISPOSITION_INFO {
+        DeleteFile: pending,
+    };
+    // Disposition applies to the same handle whose identity and contents were checked.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfo,
+            (&raw const flag).cast(),
+            std::mem::size_of_val(&flag) as u32,
+        )
+    }?;
+    Ok(())
+}
+
 struct WriteProbeGuard {
     path: PathBuf,
     armed: bool,

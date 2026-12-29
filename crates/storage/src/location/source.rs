@@ -75,7 +75,7 @@ impl MigrationSource {
 }
 
 #[cfg(windows)]
-mod retirement {
+pub(super) mod retirement {
     use std::fs::File;
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use windows::Win32::{
@@ -102,17 +102,22 @@ mod retirement {
         }
     }
 
-    pub(super) fn retire(original: File) {
+    pub(in crate::location) fn prepare(
+        original: File,
+        flags: FILE_FLAGS_AND_ATTRIBUTES,
+    ) -> windows::core::Result<File> {
         // The intermediate handle excludes writers while permitting final disposition.
-        let Ok(held) = reopen(
+        let held = reopen(
             &original,
             FILE_GENERIC_READ,
             FILE_FLAGS_AND_ATTRIBUTES::default(),
-        ) else {
-            return;
-        };
+        )?;
         drop(original);
-        drop(reopen(&held, DELETE, FILE_FLAG_DELETE_ON_CLOSE));
+        reopen(&held, DELETE, flags)
+    }
+
+    pub(super) fn retire(original: File) {
+        drop(prepare(original, FILE_FLAG_DELETE_ON_CLOSE));
     }
 
     #[test]

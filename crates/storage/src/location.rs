@@ -11,7 +11,11 @@ mod recovery_tests;
 #[cfg(test)]
 mod restore_tests;
 mod source;
+#[cfg(windows)]
+mod uninstall;
 pub use migration::directory_size_bytes;
+#[cfg(windows)]
+pub use uninstall::remove_default_profile_data;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Location {
@@ -104,17 +108,7 @@ pub async fn adopt_existing_database(profile: &Path, source: &Path) -> Result<()
     let mut db = sqlx::SqliteConnection::connect_with(&options)
         .await
         .map_err(|e| e.to_string())?;
-    let integrity: String = sqlx::query_scalar("PRAGMA quick_check(1)")
-        .fetch_one(&mut db)
-        .await
-        .map_err(|e| e.to_string())?;
-    let migrations: Vec<(i64, String, Vec<u8>, bool)> = sqlx::query_as(
-        "SELECT version, description, checksum, success FROM _sqlx_migrations ORDER BY version",
-    )
-    .fetch_all(&mut db)
-    .await
-    .map_err(|e| e.to_string())?;
-    if integrity != "ok" || !crate::sqlite_pool::bootstrap::is_known_migration_prefix(&migrations) {
+    if !is_patina_database(&mut db).await? {
         return Err("The existing Patina database failed upgrade validation".into());
     }
     // Tauri v1.10.0 treated an absent preference as enabled, even if its Run item was lost.
@@ -135,6 +129,21 @@ pub async fn adopt_existing_database(profile: &Path, source: &Path) -> Result<()
     }
     Ok(())
 }
+
+async fn is_patina_database(db: &mut sqlx::SqliteConnection) -> Result<bool, String> {
+    let integrity: String = sqlx::query_scalar("PRAGMA quick_check(1)")
+        .fetch_one(&mut *db)
+        .await
+        .map_err(|e| e.to_string())?;
+    let migrations: Vec<(i64, String, Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT version, description, checksum, success FROM _sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(integrity == "ok" && crate::sqlite_pool::bootstrap::is_known_migration_prefix(&migrations))
+}
+
 fn check_destination(root: &Path) -> Result<(), String> {
     if !root.is_absolute() || !root.is_dir() {
         return Err("Select an existing absolute directory".into());

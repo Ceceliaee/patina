@@ -127,25 +127,7 @@ impl Guard {
 
     fn unlink(self) -> io::Result<()> {
         #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawHandle;
-            use windows::Win32::{
-                Foundation::HANDLE,
-                Storage::FileSystem::{
-                    FileDispositionInfo, SetFileInformationByHandle, FILE_DISPOSITION_INFO,
-                },
-            };
-            let flag = FILE_DISPOSITION_INFO { DeleteFile: true };
-            // Disposition applies to the same handle whose identity and contents were checked.
-            unsafe {
-                SetFileInformationByHandle(
-                    HANDLE(self.file.as_raw_handle()),
-                    FileDispositionInfo,
-                    (&raw const flag).cast(),
-                    std::mem::size_of_val(&flag) as u32,
-                )
-            }?;
-        }
+        crate::storage_path_safety::set_delete_pending(&self.file, true)?;
         #[cfg(unix)]
         {
             if identity(&File::open(&self.path)?)? != identity(&self.file)? {
