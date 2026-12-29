@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_LAUNCH_AT_LOGIN: bool = true;
+pub const DEFAULT_LAUNCH_AT_LOGIN: bool = false;
 pub const DEFAULT_START_MINIMIZED: bool = true;
 pub const DEFAULT_WEB_ACTIVITY_ENABLED: bool = false;
 pub const DEFAULT_WEB_ACTIVITY_PORT: u16 = 12_345;
@@ -285,8 +285,8 @@ mod tests {
     use super::{
         parse_boolean_setting, parse_close_behavior, parse_web_activity_port, CloseBehavior,
         DesktopBehaviorSettings, RemoteStatusBridgeSettings, StartupSource, StartupUiStrategy,
-        WebActivityBridgeSettings, WebActivitySettings, DEFAULT_LAUNCH_AT_LOGIN,
-        DEFAULT_START_MINIMIZED, DEFAULT_WEB_ACTIVITY_PORT,
+        WebActivityBridgeSettings, WebActivitySettings, DEFAULT_START_MINIMIZED,
+        DEFAULT_WEB_ACTIVITY_PORT,
     };
 
     #[test]
@@ -394,18 +394,20 @@ mod tests {
         let defaults = DesktopBehaviorSettings::default();
         let updated = defaults
             .with_close_behavior(CloseBehavior::Tray)
-            .with_launch_behavior(false, true);
+            .with_launch_behavior(true, true);
 
         assert_eq!(updated.close_behavior, CloseBehavior::Tray);
-        assert!(!updated.launch_at_login);
+        assert!(updated.launch_at_login);
         assert!(updated.start_minimized);
-        assert_eq!(defaults.launch_at_login, DEFAULT_LAUNCH_AT_LOGIN);
+        assert!(!defaults.launch_at_login);
     }
 
     #[test]
     fn from_storage_values_applies_defaults_and_domain_parsing() {
         let defaults = DesktopBehaviorSettings::from_storage_values(None, None, None);
         assert_eq!(defaults, DesktopBehaviorSettings::default());
+        let invalid = DesktopBehaviorSettings::from_storage_values(None, Some("invalid"), None);
+        assert!(!invalid.launch_at_login);
 
         let merged =
             DesktopBehaviorSettings::from_storage_values(Some("tray"), Some("no"), Some("invalid"));

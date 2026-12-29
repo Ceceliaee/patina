@@ -111,7 +111,9 @@ Start-Process .\target\debug\patina.exe -ArgumentList '--today' -Environment @{
 
 [命令行测试](../apps/patina-cli/tests/commands.rs)覆盖离线行为。[双进程验收](../apps/patina/tests/cli.rs)需要同目录的客户端和使用临时资料的真实宿主，见 [Windows 验收用例](../tools/xtask/src/ci/windows.rs)中的 `paired_cli_lifecycle`。
 
-安装验收另查命令解析、当前用户 PATH 所有权、命令行启用与关闭后的重启、双程序替换失败时的回滚，以及卸载后用户资料与其他 PATH 项是否保留。开发目录下的双进程测试不覆盖真实安装登记。 [命令行原生专项](../apps/patina/tests/cli/resources.rs)分别检查双终端解析和常驻资源。在临时安装目录使用非发行测试程序时，[安装交接测试](../crates/updater/tests/installer/handoff.rs)可通过进程变量 `PATINA_TEST_CLI_PROFILE_MARKER=1` 模拟已开启访问。发行程序的授权保存在注册表，不能用此变量替代实际设置操作。
+在[隔离桌面](../crates/updater/tests/installer/wizard.rs)核对英文首装五页、开始菜单选择和完成页三项默认勾选。点击「Finish」前不运行主程序、不创建桌面快捷方式、不登记登录启动项。分别取消三项，再全部取消，核对点击后的结果与选择一致。保留资料重装和升级沿用原偏好，升级不得重复执行首装的自启动设置。卸载后确认只移除本安装的快捷方式、登录命令和 PATH 项，保留其他安装与 Windows 禁用决定。用临时资料核对默认及静默卸载不删数据，勾选删除后无二次确认，只清理可确认归属的默认资料库，保留备份和外置数据。另查命令解析、命令行启用与关闭后的重启和双程序替换失败时的回滚。
+
+开发目录下的双进程测试不覆盖真实安装登记。[命令行原生专项](../apps/patina/tests/cli/resources.rs)分别检查双终端解析和常驻资源。在临时安装目录使用非发行测试程序时，[安装交接测试](../crates/updater/tests/installer/handoff.rs)可通过进程变量 `PATINA_TEST_CLI_PROFILE_MARKER=1` 模拟已开启访问。发行程序的授权保存在注册表，不能用此变量替代实际设置操作。
 
 ## 性能与资源生命周期
 

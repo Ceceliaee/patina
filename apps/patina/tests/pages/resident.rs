@@ -110,7 +110,7 @@ fn settings_compensate_and_reopen() -> Result<(), Error> {
 
 #[test]
 #[ignore = "isolated Win32 desktop and profile-specific login entries"]
-fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> {
+fn fresh_profile_requires_login_opt_in_and_respects_opt_out() -> Result<(), Error> {
     if !patina_test_support::run_case()? {
         return Ok(());
     }
@@ -155,22 +155,26 @@ fn fresh_profile_registers_at_login_and_respects_opt_out() -> Result<(), Error> 
         assert!(wait("host exited", || host.0.try_wait().ok().flatten())?.success());
         Ok(())
     };
-    start_and_check("fresh profile tray", cfg!(feature = "distribution"))?;
-    tokio::runtime::Builder::new_current_thread()
+    start_and_check("fresh profile tray", false)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(async {
+        .build()?;
+    for enabled in [true, false] {
+        runtime.block_on(async {
             let pool = patina_activity::open_database(&profile.join("patina.db")).await?;
             let prefs =
                 patina_activity::Preferences::new(pool.clone(), patina_activity::Locale::EnUs);
             let original = prefs.preferences().await?;
-            let mut disabled = original.clone();
-            disabled.desktop.launch_at_login = false;
-            prefs.save_preferences(original, disabled).await?;
+            assert_ne!(original.desktop.launch_at_login, enabled);
+            let mut edited = original.clone();
+            edited.desktop.launch_at_login = enabled;
+            prefs.save_preferences(original, edited).await?;
             pool.close().await;
             Ok::<(), Error>(())
         })?;
-    start_and_check("tray after disabling launch at login", false)
+        start_and_check("tray after saving launch at login", enabled)?;
+    }
+    Ok(())
 }
 
 #[test]

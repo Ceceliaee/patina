@@ -1,5 +1,5 @@
 mod cli;
-mod settings;
+pub(super) mod settings;
 
 use crate::{login::LoginEntry, tool_service::ToolService, tray::Tray};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

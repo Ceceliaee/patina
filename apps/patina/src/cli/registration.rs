@@ -56,15 +56,23 @@ impl Registration {
     }
 }
 
-pub fn remove_cli_registration() -> io::Result<()> {
+pub fn remove_registration(uninstall: bool) -> io::Result<()> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or(io::ErrorKind::NotFound)?;
-    let install = if dir.ends_with(".patina-previous") {
+    let staged = dir.ends_with(".patina-previous");
+    let install = if staged {
         dir.parent().ok_or(io::ErrorKind::NotFound)?
     } else {
         dir
     };
-    update(install, None, false)
+    let remove_cli = || update(install, None, false);
+    if !uninstall {
+        return remove_cli();
+    }
+    if !staged || !install.join(".patina-backing").is_file() {
+        return Err(io::Error::other("missing uninstall backup"));
+    }
+    crate::login::uninstall(install, remove_cli)
 }
 
 fn user() -> RegKey {

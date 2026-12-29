@@ -7,9 +7,6 @@ publish = false
 [lib]
 doctest = false
 
-[features]
-distribution = []
-
 [dependencies]
 patina-storage = { path = "../storage" }
 patina-activity-model = { path = "../activity-model" }

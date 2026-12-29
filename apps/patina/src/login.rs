@@ -133,14 +133,7 @@ impl LoginEntry {
     fn owns_previous(&self, cmd: &OsStr, tauri: bool) -> bool {
         cmd.eq_ignore_ascii_case(&self.command)
             || cmd.eq_ignore_ascii_case(&self.previous_command)
-            || (tauri
-                && [
-                    format!("\"{}\" --autostart", self.exe.display()),
-                    format!("{} --autostart", self.exe.display()),
-                    format!("\"{}\"", self.exe.display()),
-                ]
-                .iter()
-                .any(|s| cmd.eq_ignore_ascii_case(OsStr::new(s))))
+            || (tauri && tauri_command(cmd, &self.exe))
             || self.matches_login_arguments(cmd)
     }
 
@@ -158,16 +151,10 @@ impl LoginEntry {
         if !matches_executable {
             return false;
         }
-        let parent = match arguments {
-            [] => return self.default_profile,
-            [flag] => return flag == "--autostart" && self.default_profile,
-            [flag, path] if flag == "-a" => path,
-            [first, second, path] if first == "--autostart" && second == "--profile-parent" => path,
-            [first, path, last] if first == "--profile-parent" && last == "--autostart" => path,
-            _ => return false,
-        };
-        super::profile_root(Some(Path::new(parent)), super::ProfileUse::Inspect)
-            .is_ok_and(|root| same_path(&root, &self.profile_root))
+        login_arguments(arguments, self.default_profile, |parent| {
+            super::profile_root(Some(parent), super::ProfileUse::Inspect)
+                .is_ok_and(|root| same_path(&root, &self.profile_root))
+        })
     }
 
     fn system_registration(
@@ -411,10 +398,123 @@ impl LoginEntry {
     }
 }
 
+fn tauri_command(cmd: &OsStr, exe: &Path) -> bool {
+    [
+        format!("\"{}\" --autostart", exe.display()),
+        format!("{} --autostart", exe.display()),
+        format!("\"{}\"", exe.display()),
+    ]
+    .iter()
+    .any(|s| cmd.eq_ignore_ascii_case(OsStr::new(s)))
+}
+
+fn login_arguments(
+    arguments: &[OsString],
+    default_profile: bool,
+    matches_parent: impl FnOnce(&Path) -> bool,
+) -> bool {
+    let parent = match arguments {
+        [] => return default_profile,
+        [flag] => return flag == "--autostart" && default_profile,
+        [flag, path] if flag == "-a" => path,
+        [first, second, path] if first == "--autostart" && second == "--profile-parent" => path,
+        [first, path, last] if first == "--profile-parent" && last == "--autostart" => path,
+        _ => return false,
+    };
+    matches_parent(Path::new(parent))
+}
+
 fn same_path(left: &Path, right: &Path) -> bool {
     left.is_absolute()
         && (left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
             || matches!((left.canonicalize(), right.canonicalize()), (Ok(a), Ok(b)) if a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
+}
+
+// The executable has already moved into .patina-previous. Compare its original
+// directory, not a file or profile that may no longer exist.
+fn uninstall_owns(install: &Path, name: &str, value: &RegValue<'_>) -> bool {
+    let tauri = name.eq_ignore_ascii_case("Patina");
+    let managed = name.rsplit_once(['.', '-']).is_some_and(|(prefix, id)| {
+        id.bytes().all(|b| b.is_ascii_hexdigit())
+            && ((id.len() == 10 && prefix.eq_ignore_ascii_case("Patina"))
+                || (id.len() == 64
+                    && !name.contains('-')
+                    && [
+                        super::APP_ID,
+                        super::PREVIOUS_DESKTOP_ID,
+                        super::PREVIOUS_PROFILE,
+                    ]
+                    .iter()
+                    .any(|app| prefix.eq_ignore_ascii_case(app))))
+    });
+    if !(managed || tauri) || value.vtype != REG_SZ || !value.bytes.len().is_multiple_of(2) {
+        return false;
+    }
+    let Ok(cmd) = OsString::from_reg_value(value) else {
+        return false;
+    };
+    if tauri && tauri_command(&cmd, &install.join("patina.exe")) {
+        return true;
+    }
+    let args = command_arguments(&cmd);
+    let Some((program, arguments)) = args.split_first() else {
+        return false;
+    };
+    let program = Path::new(program);
+    program.file_name().is_some_and(|file| {
+        file.eq_ignore_ascii_case("patina.exe") || file.eq_ignore_ascii_case("patina-gpui.exe")
+    }) && program.parent().is_some_and(|dir| same_path(dir, install))
+        && login_arguments(arguments, true, Path::is_absolute)
+}
+
+pub(super) fn uninstall(
+    install: &Path,
+    remove_cli: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let run = match user.open_subkey_with_flags(RUN, KEY_QUERY_VALUE) {
+        Ok(run) => run,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return remove_cli(),
+        Err(e) => return Err(e),
+    };
+    // Deletion changes the enumeration indices. Snapshot only our commands,
+    // leaving Windows' StartupApproved decisions intact across reinstallation.
+    let mut owned = Vec::new();
+    for item in run.enum_values_os_string() {
+        let (name, value) = item?;
+        if let Some(name) = name.to_str()
+            && uninstall_owns(install, name, &value)
+        {
+            owned.push((name.to_owned(), value));
+        }
+    }
+    if owned.is_empty() {
+        return remove_cli();
+    }
+    let run = user.open_subkey_with_flags(RUN, KEY_QUERY_VALUE | KEY_SET_VALUE)?;
+    let mut removed = 0;
+    let result = (|| {
+        for (name, expected) in &owned {
+            if run.get_raw_value(name)? != *expected {
+                return Err(io::Error::other("login command changed before uninstall"));
+            }
+            run.delete_value(name)?;
+            removed += 1;
+            if raw(RUN, name)?.is_some() {
+                return Err(io::Error::other("login command changed during uninstall"));
+            }
+        }
+        remove_cli()
+    })();
+    if result.is_err() {
+        // NSIS restores the program files on failure. Never overwrite a new command.
+        for (name, value) in &owned[..removed] {
+            if raw(RUN, name)?.is_none() {
+                run.set_raw_value(name, value)?;
+            }
+        }
+    }
+    result
 }
 
 fn command_arguments(command: &OsStr) -> Vec<OsString> {
@@ -637,6 +737,56 @@ fn startup_approval_requires_a_recognized_binary_record() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn uninstall_matches_only_managed_commands_from_the_original_directory() -> io::Result<()> {
+    use winreg::types::ToRegValue;
+
+    let tmp = tempfile::tempdir()?;
+    let install = tmp.path().join("Patina 安装");
+    std::fs::create_dir(&install)?;
+    let exe = install.join("patina.exe");
+    let exe = exe.display();
+    let cmd = format!(r#""{exe}" --autostart"#);
+    let id = "1234567890abcdef".repeat(4);
+    let name = "Patina.1234567890";
+    let owns = |name: &str, cmd: &str| uninstall_owns(&install, name, &cmd.to_reg_value());
+    assert!(owns("Patina", &format!("{exe} --autostart")));
+    assert!(owns("Patina", &format!(r#""{exe}""#)));
+    for managed in [
+        name.to_owned(),
+        "Patina-1234567890".into(),
+        format!("Ceceliaee.Patina.{id}"),
+        format!("Patina.Desktop.{id}"),
+        format!("Patina.GPUI.Experimental.{id}"),
+    ] {
+        assert!(owns(&managed, &cmd));
+        assert!(owns(
+            &managed,
+            &format!(r#""{exe}" -a "C:\missing profile""#)
+        ));
+        assert!(owns(
+            &managed,
+            &format!(r#"{cmd} --profile-parent "C:\old""#)
+        ));
+        assert!(owns(
+            &managed,
+            &format!(r#""{}\patina-gpui.exe" --autostart"#, install.display())
+        ));
+    }
+    assert!(!owns("My Patina", &cmd));
+    assert!(!owns("Patina.123456789X", &cmd));
+    assert!(!owns("Patina.1234567890.extra", &cmd));
+    assert!(!owns(
+        name,
+        &format!(r#""{}\patina.exe" --autostart"#, tmp.path().display())
+    ));
+    assert!(!owns(name, &format!("{cmd} --main")));
+    assert!(!owns(name, &format!(r#""{exe}" --today"#)));
+    assert!(!owns(name, &format!(r#""{exe}" -a relative"#)));
+    assert!(!uninstall_owns(&install, name, &1_u32.to_reg_value()));
+    Ok(())
 }
 
 #[test]

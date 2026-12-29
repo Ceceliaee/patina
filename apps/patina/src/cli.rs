@@ -1,6 +1,6 @@
 //! The resident process owns both the opt-in and the sole database writer.
 mod registration;
-pub use registration::remove_cli_registration;
+pub use registration::remove_registration;
 
 use crate::window_process::Event;
 use patina_cli_protocol::{self as wire, Error, Message, Reply, Request, pipe::Endpoint};

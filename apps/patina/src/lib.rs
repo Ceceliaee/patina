@@ -2,16 +2,19 @@ mod bundled_tools;
 mod cli;
 #[cfg(debug_assertions)]
 mod dev_preview;
-pub use cli::remove_cli_registration;
+pub use cli::remove_registration;
 mod login;
 mod upgrade;
 pub use upgrade::{adopt_tauri_profile, handoff_tauri_login};
 mod message_loop;
 mod plugin_account;
 mod requests;
+pub use requests::settings::enable_setup_login;
 mod tool_events;
 mod tool_service;
 mod tray;
+mod uninstall;
+pub use uninstall::delete_app_data;
 mod window_process;
 
 use patina_activity::{

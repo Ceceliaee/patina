@@ -52,7 +52,7 @@ fn resources() -> Vec<Command> {
 fn login() -> Command {
     ignored(
         test("patina", "distribution,native-tests", "pages"),
-        "resident::fresh_profile_registers_at_login_and_respects_opt_out",
+        "resident::fresh_profile_requires_login_opt_in_and_respects_opt_out",
     )
 }
 

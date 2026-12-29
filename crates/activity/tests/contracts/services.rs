@@ -1,4 +1,36 @@
 #[tokio::test]
+async fn launch_at_login_requires_a_saved_choice() -> Result<(), super::Error> {
+    use patina_activity::{load_app_preferences, Locale, Preferences};
+
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("patina.db");
+    let pool = patina_activity::open_database(&path).await?;
+    let service = Preferences::new(pool.clone(), Locale::EnUs);
+    let mut original = load_app_preferences(pool.clone()).await?;
+    assert!(!original.desktop.launch_at_login);
+
+    // Saving silent launch alone must not record consent to launch at login.
+    for choice in [None, Some(true), Some(false)] {
+        let mut edited = original.clone();
+        if let Some(enabled) = choice {
+            edited.desktop.launch_at_login = enabled;
+        } else {
+            edited.desktop.start_minimized = !original.desktop.start_minimized;
+        }
+        service.save_preferences(original, edited.clone()).await?;
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT value FROM settings WHERE key='launch_at_login'")
+                .fetch_optional(&pool)
+                .await?;
+        assert_eq!(stored.as_deref(), choice.map(|v| if v { "1" } else { "0" }));
+        original = load_app_preferences(pool.clone()).await?;
+        assert_eq!(original.desktop, edited.desktop);
+    }
+    pool.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mini_appearance_survives_reopening_a_legacy_profile() -> Result<(), super::Error> {
     use patina_activity::{Locale, Preferences};
     use patina_activity_model::views::mini::MiniAppearance;

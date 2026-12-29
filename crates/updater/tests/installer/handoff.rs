@@ -588,11 +588,50 @@ fn published_profile_copy_survives_install_upgrade_and_uninstall() -> Result<(),
             .get_value::<String, _>(&target.name)?
             .eq_ignore_ascii_case(&expected)
     );
+    // Opting in without opening the application must register a new profile and exit.
+    let fresh_parent = root.path().join("first login");
+    let fresh_profile = fresh_parent.join("Patina");
+    fs::create_dir_all(&fresh_profile)?;
+    let fresh_entry = TestLoginEntry::for_profile(&fresh_profile)?;
+    let setup_login = || {
+        let mut command = Command::new(install.join("patina.exe"));
+        command.arg("--setup-login").arg(&fresh_parent);
+        command
+    };
+    run(&mut setup_login())?;
+    assert!(fresh_profile.join("patina.db").is_file());
+    let login_command: String = fresh_entry.key.get_value(&fresh_entry.name)?;
+    assert!(login_command.eq_ignore_ascii_case(&format!(
+        r#""{}" -a "{}""#,
+        install.join("patina.exe").display(),
+        fresh_parent.display()
+    )));
+    assert!(!setup_login().output()?.status.success());
+    // Uninstall removes login commands for every profile of this installation.
+    // A matching name for another installation and the Windows disable decision survive.
+    let foreign = format!(r#""{}" --autostart"#, candidate.display());
+    alternate.key.set_value(&alternate.name, &foreign)?;
+    previous_login
+        .key
+        .set_value(&previous_login.name, &retired)?;
+    target.approval.set_raw_value(&target.name, &disabled)?;
     // Uninstall owns the program files, while storage and its location belong to the user.
     assert_eq!(legacy.get_raw_value("State")?.bytes, old_control);
     run(Command::new(install.join("Uninstall.exe"))
         .arg("/S")
         .raw_arg(format!("_?={}", install.display())))?;
+    assert!(fresh_profile.join("patina.db").is_file());
+    for entry in [&target, &previous_login, &fresh_entry] {
+        assert_eq!(
+            entry.key.get_raw_value(&entry.name).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+    assert_eq!(
+        alternate.key.get_value::<String, _>(&alternate.name)?,
+        foreign
+    );
+    assert_eq!(target.approval.get_raw_value(&target.name)?, disabled);
     assert_eq!(legacy.get_raw_value("State")?.bytes, old_control);
     assert_eq!(fs::read(&control)?, location);
     assert!(!parent.join("Patina.Desktop").exists());

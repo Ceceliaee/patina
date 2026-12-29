@@ -18,8 +18,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut autostart = false;
     let mut resume = None;
     while let Some(arg) = args.next() {
-        if arg == "--remove-cli" && args.len() == 0 {
-            return Ok(patina::remove_cli_registration()?);
+        if arg == "--delete-app-data" && args.len() == 0 {
+            return Ok(patina::delete_app_data()?);
+        }
+        if arg == "--setup-login" {
+            let [parent] = args
+                .collect::<Vec<_>>()
+                .try_into()
+                .map_err(|_| "invalid setup login arguments")?;
+            return patina::enable_setup_login(
+                (!parent.is_empty()).then(|| std::path::Path::new(&parent)),
+            );
+        }
+        if (arg == "--remove-registration" || arg == "--remove-cli") && args.len() == 0 {
+            return Ok(patina::remove_registration(arg == "--remove-registration")?);
         }
         if arg == "--handoff-tauri-login" {
             let [parent, previous] = args

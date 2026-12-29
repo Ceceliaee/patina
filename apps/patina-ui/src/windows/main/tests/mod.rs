@@ -258,7 +258,10 @@ fn preferences() -> AppPreferences {
         cli_enabled: false,
         web: Default::default(),
         remote: Default::default(),
-        desktop: Default::default(),
+        desktop: patina_activity_model::DesktopBehaviorSettings {
+            launch_at_login: true,
+            ..Default::default()
+        },
         timeline_merge_gap_secs: 180,
         idle_timeout_secs: 900,
         min_session_secs: 0,
@@ -708,8 +711,7 @@ fn only_an_explicit_enable_of_a_windows_disabled_item_opens_settings(cx: &mut Te
 
     cx.update(gpui_kit::init);
     let (client, requests) = crate::client::Client::test_connection();
-    let mut prefs = preferences();
-    prefs.desktop.launch_at_login = true;
+    let prefs = preferences();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(0.), px(0.)),

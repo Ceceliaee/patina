@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor /SOLID lzma
@@ -64,6 +64,12 @@ Var ProfileParent
 Var ProcessHandle
 Var TauriUpdate
 Var ShortcutPath
+Var StartMenuFolder
+Var FreshInstall
+Var FinishAction
+Var LoginCheckbox
+Var DeleteCheckbox
+Var DeleteData
 !ifdef PREVIOUS_INSTALLATION_ID
 Var PreviousInstallDir
 !endif
@@ -71,13 +77,41 @@ Var PreviousInstallDir
 Var EarlyInstallDir
 !endif
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FreshInstallOnly
+!insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipUpdateDirectory
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FreshInstallOnly
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateStartMenu
+!define MUI_STARTMENUPAGE_DEFAULTFOLDER "${SHORTCUT_NAME}"
+!insertmacro MUI_PAGE_STARTMENU Patina $StartMenuFolder
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FreshInstallOnly
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowFinishOptions
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ApplyLoginChoice
+!define MUI_FINISHPAGE_NOREBOOTSUPPORT
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION RunAfterSetup
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Create desktop shortcut"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
+!insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ShowDataChoice
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ReadDataChoice
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+LangString un.MissingHost ${LANG_ENGLISH} "Patina.exe is missing. Uninstall will continue, but you may need to check Windows startup apps and your user PATH for entries pointing to $INSTDIR."
+LangString un.MissingHost ${LANG_SIMPCHINESE} "找不到 patina.exe，卸载将继续。请检查 Windows 启动应用和用户 PATH 中是否还有指向 $INSTDIR 的项目。"
+LangString un.RegistrationFailed ${LANG_ENGLISH} "Patina could not remove its startup or user PATH entries. Check your permissions and try uninstalling again."
+LangString un.RegistrationFailed ${LANG_SIMPCHINESE} "无法清理 Patina 的登录启动项或用户 PATH 登记。请检查权限后重新卸载。"
+LangString un.FilesBusy ${LANG_ENGLISH} "Close Patina and any programs using its files, then try uninstalling again."
+LangString un.FilesBusy ${LANG_SIMPCHINESE} "请关闭 Patina 和正在使用其文件的程序，然后重新卸载。"
+
+LangString LoginFailed ${LANG_ENGLISH} "Patina is installed, but setup could not enable launch at login. Check Startup apps in Windows and Settings > Resident in Patina."
+LangString LoginFailed ${LANG_SIMPCHINESE} "Patina 已安装，但未能开启自启动。请检查 Windows 的启动应用和 Patina 的「设置 → 常驻」。"
 
 !macro LockSetup ID
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${ID}.Setup") p.r1 ?e'
@@ -110,6 +144,45 @@ Var EarlyInstallDir
 
 Function un.onInit
   !insertmacro SetupMutex
+  StrCpy $LANGUAGE ${LANG_ENGLISH}
+  StrCpy $DeleteData 0
+FunctionEnd
+
+; MUI's native confirmation page is a Win32 dialog, not an nsDialogs page.
+; Add the classic Tauri option just below the directory field, in dialog units.
+Function un.ShowDataChoice
+  StrCpy $DeleteCheckbox 0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    Return
+  ${EndIf}
+  ClearErrors
+  System::Call '*(i 0, i 62, i 300, i 14) p.r0'
+  ${If} $0 P<> 0
+    System::Call 'user32::MapDialogRect(p $mui.UnConfirmPage, p r0) i.r1'
+    System::Call '*$0(i, i .r2, i .r3, i .r4)'
+    System::Free $0
+    ${If} $1 != 0
+      System::Call 'user32::CreateWindowExW(i 0, w "BUTTON", w "Delete the application data", i ${__NSD_CheckBox_STYLE}, i 0, i r2, i r3, i r4, p $mui.UnConfirmPage, p 0, p 0, p 0) p.r0'
+      StrCpy $DeleteCheckbox $0
+      SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
+      SendMessage $DeleteCheckbox ${WM_SETFONT} $1 1
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function un.ReadDataChoice
+  ${If} $DeleteCheckbox P<> 0
+    ${NSD_GetState} $DeleteCheckbox $DeleteData
+  ${EndIf}
+FunctionEnd
+
+Function FreshInstallOnly
+  ${If} $FreshInstall != 1
+    Abort
+  ${EndIf}
 FunctionEnd
 
 Function SkipUpdateDirectory
@@ -261,6 +334,19 @@ options_done:
   ${ElseIf} $UpdateGate != ""
     Goto shutdown_failed
   ${EndIf}
+  ; Preserve the update UI and never offer first-install choices during recovery.
+  ReadRegStr $0 HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
+  ${IfNot} ${Silent}
+  ${AndIf} $UpdatePid == ""
+  ${AndIf} $TauriUpdate != 1
+  ${AndIf} $0 == ""
+  ${AndIfNot} ${FileExists} "$INSTDIR\patina-installation"
+  ${AndIfNot} ${FileExists} "$INSTDIR\patina-gpui-installation"
+  ${AndIfNot} ${FileExists} "$INSTDIR\.patina-backing"
+  ${AndIfNot} ${FileExists} "$INSTDIR\.patina-publishing"
+    StrCpy $FreshInstall 1
+    StrCpy $LANGUAGE ${LANG_ENGLISH}
+  ${EndIf}
   Return
 invalid_previous_install:
   MessageBox MB_OK|MB_ICONSTOP "Patina could not identify the existing installation for this update." /SD IDOK
@@ -355,7 +441,12 @@ FunctionEnd
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
     DeleteRegValue HKCU "Software\${ID}" "InstallLocation"
     DeleteRegKey /ifempty HKCU "Software\${ID}"
-    Delete "$SMPROGRAMS\${SHORTCUT}.lnk"
+    StrCpy $ShortcutPath "$SMPROGRAMS\${SHORTCUT}.lnk"
+    Call CheckShortcutTarget
+    ${If} $9 == 1
+    ${OrIf} $9 == 2
+      Delete "$ShortcutPath"
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -379,8 +470,19 @@ FunctionEnd
 
 !macro CheckShortcutTarget PREFIX
 Function ${PREFIX}CheckShortcutTarget
+  ; 0: foreign or unreadable, 1: this install, 2: previous GPUI host, -1: absent.
   StrCpy $9 0
-  IfFileExists "$ShortcutPath" 0 done
+  StrCpy $0 $ShortcutPath
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    ${If} $2 == 2
+      StrCpy $9 -1
+    ${EndIf}
+    Return
+  ${EndIf}
+  IntOp $1 $1 & 0x410 ; Reject reparse points and directories.
+  StrCmp $1 0 0 done
   !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
   ${If} $0 P<> 0
     ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
@@ -389,8 +491,11 @@ Function ${PREFIX}CheckShortcutTarget
       ${If} $2 == 0
         ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,0).r2'
         ${If} $2 == 0
-        ${AndIf} $3 == "$INSTDIR\Patina.exe"
-          StrCpy $9 1
+          ${If} $3 == "$INSTDIR\Patina.exe"
+            StrCpy $9 1
+          ${ElseIf} $3 == "$INSTDIR\patina-gpui.exe"
+            StrCpy $9 2
+          ${EndIf}
         ${EndIf}
       ${EndIf}
       ${IUnknown::Release} $1 ""
@@ -403,9 +508,116 @@ FunctionEnd
 !insertmacro CheckShortcutTarget ""
 !insertmacro CheckShortcutTarget "un."
 
+; The MUI page returns a relative folder, or a leading ">" for no shortcut.
+; Recheck the saved choice on uninstall before touching any files.
+!macro ResolveMenuShortcut PREFIX
+Function ${PREFIX}ResolveMenuShortcut
+  StrCpy $ShortcutPath ""
+  ${If} $StartMenuFolder == ""
+    ; Silent installs and earlier versions use the Programs root.
+    StrCpy $ShortcutPath "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+    Return
+  ${EndIf}
+  StrLen $0 "$SMPROGRAMS\$StartMenuFolder\${SHORTCUT_NAME}.lnk"
+  ${If} $0 >= 260
+    Return
+  ${EndIf}
+  StrCpy $0 "$SMPROGRAMS"
+  StrCpy $1 0
+  StrCpy $2 ""
+  ${Do}
+    StrCpy $3 $StartMenuFolder 1 $1
+    IntOp $1 $1 + 1
+    ${If} $3 == "\"
+    ${OrIf} $3 == ""
+      StrCpy $4 $2 1 -1
+      ${If} $2 == ""
+      ${OrIf} $4 == "."
+      ${OrIf} $4 == " "
+        Return
+      ${EndIf}
+      StrCpy $0 "$0\$2"
+      StrCpy $2 ""
+      ; A menu shortcut must never bypass the separate launch-at-login choice.
+      StrCmp $0 "$SMSTARTUP" invalid
+      System::Call 'kernel32::GetFileAttributesW(w r0) i.r4 ?e'
+      Pop $5
+      ${If} $4 == -1
+        ${If} $5 != 2
+        ${AndIf} $5 != 3
+          Return
+        ${EndIf}
+      ${Else}
+        IntOp $4 $4 & 0x410 ; Only ordinary directories, never junctions.
+        StrCmp $4 16 0 invalid
+        GetFullPathName /SHORT $4 "$0"
+        GetFullPathName /SHORT $5 "$SMSTARTUP"
+        StrCmp $4 "" +2
+        StrCmp $4 $5 invalid
+      ${EndIf}
+    ${ElseIf} $3 == ">"
+    ${OrIf} $3 == "<"
+    ${OrIf} $3 == ":"
+    ${OrIf} $3 == "/"
+    ${OrIf} $3 == "*"
+    ${OrIf} $3 == "?"
+    ${OrIf} $3 == "|"
+    ${OrIf} $3 == '"'
+      Return
+    ${Else}
+      StrCpy $2 "$2$3"
+    ${EndIf}
+  ${LoopUntil} $3 == ""
+  StrCpy $ShortcutPath "$0\${SHORTCUT_NAME}.lnk"
+invalid:
+FunctionEnd
+!macroend
+!insertmacro ResolveMenuShortcut ""
+!insertmacro ResolveMenuShortcut "un."
+
+Function ValidateStartMenu
+  StrCpy $0 $StartMenuFolder 1
+  StrCmp $0 ">" done
+  Call ResolveMenuShortcut
+  ${If} $ShortcutPath == ""
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Choose a valid folder inside the Start Menu."
+    Abort
+  ${EndIf}
+done:
+FunctionEnd
+
+Function CreateAppShortcut
+  Call CheckShortcutTarget
+  ${If} $9 == -1
+    ClearErrors
+    CreateShortcut "$ShortcutPath" "$INSTDIR\patina.exe" "--main"
+    IfErrors failed
+  ${ElseIf} $9 != 1
+    Goto failed
+  ${EndIf}
+  Call SetShortcutAppId
+  StrCpy $9 1
+  Return
+failed:
+  StrCpy $9 0
+  ${If} $FreshInstall == 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Patina was installed, but setup could not create this shortcut:$\r$\n$ShortcutPath" /SD IDOK
+  ${EndIf}
+FunctionEnd
+
+Function CreateDesktopShortcut
+  StrCpy $ShortcutPath "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  Call CreateAppShortcut
+FunctionEnd
+
 Section "Patina"
   SetOutPath "$INSTDIR"
   Call Recover
+  ; The directory page may have selected an existing or recovered installation.
+  ${If} ${FileExists} "$INSTDIR\patina-installation"
+  ${OrIf} ${FileExists} "$INSTDIR\patina-gpui-installation"
+    StrCpy $FreshInstall 0
+  ${EndIf}
   ${If} $TauriUpdate == 1
   ${AndIfNot} ${FileExists} "$INSTDIR\Patina.exe"
     SetErrorLevel 1
@@ -487,15 +699,42 @@ Section "Patina"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
-  StrCpy $ShortcutPath "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
-  CreateShortcut "$ShortcutPath" "$INSTDIR\patina.exe" "--main"
-  Call SetShortcutAppId
+  ${If} $FreshInstall == 1
+    ; MUI's no-shortcut sentinel must also survive a silent upgrade.
+    StrCpy $0 $StartMenuFolder 1
+    ${If} $0 == ">"
+      StrCpy $StartMenuFolder ">"
+    ${EndIf}
+    WriteRegStr HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder" "$StartMenuFolder"
+  ${Else}
+    ReadRegStr $StartMenuFolder HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder"
+  ${EndIf}
+  ; Existing custom links already point at the same executable. Do not write
+  ; to a registry-supplied folder or recreate a link the user has removed.
+  ${If} $FreshInstall == 1
+  ${OrIf} $StartMenuFolder == ""
+    Call ResolveMenuShortcut
+    ${If} $ShortcutPath != ""
+      ${If} $StartMenuFolder != ""
+        CreateDirectory "$SMPROGRAMS\$StartMenuFolder"
+      ${EndIf}
+      Call CreateAppShortcut
+    ${EndIf}
+  ${EndIf}
   ${If} $TauriUpdate == 1
-    StrCpy $ShortcutPath "$SMPROGRAMS\${TAURI_PRODUCT}\${TAURI_PRODUCT}.lnk"
-    Call CheckShortcutTarget
-    ${If} $9 == 1
-      Delete "$ShortcutPath"
-      RMDir "$SMPROGRAMS\${TAURI_PRODUCT}"
+    ${If} $StartMenuFolder == ""
+    ${AndIf} $9 == 1
+      ; Retire the previous nested link only after the replacement exists.
+      StrCpy $StartMenuFolder "${TAURI_PRODUCT}"
+      Call ResolveMenuShortcut
+      ${If} $ShortcutPath != ""
+        StrCpy $ShortcutPath "$SMPROGRAMS\${TAURI_PRODUCT}\${TAURI_PRODUCT}.lnk"
+        Call CheckShortcutTarget
+        ${If} $9 == 1
+          Delete "$ShortcutPath"
+          RMDir "$SMPROGRAMS\${TAURI_PRODUCT}"
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
     StrCpy $ShortcutPath "$DESKTOP\${TAURI_PRODUCT}.lnk"
     Call CheckShortcutTarget
@@ -521,7 +760,74 @@ stage_failed:
 finished:
 SectionEnd
 
+; A reinstall may have a retained profile. The host checks again under its profile lock.
+Function ShowFinishOptions
+  StrCpy $FinishAction "skip"
+  StrCpy $LoginCheckbox 0
+  StrCpy $0 $ProfileParent
+  ${If} $0 == ""
+    ReadEnvStr $0 PATINA_PROFILE_PARENT
+  ${EndIf}
+  ${If} $0 == ""
+    ReadEnvStr $0 PATINA_GPUI_PROFILE_PARENT
+  ${EndIf}
+  ${If} $0 == ""
+    StrCpy $0 "$APPDATA"
+    Push "$LOCALAPPDATA"
+    Call CheckProfileDirectory
+    StrCmp $2 1 done
+  ${EndIf}
+  Push $0
+  Call CheckProfileDirectory
+  StrCmp $2 1 done
+  ; MUI's Run and desktop checkboxes occupy 90u and 110u.
+  ${NSD_CreateCheckbox} 120u 130u 195u 10u "Run at startup"
+  Pop $LoginCheckbox
+  ${If} $LoginCheckbox != "error"
+    SetCtlColors $LoginCheckbox "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+    ${NSD_Check} $LoginCheckbox
+  ${Else}
+    StrCpy $LoginCheckbox 0
+  ${EndIf}
+done:
+FunctionEnd
+
+Function CheckProfileDirectory
+  Pop $1
+  StrCpy $2 0
+  ${If} ${FileExists} "$1\Patina\patina.db"
+  ${OrIf} ${FileExists} "$1\Patina\database-location.json"
+  ${OrIf} ${FileExists} "$1\Patina.Desktop\*.*"
+  ${OrIf} ${FileExists} "$1\Patina.GPUI.Experimental\*.*"
+    StrCpy $2 1
+  ${EndIf}
+FunctionEnd
+
+Function RunAfterSetup
+  StrCpy $FinishAction "run"
+FunctionEnd
+
+Function ApplyLoginChoice
+  StrCmp $LoginCheckbox 0 done
+  ${NSD_GetState} $LoginCheckbox $0
+  StrCmp $0 ${BST_CHECKED} 0 done
+  StrCpy $1 ""
+  ${If} $ProfileParent != ""
+    StrCpy $1 "$ProfileParent\."
+  ${EndIf}
+  nsExec::ExecToStack '"$INSTDIR\patina.exe" --setup-login "$1"'
+  Pop $1
+  Pop $2
+  ${If} $1 != "0"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(LoginFailed)" /SD IDOK
+  ${EndIf}
+done:
+FunctionEnd
+
 Function .onInstSuccess
+  ${If} $FinishAction == "skip"
+    Return
+  ${EndIf}
   StrCpy $2 "--main"
   ${If} $UpdatePid != ""
     ${If} $UpdateResume == "tray"
@@ -557,37 +863,84 @@ FunctionEnd
 
 Section "Uninstall"
   Call un.Recover
+  StrCpy $R0 "$(un.FilesBusy)"
   ; Move the full program set before deleting it so a locked child leaves the installation intact.
   CreateDirectory "$INSTDIR\.patina-previous"
   ClearErrors
   FileOpen $0 "$INSTDIR\.patina-backing" w
   IfErrors busy
+  ; Only an explicit interactive choice can authorize the staged host.
+  ${IfNot} ${Silent}
+  ${AndIf} $DeleteData == ${BST_CHECKED}
+    FileWrite $0 "delete-app-data"
+  ${EndIf}
   FileClose $0
+  IfErrors rollback
   !insertmacro Backup "Font-Licenses.txt"
   !insertmacro Backup "patina.exe"
   !insertmacro Backup "patina.com"
   !insertmacro Backup "patina-ui.exe"
   !insertmacro Backup "patina-probe.exe"
-  IfFileExists "$INSTDIR\.patina-previous\patina.exe" 0 cli_removed
-  nsExec::ExecToStack '"$INSTDIR\.patina-previous\patina.exe" --remove-cli'
+  IfFileExists "$INSTDIR\.patina-previous\patina.exe" remove_registration
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(un.MissingHost)" /SD IDOK
+  Goto registration_removed
+remove_registration:
+  nsExec::ExecToStack '"$INSTDIR\.patina-previous\patina.exe" --remove-registration'
   Pop $0
   Pop $1
-  StrCmp $0 "0" cli_removed rollback
-cli_removed:
+  ${If} $0 != "0"
+    StrCpy $R0 "$(un.RegistrationFailed)"
+    Goto rollback
+  ${EndIf}
+registration_removed:
+  ${IfNot} ${Silent}
+  ${AndIf} $DeleteData == ${BST_CHECKED}
+    nsExec::ExecToStack '"$INSTDIR\.patina-previous\patina.exe" --delete-app-data'
+    Pop $0
+    Pop $1
+    ${If} $0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Patina could not remove all application data. Check for a running instance or a custom data location. Uninstall will continue. Backups are kept." /SD IDOK
+    ${EndIf}
+  ${EndIf}
   Delete "$INSTDIR\.patina-backing"
   IfFileExists "$INSTDIR\.patina-backing" rollback
   !insertmacro CleanOwned ".patina-previous"
   Delete "$INSTDIR\patina-installation"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+  ReadRegStr $0 HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+    ReadRegStr $StartMenuFolder HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder"
+    Call un.ResolveMenuShortcut
+    ${If} $ShortcutPath != ""
+      Call un.CheckShortcutTarget
+      ${If} $9 == 1
+        Delete "$ShortcutPath"
+        ${If} $StartMenuFolder != ""
+          RMDir "$SMPROGRAMS\$StartMenuFolder"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    DeleteRegValue HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder"
+    DeleteRegValue HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
+    DeleteRegKey /ifempty HKCU "Software\${INSTALLATION_ID}"
+  ${EndIf}
+  StrCpy $ShortcutPath "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  Call un.CheckShortcutTarget
+  ${If} $9 == 1
+    Delete "$ShortcutPath"
+  ${EndIf}
+!if "${TAURI_PRODUCT}" != "${SHORTCUT_NAME}"
   StrCpy $ShortcutPath "$DESKTOP\${TAURI_PRODUCT}.lnk"
   Call un.CheckShortcutTarget
   ${If} $9 == 1
     Delete "$ShortcutPath"
   ${EndIf}
-  DeleteRegKey HKCU "${UNINSTALL_KEY}"
-  DeleteRegKey HKCU "Software\${INSTALLATION_ID}"
+!endif
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ${EndIf}
   Goto done
 rollback:
   !insertmacro Restore "Font-Licenses.txt"
@@ -597,9 +950,11 @@ rollback:
   !insertmacro Restore "patina-probe.exe"
   Delete "$INSTDIR\.patina-backing"
   RMDir "$INSTDIR\.patina-previous"
+  Goto busy
 recovery_failed:
+  StrCpy $R0 "$(un.FilesBusy)"
 busy:
   SetErrorLevel 1
-  Abort "Close Patina before uninstalling."
+  Abort "$R0"
 done:
 SectionEnd

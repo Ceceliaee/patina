@@ -1,5 +1,7 @@
 #[path = "installer/handoff.rs"]
 mod handoff;
+#[path = "installer/wizard.rs"]
+mod wizard;
 use std::{
     env, fs,
     io::Write,
@@ -80,7 +82,34 @@ fn native_install_upgrade_shutdown_and_uninstall() -> Result<(), Error> {
         r##"#![windows_subsystem = "windows"]
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    if args.get(1).is_some_and(|s| s == "--remove-cli") { return; }
+    // Interactive setup uses this recorder in place of the real desktop host.
+    if let Some(directory) = std::env::var_os("PATINA_TEST_WIZARD_ACTIONS") {
+        let action = match args[1].as_str() {
+            "--main" => "opened",
+            "--setup-login" => "login",
+            "--remove-registration" => "unregistered",
+            "--delete-app-data" => {
+                let exe = std::env::current_exe().unwrap();
+                let root = exe.parent().unwrap().parent().unwrap();
+                if !std::path::Path::new(&directory).join("unregistered").is_file()
+                    || std::fs::read(root.join(".patina-backing")).unwrap() != b"delete-app-data"
+                    || std::fs::read(root.join("patina-installation")).unwrap() != b"patina-desktop"
+                {
+                    std::process::exit(3);
+                }
+                "delete"
+            }
+            _ => std::process::exit(2),
+        };
+        std::fs::write(std::path::Path::new(&directory).join(action), b"").unwrap();
+        return;
+    }
+    if args.get(1).is_some_and(|s| s == "--remove-registration") {
+        if std::env::var_os("PATINA_TEST_FAIL_REMOVAL").is_some() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.get(1).is_some_and(|s| s == "--gate") {
         std::thread::sleep(std::time::Duration::from_millis(800));
         std::fs::write(&args[2], b"clean").unwrap();
@@ -109,6 +138,7 @@ fn main() {
         .arg(format!("/DCLI_BINARY={}", binary.display()))
         .arg(format!("/DOUTPUT_FILE={}", setup.display()))
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/windows/patina.nsi")))?;
+    wizard::exercise(&setup, &id, root.path())?;
     let destination = root.path().join("install with spaces");
     // An earlier installer shipped this executable and installation marker.
     fs::create_dir_all(&destination)?;
@@ -347,6 +377,12 @@ fn main() {
     uninstall
         .arg("/S")
         .raw_arg(format!("_?={}", destination.display()));
+    let failed = uninstall.env("PATINA_TEST_FAIL_REMOVAL", "1").output()?;
+    assert!(!failed.status.success());
+    assert_eq!(fs::read(destination.join("patina.exe"))?, expected);
+    assert!(destination.join("patina.com").is_file());
+    assert!(destination.join("patina-installation").is_file());
+    uninstall.env_remove("PATINA_TEST_FAIL_REMOVAL");
     run(&mut uninstall)?;
     for filename in [
         "patina.exe",
