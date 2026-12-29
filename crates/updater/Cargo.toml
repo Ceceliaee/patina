@@ -37,4 +37,4 @@ sha2 = "0.10"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sqlx.workspace = true
 tokio = { version = "1", features = ["rt", "time"] }
-windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }

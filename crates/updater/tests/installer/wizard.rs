@@ -1,14 +1,15 @@
 //! Native controls on the installer's private test desktop. The only host is fixture.exe.
-use super::{Error, wait_file};
+use super::{Error, HKEY_CURRENT_USER, RegKey, wait_file};
 use patina_test_support::polling::wait_observed;
 use std::{
     fs,
-    os::windows::process::CommandExt,
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command},
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
+    Storage::FileSystem::GetShortPathNameW,
     UI::{
         Shell::{CSIDL_DESKTOPDIRECTORY, CSIDL_PROGRAMS, SHGetFolderPathW},
         WindowsAndMessaging::*,
@@ -159,6 +160,19 @@ fn shell_folder(id: u32) -> Result<PathBuf, Error> {
     Ok(String::from_utf16(&path[..end])?.into())
 }
 
+// An uninstaller can receive an 8.3 alias even when the shell saved a long path.
+// On volumes without aliases Windows returns the original spelling.
+fn short_path(dir: &Path) -> Result<String, Error> {
+    let mut buf = [0u16; 260];
+    let path = windows::core::HSTRING::from(dir.as_os_str());
+    let len = unsafe { GetShortPathNameW(&path, Some(&mut buf)) } as usize;
+    assert!(
+        (1..buf.len()).contains(&len),
+        "invalid short path length {len}"
+    );
+    Ok(String::from_utf16(&buf[..len])?)
+}
+
 struct Links {
     desktop: PathBuf,
     menu: PathBuf,
@@ -180,6 +194,7 @@ pub(super) fn exercise(setup: &Path, id: &str, root: &Path) -> Result<(), Error>
         desktop,
         menu: folder.join(format!("{id}.lnk")),
     };
+    let mut other_link = None;
     for (menu, run, shortcut, login, delete) in [
         (true, true, true, Some(true), Some(false)),
         (false, false, false, Some(true), Some(true)),
@@ -253,11 +268,41 @@ pub(super) fn exercise(setup: &Path, id: &str, root: &Path) -> Result<(), Error>
 
         // _?= keeps NSIS in the observed process instead of restarting from %TEMP%.
         let uninstaller = install.join("Uninstall.exe");
-        let destination = format!("_?={}", install.display());
+        let destination = if run && shortcut {
+            other_link = Some(fs::read(&links.desktop)?);
+            format!("_?={}", short_path(&install)?)
+        } else {
+            format!("_?={}", install.display())
+        };
+        // A same-name link targeting another installation must survive.
+        let foreign = other_link.as_ref().filter(|_| !shortcut && run);
+        if let Some(bytes) = foreign {
+            fs::write(&links.desktop, bytes)?;
+        }
         if let Some(checked) = delete {
             let wizard = start(&uninstaller, destination)?;
             wizard.checkbox("Delete the application data", false, checked)?;
+            // Model a shell reader that briefly blocks deletion of the desktop link.
+            let reader = if run && shortcut {
+                Some(
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(&links.desktop)?,
+                )
+            } else {
+                None
+            };
             wizard.click("Uninstall")?;
+            if let Some(reader) = reader {
+                wait_observed("Start Menu shortcut removal", || {
+                    (!links.menu.exists())
+                        .then_some(())
+                        .ok_or_else(|| "still present".into())
+                })?;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(reader);
+            }
             wizard.control("Uninstallation Complete")?;
             wizard.finish("Close")?;
         } else {
@@ -270,7 +315,26 @@ pub(super) fn exercise(setup: &Path, id: &str, root: &Path) -> Result<(), Error>
             delete == Some(true)
         );
         assert!(!opened.exists() || run);
-        assert!(!links.desktop.exists() && !links.menu.exists());
+        if let Some(bytes) = foreign {
+            assert_eq!(&fs::read(&links.desktop)?, bytes);
+            fs::remove_file(&links.desktop)?;
+        }
+        assert!(
+            !links.desktop.try_exists()?,
+            "desktop shortcut left behind (run={run}, login={login:?})"
+        );
+        assert!(!links.menu.try_exists()?, "Start Menu shortcut left behind");
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        for key in [
+            format!(r"Software\{id}"),
+            format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}"),
+        ] {
+            let result = hkcu.open_subkey(&key);
+            assert!(
+                matches!(result, Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+                "registration left behind: {key}"
+            );
+        }
         assert!(!install.join("patina.exe").exists());
     }
     Ok(())

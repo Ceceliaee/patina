@@ -469,8 +469,27 @@ Function SetShortcutAppId
 FunctionEnd
 
 !macro CheckShortcutTarget PREFIX
+; Compare $4 to the installation directory. The shell, registry and NSIS
+; may use different 8.3 aliases. Expand only existing directories, since
+; the executable has already been moved away during uninstall.
+Function ${PREFIX}MatchesInstallDir
+  StrCpy $8 1
+  StrCmp $4 $INSTDIR done
+  StrCpy $8 0
+  StrCmp $4 "" done
+  System::Call 'kernel32::GetLongPathNameW(w r4, w .r5, i ${NSIS_MAX_STRLEN}) i.r6'
+  IntCmp $6 0 done done
+  IntCmp $6 ${NSIS_MAX_STRLEN} done 0 done
+  System::Call 'kernel32::GetLongPathNameW(w "$INSTDIR", w .r7, i ${NSIS_MAX_STRLEN}) i.r6'
+  IntCmp $6 0 done done
+  IntCmp $6 ${NSIS_MAX_STRLEN} done 0 done
+  StrCmp $5 $7 0 done
+  StrCpy $8 1
+done:
+FunctionEnd
+
 Function ${PREFIX}CheckShortcutTarget
-  ; 0: foreign or unreadable, 1: this install, 2: previous GPUI host, -1: absent.
+  ; 0: foreign or unsafe, 1: this install, 2: previous GPUI host, -1: absent, -2: read failed.
   StrCpy $9 0
   StrCpy $0 $ShortcutPath
   System::Call 'kernel32::GetFileAttributesW(w r0) i.r1 ?e'
@@ -487,13 +506,19 @@ Function ${PREFIX}CheckShortcutTarget
   ${If} $0 P<> 0
     ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
     ${If} $1 P<> 0
-      ${IPersistFile::Load} $1 '("$ShortcutPath",0).r2'
+      StrCpy $9 -2
+      ${IPersistFile::Load} $1 '("$ShortcutPath",${STGM_SHARE_DENY_WRITE}).r2'
       ${If} $2 == 0
         ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,0).r2'
         ${If} $2 == 0
-          ${If} $3 == "$INSTDIR\Patina.exe"
+          StrCpy $9 0
+          ${GetParent} "$3" $4
+          Call ${PREFIX}MatchesInstallDir
+          ${If} $8 == 1
+          ${AndIf} $3 == "$4\Patina.exe"
             StrCpy $9 1
-          ${ElseIf} $3 == "$INSTDIR\patina-gpui.exe"
+          ${ElseIf} $8 == 1
+          ${AndIf} $3 == "$4\patina-gpui.exe"
             StrCpy $9 2
           ${EndIf}
         ${EndIf}
@@ -507,6 +532,27 @@ FunctionEnd
 !macroend
 !insertmacro CheckShortcutTarget ""
 !insertmacro CheckShortcutTarget "un."
+
+; The shell may still have a newly created shortcut open. Recheck its
+; ownership on every attempt and never retry a known foreign target.
+Function un.RemoveOwnedShortcut
+  StrCpy $R8 20
+retry:
+  Call un.CheckShortcutTarget
+  ${If} $9 == 1
+    ClearErrors
+    Delete "$ShortcutPath"
+    IfErrors 0 done
+    StrCpy $9 0
+  ${ElseIf} $9 != -2
+    Return
+  ${EndIf}
+  IntOp $R8 $R8 - 1
+  StrCmp $R8 0 done
+  Sleep 50
+  Goto retry
+done:
+FunctionEnd
 
 ; The MUI page returns a relative folder, or a leading ">" for no shortcut.
 ; Recheck the saved choice on uninstall before touching any files.
@@ -907,18 +953,16 @@ registration_removed:
   !insertmacro CleanOwned ".patina-previous"
   Delete "$INSTDIR\patina-installation"
   Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
-  ReadRegStr $0 HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
-  ${If} $0 == $INSTDIR
+  ReadRegStr $4 HKCU "Software\${INSTALLATION_ID}" "InstallLocation"
+  Call un.MatchesInstallDir
+  ${If} $8 == 1
     ReadRegStr $StartMenuFolder HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder"
     Call un.ResolveMenuShortcut
     ${If} $ShortcutPath != ""
-      Call un.CheckShortcutTarget
+      Call un.RemoveOwnedShortcut
       ${If} $9 == 1
-        Delete "$ShortcutPath"
-        ${If} $StartMenuFolder != ""
-          RMDir "$SMPROGRAMS\$StartMenuFolder"
-        ${EndIf}
+      ${AndIf} $StartMenuFolder != ""
+        RMDir "$SMPROGRAMS\$StartMenuFolder"
       ${EndIf}
     ${EndIf}
     DeleteRegValue HKCU "Software\${INSTALLATION_ID}" "StartMenuFolder"
@@ -926,21 +970,17 @@ registration_removed:
     DeleteRegKey /ifempty HKCU "Software\${INSTALLATION_ID}"
   ${EndIf}
   StrCpy $ShortcutPath "$DESKTOP\${SHORTCUT_NAME}.lnk"
-  Call un.CheckShortcutTarget
-  ${If} $9 == 1
-    Delete "$ShortcutPath"
-  ${EndIf}
+  Call un.RemoveOwnedShortcut
 !if "${TAURI_PRODUCT}" != "${SHORTCUT_NAME}"
   StrCpy $ShortcutPath "$DESKTOP\${TAURI_PRODUCT}.lnk"
-  Call un.CheckShortcutTarget
-  ${If} $9 == 1
-    Delete "$ShortcutPath"
-  ${EndIf}
+  Call un.RemoveOwnedShortcut
 !endif
-  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
-  ${If} $0 == $INSTDIR
+  ReadRegStr $4 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  Call un.MatchesInstallDir
+  ${If} $8 == 1
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
   ${EndIf}
+  RMDir "$INSTDIR"
   Goto done
 rollback:
   !insertmacro Restore "Font-Licenses.txt"
