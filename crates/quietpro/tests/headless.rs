@@ -458,7 +458,7 @@ impl Render for IconDropdown {
                 });
             },
         )
-        .with_leading_icons(self.0 != 0, |key| {
+        .icon_row(|key| {
             div()
                 .id(("mark", key))
                 .test_support()
@@ -471,7 +471,7 @@ impl Render for IconDropdown {
 }
 
 #[gpui_kit::test]
-fn dropdown_icon_trigger_keeps_checked_labels_inside_the_window(cx: &mut TestAppContext) {
+fn dropdown_icon_row_fits_the_window_and_supports_horizontal_keys(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (window, _) = cx.update(|cx| {
         gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
@@ -488,12 +488,26 @@ fn dropdown_icon_trigger_keeps_checked_labels_inside_the_window(cx: &mut TestApp
         let menu = win.find("options").bounds();
         assert!(menu.size.width > trigger.size.width);
         assert!(menu.left() >= px(0.) && menu.right() <= px(200.));
-        let row = win.within(("option", 0_usize));
-        let mark = row.find(("mark", 0_usize)).bounds();
-        let label = row.find("option-label").bounds();
-        let check = row.find("option-check").bounds();
-        assert!(mark.right() <= label.left() && label.right() <= check.left());
-        win.press("down", cx);
+        let first = win.find(("option", 0_usize));
+        assert_eq!(first.selected(), Some(true));
+        assert_eq!(first.label(), Some("All"));
+        let a = first.bounds();
+        let b = win.find(("option", 1_usize)).bounds();
+        assert_eq!(a.size, gpui_kit::size(px(40.), px(40.)));
+        assert_eq!(a.top(), b.top());
+        assert!(a.right() <= b.left());
+        assert!(win.try_find("option-label").is_none());
+        assert!(win.try_find("option-check").is_none());
+        win.press("right", cx);
+        win.render_frame(cx);
+        assert_eq!(
+            win.find("option-hint").label(),
+            Some("A source with a long name")
+        );
+        win.press("left", cx);
+        win.render_frame(cx);
+        assert_eq!(win.find("option-hint").label(), Some("All"));
+        win.press("right", cx);
         win.press("enter", cx);
         assert!(win.try_find("options").is_none());
         assert_eq!(

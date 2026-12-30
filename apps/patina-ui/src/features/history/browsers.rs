@@ -110,9 +110,7 @@ impl History {
                 });
             },
         )
-        .with_leading_icons(selected.is_some(), move |index| {
-            browser_icons(&browsers, index, colors, scale)
-        })
+        .icon_row(move |index| browser_icons(&browsers, index, colors, scale))
         .trigger_size(quietpro::ControlSize::Medium.scaled(scale))
         .with_tooltip();
         Some(
@@ -147,7 +145,7 @@ fn browser_icons(
         return icon(index).into_any_element();
     }
     let count = browsers.len().min(3);
-    let step = size / 2.;
+    let step = if count == 3 { 6. * scale } else { size / 2. };
     div()
         .relative()
         .flex_none()
