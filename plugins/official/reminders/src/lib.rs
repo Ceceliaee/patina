@@ -15,19 +15,35 @@ const REPEAT_KINDS: [(&str, &str); 6] = [
 
 #[plugin_fn]
 pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
+    let mut command = notification::command(&request.event)
+        .or_else(|| matches!(request.event, Event::Due).then(|| json!({"kind":"due"})));
+    // The host applies the command and reopens with fresh tasks and timers.
+    if command.is_some() {
+        return Ok(Json(Response {
+            state: request.state,
+            panel: Vec::new(),
+            timer: None,
+            command,
+            reload: false,
+        }));
+    }
     let data = &request.data;
     let label = |key: &str| request.text(key);
     let mut panel = Vec::new();
-    let mut timer: Option<Timer> = None;
-    let mut command = notification::command(&request.event)
-        .or_else(|| matches!(request.event, Event::Due).then(|| json!({"kind":"due"})));
     let mut state = request.state.clone();
-    let mut editing = None;
-    let mut button = |actions: &mut Vec<(String, String)>, id: String, title: String, op: Value| {
-        if matches!(&request.event, Event::Action(action) if action == &id) {
-            command = Some(op);
+    // Apply cancellation before deriving the form, just like edit and paging.
+    if let Event::Action(action) = &request.event {
+        match action.as_str() {
+            "cancel-edit" => state["edit"] = Value::Null,
+            "cancel-rule-edit" => state["edit_rule"] = Value::Null,
+            _ => {}
         }
+    }
+    let mut editing = None;
+    let button = |actions: &mut Vec<(String, String)>, id: String, title: String| {
+        let clicked = matches!(&request.event, Event::Action(action) if action == &id);
         actions.push((id, title));
+        clicked
     };
     let page = |key: &str, count, panel: &mut Vec<Control>, state: &mut Value| {
         patina_plugin_sdk::page_range(
@@ -44,8 +60,19 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    // The earliest scheduled reminder may be on a different page.
+    let timer = rows
+        .iter()
+        .filter(|row| row["status"] == "scheduled" && row["id"].is_i64())
+        .filter_map(|row| Some((row["scheduled_at"].as_i64()?, row)))
+        .min_by_key(|(at, _)| *at)
+        .map(|(at_ms, row)| Timer {
+            at_ms,
+            label: row["label"].as_str().unwrap_or_default().into(),
+            task: None,
+        });
     let visible = page("reminder-page", rows.len(), &mut panel, &mut state);
-    for (i, item) in rows.iter().enumerate() {
+    for item in &rows[visible] {
         let Some(id) = item["id"].as_i64() else {
             continue;
         };
@@ -53,16 +80,6 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
         let Some(at) = item["scheduled_at"].as_i64() else {
             continue;
         };
-        if item["status"] == "scheduled" && timer.as_ref().is_none_or(|t| t.at_ms > at) {
-            timer = Some(Timer {
-                at_ms: at,
-                label: title.into(),
-                task: None,
-            });
-        }
-        if !visible.contains(&i) {
-            continue;
-        }
         let mut actions = Vec::new();
         let edit = format!("edit-{id}");
         if matches!(&request.event,Event::Action(a) if *a==edit) {
@@ -71,51 +88,50 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
         if state["edit"] == id {
             editing = Some(item);
         }
-        match item["status"].as_str() {
-            Some("scheduled") => {
-                button(
-                    &mut actions,
-                    format!("pause-{id}"),
-                    label("tools.pause"),
-                    json!({"kind":"edit","id":id,"label":title,"enabled":false,"at":at,"recurrence":item["recurrence"]}),
-                );
+        let status = item["status"].as_str();
+        match status {
+            Some("scheduled" | "paused") => {
+                let resume = status == Some("paused");
+                let (action, key) = if resume {
+                    ("enable", "tools.start")
+                } else {
+                    ("pause", "tools.pause")
+                };
+                if button(&mut actions, format!("{action}-{id}"), label(key)) {
+                    // Recurring reminders keep their original anchor.
+                    let at = if resume && item["recurrence"].is_null() && at <= request.now_ms {
+                        request.now_ms.saturating_add(60_000)
+                    } else {
+                        at
+                    };
+                    command = Some(json!({
+                        "kind": "edit", "id": id, "label": title, "enabled": resume,
+                        "at": at, "recurrence": item["recurrence"]
+                    }));
+                }
             }
             Some("pending_confirmation") => {
                 for (action, key, delay) in [
                     ("confirm", "tools.reminderConfirmComplete", None),
                     ("later", "tools.reminderSnooze", Some(5)),
                 ] {
-                    button(
-                        &mut actions,
-                        format!("{action}-{id}"),
-                        label(key),
-                        json!({"kind":"confirm","id":id,"fired_at":item["fired_at"],"delay":delay}),
-                    );
+                    if button(&mut actions, format!("{action}-{id}"), label(key)) {
+                        command = Some(json!({
+                            "kind": "confirm", "id": id, "fired_at": item["fired_at"], "delay": delay
+                        }));
+                    }
                 }
-            }
-            Some("paused") => {
-                // The host advances an unchanged recurring schedule from its original anchor.
-                let resume_at = if item["recurrence"].is_null() && at <= request.now_ms {
-                    request.now_ms.saturating_add(60_000)
-                } else {
-                    at
-                };
-                button(
-                    &mut actions,
-                    format!("enable-{id}"),
-                    label("tools.start"),
-                    json!({"kind":"edit","id":id,"label":title,"enabled":true,"at":resume_at,"recurrence":item["recurrence"]}),
-                );
             }
             _ => (),
         }
         actions.push((edit, label("tools.reminderEditTitle")));
-        button(
+        if button(
             &mut actions,
             format!("delete-{id}"),
             label("tools.activityReminderDelete"),
-            json!({"kind":"cancel","id":id}),
-        );
+        ) {
+            command = Some(json!({"kind":"cancel","id":id}));
+        }
         let mut detail = item["local_at"].as_str().unwrap_or_default().to_owned();
         if let Some((_, key)) = REPEAT_KINDS
             .iter()
@@ -123,7 +139,7 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
         {
             detail.push_str(&format!(" ･ {}", label(key)));
         }
-        let status = match item["status"].as_str() {
+        let status = match status {
             Some("fired") => Some("tools.reminderCompleted"),
             Some("pending_confirmation") => Some("tools.reminderPendingConfirmation"),
             _ => None,
@@ -191,9 +207,6 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
             label: label("common.cancel"),
         });
     }
-    if matches!(&request.event,Event::Action(a) if a=="cancel-edit") {
-        state["edit"] = Value::Null;
-    }
     let rows = data["rules"]
         .as_array()
         .map(Vec::as_slice)
@@ -204,7 +217,7 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
         let Some(id) = r["id"].as_i64() else { continue };
         let enabled = r["enabled"] == true;
         let mut actions = Vec::new();
-        button(
+        if button(
             &mut actions,
             format!("{}-usage-{id}", if enabled { "pause" } else { "enable" }),
             label(if enabled {
@@ -212,8 +225,9 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
             } else {
                 "tools.start"
             }),
-            json!({"kind":"usage_enabled","id":id,"enabled":!enabled}),
-        );
+        ) {
+            command = Some(json!({"kind":"usage_enabled","id":id,"enabled":!enabled}));
+        }
         let edit = format!("edit-rule-{id}");
         if matches!(&request.event, Event::Action(a) if a == &edit) {
             state["edit_rule"] = id.into();
@@ -222,12 +236,13 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
             editing_rule = Some((id, r["limit_ms"].as_i64().unwrap_or(0) / 60000));
         }
         actions.push((edit, label("tools.activityReminderEdit")));
-        button(
+        if button(
             &mut actions,
             format!("delete-rule-{id}"),
             label("tools.activityReminderDelete"),
-            json!({"kind":"usage_remove","id":id}),
-        );
+        ) {
+            command = Some(json!({"kind":"usage_remove","id":id}));
+        }
         panel.push(Control::ListRow {
             id: format!("rule-{id}"),
             title: r["label_snapshot"].as_str().unwrap_or_default().into(),
@@ -262,9 +277,6 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
             id: "cancel-rule-edit".into(),
             label: label("common.cancel"),
         });
-    }
-    if matches!(&request.event, Event::Action(a) if a == "cancel-rule-edit") {
-        state["edit_rule"] = Value::Null;
     }
     if let Event::Submit { id, fields } = &request.event
         && *id == timed_submit
@@ -319,15 +331,18 @@ pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
             state["edit_rule"] = Value::Null;
         }
     }
-    let reload = state != request.state && command.is_none();
-    let mut layout = page::layout(&panel, &request);
-    layout.remember_tab(&mut state, &request.event);
-    panel.push(Control::Page(Box::new(layout)));
+    if command.is_none() {
+        let mut layout = page::layout(&panel, &request);
+        layout.remember_tab(&mut state, &request.event);
+        panel.push(Control::Page(Box::new(layout)));
+    } else {
+        panel.clear();
+    }
     Ok(Json(Response {
         state,
         panel,
         timer,
         command,
-        reload,
+        reload: false,
     }))
 }

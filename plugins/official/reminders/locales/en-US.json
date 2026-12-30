@@ -1,5 +1,5 @@
 {
-  "plugin.releaseNotes.0.5.3": "Resuming a paused reminder now keeps its original schedule. An overdue one-time reminder will go off one minute after you resume it.",
+  "plugin.releaseNotes.0.5.3": "The reminder list reloads less often when you edit a reminder or cancel an edit. Recurring reminders keep their original schedule when resumed. One-time reminders keep their original time unless overdue, in which case they alert you one minute after you resume them.",
   "common.cancel": "Cancel",
   "common.save": "Save",
   "miniWindow.nextPage": "Next page",
