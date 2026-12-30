@@ -1,6 +1,7 @@
 {
   "history.activeDuration": "活跃时长",
   "history.activeSpan": "起止",
+  "history.allBrowsers": "全部浏览器",
   "history.appDistribution": "应用分布",
   "history.dailyHourlyActivity": "当日活动",
   "history.dayDistribution": "当日分布",
@@ -20,6 +21,7 @@
   "history.openTimelineZoom": "打开时间轴缩放",
   "history.pastSevenDays": "近 7 天",
   "history.peakHour": "高峰",
+  "history.selectBrowser": "选择浏览器",
   "history.sessionCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," 条记录"]}},
   "history.showHourlyActivityByCategory": "按分类显示",
   "history.summaryDuration": "时长",

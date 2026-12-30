@@ -331,6 +331,7 @@ pub fn export_time_range_mode_year(locale: Locale) -> String { super::format_tex
 pub fn export_title(locale: Locale) -> String { super::format_text(locale, "export.title", &[]) }
 pub fn history_active_duration(locale: Locale) -> String { super::format_text(locale, "history.activeDuration", &[]) }
 pub fn history_active_span(locale: Locale) -> String { super::format_text(locale, "history.activeSpan", &[]) }
+pub fn history_all_browsers(locale: Locale) -> String { super::format_text(locale, "history.allBrowsers", &[]) }
 pub fn history_app_distribution(locale: Locale) -> String { super::format_text(locale, "history.appDistribution", &[]) }
 pub fn history_daily_hourly_activity(locale: Locale) -> String { super::format_text(locale, "history.dailyHourlyActivity", &[]) }
 pub fn history_day_distribution(locale: Locale) -> String { super::format_text(locale, "history.dayDistribution", &[]) }
@@ -341,6 +342,7 @@ pub fn history_horizontal_timeline_aria_label(locale: Locale) -> String { super:
 pub fn history_open_timeline(locale: Locale) -> String { super::format_text(locale, "history.openTimeline", &[]) }
 pub fn history_open_timeline_zoom(locale: Locale) -> String { super::format_text(locale, "history.openTimelineZoom", &[]) }
 pub fn history_peak_hour(locale: Locale) -> String { super::format_text(locale, "history.peakHour", &[]) }
+pub fn history_select_browser(locale: Locale) -> String { super::format_text(locale, "history.selectBrowser", &[]) }
 pub fn history_session_count(locale: Locale, count: f64) -> String { super::format_text(locale, "history.sessionCount", &[("count", count.to_string())]) }
 pub fn history_show_hourly_activity_by_category(locale: Locale) -> String { super::format_text(locale, "history.showHourlyActivityByCategory", &[]) }
 pub fn history_show_total_hourly_activity(locale: Locale) -> String { super::format_text(locale, "history.showTotalHourlyActivity", &[]) }

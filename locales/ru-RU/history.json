@@ -1,6 +1,7 @@
 {
   "history.activeDuration": "Время активности",
   "history.activeSpan": "Начало и конец",
+  "history.allBrowsers": "Все браузеры",
   "history.appDistribution": "Распределение по прил.",
   "history.dailyHourlyActivity": "Активность за день",
   "history.dayDistribution": "Распределение за день",
@@ -20,6 +21,7 @@
   "history.openTimelineZoom": "Открыть масштаб шкалы времени",
   "history.pastSevenDays": "Последние 7 дней",
   "history.peakHour": "Пик",
+  "history.selectBrowser": "Выбрать браузер",
   "history.sessionCount": {"$type":"message","body":{"$op":"concat","parts":["Записей: ",{"$op":"arg","name":"count"}]}},
   "history.showHourlyActivityByCategory": "Показать по категориям",
   "history.summaryDuration": "Длительность",

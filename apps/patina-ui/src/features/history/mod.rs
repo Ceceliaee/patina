@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod browsers;
 mod cache;
 mod calendar;
 pub(crate) use cache::HistoryCache;
@@ -78,6 +79,7 @@ pub(crate) struct History {
     web_enabled: bool,
     timeline_web: bool,
     web_data: Option<timeline::DisplayDay>,
+    web_browser: Option<String>,
     web_error: bool,
     favicon_read: Option<Task<()>>,
     favicon_refresh_pending: bool,
@@ -362,6 +364,7 @@ impl History {
             web_enabled: false,
             timeline_web: false,
             web_data: None,
+            web_browser: None,
             web_error: false,
             favicon_read: None,
             favicon_refresh_pending: false,
@@ -508,6 +511,7 @@ impl History {
                         this.timeline_web = false;
                         this.records_view.web = false;
                         this.web_data = None;
+                        this.web_browser = None;
                         this.web_error = false;
                     }
                 }
@@ -540,21 +544,33 @@ impl History {
                 if commit.committed().is_err() {
                     break;
                 }
+                let web_result = match web_read {
+                    Some(read) => Some(read.await),
+                    None => None,
+                };
                 let mut images = Vec::new();
                 if !web && let Ok(day) = &result {
                     if checked_at.elapsed() >= Duration::from_secs(60) {
                         checked.clear();
                         checked_at = Instant::now();
                     }
+                    // Web records can outlive their native session or use a linked app.
+                    let browsers = web_result
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .into_iter()
+                        .flat_map(|web| web.browser_sites.keys());
                     let missing: Vec<_> = day
                         .apps
                         .iter()
-                        .filter(|(key, _, _)| {
+                        .map(|(key, _, _)| key)
+                        .chain(browsers)
+                        .filter(|&key| {
                             key != "activity:anonymous"
                                 && app.as_ref().is_none_or(|target| target == key)
                                 && checked.insert(key.clone())
                         })
-                        .map(|app| app.0.clone())
+                        .cloned()
                         .collect();
                     if !missing.is_empty() {
                         match client.icons(missing).await {
@@ -563,10 +579,6 @@ impl History {
                         }
                     }
                 }
-                let web_result = match web_read {
-                    Some(read) => Some(read.await),
-                    None => None,
-                };
                 if version != (client.locale.get(), client.activity_revision.get())
                     && !commit.wait().await
                 {
@@ -595,11 +607,13 @@ impl History {
                             if let Some(web_result) = web_result {
                                 match web_result {
                                     Ok(day) => {
+                                        this.reconcile_browser(&day);
                                         this.web_data = Some(day.into());
                                         this.web_error = false;
                                     }
                                     Err(_) => {
                                         this.web_data = None;
+                                        this.web_browser = None;
                                         this.web_error = true;
                                     }
                                 }
@@ -609,10 +623,10 @@ impl History {
                                     .as_ref()
                                     .is_some_and(|(target, _)| target == key)
                                     || day.apps.iter().any(|app| &app.0 == key)
-                                    || this
-                                        .web_data
-                                        .as_ref()
-                                        .is_some_and(|d| d.apps.iter().any(|app| &app.0 == key))
+                                    || this.web_data.as_ref().is_some_and(|d| {
+                                        d.browser_sites.contains_key(key)
+                                            || d.apps.iter().any(|app| &app.0 == key)
+                                    })
                             });
                             for (key, bytes) in images {
                                 if !this
@@ -671,6 +685,7 @@ impl History {
     }
     fn change_day(&mut self, date: i64, cx: &mut Context<Self>) {
         self.detail_load.cancel();
+        self.web_browser = None;
         self.date = date;
         self.records_view.close_details();
         self.favicon_read = None;
@@ -962,6 +977,7 @@ impl Render for History {
                                 .text_size(layout.scaled(16.))
                                 .flex_1(),
                         )
+                        .children(self.browser_picker(colors, cx))
                         .child({
                             let view = cx.weak_entity();
                             quietpro::segmented_with_medium_labels(
@@ -1011,8 +1027,6 @@ impl Render for History {
             } else {
                 day
             };
-            let distribution_total =
-                distribution.map_or(0, |d| d.apps.iter().map(|a| a.2).sum::<i64>());
             let distribution_color = |key: &str, background| {
                 quietpro::activity_display_color(
                     distribution.map_or(0x8f98a8, |d| self.source_color(d, key, self.by_category)),
@@ -1028,12 +1042,15 @@ impl Render for History {
                     .collect();
                 v.sort_by_key(|v| std::cmp::Reverse(v.2));
                 v
+            } else if let Some(items) = self.filtered_websites() {
+                items
             } else {
                 distribution
                     .into_iter()
                     .flat_map(|d| d.apps.iter().map(|(k, n, t)| (k, n, *t)))
                     .collect()
             };
+            let distribution_total = items.iter().map(|entry| entry.2).sum::<i64>();
             for (key, n, ms) in items {
                 let open = format_text(locale, "destinationDetail.open", &[("name", n.clone())]);
                 let ratio = ms as f32 / distribution_total.max(1) as f32;

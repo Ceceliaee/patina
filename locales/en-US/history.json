@@ -1,6 +1,7 @@
 {
   "history.activeDuration": "Active time",
   "history.activeSpan": "Start–end",
+  "history.allBrowsers": "All browsers",
   "history.appDistribution": "App Distribution",
   "history.dailyHourlyActivity": "Daily Activity",
   "history.dayDistribution": "Day Distribution",
@@ -20,6 +21,7 @@
   "history.openTimelineZoom": "Open timeline zoom",
   "history.pastSevenDays": "Last 7 days",
   "history.peakHour": "Peak",
+  "history.selectBrowser": "Select browser",
   "history.sessionCount": {"$type":"message","body":{"$op":"concat","parts":["",{"$op":"arg","name":"count"}," records"]}},
   "history.showHourlyActivityByCategory": "Show by category",
   "history.summaryDuration": "Duration",

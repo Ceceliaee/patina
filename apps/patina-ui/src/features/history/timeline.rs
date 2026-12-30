@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 pub(super) struct DisplayDay {
     pub day: HistoryDay,
+    pub(super) website_indices: std::cell::OnceCell<HashMap<String, usize>>,
     pub(super) app_usage: std::cell::OnceCell<usage::DailyUsage>,
     category_records: std::cell::OnceCell<Vec<HistoryRecord>>,
     overview: [std::cell::OnceCell<Vec<HistoryRecord>>; 2],
@@ -16,6 +17,7 @@ impl From<HistoryDay> for DisplayDay {
     fn from(day: HistoryDay) -> Self {
         Self {
             day,
+            website_indices: Default::default(),
             app_usage: Default::default(),
             category_records: Default::default(),
             overview: Default::default(),
