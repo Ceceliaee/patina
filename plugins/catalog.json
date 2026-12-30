@@ -3,7 +3,7 @@
   "plugins": [
     {
       "id": "patina.focus",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "name": "Focus",
       "api": 7
     },

@@ -6,11 +6,7 @@ use serde_json::{Value, json};
 
 #[plugin_fn]
 pub fn panel(Json(request): Json<Request>) -> FnResult<Json<Response>> {
-    let mut response = handle_event(&request);
-    let mut layout = page::layout(&response, &request);
-    layout.remember_tab(&mut response.state, &request.event);
-    response.panel.push(Control::Page(Box::new(layout)));
-    Ok(Json(response))
+    Ok(Json(handle_event(&request)))
 }
 
 fn label(request: &Request, key: &str) -> String {
@@ -43,6 +39,10 @@ fn handle_event(request: &Request) -> Response {
         timer: None,
         reload: false,
     };
+    // The host applies the command and reopens with fresh tasks and timers.
+    if response.command.is_some() {
+        return response;
+    }
     for kind in ["pomodoro", "free"] {
         let pomodoro = kind == "pomodoro";
         let rows = request.data[kind]
@@ -57,6 +57,16 @@ fn handle_event(request: &Request) -> Response {
                 continue;
             };
             let running = run["status"] == "running";
+            let on_page = visible.contains(&i);
+            if !running {
+                if response.state["edit_id"] == id && response.state["kind"] == kind {
+                    editor = Some((id, task));
+                }
+                if !on_page {
+                    continue;
+                }
+            }
+            // A running task still owns its deadline when another page is visible.
             let clock = task_clock(pomodoro, run, request.now_ms);
             let title = task["label"]
                 .as_str()
@@ -79,10 +89,7 @@ fn handle_event(request: &Request) -> Response {
                     task: Some((kind.to_owned(), id)),
                 });
             }
-            if !running && response.state["edit_id"] == id && response.state["kind"] == kind {
-                editor = Some((id, task));
-            }
-            if !visible.contains(&i) {
+            if !on_page {
                 continue;
             }
             let phase = match (run["status"].as_str(), run["phase"].as_str()) {
@@ -133,6 +140,9 @@ fn handle_event(request: &Request) -> Response {
                 action("reset", "tools.reset");
             }
             action("delete", "tools.activityReminderDelete");
+            if response.command.is_some() || response.reload {
+                return pending(response);
+            }
             response.panel.push(Control::ListRow {
                 id: format!("{kind}-{id}"),
                 title,
@@ -142,8 +152,24 @@ fn handle_event(request: &Request) -> Response {
             });
         }
         form(kind, editor, request, &mut response);
+        if response.command.is_some() || response.reload {
+            return pending(response);
+        }
     }
     history(request, &mut response);
+    if response.reload {
+        return pending(response);
+    }
+    let mut layout = page::layout(&response, request);
+    layout.remember_tab(&mut response.state, &request.event);
+    response.panel.push(Control::Page(Box::new(layout)));
+    response
+}
+
+// The host replaces the whole panel on writes and navigation reloads.
+fn pending(mut response: Response) -> Response {
+    response.panel.clear();
+    response.timer = None;
     response
 }
 

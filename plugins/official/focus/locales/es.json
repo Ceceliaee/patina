@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.2": "Con muchas tareas, cambiar de página, iniciar una sesión o pausarla ahora requiere menos procesamiento. Los temporizadores de otras páginas siguen avisando a tiempo.",
   "common.cancel": "Cancelar",
   "common.close": "Cerrar",
   "common.save": "Guardar",

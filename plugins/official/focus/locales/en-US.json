@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.2": "Focus now does less work when you change pages, start a session or pause it, especially in long task lists. Timers on other pages still alert you on time.",
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.save": "Save",

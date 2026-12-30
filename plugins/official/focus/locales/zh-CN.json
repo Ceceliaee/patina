@@ -1,4 +1,5 @@
 {
+  "plugin.releaseNotes.0.5.2": "任务较多时，翻页、开始和暂停专注会减少重复处理。其他页的计时仍会按时提醒。",
   "common.cancel": "取消",
   "common.close": "关闭",
   "common.save": "保存",
