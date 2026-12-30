@@ -50,6 +50,10 @@ fn websites_preserve_sources_grouping_icons_and_privacy() -> Result<(), Error> {
         None,
     ))?;
     let group = r#"{"kind":"group","domain":"example.com"}"#;
+    assert!(
+        day.browser_sites.is_empty(),
+        "two Chrome profiles are still one browser"
+    );
     assert_eq!(day.apps.iter().map(|a| a.2).sum::<i64>(), 27 * 60000);
     assert_eq!(day.hours.iter().sum::<i64>(), 27 * 60000);
     assert_eq!(day.categories.iter().map(|a| a.1).sum::<i64>(), 27 * 60000);
@@ -113,5 +117,47 @@ fn websites_preserve_sources_grouping_icons_and_privacy() -> Result<(), Error> {
         .records
         .iter()
         .any(|r| r.group_duration == 15 * 60000));
+    rt.block_on(async {
+        let mut c = SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&db)).await?;
+        for (exe, host, minutes) in [
+            ("MSEDGE.EXE", "b.example.com", 3),
+            ("msedge.exe", "mail.example.com", 7),
+            ("firefox.exe", "hidden.example.com", 12),
+        ] {
+            sqlx::query("INSERT INTO web_activity_segments(browser_client_id,browser_kind,browser_exe_name,domain,normalized_domain,start_time,end_time,duration,created_at,updated_at) VALUES('other','chromium',?,?,?,?,?,?,?,?)")
+                .bind(exe).bind(host).bind(host).bind(start).bind(start + minutes * 60_000)
+                .bind(minutes * 60_000).bind(start).bind(start + minutes * 60_000).execute(&mut c).await?;
+        }
+        Ok::<_, Error>(())
+    })?;
+    let overview = |target| {
+        rt.block_on(queries.history_source(
+            start,
+            target,
+            false,
+            true,
+            patina_activity::Locale::EnUs,
+            None,
+        ))
+    };
+    let mixed = overview(None)?;
+    assert_eq!(mixed.browser_sites.len(), 2);
+    assert_eq!(
+        mixed.browser_sites["chrome.exe"],
+        vec![
+            (group.into(), 17 * 60_000),
+            ("mail.example.com".into(), 5 * 60_000)
+        ]
+    );
+    assert_eq!(
+        mixed.browser_sites["msedge.exe"],
+        vec![
+            ("mail.example.com".into(), 7 * 60_000),
+            (group.into(), 3 * 60_000)
+        ]
+    );
+    // The anonymous five minutes have no browser. The existing all-sites view keeps them.
+    assert_eq!(mixed.apps.iter().map(|a| a.2).sum::<i64>(), 37 * 60_000);
+    assert!(overview(Some(group.into()))?.browser_sites.is_empty());
     Ok(())
 }

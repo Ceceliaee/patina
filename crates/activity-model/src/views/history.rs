@@ -19,7 +19,8 @@ pub struct HistoryDay {
     pub start: i64,
     pub end: i64,
     pub apps: Vec<(String, String, i64)>,
-    /// Observed hosts and foreground milliseconds by app owner, longest first.
+    /// Website owner keys and milliseconds per browser executable, longest first.
+    /// Only present when the web overview offers a choice of browsers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub browser_sites: BTreeMap<String, Vec<(String, i64)>>,
     pub records: Vec<HistoryRecord>,

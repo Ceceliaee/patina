@@ -1,7 +1,9 @@
 use super::{HistoryDay, HistoryRecord, ANONYMOUS_ACTIVITY_KEY};
 use crate::data::repositories::web_links::WebLinksSnapshot;
 use crate::domain::{
+    activity_read_model::normalize_app_key,
     classification::ClassificationSnapshot,
+    web_activity::resolve_web_activity_browser_family,
     web_links::{group_domain, resolve_owner},
 };
 use chrono::{Local, TimeZone, Timelike};
@@ -21,6 +23,15 @@ pub(super) fn populate(
     }
 
     let mut segments = snapshot.segments.unwrap_or_default();
+    // Most days have only one browser. Avoid building a second ranking in that case.
+    let split_browsers = target.is_none()
+        && segments.first().is_some_and(|first| {
+            segments.iter().any(|s| {
+                !s.browser_exe_name
+                    .eq_ignore_ascii_case(&first.browser_exe_name)
+            })
+        });
+    let mut sites = BTreeMap::<String, BTreeMap<String, i64>>::new();
     segments.sort_by_key(|s| (s.start_time, s.end_time));
     let mut ends = BTreeMap::new();
     let mut groups = BTreeMap::<_, (usize, i64)>::new();
@@ -47,6 +58,14 @@ pub(super) fn populate(
             continue;
         }
         ends.insert(source.clone(), hi);
+        // Keep the existing per-client overlap rule and the website's display owner.
+        // Multiple profiles of the same browser contribute to one menu choice.
+        if split_browsers {
+            if let Some(browser) = normalize_app_key(&source.2) {
+                let totals = sites.entry(browser).or_default();
+                *totals.entry(key.clone()).or_default() += hi - lo;
+            }
+        }
         let root = group_domain(&key);
         let rule = root.as_ref().and_then(|root| snapshot.rules.get(root));
         let raw = snapshot.overrides.get(&segment.normalized_domain);
@@ -114,6 +133,13 @@ pub(super) fn populate(
             current: false,
             titles: detail,
         });
+    }
+    sites.retain(|exe, _| {
+        resolve_web_activity_browser_family(exe).is_some()
+            && mapping.tracked_app_owner(exe).is_some()
+    });
+    if sites.len() > 1 {
+        day.set_browser_sites(sites);
     }
     for (record, group) in day.records.iter_mut().zip(membership) {
         record.group_duration = durations[group];
