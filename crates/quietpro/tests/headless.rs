@@ -440,6 +440,71 @@ fn dropdown_flips_near_the_bottom_and_both_openings_accept_a_pointer_selection(
     }
 }
 
+struct IconDropdown(usize);
+
+impl Render for IconDropdown {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        let picker = quietpro::Dropdown::new(
+            "picker",
+            "Source",
+            [(0, "All"), (1, "A source with a long name")],
+            self.0,
+            Palette::from(window.appearance()),
+            move |key, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.0 = key;
+                    cx.notify();
+                });
+            },
+        )
+        .with_leading_icons(self.0 != 0, |key| {
+            div()
+                .id(("mark", key))
+                .test_support()
+                .size(px(20.))
+                .into_any_element()
+        })
+        .trigger_size(quietpro::ControlSize::Medium.scaled(1.25));
+        div().w_full().flex().justify_end().child(picker)
+    }
+}
+
+#[gpui_kit::test]
+fn dropdown_icon_trigger_keeps_checked_labels_inside_the_window(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| IconDropdown(0))
+        })
+        .unwrap()
+    });
+    cx.simulate_window_resize(window, gpui_kit::size(px(200.), px(240.)));
+    cx.update_window(window, |_, win, cx| {
+        win.render_frame(cx);
+        let trigger = win.find("picker").bounds();
+        assert_eq!(trigger.size, gpui_kit::size(px(45.), px(35.)));
+        win.click("picker", cx);
+        let menu = win.find("options").bounds();
+        assert!(menu.size.width > trigger.size.width);
+        assert!(menu.left() >= px(0.) && menu.right() <= px(200.));
+        let row = win.within(("option", 0_usize));
+        let mark = row.find(("mark", 0_usize)).bounds();
+        let label = row.find("option-label").bounds();
+        let check = row.find("option-check").bounds();
+        assert!(mark.right() <= label.left() && label.right() <= check.left());
+        win.press("down", cx);
+        win.press("enter", cx);
+        assert!(win.try_find("options").is_none());
+        assert_eq!(
+            win.find("picker").value(),
+            Some("A source with a long name")
+        );
+        assert!(win.try_find(("mark", 1_usize)).is_some());
+    })
+    .unwrap();
+}
+
 impl Render for Controls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::from(window.appearance());
