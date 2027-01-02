@@ -50,22 +50,51 @@ const EXCLUDED_EXECUTABLE_STEMS: &[&str] = &[
     "wuauclt",
 ];
 
-pub(crate) fn is_excluded_executable(canonical_name: &str) -> bool {
-    let name = canonical_name
+// These Windows components were filtered only during live sampling. Keep
+// existing and imported facts visible, and match complete executable names.
+const LIVE_ONLY_SYSTEM_EXES: &[&str] = &[
+    "atbroker.exe",
+    "backgroundtaskhost.exe",
+    "browser_broker.exe",
+    "cloudexperiencehostbroker.exe",
+    "copilotlibrarybroker.exe",
+    "credentialuibroker.exe",
+    "dmnotificationbroker.exe",
+    "filedialogbroker.exe",
+    "peopleexperiencehost.exe",
+    "pinenrollmentbroker.exe",
+    "searchfilterhost.exe",
+    "searchprotocolhost.exe",
+    "searchui.exe",
+    "searchuxhost.exe",
+    "sensorruntimebroker.exe",
+    "systemsettingsbroker.exe",
+    "systray.exe",
+    "uimgrbroker.exe",
+    "useraccountbroker.exe",
+    "wkspbroker.exe",
+];
+
+fn executable_file_name(canonical_name: &str) -> &str {
+    canonical_name
         .rsplit(['\\', '/'])
         .next()
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub(crate) fn is_excluded_executable(canonical_name: &str) -> bool {
+    is_excluded_file_name(executable_file_name(canonical_name))
+}
+
+fn is_excluded_file_name(name: &str) -> bool {
     let stem = name.strip_suffix(".exe").unwrap_or(name);
     stem.is_empty() || EXCLUDED_EXECUTABLE_STEMS.binary_search(&stem).is_ok()
 }
 
 pub fn should_track(exe_name: &str) -> bool {
     let lower_name = crate::classification::canonical_exe(exe_name);
-    if is_excluded_executable(&lower_name) {
-        return false;
-    }
-
-    if is_likely_system_process(&lower_name) {
+    let name = executable_file_name(&lower_name);
+    if is_excluded_file_name(name) || LIVE_ONLY_SYSTEM_EXES.binary_search(&name).is_ok() {
         return false;
     }
 
@@ -324,19 +353,6 @@ fn has_lifecycle_metadata_signal(value: &str) -> bool {
         })
 }
 
-fn is_likely_system_process(lower_name: &str) -> bool {
-    (lower_name.starts_with("search") && lower_name.ends_with(".exe"))
-        || (lower_name.ends_with("host.exe")
-            && (lower_name.contains("experience")
-                || lower_name.contains("runtime")
-                || lower_name.contains("task")
-                || lower_name.contains("applicationframe")
-                || lower_name.contains("textinput")
-                || lower_name.contains("fontdrv")))
-        || lower_name.ends_with("broker.exe")
-        || lower_name.ends_with("systray.exe")
-}
-
 #[cfg(test)]
 mod tests {
     use super::should_track;
@@ -379,6 +395,36 @@ mod tests {
     }
 
     #[test]
+    fn system_components_require_an_exact_match_during_live_sampling() {
+        assert!(super::LIVE_ONLY_SYSTEM_EXES.is_sorted());
+        let snapshot = ClassificationSnapshot::default();
+        for &exe in super::LIVE_ONLY_SYSTEM_EXES {
+            let window = WindowTrackingCandidate::from_window_fields(exe, "", "Window", false);
+            assert!(!is_trackable_window(Some(window)), "{exe}");
+            let path = format!(r"C:\Windows\{}", exe.to_uppercase());
+            assert!(!should_track(&path), "{path}");
+            assert!(should_track_activity_fact(exe, "App", ""), "{exe}");
+            assert!(is_classifiable_app(exe), "{exe}");
+            assert!(snapshot.tracked_app_owner(exe).is_some(), "{exe}");
+        }
+        for exe in [
+            "SearchMyFiles.exe",
+            "SearchHostTools.exe",
+            "TradeBroker.exe",
+            "MonitorSysTray.exe",
+            "MyTaskHost.exe",
+            "EditorRuntimeHost.exe",
+            "AfterFX.exe",
+        ] {
+            let window = WindowTrackingCandidate::from_window_fields(exe, "", "Window", false);
+            assert!(is_trackable_window(Some(window)), "{exe}");
+            assert!(should_track_activity_fact(exe, "App", ""), "{exe}");
+            assert!(is_classifiable_app(exe), "{exe}");
+            assert!(snapshot.tracked_app_owner(exe).is_some(), "{exe}");
+        }
+    }
+
+    #[test]
     fn foreground_identity_distinguishes_windows_sharing_an_executable() {
         for (exe, class, title, foreground) in [
             ("explorer.exe", "CabinetWClass", "Folder", true),
@@ -412,6 +458,11 @@ mod tests {
     #[test]
     fn foreground_process_filters_preserve_the_boundary_across_ascii_case() {
         for (exe, trackable) in [
+            ("SearchUI.exe", false),
+            ("SearchFilterHost.exe", false),
+            ("BackgroundTaskHost.exe", false),
+            ("CredentialUIBroker.exe", false),
+            ("Systray.exe", false),
             ("hrupdate.exe", false),
             ("openwith.exe", false),
             ("tool-setup.exe", false),

@@ -601,7 +601,7 @@ mod tests {
         assert!(!crate::domain::tracking::should_track("PickerHost.exe"));
         assert!(!crate::domain::tracking::should_track("openwith.exe"));
         assert!(!crate::domain::tracking::should_track("SearchUXHost.exe"));
-        assert!(!crate::domain::tracking::should_track(
+        assert!(crate::domain::tracking::should_track(
             "FooExperienceHost.exe"
         ));
         assert!(!crate::domain::tracking::should_track("svchost.exe"));

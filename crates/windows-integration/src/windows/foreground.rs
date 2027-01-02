@@ -107,27 +107,33 @@ pub(super) fn get_active_window_native() -> WindowInfo {
         let is_afk = idle_time > afk_threshold_ms;
 
         let hwnd = GetForegroundWindow();
-        if should_treat_window_as_inactive(hwnd) {
+        let Some((foreground_pid, root_owner_hwnd)) =
+            foreground_identity(hwnd, GetAncestor(hwnd, GA_ROOTOWNER), |window| {
+                if should_treat_window_as_inactive(window) {
+                    return None;
+                }
+                window_process_id(window)
+            })
+        else {
             return build_inactive_window(idle_time, is_afk);
-        }
-
-        let root_owner_hwnd = get_root_owner_window(hwnd);
-        if should_treat_window_as_inactive(root_owner_hwnd) {
-            return build_inactive_window(idle_time, is_afk);
-        }
+        };
 
         let title = get_window_title(hwnd);
         let window_class = get_window_class(hwnd);
-        let (root_process_id, root_exe_name, root_process_path) = get_process_info(root_owner_hwnd);
+        let (foreground_exe, foreground_path) = get_process_details(foreground_pid);
         let hosted_resolution =
-            packaged_app::resolve_hosted_app(root_owner_hwnd, root_process_id, &root_exe_name);
+            packaged_app::resolve_hosted_app(root_owner_hwnd, foreground_pid, &foreground_exe);
         let (process_id, exe_name, process_path, app_user_model_id) = project_hosted_app_process(
-            root_process_id,
-            root_exe_name,
-            root_process_path,
+            foreground_pid,
+            foreground_exe,
+            foreground_path,
             hosted_resolution,
         );
-        if !has_resolved_window_process(process_id, &exe_name) {
+        // A window destroyed or reused during the reads cannot supply a title
+        // for the process observed before them.
+        if !has_resolved_window_process(process_id, &exe_name)
+            || window_process_id(hwnd) != Some(foreground_pid)
+        {
             return build_inactive_window(idle_time, is_afk);
         }
         if should_treat_shell_surface_as_inactive(root_owner_hwnd, &exe_name, &window_class) {
@@ -235,13 +241,23 @@ unsafe fn is_application_top_level_window(hwnd: HWND) -> bool {
     (extended_style & WS_EX_TOOLWINDOW.0) == 0
 }
 
-unsafe fn get_root_owner_window(hwnd: HWND) -> HWND {
-    let root_owner = GetAncestor(hwnd, GA_ROOTOWNER);
-    if root_owner.0.is_null() {
-        hwnd
-    } else {
+fn foreground_identity(
+    hwnd: HWND,
+    root_owner: HWND,
+    active_process_id: impl Fn(HWND) -> Option<u32>,
+) -> Option<(u32, HWND)> {
+    let pid = active_process_id(hwnd)?;
+    // An owned window can be the visible editor of a hidden owner. Owners
+    // in another process must not inherit the foreground window's title.
+    let root = if root_owner != hwnd
+        && !root_owner.0.is_null()
+        && active_process_id(root_owner) == Some(pid)
+    {
         root_owner
-    }
+    } else {
+        hwnd
+    };
+    Some((pid, root))
 }
 
 unsafe fn get_window_title(hwnd: HWND) -> String {
@@ -268,15 +284,10 @@ unsafe fn get_window_class(hwnd: HWND) -> String {
     }
 }
 
-unsafe fn get_process_info(hwnd: HWND) -> (u32, String, String) {
+unsafe fn window_process_id(hwnd: HWND) -> Option<u32> {
     let mut process_id = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-    if process_id == 0 {
-        return (0, String::new(), String::new());
-    }
-
-    let (exe_name, process_path) = get_process_details(process_id);
-    (process_id, exe_name, process_path)
+    (process_id != 0).then_some(process_id)
 }
 
 pub fn get_process_path(process_id: u32) -> String {
@@ -574,6 +585,44 @@ mod tests {
         let hwnd = HWND::default();
 
         assert!(unsafe { should_treat_window_as_inactive(hwnd) });
+    }
+
+    #[test]
+    fn visible_foreground_survives_hidden_and_cross_process_owners() {
+        let editor = HWND(std::ptr::without_provenance_mut(1));
+        let owner = HWND(std::ptr::without_provenance_mut(2));
+        for (owner_pid, expected_root) in [(None, editor), (Some(99), editor), (Some(42), owner)] {
+            let identity = super::foreground_identity(editor, owner, |hwnd| {
+                if hwnd == editor {
+                    Some(42)
+                } else {
+                    assert_eq!(hwnd, owner);
+                    owner_pid
+                }
+            });
+            assert_eq!(identity, Some((42, expected_root)));
+        }
+    }
+
+    #[test]
+    fn inactive_foreground_cannot_borrow_an_active_owner() {
+        let popup = HWND(std::ptr::without_provenance_mut(1));
+        let owner = HWND(std::ptr::without_provenance_mut(2));
+        let identity =
+            super::foreground_identity(popup, owner, |hwnd| (hwnd == owner).then_some(42));
+        assert_eq!(identity, None);
+    }
+
+    #[test]
+    fn standalone_foreground_uses_its_own_identity() {
+        let editor = HWND(std::ptr::without_provenance_mut(1));
+        for root in [HWND::default(), editor] {
+            let identity = super::foreground_identity(editor, root, |hwnd| {
+                assert_eq!(hwnd, editor);
+                Some(42)
+            });
+            assert_eq!(identity, Some((42, editor)));
+        }
     }
 
     #[test]
