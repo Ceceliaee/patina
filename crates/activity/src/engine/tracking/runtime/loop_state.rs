@@ -479,6 +479,16 @@ pub(super) struct TrackingStop {
 }
 
 impl TrackingLoopState {
+    pub(super) fn ends_previous_anonymous_segment(
+        &self,
+        switched_app: bool,
+        previous: &SustainedParticipationRuntimeState,
+    ) -> bool {
+        // Consecutive anonymous observations share a live row. Finish verified
+        // playback before another application's AFK can trim the same row.
+        self.app_tracking_enabled || (switched_app && previous.last_match_at_ms.is_some())
+    }
+
     pub(super) async fn close_anonymous_segment(
         &self,
         data: &dyn TrackingDataStore,
@@ -522,17 +532,16 @@ impl TrackingLoopState {
         use super::super::session_timeout::*;
         if self.tracking_paused {
             Some(now_ms)
-        } else if should_seal_sustained_participation(
+        } else if let Some(end) = sustained_cutoff(
             previous_window,
             previous_status,
             &self.tracked_window,
             &self.tracking_status,
+            now_ms,
+            self.continuity_window_secs,
+            self.sustained_participation_secs,
         ) {
-            Some(resolve_sustained_participation_end_time(
-                now_ms,
-                self.tracked_window.idle_time_ms,
-                self.sustained_participation_secs,
-            ))
+            Some(end)
         } else if should_suspend_active_tracking(
             previous_window,
             &self.tracked_window,
@@ -568,19 +577,16 @@ impl TrackingLoopState {
             seal_active_sessions_for_tracking_pause(data, now_ms).await?
         } else if !successful_sample {
             return Ok(None);
-        } else if should_seal_sustained_participation(
+        } else if let Some(end) = sustained_cutoff(
             previous_window,
             previous_status,
             &self.tracked_window,
             &self.tracking_status,
+            now_ms,
+            self.continuity_window_secs,
+            self.sustained_participation_secs,
         ) {
-            seal_active_sessions_for_passive_participation_timeout(
-                data,
-                &self.tracked_window,
-                now_ms,
-                self.sustained_participation_secs,
-            )
-            .await?
+            seal_sustained_participation(data, end).await?
         } else if should_suspend_active_tracking(
             previous_window,
             &self.tracked_window,

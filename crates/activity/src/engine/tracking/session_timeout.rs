@@ -1,9 +1,9 @@
 use super::ports::{TrackingDataError, TrackingDataStore};
 use super::transition;
 use crate::domain::tracking::{
-    SustainedParticipationState, TrackingStatusSnapshot, WindowSessionIdentity,
-    TRACKING_REASON_CONTINUITY_WINDOW_SEALED, TRACKING_REASON_PASSIVE_PARTICIPATION_SEALED,
-    TRACKING_REASON_TRACKING_PAUSED_SEALED,
+    SustainedParticipationSignalMatchResult, SustainedParticipationState, TrackingStatusSnapshot,
+    WindowSessionIdentity, TRACKING_REASON_CONTINUITY_WINDOW_SEALED,
+    TRACKING_REASON_PASSIVE_PARTICIPATION_SEALED, TRACKING_REASON_TRACKING_PAUSED_SEALED,
 };
 use crate::platform::windows::foreground as tracker;
 
@@ -38,23 +38,11 @@ pub(super) async fn seal_active_sessions_for_continuity_timeout(
     Ok(None)
 }
 
-pub(super) async fn seal_active_sessions_for_passive_participation_timeout(
+pub(super) async fn seal_sustained_participation(
     data: &dyn TrackingDataStore,
-    window: &tracker::WindowInfo,
-    now_ms: i64,
-    sustained_participation_secs: u64,
+    end_time: i64,
 ) -> Result<Option<&'static str>, TrackingDataError> {
-    if !has_exceeded_sustained_participation_window(window, sustained_participation_secs) {
-        return Ok(None);
-    }
-
-    let resolved_end_time = resolve_sustained_participation_end_time(
-        now_ms,
-        window.idle_time_ms,
-        sustained_participation_secs,
-    );
-
-    if data.end_active_sessions(resolved_end_time).await? {
+    if data.end_active_sessions(end_time).await? {
         return Ok(Some(TRACKING_REASON_PASSIVE_PARTICIPATION_SEALED));
     }
 
@@ -89,38 +77,75 @@ pub(super) fn should_suspend_active_tracking(
     previous_identity.is_same_app(&current_identity)
 }
 
-pub(super) fn should_seal_sustained_participation(
+/// A media deadline and an ordinary AFK transition can both close playback.
+/// Only evidence from the previously recorded foreground belongs to its session.
+pub(super) fn sustained_cutoff(
     previous_window: Option<&tracker::WindowInfo>,
     previous_tracking_status: Option<&TrackingStatusSnapshot>,
     current_window: &tracker::WindowInfo,
     tracking_status: &TrackingStatusSnapshot,
-) -> bool {
-    if tracking_status.sustained_participation_state != SustainedParticipationState::Expired {
-        return false;
+    now_ms: i64,
+    continuity_secs: u64,
+    sustained_secs: u64,
+) -> Option<i64> {
+    let previous = previous_tracking_status?;
+    let expired =
+        tracking_status.sustained_participation_state == SustainedParticipationState::Expired;
+    if !expired && tracking_status.is_tracking_active {
+        return None;
     }
-
-    if !previous_tracking_status
-        .map(|status| status.sustained_participation_active)
-        .unwrap_or(false)
+    let last_input = now_ms.saturating_sub(i64::from(current_window.idle_time_ms));
+    let confirmed = previous
+        .sustained_participation_diagnostics
+        .last_match_at_ms
+        .filter(|&at| at > last_input && at <= now_ms);
+    if !expired {
+        let at = confirmed?;
+        if current_window.is_afk {
+            return transition::is_trackable_window(previous_window).then_some(at);
+        }
+        // A shorter live continuity setting can take effect before Windows
+        // reports AFK. Its ordinary cutoff must respect playback too.
+        return should_suspend_active_tracking(
+            previous_window,
+            current_window,
+            continuity_secs,
+            tracking_status,
+        )
+        .then_some(at.max(resolve_continuity_window_end_time(
+            now_ms,
+            current_window.idle_time_ms,
+            continuity_secs,
+        )));
+    }
+    let previous_identity = transition::resolve_window_session_identity(previous_window)?;
+    if previous.sustained_participation_active
+        && has_exceeded_sustained_participation_window(current_window, sustained_secs)
+        && WindowSessionIdentity::from_window_fields(
+            &current_window.exe_name,
+            current_window.process_id,
+            &current_window.root_owner_hwnd,
+            &current_window.hwnd,
+            &current_window.window_class,
+        )
+        .is_some_and(|current| previous_identity.is_same_app(&current))
     {
-        return false;
+        let deadline = resolve_sustained_participation_end_time(
+            now_ms,
+            current_window.idle_time_ms,
+            sustained_secs,
+        );
+        // A grace interval can run into the hard limit without a new match.
+        let signals = &tracking_status.sustained_participation_diagnostics;
+        if signals.system_media.match_result != SustainedParticipationSignalMatchResult::Matched
+            && signals.audio_session.match_result
+                != SustainedParticipationSignalMatchResult::Matched
+        {
+            return Some(confirmed.unwrap_or(deadline).min(deadline));
+        }
+        return Some(deadline);
     }
-
-    let Some(previous_identity) = transition::resolve_window_session_identity(previous_window)
-    else {
-        return false;
-    };
-    let Some(current_identity) = WindowSessionIdentity::from_window_fields(
-        &current_window.exe_name,
-        current_window.process_id,
-        &current_window.root_owner_hwnd,
-        &current_window.hwnd,
-        &current_window.window_class,
-    ) else {
-        return false;
-    };
-
-    previous_identity.is_same_app(&current_identity)
+    confirmed.filter(|_| current_window.is_afk)
 }
 
 fn has_exceeded_continuity_window(
@@ -292,18 +317,19 @@ mod tests {
         assert!(active_session::start_session(&pool, &previous, 10_000)
             .await
             .unwrap());
-        assert!(should_seal_sustained_participation(
+        let end = sustained_cutoff(
             Some(&previous),
             Some(&previous_status),
             &timed_out,
             &expired_status,
-        ));
+            700_000,
+            180,
+            600,
+        )
+        .unwrap();
 
         let data = data_store(&pool);
-        let reason =
-            seal_active_sessions_for_passive_participation_timeout(&data, &timed_out, 700_000, 600)
-                .await
-                .unwrap();
+        let reason = seal_sustained_participation(&data, end).await.unwrap();
 
         let ended: Option<(i64, i64)> = sqlx::query_as(
             "SELECT end_time, duration FROM sessions WHERE end_time IS NOT NULL LIMIT 1",
@@ -347,11 +373,17 @@ mod tests {
             ..TrackingStatusSnapshot::default()
         };
 
-        assert!(should_seal_sustained_participation(
-            Some(&previous),
-            Some(&previous_status),
-            &timed_out,
-            &expired_status,
-        ));
+        assert_eq!(
+            sustained_cutoff(
+                Some(&previous),
+                Some(&previous_status),
+                &timed_out,
+                &expired_status,
+                700_000,
+                180,
+                600,
+            ),
+            Some(640_000)
+        );
     }
 }

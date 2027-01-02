@@ -31,6 +31,9 @@ mod recording_failure_tests;
 mod snapshot_projection;
 #[path = "runtime/support.rs"]
 mod support;
+#[cfg(test)]
+#[path = "runtime/sustained_cutoff_tests.rs"]
+mod sustained_cutoff_tests;
 #[path = "runtime/window_polling.rs"]
 mod window_polling;
 
@@ -159,8 +162,9 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
         )
         .await;
         health_state.progress.enter(watchdog::TrackingStage::Policy);
-        let active_session = snapshot_state
-            .snapshot()
+        let previous_snapshot = snapshot_state.snapshot();
+        let was_anonymous = previous_snapshot.as_ref().is_some_and(|s| s.anonymous);
+        let active_session = previous_snapshot
             .and_then(|s| s.active_session)
             .filter(|s| s.exe_name.eq_ignore_ascii_case(&window_info.exe_name));
         let session_name = match &active_session {
@@ -174,13 +178,25 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             }
             _ => None,
         };
+        // Media sources may share an application family. A different
+        // executable still needs its own match before it can enter grace.
+        let switched_app = last_window.as_ref().is_some_and(|previous| {
+            !previous
+                .exe_name
+                .eq_ignore_ascii_case(&window_info.exe_name)
+        });
+        let fresh = SustainedParticipationRuntimeState::default();
         let (tracking_state, next_sustained_participation_state) = load_tracking_loop_state(
             data.as_ref(),
             pause_state,
             title_state,
             (&window_info, session_name),
             now_ms,
-            &sustained_participation_state,
+            if switched_app {
+                &fresh
+            } else {
+                &sustained_participation_state
+            },
             &mut settings_cache,
         )
         .await;
@@ -193,8 +209,11 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             .flatten()
             .or_else(|| pending_anonymous.map(|boundary| boundary.segment_end))
             .or_else(|| {
-                (tracking_state.app_tracking_enabled
-                    && snapshot_state.snapshot().is_some_and(|s| s.anonymous))
+                (was_anonymous
+                    && tracking_state.ends_previous_anonymous_segment(
+                        switched_app,
+                        &sustained_participation_state,
+                    ))
                 .then_some(now_ms)
             })
             .filter(|_| poll_outcome.is_successful_sample());
@@ -230,7 +249,6 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             sleep(Duration::from_secs(1)).await;
             continue;
         }
-        sustained_participation_state = next_sustained_participation_state;
         progress.enter(watchdog::TrackingStage::Snapshot);
         update_runtime_snapshot_state(&app, &tracking_state, now_ms, &poll_outcome, generation);
         progress.enter(watchdog::TrackingStage::Transition);
@@ -264,6 +282,7 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             )
             .await;
             pending_continuity = None;
+            sustained_participation_state = SustainedParticipationRuntimeState::default();
             last_window = tracking_state
                 .app_tracking_enabled
                 .then_some(tracked_window);
@@ -299,10 +318,12 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             .await
             {
                 log_tracker_error(format!("failed to record anonymous activity: {error}"));
+            } else {
+                sustained_participation_state = next_sustained_participation_state;
+                last_window = Some(tracked_window);
+                last_tracking_status = Some(tracking_state.tracking_status);
             }
             pending_continuity = None;
-            last_window = Some(tracked_window);
-            last_tracking_status = Some(tracking_state.tracking_status);
             drop(transition_guard);
             sleep(Duration::from_secs(1)).await;
             continue;
@@ -381,6 +402,7 @@ async fn run_with_poll<H: TrackingHost, F: Future<Output = window_polling::Windo
             }
             last_emitted_window = Some(window_info.clone());
         }
+        sustained_participation_state = next_sustained_participation_state;
         last_window = Some(tracked_window);
         last_tracking_status = Some(tracking_state.tracking_status);
         emit_tracking_loop_change(

@@ -103,7 +103,16 @@ pub(super) fn resolve_tracking_status_with_runtime(
     let same_identity =
         window_identity_key.is_some() && previous_state.identity_key == window_identity_key;
     let within_sustained_window = u64::from(idle_time_ms) <= sustained_participation_secs * 1000;
-    let grace_kind = matched_kind.or(previous_state.last_kind);
+    let previous_match = previous_state.last_match_at_ms.filter(|_| same_identity);
+    // An early stop can precede ordinary AFK by minutes. Retain the verified
+    // cutoff for that transition, but only a live match can grant grace.
+    let can_extend = previous_match.is_some() && previous_state.last_kind.is_some();
+    let stopped = || SustainedParticipationRuntimeState {
+        identity_key: window_identity_key.clone(),
+        last_match_at_ms: previous_match
+            .filter(|&at| continuity_active && at > now_ms.saturating_sub(i64::from(idle_time_ms))),
+        ..Default::default()
+    };
     let explicit_stop_detected =
         signal_explicitly_stopped_for_window(exe_name, process_path, system_media_signal);
     let next_transient_miss_count = previous_state.transient_miss_count.saturating_add(1);
@@ -158,50 +167,28 @@ pub(super) fn resolve_tracking_status_with_runtime(
                 matched_signal.signal.signal_source,
                 false,
                 last_kind,
-                SustainedParticipationRuntimeState {
-                    identity_key: window_identity_key.clone(),
-                    last_match_at_ms: previous_state.last_match_at_ms.or(Some(now_ms)),
-                    grace_deadline_ms: None,
-                    last_signal_source: matched_signal.signal.signal_source,
-                    last_kind,
-                    transient_miss_count: 0,
-                },
+                stopped(),
             )
         }
-    } else if same_identity && previous_state.last_match_at_ms.is_some() && !within_sustained_window
-    {
+    } else if can_extend && !within_sustained_window {
         (
             SustainedParticipationState::Expired,
             SustainedParticipationStatusReason::SustainedWindowExpired,
             previous_state.last_signal_source,
             false,
-            grace_kind,
-            SustainedParticipationRuntimeState {
-                identity_key: window_identity_key.clone(),
-                last_match_at_ms: previous_state.last_match_at_ms,
-                grace_deadline_ms: None,
-                last_signal_source: previous_state.last_signal_source,
-                last_kind: grace_kind,
-                transient_miss_count: 0,
-            },
+            previous_state.last_kind,
+            stopped(),
         )
-    } else if same_identity && previous_state.last_match_at_ms.is_some() && explicit_stop_detected {
+    } else if can_extend && explicit_stop_detected {
         (
             SustainedParticipationState::Candidate,
             SustainedParticipationStatusReason::SignalInactive,
             previous_state.last_signal_source,
             false,
-            grace_kind,
-            SustainedParticipationRuntimeState {
-                identity_key: window_identity_key.clone(),
-                last_match_at_ms: previous_state.last_match_at_ms,
-                grace_deadline_ms: None,
-                last_signal_source: previous_state.last_signal_source,
-                last_kind: grace_kind,
-                transient_miss_count: 0,
-            },
+            previous_state.last_kind,
+            stopped(),
         )
-    } else if same_identity && previous_state.last_match_at_ms.is_some() {
+    } else if can_extend {
         let grace_deadline_ms =
             if next_transient_miss_count >= SUSTAINED_PARTICIPATION_TRANSIENT_MISS_THRESHOLD {
                 Some(
@@ -224,35 +211,21 @@ pub(super) fn resolve_tracking_status_with_runtime(
                 SustainedParticipationStatusReason::GraceWindow,
                 previous_state.last_signal_source,
                 true,
-                grace_kind,
+                previous_state.last_kind,
                 SustainedParticipationRuntimeState {
-                    identity_key: window_identity_key.clone(),
-                    last_match_at_ms: previous_state.last_match_at_ms,
                     grace_deadline_ms,
-                    last_signal_source: previous_state.last_signal_source,
-                    last_kind: grace_kind,
                     transient_miss_count: next_transient_miss_count,
+                    ..previous_state.clone()
                 },
             )
         } else {
             (
                 SustainedParticipationState::Candidate,
-                if next_transient_miss_count >= SUSTAINED_PARTICIPATION_TRANSIENT_MISS_THRESHOLD {
-                    SustainedParticipationStatusReason::GraceExpired
-                } else {
-                    resolve_candidate_reason(&system_media, &audio_session)
-                },
+                SustainedParticipationStatusReason::GraceExpired,
                 previous_state.last_signal_source,
                 false,
-                grace_kind,
-                SustainedParticipationRuntimeState {
-                    identity_key: window_identity_key.clone(),
-                    last_match_at_ms: previous_state.last_match_at_ms,
-                    grace_deadline_ms: None,
-                    last_signal_source: previous_state.last_signal_source,
-                    last_kind: grace_kind,
-                    transient_miss_count: next_transient_miss_count,
-                },
+                previous_state.last_kind,
+                stopped(),
             )
         }
     } else if system_media.match_result != SustainedParticipationSignalMatchResult::Unavailable
@@ -264,14 +237,7 @@ pub(super) fn resolve_tracking_status_with_runtime(
             None,
             false,
             None,
-            SustainedParticipationRuntimeState {
-                identity_key: window_identity_key.clone(),
-                last_match_at_ms: None,
-                grace_deadline_ms: None,
-                last_signal_source: None,
-                last_kind: None,
-                transient_miss_count: 0,
-            },
+            stopped(),
         )
     } else {
         (
@@ -280,7 +246,7 @@ pub(super) fn resolve_tracking_status_with_runtime(
             None,
             false,
             None,
-            SustainedParticipationRuntimeState::default(),
+            stopped(),
         )
     };
 
