@@ -18,6 +18,22 @@ App note en: TBD.
 
 ### Internal
 
+## [2.2.6] - 2027-01-02
+
+Release: 「历史」支持按浏览器查看当天的网站排行和用时占比。修复了部分应用用时漏记或归属错误的问题。音视频播放结束后，已确认的播放时长会保留。
+App note: 「历史」支持按浏览器查看当天的网站排行和用时占比。修复了部分应用用时漏记或归属错误的问题。音视频播放结束后，已确认的播放时长会保留。
+App note en: In History, you can now filter the daily website ranking by browser to see the time spent on each site and its share of the total. Fixed issues that could cause Patina to miss app usage or count it toward another app. Recorded playback time is now preserved when audio or video stops.
+
+### Added
+
+- 在「历史 → 当日分布 → 网页」中，若当天有多个浏览器的网页记录，点击堆叠的浏览器图标即可按浏览器查看网站排行和用时占比。选择「全部浏览器」或切换日期可恢复汇总。 Refs #96
+
+### Fixed
+
+- 修复了操作浮动窗口时，部分应用的使用时长可能漏记或记到其他应用的问题。
+- 修复了部分应用因进程名与 Windows 组件相似而被跳过的问题。
+- 修复了视频或音频播放结束后，已记录的播放时长可能减少或归零的问题。
+
 ## [2.2.5] - 2026-12-29
 
 Release: 首次安装 Patina 时，可以分别选择是否立即运行、创建桌面快捷方式和登录 Windows 时自动启动。三项默认勾选，升级会保留已保存的设置。卸载会清理这次安装的启动项，默认保留资料。若选择删除资料，点击卸载后会直接删除默认资料库中的记录和偏好，保留备份和自定义位置的数据库。
