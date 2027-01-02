@@ -26,7 +26,7 @@ App note en: In History, you can now filter the daily website ranking by browser
 
 ### Added
 
-- 在「历史 → 当日分布 → 网页」中，若当天有多个浏览器的网页记录，点击堆叠的浏览器图标即可按浏览器查看网站排行和用时占比。选择「全部浏览器」或切换日期可恢复汇总。 Refs #96
+- 在「历史 → 当日分布 → 网页」中，若当天有多个浏览器的网页记录，点击堆叠的浏览器图标即可按浏览器查看网站排行和用时占比。选择「全部浏览器」或切换日期可恢复汇总。Refs [#96](https://github.com/Ceceliaee/patina/pull/96)
 
 ### Fixed
 
